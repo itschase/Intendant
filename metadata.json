@@ -1,0 +1,5 @@
+{
+  "name": "Intendant",
+  "description": "Discord server management dashboard and Cloudflare Workers Phase 0 foundation with tenant-isolated diagnostics, Discord OAuth, and signed interactions.",
+  "requestFramePermissions": []
+}

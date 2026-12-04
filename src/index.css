@@ -1,0 +1,151 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+:root {
+  --radius: 0.5rem;
+  --background: #f6f7f9;
+  --foreground: #11151c;
+  --card: #ffffff;
+  --card-foreground: #11151c;
+  --popover: #ffffff;
+  --popover-foreground: #11151c;
+  --primary: #1d4ed8;
+  --primary-foreground: #ffffff;
+  --secondary: #eef1f5;
+  --secondary-foreground: #1e2430;
+  --muted: #eef1f5;
+  --muted-foreground: #4b5563;
+  --accent: #e8edf5;
+  --accent-foreground: #11151c;
+  --destructive: #b91c1c;
+  --border: #d8dee6;
+  --input: #cfd7e2;
+  --ring: #1d4ed8;
+  --sidebar: #f0f2f6;
+  --sidebar-foreground: #11151c;
+  --sidebar-primary: #1d4ed8;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e4e9f2;
+  --sidebar-accent-foreground: #11151c;
+  --sidebar-border: #d8dee6;
+  --sidebar-ring: #1d4ed8;
+
+  --status-success-bg: #ecfdf5;
+  --status-success-fg: #065f46;
+  --status-success-border: #a7f3d0;
+  --status-warning-bg: #fffbeb;
+  --status-warning-fg: #92400e;
+  --status-warning-border: #fde68a;
+  --status-danger-bg: #fef2f2;
+  --status-danger-fg: #991b1b;
+  --status-danger-border: #fecaca;
+  --status-unknown-bg: #f1f5f9;
+  --status-unknown-fg: #334155;
+  --status-unknown-border: #cbd5e1;
+}
+
+.dark {
+  --background: #0d1015;
+  --foreground: #eef1f6;
+  --card: #141820;
+  --card-foreground: #eef1f6;
+  --popover: #181d26;
+  --popover-foreground: #eef1f6;
+  --primary: #60a5fa;
+  --primary-foreground: #09111f;
+  --secondary: #1e2430;
+  --secondary-foreground: #e2e8f0;
+  --muted: #1b202b;
+  --muted-foreground: #9aa5b5;
+  --accent: #222938;
+  --accent-foreground: #eef1f6;
+  --destructive: #ef4444;
+  --border: #262d3b;
+  --input: #313a4b;
+  --ring: #60a5fa;
+  --sidebar: #11151c;
+  --sidebar-foreground: #eef1f6;
+  --sidebar-primary: #60a5fa;
+  --sidebar-primary-foreground: #09111f;
+  --sidebar-accent: #1d2330;
+  --sidebar-accent-foreground: #eef1f6;
+  --sidebar-border: #242b38;
+  --sidebar-ring: #60a5fa;
+
+  --status-success-bg: #0a261c;
+  --status-success-fg: #6ee7b7;
+  --status-success-border: #134e3a;
+  --status-warning-bg: #2a1f09;
+  --status-warning-fg: #fcd34d;
+  --status-warning-border: #594112;
+  --status-danger-bg: #2b1214;
+  --status-danger-fg: #fca5a5;
+  --status-danger-border: #5c2024;
+  --status-unknown-bg: #1c222d;
+  --status-unknown-fg: #cbd5e1;
+  --status-unknown-border: #334155;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
