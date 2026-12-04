@@ -1,6 +1,6 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "intendant-staging",
+  "name": "intendant",
   "main": "worker/index.ts",
   "compatibility_date": "2026-10-01",
   "assets": {
@@ -11,14 +11,14 @@
     {
       "binding": "DB",
       "database_name": "intendant-staging-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "bd9606a1-4f28-408c-ba50-ef4ba4005212",
       "migrations_dir": "migrations"
     }
   ],
   "vars": {
     "DISCORD_CLIENT_ID": "REPLACE_WITH_STAGING_DISCORD_CLIENT_ID",
     "DISCORD_PUBLIC_KEY": "REPLACE_WITH_STAGING_DISCORD_PUBLIC_KEY",
-    "DISCORD_REDIRECT_URI": "https://intendant-staging.example.workers.dev/api/auth/callback",
-    "APP_ORIGIN": "https://intendant-staging.example.workers.dev"
+    "DISCORD_REDIRECT_URI": "https://intendant.itschase.workers.dev/api/auth/callback",
+    "APP_ORIGIN": "https://intendant.itschase.workers.dev"
   }
 }

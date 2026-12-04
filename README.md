@@ -51,9 +51,9 @@ npm run build
    - Configure OAuth2 Redirect URL to `https://<your-worker>.workers.dev/api/auth/callback` (using only `identify` and `guilds` scopes).
    - Set Interactions Endpoint URL to `https://<your-worker>.workers.dev/interactions` (after Worker deployment so Discord's PING check passes).
    - Create two disposable test Discord servers (e.g., **Alder Staging** and **Birch Staging**). Invite the bot to Alder with minimal permissions (`View Channel`, `Read Message History`), and leave Birch either uninstalled or missing `View Channel` to test contrasting states.
-2. **Create and bind D1 in `wrangler.jsonc`**:
-   - Create D1 database: `npx wrangler d1 create intendant-staging-db`
-   - Update `database_id` in `wrangler.jsonc` and set `DISCORD_CLIENT_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_REDIRECT_URI`, and `APP_ORIGIN` in `wrangler.jsonc` `vars`.
+2. **Initialize the Intendant D1 database**:
+   - Cloudflare Workers Builds deploys `main` to the existing `intendant` Worker at `https://intendant.itschase.workers.dev`. The repository configuration binds its dedicated `intendant-staging-db`. Do not point it at another project's database.
+   - For a separate account, provision your own database and update `database_id` and the Worker name. To enable Discord here, set `DISCORD_CLIENT_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_REDIRECT_URI`, and `APP_ORIGIN` in `wrangler.jsonc` `vars`.
    - Apply staging migrations: `npm run db:migrate:staging`
 3. **Configure Cloudflare Worker secrets** (never commit secrets):
    ```bash
