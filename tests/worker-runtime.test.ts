@@ -892,6 +892,159 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(botGuildFetchCount).toBe(0);
   });
 
+  it('serves GET /api/install-url cleanly, gates guild-specific invites by live authority, and keeps /api/auth/login OAuth scopes separate', async () => {
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+
+    // Login OAuth remains strictly identify + guilds (never bot install scopes)
+    const loginResp = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/auth/login'),
+      env,
+    );
+    expect(loginResp.status).toBe(302);
+    const loginUrl = new URL(loginResp.headers.get('location')!);
+    expect(loginUrl.searchParams.get('scope')).toBe('identify guilds');
+    expect(loginUrl.searchParams.get('permissions')).toBeNull();
+
+    // Unauthenticated general install URLs work without a selected server
+    const generalResp = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/install-url'),
+      env,
+    );
+    expect(generalResp.status).toBe(200);
+    const generalText = await generalResp.text();
+    expect(generalText).not.toContain(env.DISCORD_CLIENT_SECRET!);
+    expect(generalText).not.toContain(env.DISCORD_BOT_TOKEN!);
+    expect(generalText).not.toContain(env.SESSION_SECRET!);
+    expect(generalText).not.toContain(env.TOKEN_ENCRYPTION_KEY!);
+
+    const generalJson = JSON.parse(generalText) as {
+      configured: boolean;
+      canGenerateInvite: boolean;
+      guildId: string | null;
+      integrationType: number;
+      scopes: string[];
+      adminUrl: string | null;
+      limitedUrl: string | null;
+      adminPermissionsBitfield: string;
+      limitedPermissionsBitfield: string;
+    };
+    expect(generalJson.configured).toBe(true);
+    expect(generalJson.canGenerateInvite).toBe(true);
+    expect(generalJson.guildId).toBeNull();
+    expect(generalJson.integrationType).toBe(0);
+    expect(generalJson.scopes).toEqual(['bot', 'applications.commands']);
+    expect(generalJson.adminPermissionsBitfield).toBe('8');
+    expect(generalJson.limitedPermissionsBitfield).toBe('1024');
+
+    const adminUrl = new URL(generalJson.adminUrl!);
+    expect(adminUrl.origin + adminUrl.pathname).toBe('https://discord.com/oauth2/authorize');
+    expect(adminUrl.searchParams.get('client_id')).toBe('111111111111111111');
+    expect(adminUrl.searchParams.get('integration_type')).toBe('0');
+    expect(adminUrl.searchParams.get('scope')).toBe('bot applications.commands');
+    expect(adminUrl.searchParams.get('permissions')).toBe('8');
+    expect(adminUrl.searchParams.get('guild_id')).toBeNull();
+    expect(adminUrl.searchParams.get('disable_guild_select')).toBeNull();
+
+    const limitedUrl = new URL(generalJson.limitedUrl!);
+    expect(limitedUrl.searchParams.get('integration_type')).toBe('0');
+    expect(limitedUrl.searchParams.get('scope')).toBe('bot applications.commands');
+    expect(limitedUrl.searchParams.get('permissions')).toBe('1024');
+    expect(limitedUrl.searchParams.get('guild_id')).toBeNull();
+    expect(limitedUrl.searchParams.get('disable_guild_select')).toBeNull();
+
+    // Invalid mode or guild snowflake fails validation cleanly
+    const badModeResp = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/install-url?mode=owner'),
+      env,
+    );
+    expect(badModeResp.status).toBe(400);
+
+    const badGuildResp = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/install-url?guildId=not-a-snowflake'),
+      env,
+    );
+    expect(badGuildResp.status).toBe(400);
+
+    // Server-specific install URL requires authenticated Manage Server authority
+    const unauthGuildResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/install-url?guildId=${ALDER_ID}`),
+      env,
+    );
+    expect(unauthGuildResp.status).toBe(401);
+
+    const sessionA = await signInUser('code-user-a');
+
+    // Authorized server returns locked guild_id + disable_guild_select=true
+    const alderInviteResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/install-url?guildId=${ALDER_ID}`, {
+        headers: { Cookie: sessionA.sessionCookie },
+      }),
+      env,
+    );
+    expect(alderInviteResp.status).toBe(200);
+    const alderInviteJson = (await alderInviteResp.json()) as {
+      guildId: string | null;
+      adminUrl: string | null;
+      limitedUrl: string | null;
+    };
+    expect(alderInviteJson.guildId).toBe(ALDER_ID);
+    const alderAdmin = new URL(alderInviteJson.adminUrl!);
+    const alderLimited = new URL(alderInviteJson.limitedUrl!);
+    expect(alderAdmin.searchParams.get('guild_id')).toBe(ALDER_ID);
+    expect(alderAdmin.searchParams.get('disable_guild_select')).toBe('true');
+    expect(alderAdmin.searchParams.get('permissions')).toBe('8');
+    expect(alderLimited.searchParams.get('guild_id')).toBe(ALDER_ID);
+    expect(alderLimited.searchParams.get('disable_guild_select')).toBe('true');
+    expect(alderLimited.searchParams.get('permissions')).toBe('1024');
+
+    // Mode filter returns matching single URL
+    const limitedModeResp = await handler.fetch(
+      new Request(
+        `https://staging.example.workers.dev/api/install-url?guildId=${ALDER_ID}&mode=limited`,
+        { headers: { Cookie: sessionA.sessionCookie } },
+      ),
+      env,
+    );
+    expect(limitedModeResp.status).toBe(200);
+    const limitedModeJson = (await limitedModeResp.json()) as { mode: string; url: string };
+    expect(limitedModeJson.mode).toBe('limited');
+    expect(new URL(limitedModeJson.url).searchParams.get('permissions')).toBe('1024');
+
+    // Cross-guild or forged guildId is rejected uniformly with 403
+    const crossGuildResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/install-url?guildId=${BIRCH_ID}`, {
+        headers: { Cookie: sessionA.sessionCookie },
+      }),
+      env,
+    );
+    const forgedGuildResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/install-url?guildId=${FORGED_ID}`, {
+        headers: { Cookie: sessionA.sessionCookie },
+      }),
+      env,
+    );
+    expect(crossGuildResp.status).toBe(403);
+    expect(forgedGuildResp.status).toBe(403);
+    expect(await crossGuildResp.json()).toEqual(await forgedGuildResp.json());
+
+    // Missing DISCORD_CLIENT_ID degrades cleanly without crashing or leaking secrets
+    const unconfiguredResp = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/install-url'),
+      { ...env, DISCORD_CLIENT_ID: undefined },
+    );
+    expect(unconfiguredResp.status).toBe(200);
+    const unconfiguredJson = (await unconfiguredResp.json()) as {
+      configured: boolean;
+      canGenerateInvite: boolean;
+      adminUrl: string | null;
+      limitedUrl: string | null;
+    };
+    expect(unconfiguredJson.configured).toBe(false);
+    expect(unconfiguredJson.canGenerateInvite).toBe(false);
+    expect(unconfiguredJson.adminUrl).toBeNull();
+    expect(unconfiguredJson.limitedUrl).toBeNull();
+  });
+
   it('never imports fixture data or mock auth into production entry points or Worker code', () => {
     const mainSource = fs.readFileSync(
       path.resolve(import.meta.dirname, '../src/main.tsx'),

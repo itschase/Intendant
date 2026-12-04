@@ -6,7 +6,12 @@ import {
   ShieldAlert,
   TriangleAlert,
 } from 'lucide-react';
-import type { GuildDetail, PermissionCheckStatus } from '../../shared/types';
+import type {
+  GuildDetail,
+  InstallPermissionMode,
+  PermissionCheckStatus,
+} from '../../shared/types';
+import { isSafeDiscordAuthorizeUrl } from '@/lib/discord-urls';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -32,6 +37,7 @@ interface SetupViewProps {
   actionFeedback: string | null;
   onRefreshDiagnostics: () => void;
   onToggleDiagnostics: (nextEnabled: boolean) => void;
+  onInviteOpened?: (mode: InstallPermissionMode, guildId: string) => void;
 }
 
 function permissionTone(status: PermissionCheckStatus): {
@@ -77,10 +83,23 @@ export function SetupView({
   actionFeedback,
   onRefreshDiagnostics,
   onToggleDiagnostics,
+  onInviteOpened,
 }: SetupViewProps) {
   const [inviteOpenedGuildId, setInviteOpenedGuildId] = useState<string | null>(
     null,
   );
+  const safeAdminInviteUrl =
+    detail.installSupport.canGenerateInvite &&
+    isSafeDiscordAuthorizeUrl(detail.installSupport.adminInviteUrl)
+      ? detail.installSupport.adminInviteUrl
+      : null;
+  const safeLimitedInviteUrl =
+    detail.installSupport.canGenerateInvite &&
+    isSafeDiscordAuthorizeUrl(
+      detail.installSupport.limitedInviteUrl ?? detail.installSupport.inviteUrl,
+    )
+      ? (detail.installSupport.limitedInviteUrl ?? detail.installSupport.inviteUrl)
+      : null;
 
   const awaitingInstallRecheck =
     inviteOpenedGuildId === detail.guild.id &&
@@ -220,7 +239,7 @@ export function SetupView({
               <p className="text-sm font-normal leading-relaxed text-muted-foreground">
                 {detail.userAuthority.authorized
                   ? `Verified directly with Discord (${authorityLabel(detail.userAuthority.reason)}).`
-                  : 'Next step: ask a Server Owner to grant you Administrator or Manage Server in Discord, then sign out and back in.'}
+                  : 'Next step: ask a Server Owner to grant you Administrator or Manage Server in Discord, then click Refresh servers.'}
               </p>
             </div>
             {detail.userAuthority.authorized ? (
@@ -270,7 +289,7 @@ export function SetupView({
                         </>
                       )
                     : isNotInstalled
-                      ? `Next step: invite Intendant to ${detail.guild.name} using minimal permissions (${detail.installSupport.requestedPermissionLabels.join(', ')} + slash commands; no Administrator), then recheck installation.`
+                      ? `Next step: invite Intendant to ${detail.guild.name} with Administrator or limited permissions (${detail.installSupport.requestedPermissionLabels.join(', ')} + slash commands), then return here to confirm installation.`
                       : 'Next step: run a check once Discord responds to verify whether Intendant is installed.'}
                 </p>
               </div>
@@ -283,24 +302,47 @@ export function SetupView({
             </div>
 
             {isNotInstalled ? (
-              <div className="flex flex-col gap-2.5 rounded-md border border-border bg-muted/30 p-3.5">
+              <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3.5">
                 <div className="flex flex-wrap items-center gap-2">
-                  {detail.installSupport.canGenerateInvite &&
-                  detail.installSupport.inviteUrl ? (
+                  {safeAdminInviteUrl ? (
                     <Button asChild size="sm">
                       <a
-                        href={detail.installSupport.inviteUrl}
+                        href={safeAdminInviteUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={() => setInviteOpenedGuildId(detail.guild.id)}
+                        onClick={() => {
+                          setInviteOpenedGuildId(detail.guild.id);
+                          onInviteOpened?.('admin', detail.guild.id);
+                        }}
                       >
-                        <span>Invite Intendant to {detail.guild.name}</span>
+                        <span>Install with Administrator</span>
                         <ExternalLink className="size-3.5" aria-hidden="true" />
                       </a>
                     </Button>
                   ) : (
                     <Button size="sm" disabled>
-                      Server-specific invite unavailable
+                      Install with Administrator
+                    </Button>
+                  )}
+
+                  {safeLimitedInviteUrl ? (
+                    <Button asChild size="sm" variant="outline">
+                      <a
+                        href={safeLimitedInviteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          setInviteOpenedGuildId(detail.guild.id);
+                          onInviteOpened?.('limited', detail.guild.id);
+                        }}
+                      >
+                        <span>Install with limited permissions</span>
+                        <ExternalLink className="size-3.5" aria-hidden="true" />
+                      </a>
+                    </Button>
+                  ) : (
+                    <Button size="sm" variant="outline" disabled>
+                      Install with limited permissions
                     </Button>
                   )}
 
@@ -324,11 +366,19 @@ export function SetupView({
                   ) : null}
                 </div>
 
-                <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-                  {awaitingInstallRecheck
-                    ? 'Discord invite opened in a new tab. Opening the link does not confirm installation — click "Recheck installation" after finishing in Discord.'
-                    : detail.installSupport.note}
-                </p>
+                <div className="space-y-1.5 text-sm font-normal leading-relaxed text-muted-foreground">
+                  <p>
+                    <span className="font-medium text-foreground">Administrator</span> grants broad access to {detail.guild.name}, though Discord’s role hierarchy still applies above Intendant’s highest role. <span className="font-medium text-foreground">Limited permissions</span> requests View Channel and slash commands only.
+                  </p>
+                  <p>
+                    {awaitingInstallRecheck
+                      ? 'Discord invite opened in a new tab. Opening or canceling the link does not confirm installation — Intendant rechecks automatically when you return, or you can click "Recheck installation".'
+                      : detail.installSupport.note}
+                  </p>
+                  <p className="text-[13px]">
+                    Developer Portal check: ensure <span className="font-medium text-foreground">Guild Install</span> is enabled (and <span className="font-medium text-foreground">Public Bot</span> is enabled if other server managers will install Intendant).
+                  </p>
+                </div>
               </div>
             ) : null}
           </li>

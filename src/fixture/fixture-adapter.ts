@@ -2,6 +2,7 @@ import type {
   GuildDetail,
   GuildRolesResponse,
   GuildSummary,
+  InstallUrlsResponse,
   SessionResponse,
 } from '../../shared/types';
 import { AdapterError, type IntendantAdapter } from '@/lib/data-adapter';
@@ -39,6 +40,41 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       configured: false,
       user: persona.user,
       csrfToken: null,
+    };
+  }
+
+  async getInstallUrls(guildId?: string): Promise<InstallUrlsResponse> {
+    if (this.reviewState === 'loading') {
+      await new Promise(() => {});
+    }
+    if (guildId) {
+      if (this.reviewState === 'denied') {
+        throw new AdapterError(
+          403,
+          'GUILD_ACCESS_DENIED',
+          'Simulated revoked authority: cannot generate a server-specific install link.',
+        );
+      }
+      const persona = FIXTURE_PERSONAS[this.personaId];
+      if (!persona.allowedGuildIds.includes(guildId)) {
+        throw new AdapterError(
+          403,
+          'GUILD_ACCESS_DENIED',
+          'This persona does not have authority on the requested fixture server.',
+        );
+      }
+    }
+    return {
+      configured: false,
+      canGenerateInvite: false,
+      guildId: guildId ?? null,
+      integrationType: 0,
+      scopes: ['bot', 'applications.commands'],
+      adminUrl: null,
+      limitedUrl: null,
+      adminPermissionsBitfield: '8',
+      limitedPermissionsBitfield: '1024',
+      note: 'Live Discord invite links require DISCORD_CLIENT_ID on the Worker and are disabled in fixture preview.',
     };
   }
 
@@ -117,9 +153,13 @@ export class FixturePreviewAdapter implements IntendantAdapter {
         installSupport: {
           canGenerateInvite: false,
           inviteUrl: null,
+          adminInviteUrl: null,
+          limitedInviteUrl: null,
+          integrationType: 0,
+          scopes: ['bot', 'applications.commands'],
           requestedPermissionsBitfield: '1024',
           requestedPermissionLabels: ['View Channel'],
-          note: 'In production, Setup generates a server-specific Discord invite here (View Channel + slash commands, no Administrator). Opening an invite does not confirm installation until rechecked.',
+          note: 'In production, Setup generates server-specific Discord invites here (Administrator or View Channel + slash commands). Opening an invite does not confirm installation until rechecked.',
         },
         attention: [
           {

@@ -1,4 +1,4 @@
-import { ArrowRight, RefreshCw } from 'lucide-react';
+import { ArrowRight, Plus, RefreshCw } from 'lucide-react';
 import type { AuditRecord, GuildDetail } from '../../shared/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -26,6 +26,7 @@ interface OverviewViewProps {
   onRefreshDiagnostics: () => void;
   onNavigate: (tab: NavTab) => void;
   onSelectAudit: (record: AuditRecord) => void;
+  onInviteBot?: () => void;
 }
 
 function installationBadge(
@@ -82,6 +83,7 @@ export function OverviewView({
   onRefreshDiagnostics,
   onNavigate,
   onSelectAudit,
+  onInviteBot,
 }: OverviewViewProps) {
   const installInfo = installationBadge(detail.botAccess.installationStatus);
   const recentAudit = detail.auditEvents.slice(0, 4);
@@ -168,6 +170,21 @@ export function OverviewView({
                 Target: <span className="font-mono">{primaryAttention.affectedTarget}</span>
               </p>
             ) : null}
+            {detail.botAccess.installationStatus === 'not_installed' && onInviteBot ? (
+              <div className="pt-1.5 flex flex-wrap items-center gap-2">
+                <Button size="sm" onClick={onInviteBot}>
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  <span>Invite bot</span>
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onNavigate('setup')}
+                >
+                  <span>Open Setup</span>
+                </Button>
+              </div>
+            ) : null}
           </AlertDescription>
         </Alert>
       ) : (
@@ -192,7 +209,15 @@ export function OverviewView({
                 {detail.botAccess.summary}
               </p>
             </div>
-            <StatusBadge tone={installInfo.tone} label={installInfo.label} className="self-start sm:self-center" />
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+              {detail.botAccess.installationStatus === 'not_installed' && onInviteBot ? (
+                <Button size="sm" variant="outline" onClick={onInviteBot}>
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  <span>Invite bot</span>
+                </Button>
+              ) : null}
+              <StatusBadge tone={installInfo.tone} label={installInfo.label} />
+            </div>
           </div>
 
           <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">

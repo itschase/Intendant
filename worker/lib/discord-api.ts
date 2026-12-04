@@ -3,6 +3,8 @@ import type {
   GuildInstallSupport,
   GuildRolesResponse,
   InstallationStatus,
+  InstallPermissionMode,
+  InstallUrlsResponse,
   PermissionDiagnosticItem,
   UserAuthorityReason,
 } from '../../shared/types';
@@ -28,35 +30,87 @@ export const DISCORD_PERMISSIONS = {
   READ_MESSAGE_HISTORY: 1n << 16n,
 } as const;
 
+export const DISCORD_INVITE_ADMIN_PERMISSIONS = '8'; // ADMINISTRATOR
 export const DISCORD_INVITE_MINIMAL_PERMISSIONS = '1024'; // VIEW_CHANNEL only (no Administrator)
+export const DISCORD_INSTALL_SCOPES = ['bot', 'applications.commands'] as const;
+
+export function buildDiscordInstallUrl(
+  clientId: string,
+  options: { mode: InstallPermissionMode; guildId?: string | null },
+): string {
+  const invite = new URL('https://discord.com/oauth2/authorize');
+  invite.searchParams.set('client_id', clientId);
+  invite.searchParams.set('integration_type', '0');
+  invite.searchParams.set('scope', DISCORD_INSTALL_SCOPES.join(' '));
+  invite.searchParams.set(
+    'permissions',
+    options.mode === 'admin'
+      ? DISCORD_INVITE_ADMIN_PERMISSIONS
+      : DISCORD_INVITE_MINIMAL_PERMISSIONS,
+  );
+  if (options.guildId) {
+    invite.searchParams.set('guild_id', options.guildId);
+    invite.searchParams.set('disable_guild_select', 'true');
+  }
+  return invite.toString();
+}
+
+export function buildInstallUrlsResponse(
+  env: Env,
+  guildId: string | null = null,
+): InstallUrlsResponse {
+  if (!isConfiguredValue(env.DISCORD_CLIENT_ID)) {
+    return {
+      configured: false,
+      canGenerateInvite: false,
+      guildId,
+      integrationType: 0,
+      scopes: [...DISCORD_INSTALL_SCOPES],
+      adminUrl: null,
+      limitedUrl: null,
+      adminPermissionsBitfield: DISCORD_INVITE_ADMIN_PERMISSIONS,
+      limitedPermissionsBitfield: DISCORD_INVITE_MINIMAL_PERMISSIONS,
+      note: 'Install links require DISCORD_CLIENT_ID to be configured on this Worker.',
+    };
+  }
+
+  return {
+    configured: true,
+    canGenerateInvite: true,
+    guildId,
+    integrationType: 0,
+    scopes: [...DISCORD_INSTALL_SCOPES],
+    adminUrl: buildDiscordInstallUrl(env.DISCORD_CLIENT_ID, {
+      mode: 'admin',
+      guildId,
+    }),
+    limitedUrl: buildDiscordInstallUrl(env.DISCORD_CLIENT_ID, {
+      mode: 'limited',
+      guildId,
+    }),
+    adminPermissionsBitfield: DISCORD_INVITE_ADMIN_PERMISSIONS,
+    limitedPermissionsBitfield: DISCORD_INVITE_MINIMAL_PERMISSIONS,
+    note: guildId
+      ? 'Targets this verified server directly. Choose Administrator (broad server access; role hierarchy still applies) or limited permissions (View Channel + slash commands). Opening the consent screen does not mark the bot installed until Discord confirms it.'
+      : 'Opens Discord’s server picker so you can choose a server to add Intendant to. Opening the consent screen does not mark the bot installed until Discord confirms it.',
+  };
+}
 
 export function buildGuildInstallSupport(
   env: Env,
   guildId: string,
 ): GuildInstallSupport {
-  if (!isConfiguredValue(env.DISCORD_CLIENT_ID)) {
-    return {
-      canGenerateInvite: false,
-      inviteUrl: null,
-      requestedPermissionsBitfield: DISCORD_INVITE_MINIMAL_PERMISSIONS,
-      requestedPermissionLabels: ['View Channel'],
-      note: 'Server-specific install links are unavailable until DISCORD_CLIENT_ID is configured on this Worker.',
-    };
-  }
-
-  const invite = new URL('https://discord.com/oauth2/authorize');
-  invite.searchParams.set('client_id', env.DISCORD_CLIENT_ID);
-  invite.searchParams.set('scope', 'bot applications.commands');
-  invite.searchParams.set('permissions', DISCORD_INVITE_MINIMAL_PERMISSIONS);
-  invite.searchParams.set('guild_id', guildId);
-  invite.searchParams.set('disable_guild_select', 'true');
-
+  const urls = buildInstallUrlsResponse(env, guildId);
   return {
-    canGenerateInvite: true,
-    inviteUrl: invite.toString(),
+    canGenerateInvite: urls.canGenerateInvite,
+    inviteUrl: urls.limitedUrl,
+    adminInviteUrl: urls.adminUrl,
+    limitedInviteUrl: urls.limitedUrl,
+    integrationType: 0,
+    scopes: urls.scopes,
     requestedPermissionsBitfield: DISCORD_INVITE_MINIMAL_PERMISSIONS,
     requestedPermissionLabels: ['View Channel'],
-    note: 'Invites Intendant directly to this server with View Channel and slash commands only (no Administrator). Opening the invite does not confirm installation until rechecked.',
+    note: urls.note,
   };
 }
 

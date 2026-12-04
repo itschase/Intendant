@@ -2,6 +2,7 @@ import type {
   GuildDetail,
   GuildRolesResponse,
   GuildSummary,
+  InstallUrlsResponse,
   SessionResponse,
 } from '../../shared/types';
 import { AdapterError, type ApiErrorCode, type IntendantAdapter } from './data-adapter';
@@ -40,6 +41,18 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     const data = (await resp.json()) as SessionResponse;
     this.csrfToken = data.csrfToken;
     return data;
+  }
+
+  async getInstallUrls(guildId?: string): Promise<InstallUrlsResponse> {
+    const query = guildId ? `?guildId=${encodeURIComponent(guildId)}` : '';
+    const resp = await fetch(`/api/install-url${query}`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) {
+      throw await parseError(resp);
+    }
+    return (await resp.json()) as InstallUrlsResponse;
   }
 
   async listGuilds(): Promise<GuildSummary[]> {

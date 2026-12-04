@@ -77,9 +77,28 @@ export interface GuildSummary {
   lastSuccessfulCheckAt: string | null;
 }
 
+export type InstallPermissionMode = 'admin' | 'limited';
+
+export interface InstallUrlsResponse {
+  configured: boolean;
+  canGenerateInvite: boolean;
+  guildId: string | null;
+  integrationType: 0;
+  scopes: string[];
+  adminUrl: string | null;
+  limitedUrl: string | null;
+  adminPermissionsBitfield: string;
+  limitedPermissionsBitfield: string;
+  note: string;
+}
+
 export interface GuildInstallSupport {
   canGenerateInvite: boolean;
   inviteUrl: string | null;
+  adminInviteUrl: string | null;
+  limitedInviteUrl: string | null;
+  integrationType: 0;
+  scopes: string[];
   requestedPermissionsBitfield: string;
   requestedPermissionLabels: string[];
   note: string;

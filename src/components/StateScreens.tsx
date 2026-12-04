@@ -1,4 +1,4 @@
-import { Lock, LogIn, RefreshCw, ServerOff, WifiOff } from 'lucide-react';
+import { Lock, LogIn, Plus, RefreshCw, ServerOff, WifiOff } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/card';
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -43,7 +44,17 @@ export function DashboardLoadingSkeleton() {
   );
 }
 
-export function EmptyGuildsState({ isFixture }: { isFixture: boolean }) {
+export function EmptyGuildsState({
+  isFixture,
+  isRefreshing,
+  onRefreshServers,
+  onOpenAddToDiscord,
+}: {
+  isFixture: boolean;
+  isRefreshing?: boolean;
+  onRefreshServers?: () => void;
+  onOpenAddToDiscord?: () => void;
+}) {
   return (
     <Empty className="border bg-card py-12">
       <EmptyHeader>
@@ -54,12 +65,36 @@ export function EmptyGuildsState({ isFixture }: { isFixture: boolean }) {
         <EmptyDescription>
           {isFixture
             ? 'This simulated account does not have Owner, Administrator, or Manage Server access on any preview server.'
-            : 'Intendant only shows servers where you currently hold Server Owner, Administrator, or Manage Server permissions.'}
+            : 'Discord did not return any servers where you hold Server Owner, Administrator, or Manage Server. This is separate from whether Intendant is installed yet.'}
         </EmptyDescription>
       </EmptyHeader>
-      <p className="max-w-md text-sm font-normal leading-relaxed text-muted-foreground">
-        Next step: verify your role in Discord on a server you manage, then sign out and back in.
-      </p>
+      <EmptyContent className="space-y-4">
+        <p className="max-w-md text-sm font-normal leading-relaxed text-muted-foreground">
+          You can add Intendant to a Discord server first or ask a Server Owner for Manage Server, then refresh your server list without signing out.
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {onOpenAddToDiscord ? (
+            <Button size="sm" onClick={onOpenAddToDiscord}>
+              <Plus className="size-3.5" aria-hidden="true" />
+              <span>Add to Discord</span>
+            </Button>
+          ) : null}
+          {onRefreshServers && !isFixture ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onRefreshServers}
+              disabled={isRefreshing}
+            >
+              <RefreshCw
+                className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{isRefreshing ? 'Refreshing servers...' : 'Refresh servers'}</span>
+            </Button>
+          ) : null}
+        </div>
+      </EmptyContent>
     </Empty>
   );
 }
@@ -67,9 +102,11 @@ export function EmptyGuildsState({ isFixture }: { isFixture: boolean }) {
 export function AccessDeniedState({
   serverLabel,
   message,
+  onRefreshServers,
 }: {
   serverLabel?: string;
   message: string;
+  onRefreshServers?: () => void;
 }) {
   return (
     <Empty className="border bg-card py-12">
@@ -84,9 +121,17 @@ export function AccessDeniedState({
         </EmptyTitle>
         <EmptyDescription>{message}</EmptyDescription>
       </EmptyHeader>
-      <p className="max-w-md text-sm font-normal leading-relaxed text-muted-foreground">
-        Settings, permission checks, and audit history are withheld whenever current server authority cannot be verified.
-      </p>
+      <EmptyContent className="space-y-3">
+        <p className="max-w-md text-sm font-normal leading-relaxed text-muted-foreground">
+          Settings, permission checks, and audit history are withheld whenever current server authority cannot be verified.
+        </p>
+        {onRefreshServers ? (
+          <Button variant="outline" size="sm" onClick={onRefreshServers}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <span>Refresh servers</span>
+          </Button>
+        ) : null}
+      </EmptyContent>
     </Empty>
   );
 }
@@ -129,9 +174,11 @@ export function DegradedUnavailableState({
 export function LiveSignInScreen({
   configured,
   signInUrl,
+  onOpenAddToDiscord,
 }: {
   configured: boolean;
   signInUrl: string | null;
+  onOpenAddToDiscord?: () => void;
 }) {
   return (
     <div className="mx-auto max-w-md py-12">
@@ -145,29 +192,47 @@ export function LiveSignInScreen({
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          {configured && signInUrl ? (
-            <>
+          <div className="space-y-2.5">
+            {configured && signInUrl ? (
               <Button asChild className="w-full text-sm font-medium">
                 <a href={signInUrl}>
                   <LogIn className="size-4" aria-hidden="true" />
                   <span>Continue with Discord</span>
                 </a>
               </Button>
-              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-                Requests <code className="font-mono text-[13px]">identify</code> and{' '}
-                <code className="font-mono text-[13px]">guilds</code> scopes only. Intendant verifies your server roles directly with Discord before showing server data.
-              </p>
-            </>
-          ) : (
-            <Alert>
-              <AlertTitle className="text-[17px] leading-[1.35] font-semibold">
-                Discord sign-in is not configured yet
-              </AlertTitle>
-              <AlertDescription className="mt-1 text-sm font-normal leading-relaxed text-muted-foreground">
-                This environment is missing Discord OAuth variables (<code className="font-mono text-[13px]">DISCORD_CLIENT_ID</code>, <code className="font-mono text-[13px]">DISCORD_CLIENT_SECRET</code>, <code className="font-mono text-[13px]">DISCORD_REDIRECT_URI</code>, <code className="font-mono text-[13px]">SESSION_SECRET</code>, and <code className="font-mono text-[13px]">TOKEN_ENCRYPTION_KEY</code>).
-              </AlertDescription>
-            </Alert>
-          )}
+            ) : (
+              <Alert>
+                <AlertTitle className="text-[17px] leading-[1.35] font-semibold">
+                  Discord sign-in is not configured yet
+                </AlertTitle>
+                <AlertDescription className="mt-1 text-sm font-normal leading-relaxed text-muted-foreground">
+                  This environment is missing Discord OAuth variables (<code className="font-mono text-[13px]">DISCORD_CLIENT_ID</code>, <code className="font-mono text-[13px]">DISCORD_CLIENT_SECRET</code>, <code className="font-mono text-[13px]">DISCORD_REDIRECT_URI</code>, <code className="font-mono text-[13px]">SESSION_SECRET</code>, and <code className="font-mono text-[13px]">TOKEN_ENCRYPTION_KEY</code>).
+                </AlertDescription>
+              </Alert>
+            )}
+
+            {onOpenAddToDiscord ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full text-sm font-medium"
+                onClick={onOpenAddToDiscord}
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                <span>Add to Discord</span>
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="space-y-2 text-sm font-normal leading-relaxed text-muted-foreground">
+            <p>
+              Sign-in requests <code className="font-mono text-[13px]">identify</code> and{' '}
+              <code className="font-mono text-[13px]">guilds</code> scopes only. Adding the bot to a server uses Discord’s Guild Install flow separately.
+            </p>
+            <p className="text-[13px]">
+              Developer Portal note: <span className="font-medium text-foreground">Guild Install</span> must be enabled (and <span className="font-medium text-foreground">Public Bot</span> enabled if other server managers will install Intendant).
+            </p>
+          </div>
         </CardContent>
       </Card>
     </div>

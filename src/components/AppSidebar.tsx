@@ -1,6 +1,14 @@
-import { Activity, LayoutDashboard, Shield, SlidersHorizontal } from 'lucide-react';
+import {
+  Activity,
+  LayoutDashboard,
+  Plus,
+  RefreshCw,
+  Shield,
+  SlidersHorizontal,
+} from 'lucide-react';
 import type { GuildSummary } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
+import { Button } from '@/components/ui/button';
 import {
   Select,
   SelectContent,
@@ -30,8 +38,12 @@ interface AppSidebarProps {
   selectedGuildId: string | null;
   activeTab: NavTab;
   isFixture: boolean;
+  isRefreshingServers: boolean;
   onSelectGuild: (guildId: string) => void;
   onSelectTab: (tab: NavTab) => void;
+  onRefreshServers: () => void;
+  onOpenAddToDiscord: () => void;
+  onInviteGuild: (guild: GuildSummary) => void;
 }
 
 const NAV_ITEMS: Array<{
@@ -45,13 +57,31 @@ const NAV_ITEMS: Array<{
   { id: 'activity', label: 'Activity', icon: Activity },
 ];
 
+function shortInstallHint(status: GuildSummary['installationStatus']): string | null {
+  switch (status) {
+    case 'not_installed':
+      return 'Not installed';
+    case 'unavailable':
+      return "Couldn't verify";
+    case 'unknown':
+      return 'Not checked';
+    case 'installed':
+    default:
+      return null;
+  }
+}
+
 export function AppSidebar({
   guilds,
   selectedGuildId,
   activeTab,
   isFixture,
+  isRefreshingServers,
   onSelectGuild,
   onSelectTab,
+  onRefreshServers,
+  onOpenAddToDiscord,
+  onInviteGuild,
 }: AppSidebarProps) {
   const { setOpenMobile } = useSidebar();
   const selectedGuild = guilds.find((g) => g.id === selectedGuildId) ?? null;
@@ -70,14 +100,33 @@ export function AppSidebar({
           ) : null}
         </div>
 
-        {guilds.length > 0 ? (
-          <div className="space-y-1.5">
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2 px-1">
             <span
               id="sidebar-server-picker-label"
-              className="block px-1 text-sm font-medium text-muted-foreground"
+              className="text-sm font-medium text-muted-foreground"
             >
               Server
             </span>
+            {!isFixture ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onRefreshServers}
+                disabled={isRefreshingServers}
+                className="h-7 px-2 text-[13px] font-medium text-muted-foreground hover:text-foreground"
+              >
+                <RefreshCw
+                  className={`size-3.5 ${isRefreshingServers ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{isRefreshingServers ? 'Refreshing' : 'Refresh servers'}</span>
+              </Button>
+            ) : null}
+          </div>
+
+          {guilds.length > 0 ? (
             <Select
               value={selectedGuildId ?? undefined}
               onValueChange={(val) => {
@@ -92,18 +141,65 @@ export function AppSidebar({
                 <SelectValue placeholder="Select server" />
               </SelectTrigger>
               <SelectContent>
-                {guilds.map((guild) => (
-                  <SelectItem key={guild.id} value={guild.id} className="text-sm font-medium">
-                    <span className="flex min-w-0 items-center gap-2">
-                      <GuildAvatar name={guild.name} size="sm" />
-                      <span className="truncate">{guild.name}</span>
-                    </span>
-                  </SelectItem>
-                ))}
+                {guilds.map((guild) => {
+                  const hint = shortInstallHint(guild.installationStatus);
+                  return (
+                    <SelectItem
+                      key={guild.id}
+                      value={guild.id}
+                      className="text-sm font-medium"
+                    >
+                      <span className="flex min-w-0 items-center justify-between gap-2">
+                        <span className="flex min-w-0 items-center gap-2">
+                          <GuildAvatar name={guild.name} size="sm" />
+                          <span className="truncate">{guild.name}</span>
+                        </span>
+                        {hint ? (
+                          <span className="shrink-0 text-[12px] font-normal text-muted-foreground">
+                            {hint}
+                          </span>
+                        ) : null}
+                      </span>
+                    </SelectItem>
+                  );
+                })}
               </SelectContent>
             </Select>
-          </div>
-        ) : null}
+          ) : (
+            <p className="px-1 text-[13px] font-normal text-muted-foreground">
+              No manageable servers found yet.
+            </p>
+          )}
+
+          {selectedGuild && selectedGuild.installationStatus === 'not_installed' ? (
+            <Button
+              type="button"
+              size="sm"
+              className="w-full justify-start"
+              onClick={() => {
+                onInviteGuild(selectedGuild);
+                setOpenMobile(false);
+              }}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              <span>Invite bot</span>
+            </Button>
+          ) : null}
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="w-full justify-start"
+            onClick={() => {
+              onOpenAddToDiscord();
+              setOpenMobile(false);
+            }}
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+            <span>Add to Discord</span>
+          </Button>
+        </div>
       </SidebarHeader>
 
       <SidebarContent>

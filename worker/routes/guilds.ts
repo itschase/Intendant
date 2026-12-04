@@ -2,6 +2,7 @@ import type {
   AttentionNotice,
   GuildDetail,
   GuildSummary,
+  InstallPermissionMode,
   UserAuthorityReason,
 } from '../../shared/types';
 import {
@@ -15,6 +16,7 @@ import {
 } from '../lib/db';
 import {
   buildGuildInstallSupport,
+  buildInstallUrlsResponse,
   DiscordApiError,
   evaluateUserGuildAuthority,
   fetchGuildRolesInspection,
@@ -534,4 +536,52 @@ export async function handleGetGuildRoles(
   );
 
   return jsonResponse(inspection);
+}
+
+export async function handleGetInstallUrl(
+  request: Request,
+  env: Env,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  const url = new URL(request.url);
+  const rawGuildId = url.searchParams.get('guildId');
+  const guildId = rawGuildId && rawGuildId.trim() !== '' ? rawGuildId.trim() : null;
+  const rawMode = url.searchParams.get('mode');
+  let mode: InstallPermissionMode | null = null;
+  if (rawMode !== null && rawMode !== '') {
+    if (rawMode !== 'admin' && rawMode !== 'limited') {
+      return errorResponse(
+        400,
+        'Install mode must be "admin" or "limited".',
+        'INVALID_INSTALL_MODE',
+      );
+    }
+    mode = rawMode;
+  }
+
+  if (guildId !== null) {
+    if (!isValidSnowflake(guildId)) {
+      return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
+    }
+
+    const auth = await resolveAuthenticatedSession(request, env);
+    if (!auth) {
+      return errorResponse(401, 'Authentication required to invite to a specific server.', 'UNAUTHENTICATED');
+    }
+
+    const authz = await authorizeGuildLive(auth.accessToken, guildId, fetcher);
+    if (!authz.ok) {
+      return authz.response;
+    }
+  }
+
+  const payload = buildInstallUrlsResponse(env, guildId);
+  if (mode) {
+    return jsonResponse({
+      ...payload,
+      mode,
+      url: mode === 'admin' ? payload.adminUrl : payload.limitedUrl,
+    });
+  }
+  return jsonResponse(payload);
 }

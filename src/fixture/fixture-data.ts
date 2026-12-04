@@ -133,6 +133,10 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
     installSupport: {
       canGenerateInvite: false,
       inviteUrl: null,
+      adminInviteUrl: null,
+      limitedInviteUrl: null,
+      integrationType: 0,
+      scopes: ['bot', 'applications.commands'],
       requestedPermissionsBitfield: '1024',
       requestedPermissionLabels: ['View Channel'],
       note: 'Server-specific invite links are disabled in local fixture preview.',
@@ -222,6 +226,10 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
     installSupport: {
       canGenerateInvite: false,
       inviteUrl: null,
+      adminInviteUrl: null,
+      limitedInviteUrl: null,
+      integrationType: 0,
+      scopes: ['bot', 'applications.commands'],
       requestedPermissionsBitfield: '1024',
       requestedPermissionLabels: ['View Channel'],
       note: 'Server-specific invite links are disabled in local fixture preview.',

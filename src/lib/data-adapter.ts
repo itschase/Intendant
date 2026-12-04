@@ -2,6 +2,7 @@ import type {
   GuildDetail,
   GuildRolesResponse,
   GuildSummary,
+  InstallUrlsResponse,
   SessionResponse,
 } from '../../shared/types';
 
@@ -29,6 +30,7 @@ export interface IntendantAdapter {
   readonly mode: 'live' | 'fixture';
   readonly signInUrl: string | null;
   getSession(): Promise<SessionResponse>;
+  getInstallUrls(guildId?: string): Promise<InstallUrlsResponse>;
   listGuilds(): Promise<GuildSummary[]>;
   getGuildDetail(guildId: string): Promise<GuildDetail>;
   getGuildRoles(guildId: string): Promise<GuildRolesResponse>;

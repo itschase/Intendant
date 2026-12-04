@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { LogOut, Moon, Sun } from 'lucide-react';
+import { LogOut, Moon, Sun, X } from 'lucide-react';
 import type {
   AuditRecord,
   GuildDetail,
   GuildRolesResponse,
   GuildSummary,
+  InstallPermissionMode,
+  InstallUrlsResponse,
   SessionResponse,
 } from '../shared/types';
 import { ActivityView } from '@/components/ActivityView';
+import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { GuildAvatar } from '@/components/GuildAvatar';
@@ -21,6 +24,7 @@ import {
   EmptyGuildsState,
   LiveSignInScreen,
 } from '@/components/StateScreens';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -86,6 +90,7 @@ export default function App({
   const [loadingGuilds, setLoadingGuilds] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loadingRoles, setLoadingRoles] = useState(false);
+  const [refreshingServers, setRefreshingServers] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [toggling, setToggling] = useState(false);
 
@@ -96,9 +101,28 @@ export default function App({
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [selectedAudit, setSelectedAudit] = useState<AuditRecord | null>(null);
 
+  const [installDialogOpen, setInstallDialogOpen] = useState(false);
+  const [installTargetGuild, setInstallTargetGuild] = useState<{
+    id: string;
+    name: string;
+  } | null>(null);
+  const [installUrls, setInstallUrls] = useState<InstallUrlsResponse | null>(null);
+  const [loadingInstallUrls, setLoadingInstallUrls] = useState(false);
+  const [installUrlsError, setInstallUrlsError] = useState<string | null>(null);
+  const [awaitingInviteReturn, setAwaitingInviteReturn] = useState(false);
+  const [installReturnNotice, setInstallReturnNotice] = useState<string | null>(
+    null,
+  );
+
   // Monotonically increasing request counters to drop stale responses during rapid server switches
+  const guildsRequestSeqRef = useRef(0);
   const detailRequestSeqRef = useRef(0);
   const rolesRequestSeqRef = useRef(0);
+  const installRequestSeqRef = useRef(0);
+  const pendingInviteRef = useRef<{
+    mode: InstallPermissionMode;
+    guildId: string | null;
+  } | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -113,6 +137,38 @@ export default function App({
       // Ignore storage errors
     }
   }, [theme]);
+
+  const loadInstallUrls = async (guildId: string | null) => {
+    const reqId = ++installRequestSeqRef.current;
+    setLoadingInstallUrls(true);
+    setInstallUrlsError(null);
+    try {
+      const data = await adapter.getInstallUrls(guildId ?? undefined);
+      if (reqId !== installRequestSeqRef.current) return;
+      setInstallUrls(data);
+    } catch (err) {
+      if (reqId !== installRequestSeqRef.current) return;
+      setInstallUrls(null);
+      setInstallUrlsError(
+        err instanceof Error
+          ? err.message
+          : 'Could not prepare Discord invite link.',
+      );
+    } finally {
+      if (reqId === installRequestSeqRef.current) {
+        setLoadingInstallUrls(false);
+      }
+    }
+  };
+
+  const openAddToDiscord = (
+    targetGuild: { id: string; name: string } | null = null,
+  ) => {
+    setInstallTargetGuild(targetGuild);
+    setInstallDialogOpen(true);
+    setAwaitingInviteReturn(false);
+    void loadInstallUrls(targetGuild?.id ?? null);
+  };
 
   const loadGuildRoles = async (guildId: string) => {
     const reqId = ++rolesRequestSeqRef.current;
@@ -168,6 +224,9 @@ export default function App({
       if (reqId !== detailRequestSeqRef.current) return;
       if (detail.guild.id !== guildId) return;
       setGuildDetail(detail);
+      setGuilds((prev) =>
+        prev.map((g) => (g.id === detail.guild.id ? detail.guild : g)),
+      );
     } catch (err) {
       if (reqId !== detailRequestSeqRef.current) return;
       setGuildDetail(null);
@@ -184,6 +243,141 @@ export default function App({
       }
     }
   };
+
+  const refreshServersAndSelection = async (options?: {
+    preferredGuildId?: string | null;
+    fromInviteReturn?: boolean;
+  }) => {
+    if (isFixture) return;
+    const reqId = ++guildsRequestSeqRef.current;
+    setRefreshingServers(true);
+    setViewError(null);
+    setActionError(null);
+    setInstallReturnNotice(null);
+    if (options?.fromInviteReturn) {
+      setRefreshFeedback('Checking Discord...');
+    }
+
+    try {
+      const list = await adapter.listGuilds();
+      if (reqId !== guildsRequestSeqRef.current) return;
+      setGuilds(list);
+
+      if (list.length === 0) {
+        setSelectedGuildId(null);
+        setGuildDetail(null);
+        setRolesData(null);
+        if (options?.fromInviteReturn) {
+          setRefreshFeedback(null);
+          setInstallReturnNotice(
+            'Checked Discord after you returned: no manageable servers were found for this account yet.',
+          );
+        }
+        return;
+      }
+
+      const preferred = options?.preferredGuildId ?? selectedGuildId;
+      const nextId =
+        preferred && list.some((g) => g.id === preferred)
+          ? preferred
+          : list[0].id;
+
+      setSelectedGuildId(nextId);
+      const detailReqId = ++detailRequestSeqRef.current;
+      const detail = await adapter.getGuildDetail(nextId);
+      if (
+        detailReqId !== detailRequestSeqRef.current ||
+        detail.guild.id !== nextId
+      ) {
+        return;
+      }
+      setGuildDetail(detail);
+      setGuilds((prev) =>
+        prev.map((g) => (g.id === detail.guild.id ? detail.guild : g)),
+      );
+
+      if (activeTab === 'roles') {
+        void loadGuildRoles(nextId);
+      }
+
+      if (options?.fromInviteReturn) {
+        if (detail.botAccess.installationStatus === 'installed') {
+          setRefreshFeedback('Verified');
+          setInstallReturnNotice(
+            `Verified with Discord: Intendant is installed on ${detail.guild.name}.`,
+          );
+          setInstallDialogOpen(false);
+        } else if (detail.botAccess.installationStatus === 'not_installed') {
+          setRefreshFeedback('Not installed');
+          setInstallReturnNotice(
+            `Checked Discord after you returned: Intendant is still not installed on ${detail.guild.name}. If you canceled the invite or selected a different server, choose that server or invite again.`,
+          );
+        } else {
+          setRefreshFeedback('Discord unavailable');
+          setInstallReturnNotice(
+            `Returned from Discord, but Intendant could not verify ${detail.guild.name} right now.`,
+          );
+        }
+      }
+    } catch (err) {
+      if (reqId !== guildsRequestSeqRef.current) return;
+      setRefreshFeedback(null);
+      if (err instanceof AdapterError) {
+        setViewError(err);
+      } else {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : 'Could not refresh servers from Discord.',
+        );
+      }
+    } finally {
+      if (reqId === guildsRequestSeqRef.current) {
+        setRefreshingServers(false);
+        setAwaitingInviteReturn(false);
+      }
+    }
+  };
+
+  const onWindowReturnRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    onWindowReturnRef.current = () => {
+      const pending = pendingInviteRef.current;
+      if (!pending) return;
+      pendingInviteRef.current = null;
+
+      if (session?.authenticated && !isFixture) {
+        void refreshServersAndSelection({
+          preferredGuildId: pending.guildId,
+          fromInviteReturn: true,
+        });
+      } else {
+        setAwaitingInviteReturn(false);
+        if (!isFixture && session && !session.authenticated) {
+          setInstallReturnNotice(
+            'Sign in with Discord to refresh your server list and verify bot installation.',
+          );
+        }
+      }
+    };
+  });
+
+  useEffect(() => {
+    const handleFocus = () => {
+      onWindowReturnRef.current();
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        onWindowReturnRef.current();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -226,6 +420,9 @@ export default function App({
         const detail = await adapter.getGuildDetail(nextId);
         if (cancelled || reqId !== detailRequestSeqRef.current) return;
         setGuildDetail(detail);
+        setGuilds((prev) =>
+          prev.map((g) => (g.id === detail.guild.id ? detail.guild : g)),
+        );
         setLoadingDetail(false);
       } catch (err) {
         if (cancelled || reqId !== detailRequestSeqRef.current) return;
@@ -255,6 +452,7 @@ export default function App({
 
   const handleSelectGuild = (guildId: string) => {
     setSelectedGuildId(guildId);
+    setInstallReturnNotice(null);
     void loadGuildDetail(guildId);
     if (activeTab === 'roles') {
       void loadGuildRoles(guildId);
@@ -275,12 +473,22 @@ export default function App({
     }
   };
 
+  const handleInviteOpened = (
+    mode: InstallPermissionMode,
+    guildId: string | null,
+  ) => {
+    pendingInviteRef.current = { mode, guildId };
+    setAwaitingInviteReturn(true);
+    setInstallReturnNotice(null);
+  };
+
   const handleRefreshDiagnostics = async () => {
     if (!selectedGuildId) return;
     const targetGuildId = selectedGuildId;
     const reqId = detailRequestSeqRef.current;
     setRefreshing(true);
     setActionError(null);
+    setInstallReturnNotice(null);
     setRefreshFeedback('Checking Discord...');
     try {
       const updated = await adapter.refreshDiagnostics(targetGuildId);
@@ -300,7 +508,6 @@ export default function App({
       } else {
         setRefreshFeedback('Verified');
       }
-      // Keep Roles & Permissions in sync if it was loaded for this server
       if (rolesData?.guild.id === targetGuildId) {
         void loadGuildRoles(targetGuildId);
       }
@@ -377,8 +584,10 @@ export default function App({
   };
 
   const handleSignOut = async () => {
+    guildsRequestSeqRef.current += 1;
     detailRequestSeqRef.current += 1;
     rolesRequestSeqRef.current += 1;
+    pendingInviteRef.current = null;
     await adapter.signOut();
     setSession({
       authenticated: false,
@@ -396,6 +605,8 @@ export default function App({
     setRefreshFeedback(null);
     setActionFeedback(null);
     setSelectedAudit(null);
+    setInstallReturnNotice(null);
+    setAwaitingInviteReturn(false);
   };
 
   const selectedGuildSummary =
@@ -428,6 +639,30 @@ export default function App({
     </Tooltip>
   );
 
+  const installDialog = (
+    <AddToDiscordDialog
+      open={installDialogOpen}
+      onOpenChange={setInstallDialogOpen}
+      targetGuild={installTargetGuild}
+      installUrls={installUrls}
+      loading={loadingInstallUrls}
+      error={installUrlsError}
+      isFixture={isFixture}
+      awaitingReturn={awaitingInviteReturn}
+      onRetryLoad={() => void loadInstallUrls(installTargetGuild?.id ?? null)}
+      onInviteOpened={handleInviteOpened}
+      onRecheckNow={
+        session?.authenticated
+          ? () =>
+              void refreshServersAndSelection({
+                preferredGuildId: installTargetGuild?.id ?? selectedGuildId,
+                fromInviteReturn: true,
+              })
+          : undefined
+      }
+    />
+  );
+
   const renderWorkspaceContent = () => {
     if (loadingSession || loadingGuilds) {
       return <DashboardLoadingSkeleton />;
@@ -442,6 +677,7 @@ export default function App({
         <LiveSignInScreen
           configured={session?.configured ?? true}
           signInUrl={adapter.signInUrl}
+          onOpenAddToDiscord={() => openAddToDiscord(null)}
         />
       );
     }
@@ -451,6 +687,9 @@ export default function App({
         <AccessDeniedState
           serverLabel={selectedGuildSummary?.name}
           message={viewError.message}
+          onRefreshServers={
+            !isFixture ? () => void refreshServersAndSelection() : undefined
+          }
         />
       );
     }
@@ -468,14 +707,21 @@ export default function App({
           onRetry={
             selectedGuildId
               ? () => void loadGuildDetail(selectedGuildId)
-              : undefined
+              : () => void refreshServersAndSelection()
           }
         />
       );
     }
 
     if (guilds.length === 0) {
-      return <EmptyGuildsState isFixture={isFixture} />;
+      return (
+        <EmptyGuildsState
+          isFixture={isFixture}
+          isRefreshing={refreshingServers}
+          onRefreshServers={() => void refreshServersAndSelection()}
+          onOpenAddToDiscord={() => openAddToDiscord(null)}
+        />
+      );
     }
 
     if (activeTab === 'roles') {
@@ -519,6 +765,12 @@ export default function App({
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
           onNavigate={handleSelectTab}
           onSelectAudit={setSelectedAudit}
+          onInviteBot={() =>
+            openAddToDiscord({
+              id: guildDetail.guild.id,
+              name: guildDetail.guild.name,
+            })
+          }
         />
       );
     }
@@ -536,6 +788,7 @@ export default function App({
           actionFeedback={actionFeedback}
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
           onToggleDiagnostics={(next) => void handleToggleDiagnostics(next)}
+          onInviteOpened={(mode, guildId) => handleInviteOpened(mode, guildId)}
         />
       );
     }
@@ -565,11 +818,23 @@ export default function App({
             </div>
           </header>
           <main id="main-content" className="mx-auto w-full max-w-5xl flex-1 px-4 sm:px-6">
+            {installReturnNotice ? (
+              <Alert className="mt-6 bg-card">
+                <AlertTitle className="text-sm font-medium">
+                  Discord invite opened
+                </AlertTitle>
+                <AlertDescription className="text-sm text-muted-foreground">
+                  {installReturnNotice}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             <LiveSignInScreen
               configured={session.configured}
               signInUrl={adapter.signInUrl}
+              onOpenAddToDiscord={() => openAddToDiscord(null)}
             />
           </main>
+          {installDialog}
         </div>
       </TooltipProvider>
     );
@@ -593,8 +858,14 @@ export default function App({
             selectedGuildId={selectedGuildId}
             activeTab={activeTab}
             isFixture={isFixture}
+            isRefreshingServers={refreshingServers}
             onSelectGuild={handleSelectGuild}
             onSelectTab={handleSelectTab}
+            onRefreshServers={() => void refreshServersAndSelection()}
+            onOpenAddToDiscord={() => openAddToDiscord(null)}
+            onInviteGuild={(guild) =>
+              openAddToDiscord({ id: guild.id, name: guild.name })
+            }
           />
 
           <SidebarInset>
@@ -672,11 +943,34 @@ export default function App({
 
             {fixtureToolbar}
 
-            <main id="main-content" className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6">
+            <main id="main-content" className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 space-y-4">
+              {installReturnNotice ? (
+                <Alert className="bg-card pr-10 relative">
+                  <AlertTitle className="text-sm font-medium">
+                    Installation check after returning from Discord
+                  </AlertTitle>
+                  <AlertDescription className="text-sm font-normal leading-relaxed text-muted-foreground">
+                    {installReturnNotice}
+                  </AlertDescription>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Dismiss installation check notice"
+                    className="absolute top-2 right-2 size-7"
+                    onClick={() => setInstallReturnNotice(null)}
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </Button>
+                </Alert>
+              ) : null}
+
               {renderWorkspaceContent()}
             </main>
           </SidebarInset>
         </SidebarProvider>
+
+        {installDialog}
 
         <AuditDetailDialog
           record={selectedAudit}

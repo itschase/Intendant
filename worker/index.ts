@@ -9,6 +9,7 @@ import {
 import {
   handleGetGuildDetail,
   handleGetGuildRoles,
+  handleGetInstallUrl,
   handleListGuilds,
   handleRefreshDiagnostics,
   handleUpdateGuildSettings,
@@ -53,6 +54,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
 
       if (pathname === '/api/auth/logout' && request.method === 'POST') {
         return handleAuthLogout(request, env);
+      }
+
+      if (pathname === '/api/install-url' && request.method === 'GET') {
+        return handleGetInstallUrl(request, env, fetcher);
       }
 
       if (pathname === '/api/guilds' && request.method === 'GET') {

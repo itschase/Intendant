@@ -6,6 +6,7 @@ import type {
   GuildDetail,
   GuildRolesResponse,
   GuildSummary,
+  InstallUrlsResponse,
   SessionResponse,
 } from '../shared/types';
 import App from '../src/App';
@@ -54,8 +55,25 @@ afterEach(() => {
   matchMediaMatches = false;
   window.innerWidth = 1024;
   window.localStorage.clear();
+  window.history.replaceState({}, '', '/');
   document.documentElement.classList.remove('dark');
 });
+
+function makeInstallUrls(guildId?: string): InstallUrlsResponse {
+  const guildQuery = guildId ? `&guild_id=${guildId}&disable_guild_select=true` : '';
+  return {
+    configured: true,
+    canGenerateInvite: true,
+    guildId: guildId ?? null,
+    integrationType: 0,
+    scopes: ['bot', 'applications.commands'],
+    adminUrl: `https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=8${guildQuery}`,
+    limitedUrl: `https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=1024${guildQuery}`,
+    adminPermissionsBitfield: '8',
+    limitedPermissionsBitfield: '1024',
+    note: 'Uses Guild Install context. Opening the link does not confirm installation.',
+  };
+}
 
 function makeStubRoles(g: GuildSummary): GuildRolesResponse {
   return {
@@ -263,11 +281,11 @@ describe('Intendant UI flows and state isolation', () => {
     const sidebarAfterReset = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
     fireEvent.click(within(sidebarAfterReset).getByRole('button', { name: /^Setup$/i }));
     expect(
-      await screen.findByText(/In production, Setup generates a server-specific Discord invite here/i),
+      await screen.findByText(/In production, Setup generates server-specific Discord invites here/i),
     ).toBeInTheDocument();
   });
 
-  it('supports server-specific invite and explicit installation recheck in live Setup mode', async () => {
+  it('supports server-specific Admin & Limited invites and explicit installation recheck in live Setup mode', async () => {
     let installed = false;
     const guild: GuildSummary = {
       id: '300000000000000003',
@@ -301,10 +319,16 @@ describe('Intendant UI flows and state isolation', () => {
       installSupport: {
         canGenerateInvite: true,
         inviteUrl:
-          'https://discord.com/oauth2/authorize?client_id=123&scope=bot%20applications.commands&permissions=1024&guild_id=300000000000000003&disable_guild_select=true',
+          'https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=1024&guild_id=300000000000000003&disable_guild_select=true',
+        adminInviteUrl:
+          'https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=8&guild_id=300000000000000003&disable_guild_select=true',
+        limitedInviteUrl:
+          'https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=1024&guild_id=300000000000000003&disable_guild_select=true',
+        integrationType: 0,
+        scopes: ['bot', 'applications.commands'],
         requestedPermissionsBitfield: '1024',
         requestedPermissionLabels: ['View Channel'],
-        note: 'Uses minimal permissions (View Channel + slash commands). Opening the link does not confirm installation.',
+        note: 'Uses Guild Install context. Opening the link does not confirm installation.',
       },
       module: {
         id: 'diagnostics',
@@ -325,6 +349,7 @@ describe('Intendant UI flows and state isolation', () => {
         user: { id: '1', username: 'chase', globalName: 'Chase', avatarHash: null },
         csrfToken: 'csrf',
       }),
+      getInstallUrls: async (id) => makeInstallUrls(id),
       listGuilds: async () => [guild],
       getGuildDetail: async () => makeDetail(),
       getGuildRoles: async () => makeStubRoles(guild),
@@ -341,25 +366,326 @@ describe('Intendant UI flows and state isolation', () => {
 
     const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Setup$/i }));
-    const inviteLink = await screen.findByRole('link', {
-      name: /Invite Intendant to Cedar Guild/i,
+
+    const adminLink = await screen.findByRole('link', {
+      name: /Install with Administrator/i,
     });
-    expect(inviteLink).toHaveAttribute('href', expect.stringContaining('permissions=1024'));
-    expect(inviteLink).toHaveAttribute('href', expect.stringContaining('guild_id=300000000000000003'));
+    const limitedLink = await screen.findByRole('link', {
+      name: /Install with limited permissions/i,
+    });
+    expect(adminLink).toHaveAttribute('href', expect.stringContaining('permissions=8'));
+    expect(adminLink).toHaveAttribute('href', expect.stringContaining('integration_type=0'));
+    expect(adminLink).toHaveAttribute('href', expect.stringContaining('guild_id=300000000000000003'));
+    expect(adminLink).toHaveAttribute('href', expect.stringContaining('disable_guild_select=true'));
+    expect(adminLink).toHaveAttribute('target', '_blank');
+
+    expect(limitedLink).toHaveAttribute('href', expect.stringContaining('permissions=1024'));
+    expect(limitedLink).toHaveAttribute('href', expect.stringContaining('guild_id=300000000000000003'));
+    expect(limitedLink).toHaveAttribute('href', expect.stringContaining('disable_guild_select=true'));
+    expect(limitedLink).toHaveAttribute('target', '_blank');
+
+    expect(screen.getAllByText(/Guild Install/i).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Public Bot/i)).toBeInTheDocument();
 
     // Clicking invite link marks awaiting recheck rather than assuming installation
-    fireEvent.click(inviteLink);
+    fireEvent.click(limitedLink);
     expect(
-      await screen.findByText(/Opening the link does not confirm installation/i),
+      await screen.findByText(/Opening or canceling the link does not confirm installation/i),
     ).toBeInTheDocument();
 
     const recheckButton = screen.getByRole('button', { name: /Recheck installation/i });
     fireEvent.click(recheckButton);
 
     await waitFor(() => {
-      expect(screen.queryByRole('link', { name: /Invite Intendant to Cedar Guild/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole('link', { name: /Install with limited permissions/i })).not.toBeInTheDocument();
     });
     expect(screen.getByText(/Confirmed in Cedar Guild/i)).toBeInTheDocument();
+  });
+
+  it('provides Add to Discord on signed-out landing page while keeping sign-in scopes separate', async () => {
+    const getInstallUrlsSpy = vi.fn(async (id?: string) => makeInstallUrls(id));
+    const unauthAdapter: IntendantAdapter = {
+      mode: 'live',
+      signInUrl: '/api/auth/login',
+      getSession: async () => ({
+        authenticated: false,
+        configured: true,
+        user: null,
+        csrfToken: null,
+      }),
+      getInstallUrls: getInstallUrlsSpy,
+      listGuilds: async () => [],
+      getGuildDetail: async () => {
+        throw new Error('unused');
+      },
+      getGuildRoles: async () => {
+        throw new Error('unused');
+      },
+      refreshDiagnostics: async () => {
+        throw new Error('unused');
+      },
+      setDiagnosticsEnabled: async () => {
+        throw new Error('unused');
+      },
+      signOut: async () => {},
+    };
+
+    render(<App adapter={unauthAdapter} />);
+    const signInLink = await screen.findByRole('link', { name: /Continue with Discord/i });
+    expect(signInLink).toHaveAttribute('href', '/api/auth/login');
+
+    const addButton = screen.getByRole('button', { name: /Add to Discord/i });
+    fireEvent.click(addButton);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(getInstallUrlsSpy).toHaveBeenCalledWith(undefined);
+    const adminLink = await within(dialog).findByRole('link', {
+      name: /Install with Administrator/i,
+    });
+    const limitedLink = within(dialog).getByRole('link', {
+      name: /Install with limited permissions/i,
+    });
+
+    expect(adminLink).toHaveAttribute('href', expect.stringContaining('permissions=8'));
+    expect(adminLink).toHaveAttribute('href', expect.stringContaining('integration_type=0'));
+    expect(adminLink.getAttribute('href')).not.toContain('guild_id=');
+    expect(limitedLink).toHaveAttribute('href', expect.stringContaining('permissions=1024'));
+    expect(limitedLink.getAttribute('href')).not.toContain('guild_id=');
+    expect(within(dialog).getByText(/Guild Install/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Public Bot/i)).toBeInTheDocument();
+  });
+
+  it('supports Add to Discord and Refresh servers without signing out when manageable servers list is empty', async () => {
+    let guilds: GuildSummary[] = [];
+    const newGuild: GuildSummary = {
+      id: '300000000000000003',
+      name: 'Cedar Guild',
+      iconHash: null,
+      authorityReason: 'owner',
+      installationStatus: 'not_installed',
+      diagnosticStatus: 'not_installed',
+      diagnosticsEnabled: true,
+      lastDiagnosticAt: null,
+      lastSuccessfulCheckAt: null,
+    };
+
+    const adapter: IntendantAdapter = {
+      mode: 'live',
+      signInUrl: '/api/auth/login',
+      getSession: async () => ({
+        authenticated: true,
+        configured: true,
+        user: { id: '1', username: 'chase', globalName: 'Chase', avatarHash: null },
+        csrfToken: 'csrf',
+      }),
+      getInstallUrls: async (id) => makeInstallUrls(id),
+      listGuilds: async () => guilds,
+      getGuildDetail: async () => ({
+        guild: newGuild,
+        userAuthority: { authorized: true, reason: 'owner', checkedAt: '2026-12-04T20:05:00Z' },
+        botAccess: {
+          installationStatus: 'not_installed',
+          hasAdministratorGrant: null,
+          checkedAt: '2026-12-04T20:05:00Z',
+          lastSuccessfulCheckAt: null,
+          summary: 'Bot is not installed yet.',
+          permissions: [],
+          channelScopeNote: 'Server-level scope.',
+        },
+        installSupport: {
+          canGenerateInvite: true,
+          inviteUrl: makeInstallUrls(newGuild.id).limitedUrl,
+          adminInviteUrl: makeInstallUrls(newGuild.id).adminUrl,
+          limitedInviteUrl: makeInstallUrls(newGuild.id).limitedUrl,
+          integrationType: 0,
+          scopes: ['bot', 'applications.commands'],
+          requestedPermissionsBitfield: '1024',
+          requestedPermissionLabels: ['View Channel'],
+          note: 'Minimal invite.',
+        },
+        module: {
+          id: 'diagnostics',
+          name: 'Diagnostics',
+          enabled: true,
+          description: 'Diagnostics description.',
+        },
+        attention: [],
+        auditEvents: [],
+      }),
+      getGuildRoles: async () => makeStubRoles(newGuild),
+      refreshDiagnostics: async () => {
+        throw new Error('unused');
+      },
+      setDiagnosticsEnabled: async () => {
+        throw new Error('unused');
+      },
+      signOut: async () => {},
+    };
+
+    render(<App adapter={adapter} />);
+    expect(
+      await screen.findByText(/No manageable Discord servers found/i),
+    ).toBeInTheDocument();
+
+    // Never asks user to sign out and back in
+    expect(screen.queryByText(/sign out and back in/i)).not.toBeInTheDocument();
+
+    // Add to Discord works without a selected server
+    const main = document.getElementById('main-content') as HTMLElement;
+    fireEvent.click(within(main).getByRole('button', { name: /Add to Discord/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      await within(dialog).findByRole('link', { name: /Install with Administrator/i }),
+    ).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // Server becomes manageable; Refresh servers loads it without signing out
+    guilds = [newGuild];
+    fireEvent.click(within(main).getByRole('button', { name: /Refresh servers/i }));
+    expect(await screen.findByRole('heading', { name: 'Cedar Guild' })).toBeInTheDocument();
+  });
+
+  it('shows pre-install servers with Invite bot, ignores forged URL params, and rechecks live Discord state on focus return', async () => {
+    window.history.replaceState({}, '', '/?guild_id=300000000000000003&permissions=8');
+
+    let installed = false;
+    const baseCedar: GuildSummary = {
+      id: '300000000000000003',
+      name: 'Cedar Guild',
+      iconHash: null,
+      authorityReason: 'owner',
+      installationStatus: 'not_installed',
+      diagnosticStatus: 'not_installed',
+      diagnosticsEnabled: true,
+      lastDiagnosticAt: '2026-12-04T20:00:00Z',
+      lastSuccessfulCheckAt: null,
+    };
+    const unavailableElm: GuildSummary = {
+      id: '400000000000000004',
+      name: 'Elm Outage Server',
+      iconHash: null,
+      authorityReason: 'manage_guild',
+      installationStatus: 'unavailable',
+      diagnosticStatus: 'unavailable',
+      diagnosticsEnabled: true,
+      lastDiagnosticAt: null,
+      lastSuccessfulCheckAt: null,
+    };
+
+    const makeCedarDetail = (): GuildDetail => ({
+      guild: {
+        ...baseCedar,
+        installationStatus: installed ? 'installed' : 'not_installed',
+        diagnosticStatus: installed ? 'healthy' : 'not_installed',
+        lastSuccessfulCheckAt: '2026-12-04T20:05:00Z',
+      },
+      userAuthority: { authorized: true, reason: 'owner', checkedAt: '2026-12-04T20:05:00Z' },
+      botAccess: {
+        installationStatus: installed ? 'installed' : 'not_installed',
+        hasAdministratorGrant: installed ? false : null,
+        checkedAt: '2026-12-04T20:05:00Z',
+        lastSuccessfulCheckAt: '2026-12-04T20:05:00Z',
+        summary: installed ? 'Verified installed.' : 'Discord returned 404 Unknown Guild.',
+        permissions: [],
+        channelScopeNote: 'Server-level scope.',
+      },
+      installSupport: {
+        canGenerateInvite: true,
+        inviteUrl: makeInstallUrls(baseCedar.id).limitedUrl,
+        adminInviteUrl: makeInstallUrls(baseCedar.id).adminUrl,
+        limitedInviteUrl: makeInstallUrls(baseCedar.id).limitedUrl,
+        integrationType: 0,
+        scopes: ['bot', 'applications.commands'],
+        requestedPermissionsBitfield: '1024',
+        requestedPermissionLabels: ['View Channel'],
+        note: 'Minimal invite.',
+      },
+      module: {
+        id: 'diagnostics',
+        name: 'Diagnostics',
+        enabled: true,
+        description: 'Diagnostics description.',
+      },
+      attention: [],
+      auditEvents: [],
+    });
+
+    const listGuildsSpy = vi.fn(async () => [
+      {
+        ...baseCedar,
+        installationStatus: installed ? ('installed' as const) : ('not_installed' as const),
+        diagnosticStatus: installed ? ('healthy' as const) : ('not_installed' as const),
+      },
+      unavailableElm,
+    ]);
+    const getDetailSpy = vi.fn(async () => makeCedarDetail());
+
+    const adapter: IntendantAdapter = {
+      mode: 'live',
+      signInUrl: '/api/auth/login',
+      getSession: async () => ({
+        authenticated: true,
+        configured: true,
+        user: { id: '1', username: 'chase', globalName: 'Chase', avatarHash: null },
+        csrfToken: 'csrf',
+      }),
+      getInstallUrls: async (id) => makeInstallUrls(id),
+      listGuilds: listGuildsSpy,
+      getGuildDetail: getDetailSpy,
+      getGuildRoles: async () => makeStubRoles(baseCedar),
+      refreshDiagnostics: async () => makeCedarDetail(),
+      setDiagnosticsEnabled: async () => makeCedarDetail(),
+      signOut: async () => {},
+    };
+
+    render(<App adapter={adapter} />);
+    expect(await screen.findByRole('heading', { name: 'Cedar Guild' })).toBeInTheDocument();
+
+    // URL query parameters NEVER mark the bot installed
+    const main = document.getElementById('main-content') as HTMLElement;
+    expect(within(main).getByText('Not installed')).toBeInTheDocument();
+
+    // Sidebar displays Invite bot for pre-install server + Add to Discord + distinct switcher hints
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    expect(within(sidebar).getByRole('button', { name: /^Invite bot$/i })).toBeInTheDocument();
+    expect(within(sidebar).getByRole('button', { name: /Add to Discord/i })).toBeInTheDocument();
+    expect(within(sidebar).getByRole('button', { name: /Refresh servers/i })).toBeInTheDocument();
+
+    fireEvent.click(within(sidebar).getByLabelText('Server'));
+    expect(await screen.findByText("Couldn't verify")).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+
+    // Clicking Invite bot opens server-locked dialog; returning while still not_installed (canceled) keeps Not installed
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Invite bot$/i }));
+    const dialog = await screen.findByRole('dialog');
+    const adminLink = await within(dialog).findByRole('link', {
+      name: /Install with Administrator/i,
+    });
+    expect(adminLink).toHaveAttribute('href', expect.stringContaining('guild_id=300000000000000003'));
+    fireEvent.click(adminLink);
+    expect(await within(dialog).findByText(/Waiting for Discord confirmation/i)).toBeInTheDocument();
+
+    // User returns without installing (canceled)
+    fireEvent(window, new Event('focus'));
+    expect(
+      await screen.findByText(/Intendant is still not installed on Cedar Guild/i),
+    ).toBeInTheDocument();
+    expect(within(main).getByText('Not installed')).toBeInTheDocument();
+
+    // User installs with limited permissions, then returns -> live check confirms installation
+    installed = true;
+    const limitedLink = within(dialog).getByRole('link', {
+      name: /Install with limited permissions/i,
+    });
+    fireEvent.click(limitedLink);
+    fireEvent(window, new Event('focus'));
+
+    expect(
+      await screen.findByText(/Verified with Discord: Intendant is installed on Cedar Guild/i),
+    ).toBeInTheDocument();
   });
 
   it('renders Roles & Permissions with hierarchy vs permissions separation, search, filters, and large/error states', async () => {
@@ -504,6 +830,10 @@ describe('Intendant UI flows and state isolation', () => {
       installSupport: {
         canGenerateInvite: true,
         inviteUrl: `https://discord.com/oauth2/authorize?guild_id=${g.id}&permissions=1024`,
+        adminInviteUrl: `https://discord.com/oauth2/authorize?guild_id=${g.id}&permissions=8`,
+        limitedInviteUrl: `https://discord.com/oauth2/authorize?guild_id=${g.id}&permissions=1024`,
+        integrationType: 0,
+        scopes: ['bot', 'applications.commands'],
         requestedPermissionsBitfield: '1024',
         requestedPermissionLabels: ['View Channel'],
         note: 'Minimal invite.',
@@ -528,6 +858,7 @@ describe('Intendant UI flows and state isolation', () => {
         user: { id: '1', username: 'chase', globalName: 'Chase', avatarHash: null },
         csrfToken: 'csrf',
       }),
+      getInstallUrls: async (id) => makeInstallUrls(id),
       listGuilds: async () => guilds,
       getGuildDetail: async (guildId: string) => {
         callCount += 1;
@@ -619,6 +950,7 @@ describe('Intendant UI flows and state isolation', () => {
         user: null,
         csrfToken: null,
       }),
+      getInstallUrls: async (id) => makeInstallUrls(id),
       listGuilds: async () => [],
       getGuildDetail: async () => {
         throw new Error('unused');
@@ -668,6 +1000,10 @@ describe('Intendant UI flows and state isolation', () => {
       installSupport: {
         canGenerateInvite: true,
         inviteUrl: 'https://discord.com/oauth2/authorize?guild_id=100000000000000001&permissions=1024',
+        adminInviteUrl: 'https://discord.com/oauth2/authorize?guild_id=100000000000000001&permissions=8',
+        limitedInviteUrl: 'https://discord.com/oauth2/authorize?guild_id=100000000000000001&permissions=1024',
+        integrationType: 0,
+        scopes: ['bot', 'applications.commands'],
         requestedPermissionsBitfield: '1024',
         requestedPermissionLabels: ['View Channel'],
         note: 'Minimal invite.',
@@ -699,6 +1035,7 @@ describe('Intendant UI flows and state isolation', () => {
         user: { id: '1', username: 'chase', globalName: 'Chase', avatarHash: null },
         csrfToken: 'csrf',
       }),
+      getInstallUrls: async (id) => makeInstallUrls(id),
       listGuilds: async () => [guild],
       getGuildDetail: async () => makeLiveDetail(),
       getGuildRoles: async () => makeStubRoles(guild),
