@@ -68,9 +68,7 @@ function makeInstallUrls(guildId?: string): InstallUrlsResponse {
     integrationType: 0,
     scopes: ['bot', 'applications.commands'],
     adminUrl: `https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=8${guildQuery}`,
-    limitedUrl: `https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=1024${guildQuery}`,
     adminPermissionsBitfield: '8',
-    limitedPermissionsBitfield: '1024',
     note: 'Uses Guild Install context. Opening the link does not confirm installation.',
   };
 }
@@ -247,7 +245,7 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByText(/No matching activity/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Clear filters/i }));
     const activityMatches = await screen.findAllByText(
-      /Birch baseline View Channel permission is missing/i,
+      /Birch Administrator permission is missing/i,
     );
     expect(activityMatches.length).toBeGreaterThan(0);
   });
@@ -263,14 +261,14 @@ describe('Intendant UI flows and state isolation', () => {
     expect(screen.getByText(/What needs doing/i)).toBeInTheDocument();
     expect(screen.getByText(/1\. Account can manage this server/i)).toBeInTheDocument();
     expect(screen.getByText(/2\. Intendant bot installed/i)).toBeInTheDocument();
-    expect(screen.getByText(/3\. Bot baseline permissions verified/i)).toBeInTheDocument();
+    expect(screen.getByText(/3\. Administrator verified/i)).toBeInTheDocument();
     expect(screen.getByText(/4\. Enable Diagnostics/i)).toBeInTheDocument();
 
     // Switch to Birch Workshop (missing View Channel)
     fireEvent.click(screen.getByLabelText('Server'));
     fireEvent.click(await screen.findByRole('option', { name: /Birch Workshop/i }));
     expect(
-      await screen.findByText(/open Server Settings → Roles → Intendant and enable View Channel/i),
+      await screen.findByText(/open Server Settings → Roles → Intendant, enable Administrator/i),
     ).toBeInTheDocument();
 
     // Switch fixture review state to Bot missing (remounts App at Overview), then open Setup
@@ -285,7 +283,7 @@ describe('Intendant UI flows and state isolation', () => {
     ).toBeInTheDocument();
   });
 
-  it('supports server-specific Admin & Limited invites and explicit installation recheck in live Setup mode', async () => {
+  it('supports server-specific Administrator invites and explicit installation recheck in live Setup mode', async () => {
     let installed = false;
     const guild: GuildSummary = {
       id: '300000000000000003',
@@ -309,25 +307,23 @@ describe('Intendant UI flows and state isolation', () => {
       userAuthority: { authorized: true, reason: 'owner', checkedAt: '2026-12-04T20:05:00Z' },
       botAccess: {
         installationStatus: installed ? 'installed' : 'not_installed',
-        hasAdministratorGrant: installed ? false : null,
+        hasAdministratorGrant: installed ? true : null,
         checkedAt: '2026-12-04T20:05:00Z',
         lastSuccessfulCheckAt: installed ? '2026-12-04T20:05:00Z' : null,
-        summary: installed ? 'Bot installed with minimal permissions.' : 'Bot not installed.',
+        summary: installed ? 'Bot installed with Administrator.' : 'Bot not installed.',
         permissions: [],
         channelScopeNote: 'Server-level scope.',
       },
       installSupport: {
         canGenerateInvite: true,
         inviteUrl:
-          'https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=1024&guild_id=300000000000000003&disable_guild_select=true',
+          'https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=8&guild_id=300000000000000003&disable_guild_select=true',
         adminInviteUrl:
           'https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=8&guild_id=300000000000000003&disable_guild_select=true',
-        limitedInviteUrl:
-          'https://discord.com/oauth2/authorize?client_id=123&integration_type=0&scope=bot%20applications.commands&permissions=1024&guild_id=300000000000000003&disable_guild_select=true',
         integrationType: 0,
         scopes: ['bot', 'applications.commands'],
-        requestedPermissionsBitfield: '1024',
-        requestedPermissionLabels: ['View Channel'],
+        requestedPermissionsBitfield: '8',
+        requestedPermissionLabels: ['Administrator'],
         note: 'Uses Guild Install context. Opening the link does not confirm installation.',
       },
       module: {
@@ -368,10 +364,7 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Setup$/i }));
 
     const adminLink = await screen.findByRole('link', {
-      name: /Install with Administrator/i,
-    });
-    const limitedLink = await screen.findByRole('link', {
-      name: /Install with limited permissions/i,
+      name: /^Add to Discord$/i,
     });
     expect(adminLink).toHaveAttribute('href', expect.stringContaining('permissions=8'));
     expect(adminLink).toHaveAttribute('href', expect.stringContaining('integration_type=0'));
@@ -379,16 +372,10 @@ describe('Intendant UI flows and state isolation', () => {
     expect(adminLink).toHaveAttribute('href', expect.stringContaining('disable_guild_select=true'));
     expect(adminLink).toHaveAttribute('target', '_blank');
 
-    expect(limitedLink).toHaveAttribute('href', expect.stringContaining('permissions=1024'));
-    expect(limitedLink).toHaveAttribute('href', expect.stringContaining('guild_id=300000000000000003'));
-    expect(limitedLink).toHaveAttribute('href', expect.stringContaining('disable_guild_select=true'));
-    expect(limitedLink).toHaveAttribute('target', '_blank');
 
-    expect(screen.getAllByText(/Guild Install/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/Public Bot/i)).toBeInTheDocument();
 
     // Clicking invite link marks awaiting recheck rather than assuming installation
-    fireEvent.click(limitedLink);
+    fireEvent.click(adminLink);
     expect(
       await screen.findByText(/Opening or canceling the link does not confirm installation/i),
     ).toBeInTheDocument();
@@ -440,19 +427,12 @@ describe('Intendant UI flows and state isolation', () => {
     const dialog = await screen.findByRole('dialog');
     expect(getInstallUrlsSpy).toHaveBeenCalledWith(undefined);
     const adminLink = await within(dialog).findByRole('link', {
-      name: /Install with Administrator/i,
-    });
-    const limitedLink = within(dialog).getByRole('link', {
-      name: /Install with limited permissions/i,
+      name: /^Add to Discord$/i,
     });
 
     expect(adminLink).toHaveAttribute('href', expect.stringContaining('permissions=8'));
     expect(adminLink).toHaveAttribute('href', expect.stringContaining('integration_type=0'));
     expect(adminLink.getAttribute('href')).not.toContain('guild_id=');
-    expect(limitedLink).toHaveAttribute('href', expect.stringContaining('permissions=1024'));
-    expect(limitedLink.getAttribute('href')).not.toContain('guild_id=');
-    expect(within(dialog).getByText(/Guild Install/i)).toBeInTheDocument();
-    expect(within(dialog).getByText(/Public Bot/i)).toBeInTheDocument();
   });
 
   it('supports Add to Discord and Refresh servers without signing out when manageable servers list is empty', async () => {
@@ -479,7 +459,7 @@ describe('Intendant UI flows and state isolation', () => {
         csrfToken: 'csrf',
       }),
       getInstallUrls: async (id) => makeInstallUrls(id),
-      listGuilds: async () => guilds,
+      listGuilds: async (serverId) => serverId === newGuild.id ? [newGuild] : guilds,
       getGuildDetail: async () => ({
         guild: newGuild,
         userAuthority: { authorized: true, reason: 'owner', checkedAt: '2026-12-04T20:05:00Z' },
@@ -494,13 +474,12 @@ describe('Intendant UI flows and state isolation', () => {
         },
         installSupport: {
           canGenerateInvite: true,
-          inviteUrl: makeInstallUrls(newGuild.id).limitedUrl,
+          inviteUrl: makeInstallUrls(newGuild.id).adminUrl,
           adminInviteUrl: makeInstallUrls(newGuild.id).adminUrl,
-          limitedInviteUrl: makeInstallUrls(newGuild.id).limitedUrl,
           integrationType: 0,
           scopes: ['bot', 'applications.commands'],
-          requestedPermissionsBitfield: '1024',
-          requestedPermissionLabels: ['View Channel'],
+          requestedPermissionsBitfield: '8',
+          requestedPermissionLabels: ['Administrator'],
           note: 'Minimal invite.',
         },
         module: {
@@ -522,7 +501,7 @@ describe('Intendant UI flows and state isolation', () => {
       signOut: async () => {},
     };
 
-    render(<App adapter={adapter} />);
+    const { unmount } = render(<App adapter={adapter} />);
     expect(
       await screen.findByText(/No manageable Discord servers found/i),
     ).toBeInTheDocument();
@@ -535,7 +514,7 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(within(main).getByRole('button', { name: /Add to Discord/i }));
     const dialog = await screen.findByRole('dialog');
     expect(
-      await within(dialog).findByRole('link', { name: /Install with Administrator/i }),
+      await within(dialog).findByRole('link', { name: /^Add to Discord$/i }),
     ).toBeInTheDocument();
     fireEvent.keyDown(dialog, { key: 'Escape' });
     await waitFor(() => {
@@ -546,6 +525,15 @@ describe('Intendant UI flows and state isolation', () => {
     guilds = [newGuild];
     fireEvent.click(within(main).getByRole('button', { name: /Refresh servers/i }));
     expect(await screen.findByRole('heading', { name: 'Cedar Guild' })).toBeInTheDocument();
+
+    unmount();
+    guilds = [];
+    render(<App adapter={adapter} />);
+    const serverId = await screen.findByLabelText('Discord server ID');
+    fireEvent.change(serverId, { target: { value: newGuild.id } });
+    fireEvent.submit(serverId.closest('form')!);
+    expect(await screen.findByRole('heading', { name: 'Cedar Guild' })).toBeInTheDocument();
+    window.sessionStorage.removeItem('intendant:server:1');
   });
 
   it('shows pre-install servers with Invite bot, ignores forged URL params, and rechecks live Discord state on focus return', async () => {
@@ -585,7 +573,7 @@ describe('Intendant UI flows and state isolation', () => {
       userAuthority: { authorized: true, reason: 'owner', checkedAt: '2026-12-04T20:05:00Z' },
       botAccess: {
         installationStatus: installed ? 'installed' : 'not_installed',
-        hasAdministratorGrant: installed ? false : null,
+        hasAdministratorGrant: installed ? true : null,
         checkedAt: '2026-12-04T20:05:00Z',
         lastSuccessfulCheckAt: '2026-12-04T20:05:00Z',
         summary: installed ? 'Verified installed.' : 'Discord returned 404 Unknown Guild.',
@@ -594,13 +582,12 @@ describe('Intendant UI flows and state isolation', () => {
       },
       installSupport: {
         canGenerateInvite: true,
-        inviteUrl: makeInstallUrls(baseCedar.id).limitedUrl,
+        inviteUrl: makeInstallUrls(baseCedar.id).adminUrl,
         adminInviteUrl: makeInstallUrls(baseCedar.id).adminUrl,
-        limitedInviteUrl: makeInstallUrls(baseCedar.id).limitedUrl,
         integrationType: 0,
         scopes: ['bot', 'applications.commands'],
-        requestedPermissionsBitfield: '1024',
-        requestedPermissionLabels: ['View Channel'],
+        requestedPermissionsBitfield: '8',
+        requestedPermissionLabels: ['Administrator'],
         note: 'Minimal invite.',
       },
       module: {
@@ -662,7 +649,7 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Invite bot$/i }));
     const dialog = await screen.findByRole('dialog');
     const adminLink = await within(dialog).findByRole('link', {
-      name: /Install with Administrator/i,
+      name: /^Add to Discord$/i,
     });
     expect(adminLink).toHaveAttribute('href', expect.stringContaining('guild_id=300000000000000003'));
     fireEvent.click(adminLink);
@@ -675,12 +662,9 @@ describe('Intendant UI flows and state isolation', () => {
     ).toBeInTheDocument();
     expect(within(main).getByText('Not installed')).toBeInTheDocument();
 
-    // User installs with limited permissions, then returns -> live check confirms installation
+    // User installs with Administrator, then returns -> live check confirms installation
     installed = true;
-    const limitedLink = within(dialog).getByRole('link', {
-      name: /Install with limited permissions/i,
-    });
-    fireEvent.click(limitedLink);
+    fireEvent.click(adminLink);
     fireEvent(window, new Event('focus'));
 
     expect(
@@ -829,13 +813,12 @@ describe('Intendant UI flows and state isolation', () => {
       },
       installSupport: {
         canGenerateInvite: true,
-        inviteUrl: `https://discord.com/oauth2/authorize?guild_id=${g.id}&permissions=1024`,
+        inviteUrl: `https://discord.com/oauth2/authorize?guild_id=${g.id}&permissions=8`,
         adminInviteUrl: `https://discord.com/oauth2/authorize?guild_id=${g.id}&permissions=8`,
-        limitedInviteUrl: `https://discord.com/oauth2/authorize?guild_id=${g.id}&permissions=1024`,
         integrationType: 0,
         scopes: ['bot', 'applications.commands'],
-        requestedPermissionsBitfield: '1024',
-        requestedPermissionLabels: ['View Channel'],
+        requestedPermissionsBitfield: '8',
+        requestedPermissionLabels: ['Administrator'],
         note: 'Minimal invite.',
       },
       module: {
@@ -999,13 +982,12 @@ describe('Intendant UI flows and state isolation', () => {
       },
       installSupport: {
         canGenerateInvite: true,
-        inviteUrl: 'https://discord.com/oauth2/authorize?guild_id=100000000000000001&permissions=1024',
+        inviteUrl: 'https://discord.com/oauth2/authorize?guild_id=100000000000000001&permissions=8',
         adminInviteUrl: 'https://discord.com/oauth2/authorize?guild_id=100000000000000001&permissions=8',
-        limitedInviteUrl: 'https://discord.com/oauth2/authorize?guild_id=100000000000000001&permissions=1024',
         integrationType: 0,
         scopes: ['bot', 'applications.commands'],
-        requestedPermissionsBitfield: '1024',
-        requestedPermissionLabels: ['View Channel'],
+        requestedPermissionsBitfield: '8',
+        requestedPermissionLabels: ['Administrator'],
         note: 'Minimal invite.',
       },
       module: {

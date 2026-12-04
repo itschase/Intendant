@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/input';
 import { Lock, LogIn, Plus, RefreshCw, ServerOff, WifiOff } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -49,11 +50,17 @@ export function EmptyGuildsState({
   isRefreshing,
   onRefreshServers,
   onOpenAddToDiscord,
+  account,
+  lookupError,
+  onLookup,
 }: {
   isFixture: boolean;
   isRefreshing?: boolean;
   onRefreshServers?: () => void;
   onOpenAddToDiscord?: () => void;
+  account?: string;
+  lookupError?: string | null;
+  onLookup?: (serverId: string) => void;
 }) {
   return (
     <Empty className="border bg-card py-12">
@@ -70,7 +77,7 @@ export function EmptyGuildsState({
       </EmptyHeader>
       <EmptyContent className="space-y-4">
         <p className="max-w-md text-sm font-normal leading-relaxed text-muted-foreground">
-          You can add Intendant to a Discord server first or ask a Server Owner for Manage Server, then refresh your server list without signing out.
+          {account ? 'Signed in as @' + account + '. ' : ''}If Intendant is already installed, look up the server by ID.
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2">
           {onOpenAddToDiscord ? (
@@ -94,6 +101,21 @@ export function EmptyGuildsState({
             </Button>
           ) : null}
         </div>
+        {onLookup && !isFixture ? (
+          <form className="w-full max-w-sm space-y-2 text-left" onSubmit={(event) => {
+            event.preventDefault();
+            const serverId = new FormData(event.currentTarget).get('serverId');
+            if (typeof serverId === 'string') onLookup(serverId.trim());
+          }}>
+            <label htmlFor="server-lookup" className="text-sm font-medium">Discord server ID</label>
+            <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+              <Input id="server-lookup" name="serverId" inputMode="numeric" pattern="[0-9]{17,20}" required />
+              <Button variant="outline" type="submit" disabled={isRefreshing}>Find server</Button>
+            </div>
+            <p className="text-sm text-muted-foreground">With Developer Mode enabled in Discord, right-click the server and select Copy Server ID.</p>
+            {lookupError ? <p role="alert" className="text-sm text-destructive">{lookupError}</p> : null}
+          </form>
+        ) : null}
       </EmptyContent>
     </Empty>
   );

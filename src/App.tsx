@@ -71,6 +71,12 @@ const SECTION_LABELS: Record<NavTab, string> = {
   activity: 'Activity',
 };
 
+function getRecoveredServer(userId: string | undefined): string | undefined {
+  if (!userId) return undefined;
+  try { return sessionStorage.getItem('intendant:server:' + userId) ?? undefined; }
+  catch { return undefined; }
+}
+
 export default function App({
   adapter,
   fixtureBanner,
@@ -81,6 +87,8 @@ export default function App({
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
 
   const [session, setSession] = useState<SessionResponse | null>(null);
+  const [serverLookupError, setServerLookupError] = useState<string | null>(null);
+  const recoveredServer = useRef<string | undefined>(undefined);
   const [guilds, setGuilds] = useState<GuildSummary[]>([]);
   const [selectedGuildId, setSelectedGuildId] = useState<string | null>(null);
   const [guildDetail, setGuildDetail] = useState<GuildDetail | null>(null);
@@ -247,10 +255,12 @@ export default function App({
   const refreshServersAndSelection = async (options?: {
     preferredGuildId?: string | null;
     fromInviteReturn?: boolean;
+    lookupServerId?: string;
   }) => {
     if (isFixture) return;
     const reqId = ++guildsRequestSeqRef.current;
     setRefreshingServers(true);
+    setServerLookupError(null);
     setViewError(null);
     setActionError(null);
     setInstallReturnNotice(null);
@@ -259,9 +269,21 @@ export default function App({
     }
 
     try {
-      const list = await adapter.listGuilds();
+      const requestedId = options?.lookupServerId ?? recoveredServer.current;
+      const list = requestedId ? await adapter.listGuilds(requestedId) : await adapter.listGuilds();
       if (reqId !== guildsRequestSeqRef.current) return;
       setGuilds(list);
+      if (options?.lookupServerId) {
+        if (!list.some((guild) => guild.id === options.lookupServerId)) {
+          setServerLookupError('Discord could not verify that you manage this server or that Intendant is installed there. Double-check the server ID and your Discord account.');
+          return;
+        }
+        recoveredServer.current = options.lookupServerId;
+        if (session?.user?.id) {
+          try { sessionStorage.setItem('intendant:server:' + session.user.id, options.lookupServerId); }
+          catch { /* Recovery still works for this page if storage is disabled. */ }
+        }
+      }
 
       if (list.length === 0) {
         setSelectedGuildId(null);
@@ -300,8 +322,16 @@ export default function App({
         void loadGuildRoles(nextId);
       }
 
-      if (options?.fromInviteReturn) {
-        if (detail.botAccess.installationStatus === 'installed') {
+      if (options?.fromInviteReturn && !options.preferredGuildId && list.length > 1) {
+        setRefreshFeedback(null);
+        setInstallReturnNotice('Servers refreshed. Select the server you used in Discord to verify installation.');
+        setInstallDialogOpen(false);
+      } else if (options?.fromInviteReturn) {
+        if (detail.botAccess.installationStatus === 'installed' && detail.botAccess.hasAdministratorGrant === false) {
+          setRefreshFeedback('Administrator required');
+          setInstallReturnNotice('Intendant is installed on ' + detail.guild.name + ', but Discord has not granted Administrator.');
+          setInstallDialogOpen(false);
+        } else if (detail.botAccess.installationStatus === 'installed') {
           setRefreshFeedback('Verified');
           setInstallReturnNotice(
             `Verified with Discord: Intendant is installed on ${detail.guild.name}.`,
@@ -322,7 +352,9 @@ export default function App({
     } catch (err) {
       if (reqId !== guildsRequestSeqRef.current) return;
       setRefreshFeedback(null);
-      if (err instanceof AdapterError) {
+      if (options?.lookupServerId && !(err instanceof AdapterError && err.status === 401)) {
+        setServerLookupError(err instanceof Error ? err.message : 'Could not check this server with Discord.');
+      } else if (err instanceof AdapterError) {
         setViewError(err);
       } else {
         setActionError(
@@ -401,7 +433,10 @@ export default function App({
         }
 
         setLoadingGuilds(true);
-        const list = await adapter.listGuilds();
+        recoveredServer.current = isFixture ? undefined : getRecoveredServer(nextSession.user?.id);
+        const list = recoveredServer.current
+          ? await adapter.listGuilds(recoveredServer.current)
+          : await adapter.listGuilds();
         if (cancelled || reqId !== detailRequestSeqRef.current) return;
         setGuilds(list);
         setLoadingGuilds(false);
@@ -414,7 +449,7 @@ export default function App({
           return;
         }
 
-        const nextId = list[0].id;
+        const nextId = list.find((guild) => guild.id === recoveredServer.current)?.id ?? list[0].id;
         setSelectedGuildId(nextId);
         setLoadingDetail(true);
         const detail = await adapter.getGuildDetail(nextId);
@@ -448,7 +483,7 @@ export default function App({
     return () => {
       cancelled = true;
     };
-  }, [adapter]);
+  }, [adapter, isFixture]);
 
   const handleSelectGuild = (guildId: string) => {
     setSelectedGuildId(guildId);
@@ -588,6 +623,8 @@ export default function App({
     detailRequestSeqRef.current += 1;
     rolesRequestSeqRef.current += 1;
     pendingInviteRef.current = null;
+    recoveredServer.current = undefined;
+    setServerLookupError(null);
     await adapter.signOut();
     setSession({
       authenticated: false,
@@ -720,6 +757,9 @@ export default function App({
           isRefreshing={refreshingServers}
           onRefreshServers={() => void refreshServersAndSelection()}
           onOpenAddToDiscord={() => openAddToDiscord(null)}
+          account={session?.user?.username}
+          lookupError={serverLookupError}
+          onLookup={(serverId) => void refreshServersAndSelection({ lookupServerId: serverId, preferredGuildId: serverId })}
         />
       );
     }
@@ -932,7 +972,7 @@ export default function App({
                       ) : (
                         <DropdownMenuItem onClick={() => void handleSignOut()}>
                           <LogOut className="size-4" aria-hidden="true" />
-                          <span>Sign out</span>
+                          <span>Sign out or switch account</span>
                         </DropdownMenuItem>
                       )}
                     </DropdownMenuContent>

@@ -2,7 +2,6 @@ import type {
   AttentionNotice,
   GuildDetail,
   GuildSummary,
-  InstallPermissionMode,
   UserAuthorityReason,
 } from '../../shared/types';
 import {
@@ -21,6 +20,7 @@ import {
   evaluateUserGuildAuthority,
   fetchGuildRolesInspection,
   fetchUserGuildsLive,
+  fetchManageableGuildViaBot,
   inspectBotInstallation,
   type BotInspectionResult,
   type FetchLike,
@@ -33,7 +33,7 @@ import {
   verifySameOrigin,
 } from '../lib/http';
 import type { DiscordPartialGuild, Env } from '../types';
-import { resolveAuthenticatedSession } from './auth';
+import { resolveAuthenticatedSession, type AuthenticatedContext } from './auth';
 
 function buildAttentionNotices(params: {
   botAccess: BotInspectionResult;
@@ -62,7 +62,7 @@ function buildAttentionNotices(params: {
       affectedTarget: 'Server installation',
       checkedAt: params.checkedAt,
       reason: 'Discord did not return Intendant as a member of this server.',
-      nextStep: 'Invite the Intendant bot to this server with minimal permissions, then run a check.',
+      nextStep: 'Invite the Intendant bot to this server with Administrator, then run a check.',
     });
   } else if (params.botAccess.installationStatus === 'unavailable') {
     notices.push({
@@ -88,23 +88,11 @@ function buildAttentionNotices(params: {
     notices.push({
       id: 'missing-permissions',
       severity: 'warning',
-      title: 'Bot is missing baseline permissions',
+      title: 'Administrator permission required',
       affectedTarget: 'Server role permissions',
       checkedAt: params.checkedAt,
       reason: params.botAccess.summary,
-      nextStep: 'Grant View Channel to the Intendant bot role in Server Settings.',
-    });
-  }
-
-  if (params.botAccess.hasAdministratorGrant) {
-    notices.push({
-      id: 'admin-grant-advisory',
-      severity: 'warning',
-      title: 'Bot currently holds Discord Administrator',
-      affectedTarget: 'Bot role grant',
-      checkedAt: params.checkedAt,
-      reason: 'Administrator grants broad access across channels, though it still respects Discord role hierarchy and never authorizes dashboard users.',
-      nextStep: 'Consider switching to minimal explicit permissions when broad access is unnecessary.',
+      nextStep: 'Restore Administrator for the Intendant role in Discord, then recheck.',
     });
   }
 
@@ -112,7 +100,8 @@ function buildAttentionNotices(params: {
 }
 
 async function authorizeGuildLive(
-  accessToken: string,
+  auth: AuthenticatedContext,
+  env: Env,
   guildId: string,
   fetcher: FetchLike,
 ): Promise<
@@ -121,7 +110,7 @@ async function authorizeGuildLive(
 > {
   let userGuilds: DiscordPartialGuild[];
   try {
-    userGuilds = await fetchUserGuildsLive(accessToken, fetcher);
+    userGuilds = await fetchUserGuildsLive(auth.accessToken, fetcher);
   } catch (err) {
     if (err instanceof DiscordApiError && err.status === 401) {
       return {
@@ -152,7 +141,17 @@ async function authorizeGuildLive(
     };
   }
 
-  const matched = userGuilds.find((g) => g.id === guildId);
+  let matched = userGuilds.find((g) => g.id === guildId);
+  if (!matched) {
+    try {
+      matched = await fetchManageableGuildViaBot(env, guildId, auth.session.user_id, fetcher) ?? undefined;
+    } catch {
+      return {
+        ok: false,
+        response: errorResponse(503, 'Discord could not verify this server right now.', 'DISCORD_AUTHORITY_UNAVAILABLE'),
+      };
+    }
+  }
   if (!matched) {
     // Uniform 403 regardless of whether guildId exists for another tenant
     return {
@@ -190,6 +189,11 @@ export async function handleListGuilds(
     return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
   }
 
+  const requestedId = new URL(request.url).searchParams.get('serverId');
+  if (requestedId !== null && !isValidSnowflake(requestedId)) {
+    return errorResponse(400, 'Enter a valid Discord server ID.', 'INVALID_GUILD_ID');
+  }
+
   let liveGuilds: DiscordPartialGuild[];
   try {
     liveGuilds = await fetchUserGuildsLive(auth.accessToken, fetcher);
@@ -206,6 +210,15 @@ export async function handleListGuilds(
       'Could not reach Discord to verify your servers; failing closed.',
       'DISCORD_API_UNAVAILABLE',
     );
+  }
+
+  if (requestedId && !liveGuilds.some((guild) => guild.id === requestedId)) {
+    try {
+      const recovered = await fetchManageableGuildViaBot(env, requestedId, auth.session.user_id, fetcher);
+      if (recovered) liveGuilds = [...liveGuilds, recovered];
+    } catch {
+      return errorResponse(503, 'Discord could not verify this server right now.', 'DISCORD_AUTHORITY_UNAVAILABLE');
+    }
   }
 
   const authorizedGuilds: Array<{
@@ -267,7 +280,7 @@ export async function handleGetGuildDetail(
     return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
   }
 
-  const authz = await authorizeGuildLive(auth.accessToken, guildId, fetcher);
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
   if (!authz.ok) {
     return authz.response;
   }
@@ -368,7 +381,7 @@ export async function handleRefreshDiagnostics(
     return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
   }
 
-  const authz = await authorizeGuildLive(auth.accessToken, guildId, fetcher);
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
   if (!authz.ok) {
     return authz.response;
   }
@@ -451,7 +464,7 @@ export async function handleUpdateGuildSettings(
     return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
   }
 
-  const authz = await authorizeGuildLive(auth.accessToken, guildId, fetcher);
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
   if (!authz.ok) {
     return authz.response;
   }
@@ -468,6 +481,14 @@ export async function handleUpdateGuildSettings(
       400,
       'diagnosticsEnabled boolean is required.',
       'INVALID_SETTINGS_PAYLOAD',
+    );
+  }
+
+  if (body.diagnosticsEnabled && (await inspectBotInstallation(env, guildId, fetcher)).hasAdministratorGrant !== true) {
+    return errorResponse(
+      409,
+      'Discord must verify Administrator before Diagnostics can be enabled.',
+      'BOT_ADMINISTRATOR_REQUIRED',
     );
   }
 
@@ -516,7 +537,7 @@ export async function handleGetGuildRoles(
     return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
   }
 
-  const authz = await authorizeGuildLive(auth.accessToken, guildId, fetcher);
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
   if (!authz.ok) {
     return authz.response;
   }
@@ -547,16 +568,8 @@ export async function handleGetInstallUrl(
   const rawGuildId = url.searchParams.get('guildId');
   const guildId = rawGuildId && rawGuildId.trim() !== '' ? rawGuildId.trim() : null;
   const rawMode = url.searchParams.get('mode');
-  let mode: InstallPermissionMode | null = null;
-  if (rawMode !== null && rawMode !== '') {
-    if (rawMode !== 'admin' && rawMode !== 'limited') {
-      return errorResponse(
-        400,
-        'Install mode must be "admin" or "limited".',
-        'INVALID_INSTALL_MODE',
-      );
-    }
-    mode = rawMode;
+  if (rawMode && rawMode !== 'admin') {
+    return errorResponse(400, 'Intendant requires Administrator.', 'INVALID_INSTALL_MODE');
   }
 
   if (guildId !== null) {
@@ -569,18 +582,18 @@ export async function handleGetInstallUrl(
       return errorResponse(401, 'Authentication required to invite to a specific server.', 'UNAUTHENTICATED');
     }
 
-    const authz = await authorizeGuildLive(auth.accessToken, guildId, fetcher);
+    const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
     if (!authz.ok) {
       return authz.response;
     }
   }
 
   const payload = buildInstallUrlsResponse(env, guildId);
-  if (mode) {
+  if (rawMode === 'admin') {
     return jsonResponse({
       ...payload,
-      mode,
-      url: mode === 'admin' ? payload.adminUrl : payload.limitedUrl,
+      mode: 'admin',
+      url: payload.adminUrl,
     });
   }
   return jsonResponse(payload);

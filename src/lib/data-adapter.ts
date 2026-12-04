@@ -8,6 +8,7 @@ import type {
 
 export type ApiErrorCode =
   | 'UNAUTHENTICATED'
+  | 'BOT_ADMINISTRATOR_REQUIRED'
   | 'DISCORD_SESSION_REVOKED'
   | 'GUILD_ACCESS_DENIED'
   | 'DISCORD_API_UNAVAILABLE'
@@ -31,7 +32,7 @@ export interface IntendantAdapter {
   readonly signInUrl: string | null;
   getSession(): Promise<SessionResponse>;
   getInstallUrls(guildId?: string): Promise<InstallUrlsResponse>;
-  listGuilds(): Promise<GuildSummary[]>;
+  listGuilds(serverId?: string): Promise<GuildSummary[]>;
   getGuildDetail(guildId: string): Promise<GuildDetail>;
   getGuildRoles(guildId: string): Promise<GuildRolesResponse>;
   refreshDiagnostics(guildId: string): Promise<GuildDetail>;

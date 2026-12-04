@@ -3,7 +3,6 @@ import type {
   GuildInstallSupport,
   GuildRolesResponse,
   InstallationStatus,
-  InstallPermissionMode,
   InstallUrlsResponse,
   PermissionDiagnosticItem,
   UserAuthorityReason,
@@ -31,23 +30,17 @@ export const DISCORD_PERMISSIONS = {
 } as const;
 
 export const DISCORD_INVITE_ADMIN_PERMISSIONS = '8'; // ADMINISTRATOR
-export const DISCORD_INVITE_MINIMAL_PERMISSIONS = '1024'; // VIEW_CHANNEL only (no Administrator)
 export const DISCORD_INSTALL_SCOPES = ['bot', 'applications.commands'] as const;
 
 export function buildDiscordInstallUrl(
   clientId: string,
-  options: { mode: InstallPermissionMode; guildId?: string | null },
+  options: { guildId?: string | null },
 ): string {
   const invite = new URL('https://discord.com/oauth2/authorize');
   invite.searchParams.set('client_id', clientId);
   invite.searchParams.set('integration_type', '0');
   invite.searchParams.set('scope', DISCORD_INSTALL_SCOPES.join(' '));
-  invite.searchParams.set(
-    'permissions',
-    options.mode === 'admin'
-      ? DISCORD_INVITE_ADMIN_PERMISSIONS
-      : DISCORD_INVITE_MINIMAL_PERMISSIONS,
-  );
+  invite.searchParams.set('permissions', DISCORD_INVITE_ADMIN_PERMISSIONS);
   if (options.guildId) {
     invite.searchParams.set('guild_id', options.guildId);
     invite.searchParams.set('disable_guild_select', 'true');
@@ -67,9 +60,7 @@ export function buildInstallUrlsResponse(
       integrationType: 0,
       scopes: [...DISCORD_INSTALL_SCOPES],
       adminUrl: null,
-      limitedUrl: null,
       adminPermissionsBitfield: DISCORD_INVITE_ADMIN_PERMISSIONS,
-      limitedPermissionsBitfield: DISCORD_INVITE_MINIMAL_PERMISSIONS,
       note: 'Install links require DISCORD_CLIENT_ID to be configured on this Worker.',
     };
   }
@@ -81,17 +72,11 @@ export function buildInstallUrlsResponse(
     integrationType: 0,
     scopes: [...DISCORD_INSTALL_SCOPES],
     adminUrl: buildDiscordInstallUrl(env.DISCORD_CLIENT_ID, {
-      mode: 'admin',
-      guildId,
-    }),
-    limitedUrl: buildDiscordInstallUrl(env.DISCORD_CLIENT_ID, {
-      mode: 'limited',
       guildId,
     }),
     adminPermissionsBitfield: DISCORD_INVITE_ADMIN_PERMISSIONS,
-    limitedPermissionsBitfield: DISCORD_INVITE_MINIMAL_PERMISSIONS,
     note: guildId
-      ? 'Targets this verified server directly. Choose Administrator (broad server access; role hierarchy still applies) or limited permissions (View Channel + slash commands). Opening the consent screen does not mark the bot installed until Discord confirms it.'
+      ? 'Targets this verified server directly. Administrator is required; Discord role hierarchy still applies. Opening the consent screen does not mark the bot installed until Discord confirms it.'
       : 'Opens Discord’s server picker so you can choose a server to add Intendant to. Opening the consent screen does not mark the bot installed until Discord confirms it.',
   };
 }
@@ -103,13 +88,12 @@ export function buildGuildInstallSupport(
   const urls = buildInstallUrlsResponse(env, guildId);
   return {
     canGenerateInvite: urls.canGenerateInvite,
-    inviteUrl: urls.limitedUrl,
+    inviteUrl: urls.adminUrl,
     adminInviteUrl: urls.adminUrl,
-    limitedInviteUrl: urls.limitedUrl,
     integrationType: 0,
     scopes: urls.scopes,
-    requestedPermissionsBitfield: DISCORD_INVITE_MINIMAL_PERMISSIONS,
-    requestedPermissionLabels: ['View Channel'],
+    requestedPermissionsBitfield: DISCORD_INVITE_ADMIN_PERMISSIONS,
+    requestedPermissionLabels: ['Administrator'],
     note: urls.note,
   };
 }
@@ -176,6 +160,13 @@ export function evaluatePermissionBitsForPhase0(
 
   const permissions: PermissionDiagnosticItem[] = [
     {
+      key: 'administrator',
+      label: 'Administrator',
+      requiredForPhase0: true,
+      status: hasAdministrator ? 'granted' : 'missing',
+      explanation: 'Intendant requires Administrator to manage the server. Discord role hierarchy still applies.',
+    },
+    {
       key: 'application_commands',
       label: 'Slash command responses',
       requiredForPhase0: true,
@@ -229,16 +220,14 @@ export function evaluatePermissionBitsForPhase0(
     },
   ];
 
-  const missingRecommended = !hasViewChannel;
+  const missingRecommended = !hasAdministrator;
   const diagnosticStatus: DiagnosticOverallStatus = missingRecommended
     ? 'missing_permissions'
     : 'healthy';
 
   const summary = hasAdministrator
-    ? 'Bot installed with broad Administrator permission. Intendant still verifies your access and channel scope separately.'
-    : missingRecommended
-      ? 'Bot installed, but baseline View Channel permission is missing at the server role level.'
-      : 'Bot installed with minimal permissions; server-level baseline verified.';
+    ? 'Discord verified Administrator for Intendant. Dashboard access and role hierarchy are checked separately.'
+    : 'Intendant is installed, but Administrator is required. Restore it in Discord, then recheck.';
 
   return {
     hasAdministrator,
@@ -321,7 +310,53 @@ export async function fetchUserGuildsLive(
       resp.status === 429 ? parseRetryAfterSeconds(resp.headers) : null,
     );
   }
-  return (await resp.json()) as DiscordPartialGuild[];
+  const guilds: unknown = await resp.json();
+  if (!Array.isArray(guilds) || !guilds.every((guild) =>
+    guild && typeof guild.id === 'string' && typeof guild.name === 'string' &&
+    typeof guild.owner === 'boolean' && (guild.owner || typeof guild.permissions === 'string')
+  )) {
+    throw new DiscordApiError(502, 'Discord returned an invalid server list');
+  }
+  return guilds as DiscordPartialGuild[];
+}
+
+// A manually specified server can be recovered if the OAuth list did not include
+// it. Use the signed-in user's Discord ID, not a client-supplied member ID.
+export async function fetchManageableGuildViaBot(
+  env: Env,
+  guildId: string,
+  userId: string,
+  fetcher: FetchLike,
+): Promise<DiscordPartialGuild | null> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return null;
+  const headers = { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN };
+  const signal = AbortSignal.timeout(5000);
+  const [guildResponse, memberResponse] = await Promise.all([
+    fetcher(DISCORD_API_BASE + '/guilds/' + guildId, { headers, signal }),
+    fetcher(DISCORD_API_BASE + '/guilds/' + guildId + '/members/' + userId, { headers, signal }),
+  ]);
+  for (const response of [guildResponse, memberResponse]) {
+    if (!response.ok && ![403, 404].includes(response.status)) {
+      throw new DiscordApiError(response.status, 'Discord could not verify this server');
+    }
+  }
+  if (!guildResponse.ok || !memberResponse.ok) return null;
+  const guild = (await guildResponse.json()) as DiscordGuild;
+  const member = (await memberResponse.json()) as DiscordMember;
+  if (guild.id !== guildId || member.user?.id !== userId || !Array.isArray(member.roles) ||
+      !Array.isArray(guild.roles) || typeof guild.name !== 'string') {
+    throw new DiscordApiError(502, 'Discord returned incomplete server membership');
+  }
+  const roleIds = new Set([guildId, ...member.roles]);
+  let permissions = 0n;
+  for (const role of guild.roles) {
+    if (roleIds.has(role.id)) permissions |= parsePermissionBits(role.permissions);
+  }
+  const partial = {
+    id: guild.id, name: guild.name, icon: guild.icon,
+    owner: guild.owner_id === userId, permissions: permissions.toString(),
+  };
+  return evaluateUserGuildAuthority(partial).authorized ? partial : null;
 }
 
 export interface BotInspectionResult {
@@ -340,7 +375,7 @@ export async function inspectBotInstallation(
   fetcher: FetchLike = fetch,
   timeoutMs = 3500,
 ): Promise<BotInspectionResult> {
-  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN) || !isConfiguredValue(env.DISCORD_CLIENT_ID)) {
     return {
       installationStatus: 'unknown',
       diagnosticStatus: 'unknown',
@@ -398,7 +433,7 @@ export async function inspectBotInstallation(
     }
 
     const guild = (await guildResp.json()) as DiscordGuild;
-    const memberResp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/members/@me`, {
+    const memberResp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/members/${env.DISCORD_CLIENT_ID}`, {
       headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -514,7 +549,7 @@ export async function fetchGuildRolesInspection(
     roles: [],
   });
 
-  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN) || !isConfiguredValue(env.DISCORD_CLIENT_ID)) {
     return emptyUnavailable({
       installationStatus: 'unknown',
       rateLimited: false,
@@ -569,7 +604,7 @@ export async function fetchGuildRolesInspection(
     const discordGuild = (await guildResp.json()) as DiscordGuild;
 
     const memberResp = await fetcher(
-      `${DISCORD_API_BASE}/guilds/${partialGuild.id}/members/@me`,
+      `${DISCORD_API_BASE}/guilds/${partialGuild.id}/members/${env.DISCORD_CLIENT_ID}`,
       {
         headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
         signal: AbortSignal.timeout(timeoutMs),

@@ -94,6 +94,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
   let botChannelsStatusOverride: number | null;
   let botInstalledGuildIds: Set<string>;
   let botGuildFetchCount: number;
+  let botHasAdmin: boolean;
 
   const mockFetcher: typeof fetch = async (input, init) => {
     const url =
@@ -175,7 +176,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
           id: guildId,
           name: guildId === ALDER_ID ? 'Alder Staging' : 'Birch Staging',
           icon: null,
-          owner_id: '500000000000000001',
+          owner_id: guildId === ALDER_ID ? '500000000000000001' : '500000000000000009',
           roles: [
             {
               id: guildId,
@@ -192,7 +193,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
             {
               id: `${guildId.slice(0, 15)}102`,
               name: 'Intendant',
-              permissions: String((1n << 10n) | (1n << 28n)), // VIEW_CHANNEL | MANAGE_ROLES
+              permissions: String((1n << 10n) | (1n << 28n) | (botHasAdmin ? 8n : 0n)),
               position: 2,
               managed: true,
               tags: { bot_id: '111111111111111111' },
@@ -210,7 +211,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     }
 
     const botMemberMatch = url.match(
-      /^https:\/\/discord\.com\/api\/v10\/guilds\/(\d+)\/members\/@me$/,
+      /^https:\/\/discord\.com\/api\/v10\/guilds\/(\d+)\/members\/111111111111111111$/,
     );
     if (botMemberMatch) {
       const guildId = botMemberMatch[1];
@@ -285,7 +286,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       const guildId = viewerMemberMatch[1];
       return new Response(
         JSON.stringify({
-          roles: [`${guildId.slice(0, 15)}101`], // Event Crew only (cannot see secret-staff-lounge)
+          user: { id: viewerMemberMatch[2] },
+          roles: [`${guildId.slice(0, 15)}101`], // Event Crew only
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -401,6 +403,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     discordGuildsStatus = 200;
     botGuildStatusOverride = null;
     botChannelsStatusOverride = null;
+    botHasAdmin = true;
     botGuildFetchCount = 0;
     botInstalledGuildIds = new Set([ALDER_ID, BIRCH_ID]);
     userAGuilds = [
@@ -611,7 +614,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(rateLimitedJson.botAccess.summary).toContain('12s');
     botGuildStatusOverride = null;
 
-    // Bot removed from Alder -> not_installed + server-specific invite URL with minimal permissions (1024, no Administrator)
+    // Bot removed from Alder -> not_installed + server-specific invite URL with Administrator
     botInstalledGuildIds.delete(ALDER_ID);
     const notInstalledResp = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}`, {
@@ -630,10 +633,10 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     };
     expect(notInstalledJson.botAccess.installationStatus).toBe('not_installed');
     expect(notInstalledJson.installSupport.canGenerateInvite).toBe(true);
-    expect(notInstalledJson.installSupport.requestedPermissionsBitfield).toBe('1024');
+    expect(notInstalledJson.installSupport.requestedPermissionsBitfield).toBe('8');
     const invite = new URL(notInstalledJson.installSupport.inviteUrl!);
     expect(invite.searchParams.get('guild_id')).toBe(ALDER_ID);
-    expect(invite.searchParams.get('permissions')).toBe('1024');
+    expect(invite.searchParams.get('permissions')).toBe('8');
     expect(invite.searchParams.get('disable_guild_select')).toBe('true');
 
     // Discord API outage on user guilds -> 503 fail closed
@@ -924,9 +927,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       integrationType: number;
       scopes: string[];
       adminUrl: string | null;
-      limitedUrl: string | null;
+
       adminPermissionsBitfield: string;
-      limitedPermissionsBitfield: string;
+
     };
     expect(generalJson.configured).toBe(true);
     expect(generalJson.canGenerateInvite).toBe(true);
@@ -934,7 +937,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(generalJson.integrationType).toBe(0);
     expect(generalJson.scopes).toEqual(['bot', 'applications.commands']);
     expect(generalJson.adminPermissionsBitfield).toBe('8');
-    expect(generalJson.limitedPermissionsBitfield).toBe('1024');
+    expect(generalJson).not.toHaveProperty('limitedUrl');
 
     const adminUrl = new URL(generalJson.adminUrl!);
     expect(adminUrl.origin + adminUrl.pathname).toBe('https://discord.com/oauth2/authorize');
@@ -944,13 +947,6 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(adminUrl.searchParams.get('permissions')).toBe('8');
     expect(adminUrl.searchParams.get('guild_id')).toBeNull();
     expect(adminUrl.searchParams.get('disable_guild_select')).toBeNull();
-
-    const limitedUrl = new URL(generalJson.limitedUrl!);
-    expect(limitedUrl.searchParams.get('integration_type')).toBe('0');
-    expect(limitedUrl.searchParams.get('scope')).toBe('bot applications.commands');
-    expect(limitedUrl.searchParams.get('permissions')).toBe('1024');
-    expect(limitedUrl.searchParams.get('guild_id')).toBeNull();
-    expect(limitedUrl.searchParams.get('disable_guild_select')).toBeNull();
 
     // Invalid mode or guild snowflake fails validation cleanly
     const badModeResp = await handler.fetch(
@@ -985,17 +981,17 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const alderInviteJson = (await alderInviteResp.json()) as {
       guildId: string | null;
       adminUrl: string | null;
-      limitedUrl: string | null;
+
     };
     expect(alderInviteJson.guildId).toBe(ALDER_ID);
     const alderAdmin = new URL(alderInviteJson.adminUrl!);
-    const alderLimited = new URL(alderInviteJson.limitedUrl!);
+
     expect(alderAdmin.searchParams.get('guild_id')).toBe(ALDER_ID);
     expect(alderAdmin.searchParams.get('disable_guild_select')).toBe('true');
     expect(alderAdmin.searchParams.get('permissions')).toBe('8');
-    expect(alderLimited.searchParams.get('guild_id')).toBe(ALDER_ID);
-    expect(alderLimited.searchParams.get('disable_guild_select')).toBe('true');
-    expect(alderLimited.searchParams.get('permissions')).toBe('1024');
+
+
+
 
     // Mode filter returns matching single URL
     const limitedModeResp = await handler.fetch(
@@ -1005,10 +1001,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       ),
       env,
     );
-    expect(limitedModeResp.status).toBe(200);
-    const limitedModeJson = (await limitedModeResp.json()) as { mode: string; url: string };
-    expect(limitedModeJson.mode).toBe('limited');
-    expect(new URL(limitedModeJson.url).searchParams.get('permissions')).toBe('1024');
+    expect(limitedModeResp.status).toBe(400);
 
     // Cross-guild or forged guildId is rejected uniformly with 403
     const crossGuildResp = await handler.fetch(
@@ -1037,12 +1030,37 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       configured: boolean;
       canGenerateInvite: boolean;
       adminUrl: string | null;
-      limitedUrl: string | null;
+
     };
     expect(unconfiguredJson.configured).toBe(false);
     expect(unconfiguredJson.canGenerateInvite).toBe(false);
     expect(unconfiguredJson.adminUrl).toBeNull();
-    expect(unconfiguredJson.limitedUrl).toBeNull();
+
+  });
+
+  it('recovers a server absent from the OAuth list only after verifying the signed-in manager', async () => {
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const alice = await signInUser('code-user-a');
+    const bob = await signInUser('code-user-b');
+    userAGuilds = [];
+    userBGuilds = [];
+    const request = (path: string, sessionCookie: string) => handler.fetch(
+      new Request('https://staging.example.workers.dev' + path, { headers: { Cookie: sessionCookie } }), env,
+    );
+    expect(await (await request('/api/guilds', alice.sessionCookie)).json()).toEqual({ guilds: [] });
+    const lookup = '/api/guilds?serverId=' + ALDER_ID;
+    const recovered = await request(lookup, alice.sessionCookie);
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({ guilds: [{ id: ALDER_ID, authorityReason: 'owner' }] });
+    expect(await (await request(lookup, bob.sessionCookie)).json()).toEqual({ guilds: [] });
+    const detail = await request('/api/guilds/' + ALDER_ID, alice.sessionCookie);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({ botAccess: { installationStatus: 'installed', hasAdministratorGrant: true } });
+    botHasAdmin = false;
+    expect(await (await request('/api/guilds/' + ALDER_ID, alice.sessionCookie)).json())
+      .toMatchObject({ botAccess: { installationStatus: 'installed', hasAdministratorGrant: false }, guild: { diagnosticStatus: 'missing_permissions' } });
+    discordGuildsStatus = 429;
+    expect((await request(lookup, alice.sessionCookie)).status).toBe(503);
   });
 
   it('never imports fixture data or mock auth into production entry points or Worker code', () => {

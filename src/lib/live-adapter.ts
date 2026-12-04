@@ -55,8 +55,10 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     return (await resp.json()) as InstallUrlsResponse;
   }
 
-  async listGuilds(): Promise<GuildSummary[]> {
-    const resp = await fetch('/api/guilds', {
+  async listGuilds(serverId?: string): Promise<GuildSummary[]> {
+    const query = serverId ? '?serverId=' + encodeURIComponent(serverId) : '';
+    const resp = await fetch('/api/guilds' + query, {
+      cache: 'no-store',
       credentials: 'same-origin',
       headers: { Accept: 'application/json' },
     });

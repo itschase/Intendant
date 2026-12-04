@@ -93,17 +93,9 @@ export function SetupView({
     isSafeDiscordAuthorizeUrl(detail.installSupport.adminInviteUrl)
       ? detail.installSupport.adminInviteUrl
       : null;
-  const safeLimitedInviteUrl =
-    detail.installSupport.canGenerateInvite &&
-    isSafeDiscordAuthorizeUrl(
-      detail.installSupport.limitedInviteUrl ?? detail.installSupport.inviteUrl,
-    )
-      ? (detail.installSupport.limitedInviteUrl ?? detail.installSupport.inviteUrl)
-      : null;
-
   const awaitingInstallRecheck =
     inviteOpenedGuildId === detail.guild.id &&
-    detail.botAccess.installationStatus !== 'installed';
+    detail.botAccess.hasAdministratorGrant !== true;
 
   const isUnavailable = detail.botAccess.installationStatus === 'unavailable';
   const isNotInstalled = detail.botAccess.installationStatus === 'not_installed';
@@ -289,7 +281,7 @@ export function SetupView({
                         </>
                       )
                     : isNotInstalled
-                      ? `Next step: invite Intendant to ${detail.guild.name} with Administrator or limited permissions (${detail.installSupport.requestedPermissionLabels.join(', ')} + slash commands), then return here to confirm installation.`
+                      ? `Next step: invite Intendant to ${detail.guild.name} with Administrator, then return here to confirm installation.`
                       : 'Next step: run a check once Discord responds to verify whether Intendant is installed.'}
                 </p>
               </div>
@@ -301,7 +293,7 @@ export function SetupView({
               ) : null}
             </div>
 
-            {isNotInstalled ? (
+            {(isNotInstalled || isMissingPermissions) ? (
               <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3.5">
                 <div className="flex flex-wrap items-center gap-2">
                   {safeAdminInviteUrl ? (
@@ -315,34 +307,13 @@ export function SetupView({
                           onInviteOpened?.('admin', detail.guild.id);
                         }}
                       >
-                        <span>Install with Administrator</span>
+                        <span>{isMissingPermissions ? 'Restore Administrator' : 'Add to Discord'}</span>
                         <ExternalLink className="size-3.5" aria-hidden="true" />
                       </a>
                     </Button>
                   ) : (
                     <Button size="sm" disabled>
-                      Install with Administrator
-                    </Button>
-                  )}
-
-                  {safeLimitedInviteUrl ? (
-                    <Button asChild size="sm" variant="outline">
-                      <a
-                        href={safeLimitedInviteUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => {
-                          setInviteOpenedGuildId(detail.guild.id);
-                          onInviteOpened?.('limited', detail.guild.id);
-                        }}
-                      >
-                        <span>Install with limited permissions</span>
-                        <ExternalLink className="size-3.5" aria-hidden="true" />
-                      </a>
-                    </Button>
-                  ) : (
-                    <Button size="sm" variant="outline" disabled>
-                      Install with limited permissions
+                      {isMissingPermissions ? 'Restore Administrator' : 'Add to Discord'}
                     </Button>
                   )}
 
@@ -368,15 +339,12 @@ export function SetupView({
 
                 <div className="space-y-1.5 text-sm font-normal leading-relaxed text-muted-foreground">
                   <p>
-                    <span className="font-medium text-foreground">Administrator</span> grants broad access to {detail.guild.name}, though Discord’s role hierarchy still applies above Intendant’s highest role. <span className="font-medium text-foreground">Limited permissions</span> requests View Channel and slash commands only.
+                    <span className="font-medium text-foreground">Administrator</span> grants broad access to {detail.guild.name}, though Discord’s role hierarchy still applies above Intendant’s highest role.
                   </p>
                   <p>
                     {awaitingInstallRecheck
                       ? 'Discord invite opened in a new tab. Opening or canceling the link does not confirm installation — Intendant rechecks automatically when you return, or you can click "Recheck installation".'
                       : detail.installSupport.note}
-                  </p>
-                  <p className="text-[13px]">
-                    Developer Portal check: ensure <span className="font-medium text-foreground">Guild Install</span> is enabled (and <span className="font-medium text-foreground">Public Bot</span> is enabled if other server managers will install Intendant).
                   </p>
                 </div>
               </div>
@@ -388,7 +356,7 @@ export function SetupView({
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium text-foreground">
-                  3. Bot baseline permissions verified
+                  3. Administrator verified
                 </span>
                 <StatusBadge
                   tone={
@@ -402,7 +370,7 @@ export function SetupView({
                     isPermissionsHealthy
                       ? 'Verified'
                       : isMissingPermissions
-                        ? 'Missing View Channel'
+                        ? 'Administrator required'
                         : isNotInstalled
                           ? 'Blocked'
                           : 'Unknown'
@@ -411,14 +379,12 @@ export function SetupView({
               </div>
               <p className="text-sm font-normal leading-relaxed text-muted-foreground">
                 {isPermissionsHealthy
-                  ? detail.botAccess.hasAdministratorGrant
-                    ? 'Baseline permissions verified (note: broad Administrator is currently granted). Next step: optional — replace Administrator with minimal permissions in Discord.'
-                    : 'Baseline View Channel and slash command permissions verified with minimal access.'
+                  ? 'Discord confirmed that Intendant has Administrator.'
                   : isMissingPermissions
-                    ? 'Next step: in Discord open Server Settings → Roles → Intendant and enable View Channel (Administrator is not needed), then run a check.'
+                    ? 'In Discord, open Server Settings → Roles → Intendant, enable Administrator, then recheck permissions.'
                     : isNotInstalled
                       ? 'Next step: complete step 2 to install Intendant before permissions can be checked.'
-                      : 'Next step: click Run a check when Discord is reachable to verify baseline permissions.'}
+                      : 'Next step: click Run a check when Discord is reachable to verify Administrator.'}
               </p>
             </div>
             {isPermissionsHealthy ? (
@@ -572,7 +538,7 @@ export function SetupView({
           About Discord Administrator permission
         </AlertTitle>
         <AlertDescription className="mt-1 text-sm font-normal leading-relaxed text-muted-foreground">
-          Intendant asks for minimal permissions by default and does not require Administrator. If a server owner grants Administrator to the bot, Intendant surfaces that broad grant here—it still cannot bypass Discord role hierarchy, and it never grants dashboard access to members.
+          Intendant requires Administrator. Discord’s role hierarchy and the dashboard’s own access checks still apply.
         </AlertDescription>
       </Alert>
     </div>

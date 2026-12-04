@@ -71,9 +71,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       integrationType: 0,
       scopes: ['bot', 'applications.commands'],
       adminUrl: null,
-      limitedUrl: null,
       adminPermissionsBitfield: '8',
-      limitedPermissionsBitfield: '1024',
       note: 'Live Discord invite links require DISCORD_CLIENT_ID on the Worker and are disabled in fixture preview.',
     };
   }
@@ -154,11 +152,10 @@ export class FixturePreviewAdapter implements IntendantAdapter {
           canGenerateInvite: false,
           inviteUrl: null,
           adminInviteUrl: null,
-          limitedInviteUrl: null,
           integrationType: 0,
           scopes: ['bot', 'applications.commands'],
-          requestedPermissionsBitfield: '1024',
-          requestedPermissionLabels: ['View Channel'],
+          requestedPermissionsBitfield: '8',
+          requestedPermissionLabels: ['Administrator'],
           note: 'In production, Setup generates server-specific Discord invites here (Administrator or View Channel + slash commands). Opening an invite does not confirm installation until rechecked.',
         },
         attention: [
@@ -169,7 +166,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
             affectedTarget: 'Server installation (simulated)',
             checkedAt: detail.botAccess.checkedAt,
             reason: 'Simulated check returned bot absent from this server.',
-            nextStep: 'Open Setup to invite Intendant with minimal permissions, then recheck installation.',
+            nextStep: 'Open Setup to invite Intendant with Administrator, then recheck installation.',
           },
         ],
       };

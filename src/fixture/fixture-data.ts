@@ -88,11 +88,11 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
     },
     botAccess: {
       installationStatus: 'installed',
-      hasAdministratorGrant: false,
+      hasAdministratorGrant: true,
       checkedAt: '2026-12-04T19:42:00Z (simulated)',
       lastSuccessfulCheckAt: '2026-12-04T19:42:00Z (simulated)',
       summary:
-        'Bot installed with minimal permissions; server-level baseline verified (simulated).',
+        'Bot installed with Administrator; server-level access verified (simulated).',
       channelScopeNote:
         'Server-level bot roles are verified below. Visible channel overwrites are inspected on Roles & Permissions (private threads remain unknown).',
       permissions: [
@@ -134,11 +134,10 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
       canGenerateInvite: false,
       inviteUrl: null,
       adminInviteUrl: null,
-      limitedInviteUrl: null,
       integrationType: 0,
       scopes: ['bot', 'applications.commands'],
-      requestedPermissionsBitfield: '1024',
-      requestedPermissionLabels: ['View Channel'],
+      requestedPermissionsBitfield: '8',
+      requestedPermissionLabels: ['Administrator'],
       note: 'Server-specific invite links are disabled in local fixture preview.',
     },
     module: {
@@ -160,7 +159,7 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
         actorLabel: 'Example Operator',
         outcome: 'ok',
         summary:
-          'Alder server-level permissions verified with minimal access (simulated).',
+          'Alder Administrator permissions verified (simulated).',
         detail: { fixture: true },
         createdAt: '2026-12-04T19:42:00Z (simulated)',
       },
@@ -193,7 +192,7 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
       checkedAt: '2026-12-04T19:38:00Z (simulated)',
       lastSuccessfulCheckAt: '2026-12-04T19:38:00Z (simulated)',
       summary:
-        'Bot installed, but baseline View Channel permission is missing at the server role level (simulated).',
+        'Bot installed, but Administrator is missing (simulated).',
       channelScopeNote:
         'Server-level bot roles are verified below. Channel overwrites cannot be verified while View Channel is missing.',
       permissions: [
@@ -227,11 +226,10 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
       canGenerateInvite: false,
       inviteUrl: null,
       adminInviteUrl: null,
-      limitedInviteUrl: null,
       integrationType: 0,
       scopes: ['bot', 'applications.commands'],
-      requestedPermissionsBitfield: '1024',
-      requestedPermissionLabels: ['View Channel'],
+      requestedPermissionsBitfield: '8',
+      requestedPermissionLabels: ['Administrator'],
       note: 'Server-specific invite links are disabled in local fixture preview.',
     },
     module: {
@@ -265,7 +263,7 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
         actorLabel: 'Birch Manager (Fixture)',
         outcome: 'missing_permissions',
         summary:
-          'Birch baseline View Channel permission is missing (simulated).',
+          'Birch Administrator permission is missing (simulated).',
         detail: { fixture: true },
         createdAt: '2026-12-04T19:38:00Z (simulated)',
       },
