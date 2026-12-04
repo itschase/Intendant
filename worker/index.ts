@@ -8,6 +8,7 @@ import {
 } from './routes/auth';
 import {
   handleGetGuildDetail,
+  handleGetGuildRoles,
   handleListGuilds,
   handleRefreshDiagnostics,
   handleUpdateGuildSettings,
@@ -61,6 +62,11 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const guildMatch = pathname.match(/^\/api\/guilds\/([^/]+)$/);
       if (guildMatch && request.method === 'GET') {
         return handleGetGuildDetail(request, env, guildMatch[1], fetcher);
+      }
+
+      const rolesMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/roles$/);
+      if (rolesMatch && request.method === 'GET') {
+        return handleGetGuildRoles(request, env, rolesMatch[1], fetcher);
       }
 
       const refreshMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/diagnostics\/refresh$/);

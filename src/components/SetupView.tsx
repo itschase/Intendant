@@ -1,4 +1,11 @@
-import { RefreshCw, ShieldAlert } from 'lucide-react';
+import { useState } from 'react';
+import {
+  CheckCircle2,
+  ExternalLink,
+  RefreshCw,
+  ShieldAlert,
+  TriangleAlert,
+} from 'lucide-react';
 import type { GuildDetail, PermissionCheckStatus } from '../../shared/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -18,8 +25,10 @@ import { formatLocalTime } from '@/lib/audit-format';
 interface SetupViewProps {
   detail: GuildDetail;
   isFixture: boolean;
-  isUpdating: boolean;
+  isRefreshing: boolean;
+  isToggling: boolean;
   actionError: string | null;
+  refreshFeedback: string | null;
   actionFeedback: string | null;
   onRefreshDiagnostics: () => void;
   onToggleDiagnostics: (nextEnabled: boolean) => void;
@@ -42,29 +51,88 @@ function permissionTone(status: PermissionCheckStatus): {
   }
 }
 
+function authorityLabel(reason: GuildDetail['userAuthority']['reason']): string {
+  switch (reason) {
+    case 'owner':
+      return 'Server Owner';
+    case 'administrator':
+      return 'Administrator';
+    case 'manage_guild':
+      return 'Manage Server';
+    case 'revoked_or_missing':
+      return 'Not authorized';
+    case 'unavailable':
+    default:
+      return 'Unavailable';
+  }
+}
+
 export function SetupView({
   detail,
   isFixture,
-  isUpdating,
+  isRefreshing,
+  isToggling,
   actionError,
+  refreshFeedback,
   actionFeedback,
   onRefreshDiagnostics,
   onToggleDiagnostics,
 }: SetupViewProps) {
+  const [inviteOpenedGuildId, setInviteOpenedGuildId] = useState<string | null>(
+    null,
+  );
+
+  const awaitingInstallRecheck =
+    inviteOpenedGuildId === detail.guild.id &&
+    detail.botAccess.installationStatus !== 'installed';
+
+  const isUnavailable = detail.botAccess.installationStatus === 'unavailable';
+  const isNotInstalled = detail.botAccess.installationStatus === 'not_installed';
+  const isInstalled = detail.botAccess.installationStatus === 'installed';
+  const isPermissionsHealthy =
+    isInstalled && detail.guild.diagnosticStatus === 'healthy';
+  const isMissingPermissions =
+    isInstalled && detail.guild.diagnosticStatus === 'missing_permissions';
+
+  const lastSuccessfulCheck = detail.botAccess.lastSuccessfulCheckAt;
+  const isCheckStale =
+    isUnavailable ||
+    detail.botAccess.installationStatus === 'unknown' ||
+    (lastSuccessfulCheck !== null &&
+      lastSuccessfulCheck !== detail.botAccess.checkedAt);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="space-y-1">
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
-            Setup &amp; Permissions
+        <div className="min-w-0 space-y-1.5">
+          <h1 className="text-[28px] sm:text-[30px] leading-[1.2] font-semibold text-foreground">
+            Setup
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Installation status, your server access, and bot capabilities for{' '}
+          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+            Readiness checklist and bot permissions for{' '}
             <span className="font-medium text-foreground">{detail.guild.name}</span>.
+          </p>
+          <p className="text-sm font-normal text-muted-foreground">
+            Last successful check:{' '}
+            <span className="tabular-nums text-foreground">
+              {lastSuccessfulCheck
+                ? formatLocalTime(lastSuccessfulCheck, isFixture)
+                : 'None recorded yet'}
+            </span>
           </p>
         </div>
 
-        <div className="shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {refreshFeedback ? (
+            <span
+              role="status"
+              aria-live="polite"
+              className="text-sm text-muted-foreground"
+            >
+              {refreshFeedback}
+            </span>
+          ) : null}
+
           {isFixture ? (
             <Button
               size="sm"
@@ -77,13 +145,13 @@ export function SetupView({
             <Button
               size="sm"
               onClick={onRefreshDiagnostics}
-              disabled={isUpdating}
+              disabled={isRefreshing || isToggling}
             >
               <RefreshCw
-                className={`size-3.5 ${isUpdating ? 'animate-spin' : ''}`}
+                className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span>{isUpdating ? 'Checking...' : 'Run a check'}</span>
+              <span>{isRefreshing ? 'Checking...' : 'Run a check'}</span>
             </Button>
           )}
         </div>
@@ -91,30 +159,255 @@ export function SetupView({
 
       {actionError ? (
         <Alert variant="destructive">
-          <AlertTitle className="text-sm font-medium">Update failed</AlertTitle>
-          <AlertDescription className="text-sm">{actionError}</AlertDescription>
+          <AlertTitle className="text-sm font-medium">Check failed</AlertTitle>
+          <AlertDescription className="text-sm leading-relaxed">{actionError}</AlertDescription>
         </Alert>
       ) : null}
 
-      <section aria-labelledby="diagnostics-control-heading" className="rounded-lg border border-border bg-card">
-        <div className="divide-y divide-border">
-          <div className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2.5">
+      {isCheckStale ? (
+        <Alert className="bg-card">
+          <TriangleAlert className="size-4" aria-hidden="true" />
+          <AlertTitle className="text-[17px] leading-[1.35] font-semibold">
+            {isUnavailable
+              ? 'Latest Discord check was unavailable'
+              : 'Current installation state may be stale'}
+          </AlertTitle>
+          <AlertDescription className="mt-1 space-y-1 text-sm font-normal leading-relaxed text-muted-foreground">
+            <p>{detail.botAccess.summary}</p>
+            <p className="text-[13px] tabular-nums">
+              {lastSuccessfulCheck
+                ? `Showing the last verified check from ${formatLocalTime(lastSuccessfulCheck, isFixture)}. Failed or rate-limited attempts never count as verified checks.`
+                : 'No successful check has been recorded for this server yet.'}
+            </p>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <section
+        aria-labelledby="setup-checklist-heading"
+        className="rounded-lg border border-border bg-card"
+      >
+        <div className="px-5 py-3.5 space-y-1">
+          <h2
+            id="setup-checklist-heading"
+            className="text-[17px] sm:text-[18px] leading-[1.35] font-semibold text-foreground"
+          >
+            What needs doing
+          </h2>
+          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+            Complete each step in order so Intendant can inspect roles and respond to checks on {detail.guild.name}.
+          </p>
+        </div>
+        <Separator />
+
+        <ol className="divide-y divide-border">
+          {/* 1. Account authority */}
+          <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium text-foreground">
+                  1. Account can manage this server
+                </span>
+                <StatusBadge
+                  tone={detail.userAuthority.authorized ? 'success' : 'danger'}
+                  label={
+                    detail.userAuthority.authorized
+                      ? authorityLabel(detail.userAuthority.reason)
+                      : 'Not authorized'
+                  }
+                />
+              </div>
+              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+                {detail.userAuthority.authorized
+                  ? `Verified directly with Discord (${authorityLabel(detail.userAuthority.reason)}).`
+                  : 'Next step: ask a Server Owner to grant you Administrator or Manage Server in Discord, then sign out and back in.'}
+              </p>
+            </div>
+            {detail.userAuthority.authorized ? (
+              <CheckCircle2
+                className="hidden size-4 shrink-0 text-[var(--status-success-fg)] sm:block sm:mt-0.5"
+                aria-hidden="true"
+              />
+            ) : null}
+          </li>
+
+          {/* 2. Bot installation */}
+          <li className="flex flex-col gap-3 px-5 py-4">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-foreground">
+                    2. Intendant bot installed
+                  </span>
+                  <StatusBadge
+                    tone={
+                      isInstalled
+                        ? 'success'
+                        : isNotInstalled
+                          ? 'danger'
+                          : 'unknown'
+                    }
+                    label={
+                      isInstalled
+                        ? 'Installed'
+                        : isNotInstalled
+                          ? 'Not installed'
+                          : isUnavailable
+                            ? 'Unavailable'
+                            : 'Unknown'
+                    }
+                  />
+                </div>
+                <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+                  {isInstalled
+                    ? (
+                        <>
+                          Confirmed in {detail.guild.name} at{' '}
+                          <span className="tabular-nums">
+                            {formatLocalTime(detail.botAccess.checkedAt, isFixture)}
+                          </span>
+                          .
+                        </>
+                      )
+                    : isNotInstalled
+                      ? `Next step: invite Intendant to ${detail.guild.name} using minimal permissions (${detail.installSupport.requestedPermissionLabels.join(', ')} + slash commands; no Administrator), then recheck installation.`
+                      : 'Next step: run a check once Discord responds to verify whether Intendant is installed.'}
+                </p>
+              </div>
+              {isInstalled ? (
+                <CheckCircle2
+                  className="hidden size-4 shrink-0 text-[var(--status-success-fg)] sm:block sm:mt-0.5"
+                  aria-hidden="true"
+                />
+              ) : null}
+            </div>
+
+            {isNotInstalled ? (
+              <div className="flex flex-col gap-2.5 rounded-md border border-border bg-muted/30 p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  {detail.installSupport.canGenerateInvite &&
+                  detail.installSupport.inviteUrl ? (
+                    <Button asChild size="sm">
+                      <a
+                        href={detail.installSupport.inviteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setInviteOpenedGuildId(detail.guild.id)}
+                      >
+                        <span>Invite Intendant to {detail.guild.name}</span>
+                        <ExternalLink className="size-3.5" aria-hidden="true" />
+                      </a>
+                    </Button>
+                  ) : (
+                    <Button size="sm" disabled>
+                      Server-specific invite unavailable
+                    </Button>
+                  )}
+
+                  {!isFixture ? (
+                    <Button
+                      variant={awaitingInstallRecheck ? 'default' : 'outline'}
+                      size="sm"
+                      disabled={isRefreshing || isToggling}
+                      onClick={onRefreshDiagnostics}
+                    >
+                      <RefreshCw
+                        className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {awaitingInstallRecheck
+                          ? 'Recheck installation'
+                          : 'Verify installation'}
+                      </span>
+                    </Button>
+                  ) : null}
+                </div>
+
+                <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+                  {awaitingInstallRecheck
+                    ? 'Discord invite opened in a new tab. Opening the link does not confirm installation — click "Recheck installation" after finishing in Discord.'
+                    : detail.installSupport.note}
+                </p>
+              </div>
+            ) : null}
+          </li>
+
+          {/* 3. Bot permissions */}
+          <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium text-foreground">
+                  3. Bot baseline permissions verified
+                </span>
+                <StatusBadge
+                  tone={
+                    isPermissionsHealthy
+                      ? 'success'
+                      : isMissingPermissions
+                        ? 'warning'
+                        : 'unknown'
+                  }
+                  label={
+                    isPermissionsHealthy
+                      ? 'Verified'
+                      : isMissingPermissions
+                        ? 'Missing View Channel'
+                        : isNotInstalled
+                          ? 'Blocked'
+                          : 'Unknown'
+                  }
+                />
+              </div>
+              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+                {isPermissionsHealthy
+                  ? detail.botAccess.hasAdministratorGrant
+                    ? 'Baseline permissions verified (note: broad Administrator is currently granted). Next step: optional — replace Administrator with minimal permissions in Discord.'
+                    : 'Baseline View Channel and slash command permissions verified with minimal access.'
+                  : isMissingPermissions
+                    ? 'Next step: in Discord open Server Settings → Roles → Intendant and enable View Channel (Administrator is not needed), then run a check.'
+                    : isNotInstalled
+                      ? 'Next step: complete step 2 to install Intendant before permissions can be checked.'
+                      : 'Next step: click Run a check when Discord is reachable to verify baseline permissions.'}
+              </p>
+            </div>
+            {isPermissionsHealthy ? (
+              <CheckCircle2
+                className="hidden size-4 shrink-0 text-[var(--status-success-fg)] sm:block sm:mt-0.5"
+                aria-hidden="true"
+              />
+            ) : null}
+          </li>
+
+          {/* 4. Diagnostics toggle */}
+          <li className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
                 <label
                   id="diagnostics-control-heading"
                   htmlFor="diagnostics-toggle"
                   className="text-sm font-medium text-foreground"
                 >
-                  Enable Diagnostics
+                  4. Enable Diagnostics
                 </label>
                 <StatusBadge
                   tone={detail.module.enabled ? 'success' : 'warning'}
                   label={detail.module.enabled ? 'Enabled' : 'Disabled'}
                 />
               </div>
-              <p className="text-xs text-muted-foreground">
-                When turned off, <code className="font-mono">/intendant check</code> records that Diagnostics are disabled without inspecting bot permissions.
+              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+                {detail.module.enabled
+                  ? (
+                      <>
+                        Active: <code className="font-mono text-[13px]">/intendant check</code> and dashboard checks inspect bot permissions.
+                      </>
+                    )
+                  : (
+                      <>
+                        Next step: turn on Enable Diagnostics if you want{' '}
+                        <code className="font-mono text-[13px]">/intendant check</code> to inspect bot permissions.
+                      </>
+                    )}
               </p>
             </div>
 
@@ -123,72 +416,45 @@ export function SetupView({
                 <span
                   role="status"
                   aria-live="polite"
-                  className="text-xs text-muted-foreground"
+                  className="text-sm text-muted-foreground"
                 >
                   {actionFeedback}
                 </span>
               ) : isFixture ? (
-                <span className="text-xs text-muted-foreground">
+                <span className="text-sm text-muted-foreground">
                   Read-only in demo
                 </span>
               ) : null}
               <Switch
                 id="diagnostics-toggle"
                 checked={detail.module.enabled}
-                disabled={isUpdating || isFixture}
+                disabled={isToggling || isRefreshing || isFixture}
                 onCheckedChange={(checked) => onToggleDiagnostics(checked)}
               />
             </div>
-          </div>
-
-          <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-            <div className="px-5 py-3.5 space-y-1">
-              <p className="text-xs text-muted-foreground">Bot installation</p>
-              <p className="text-sm font-medium text-foreground">
-                {detail.botAccess.installationStatus === 'installed'
-                  ? 'Installed on server'
-                  : detail.botAccess.installationStatus === 'not_installed'
-                    ? 'Not installed'
-                    : detail.botAccess.installationStatus === 'unavailable'
-                      ? 'Could not verify'
-                      : 'Unknown'}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Checked {formatLocalTime(detail.botAccess.checkedAt, isFixture)}
-              </p>
-            </div>
-            <div className="px-5 py-3.5 space-y-1">
-              <p className="text-xs text-muted-foreground">Your server access</p>
-              <p className="text-sm font-medium text-foreground">
-                {detail.userAuthority.reason === 'owner'
-                  ? 'Server Owner'
-                  : detail.userAuthority.reason === 'administrator'
-                    ? 'Administrator'
-                    : detail.userAuthority.reason === 'manage_guild'
-                      ? 'Manage Server'
-                      : 'Not authorized'}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Verified from Discord server membership
-              </p>
-            </div>
-          </div>
-        </div>
+          </li>
+        </ol>
       </section>
 
-      <section aria-labelledby="bot-permissions-heading" className="rounded-lg border border-border bg-card">
+      <section
+        aria-labelledby="bot-permissions-heading"
+        className="rounded-lg border border-border bg-card"
+      >
         <div className="px-5 py-3.5 space-y-1">
-          <h2 id="bot-permissions-heading" className="text-sm font-semibold text-foreground">
-            Bot permissions
+          <h2
+            id="bot-permissions-heading"
+            className="text-[17px] sm:text-[18px] leading-[1.35] font-semibold text-foreground"
+          >
+            Bot permissions breakdown
           </h2>
-          <p className="text-xs text-muted-foreground">
+          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
             {detail.botAccess.channelScopeNote}
           </p>
         </div>
         <Separator />
 
         {detail.botAccess.permissions.length === 0 ? (
-          <div className="px-5 py-6 text-sm text-muted-foreground">
+          <div className="px-5 py-6 text-sm font-normal leading-relaxed text-muted-foreground">
             {detail.botAccess.summary}
           </div>
         ) : (
@@ -207,9 +473,9 @@ export function SetupView({
                     const badge = permissionTone(perm.status);
                     return (
                       <TableRow key={perm.key}>
-                        <TableCell className="pl-5 font-medium text-foreground align-top whitespace-normal">
-                          <div>{perm.label}</div>
-                          <span className="text-xs font-normal text-muted-foreground">
+                        <TableCell className="pl-5 align-top whitespace-normal">
+                          <div className="font-medium text-foreground">{perm.label}</div>
+                          <span className="text-[13px] font-normal text-muted-foreground">
                             {perm.requiredForPhase0
                               ? 'Required for /intendant check'
                               : 'Baseline / informational'}
@@ -218,7 +484,7 @@ export function SetupView({
                         <TableCell className="align-top">
                           <StatusBadge tone={badge.tone} label={badge.label} />
                         </TableCell>
-                        <TableCell className="pr-5 text-sm text-muted-foreground align-top whitespace-normal">
+                        <TableCell className="pr-5 text-sm font-normal leading-relaxed text-muted-foreground align-top whitespace-normal">
                           {perm.explanation}
                         </TableCell>
                       </TableRow>
@@ -239,7 +505,7 @@ export function SetupView({
                       </span>
                       <StatusBadge tone={badge.tone} label={badge.label} />
                     </div>
-                    <p className="text-xs text-muted-foreground leading-relaxed">
+                    <p className="text-sm font-normal leading-relaxed text-muted-foreground">
                       {perm.explanation}
                     </p>
                   </div>
@@ -252,10 +518,10 @@ export function SetupView({
 
       <Alert className="bg-card">
         <ShieldAlert className="size-4" aria-hidden="true" />
-        <AlertTitle className="text-sm font-medium">
+        <AlertTitle className="text-[17px] leading-[1.35] font-semibold">
           About Discord Administrator permission
         </AlertTitle>
-        <AlertDescription className="text-sm text-muted-foreground">
+        <AlertDescription className="mt-1 text-sm font-normal leading-relaxed text-muted-foreground">
           Intendant asks for minimal permissions by default and does not require Administrator. If a server owner grants Administrator to the bot, Intendant surfaces that broad grant here—it still cannot bypass Discord role hierarchy, and it never grants dashboard access to members.
         </AlertDescription>
       </Alert>

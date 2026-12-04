@@ -1,4 +1,9 @@
-import type { GuildDetail, GuildSummary, SessionResponse } from '../../shared/types';
+import type {
+  GuildDetail,
+  GuildRolesResponse,
+  GuildSummary,
+  SessionResponse,
+} from '../../shared/types';
 import { AdapterError, type ApiErrorCode, type IntendantAdapter } from './data-adapter';
 
 async function parseError(response: Response): Promise<AdapterError> {
@@ -58,6 +63,17 @@ export class LiveWorkerAdapter implements IntendantAdapter {
       throw await parseError(resp);
     }
     return (await resp.json()) as GuildDetail;
+  }
+
+  async getGuildRoles(guildId: string): Promise<GuildRolesResponse> {
+    const resp = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/roles`, {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) {
+      throw await parseError(resp);
+    }
+    return (await resp.json()) as GuildRolesResponse;
   }
 
   async refreshDiagnostics(guildId: string): Promise<GuildDetail> {

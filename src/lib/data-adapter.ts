@@ -1,4 +1,9 @@
-import type { GuildDetail, GuildSummary, SessionResponse } from '../../shared/types';
+import type {
+  GuildDetail,
+  GuildRolesResponse,
+  GuildSummary,
+  SessionResponse,
+} from '../../shared/types';
 
 export type ApiErrorCode =
   | 'UNAUTHENTICATED'
@@ -26,6 +31,7 @@ export interface IntendantAdapter {
   getSession(): Promise<SessionResponse>;
   listGuilds(): Promise<GuildSummary[]>;
   getGuildDetail(guildId: string): Promise<GuildDetail>;
+  getGuildRoles(guildId: string): Promise<GuildRolesResponse>;
   refreshDiagnostics(guildId: string): Promise<GuildDetail>;
   setDiagnosticsEnabled(guildId: string, enabled: boolean): Promise<GuildDetail>;
   signOut(): Promise<void>;

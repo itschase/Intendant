@@ -14,8 +14,10 @@ import {
   upsertGuildDiagnostic,
 } from '../lib/db';
 import {
+  buildGuildInstallSupport,
   DiscordApiError,
   evaluateUserGuildAuthority,
+  fetchGuildRolesInspection,
   fetchUserGuildsLive,
   inspectBotInstallation,
   type BotInspectionResult,
@@ -129,6 +131,15 @@ async function authorizeGuildLive(
         ),
       };
     }
+    if (err instanceof DiscordApiError && err.status === 429) {
+      const waitMsg = err.retryAfterSeconds
+        ? `Discord rate-limited authority verification (retry in ~${err.retryAfterSeconds}s). Failing closed until Discord responds.`
+        : 'Discord rate-limited authority verification. Please wait a moment and try again.';
+      return {
+        ok: false,
+        response: errorResponse(503, waitMsg, 'DISCORD_AUTHORITY_UNAVAILABLE'),
+      };
+    }
     return {
       ok: false,
       response: errorResponse(
@@ -232,6 +243,7 @@ export async function handleListGuilds(
       diagnosticStatus,
       diagnosticsEnabled: stored?.diagnostics_enabled !== 0,
       lastDiagnosticAt: stored?.last_diagnostic_at ?? null,
+      lastSuccessfulCheckAt: stored?.last_successful_diagnostic_at ?? null,
     };
   });
 
@@ -260,12 +272,16 @@ export async function handleGetGuildDetail(
 
   const checkedAt = new Date().toISOString();
   const botAccess = await inspectBotInstallation(env, guildId, fetcher);
+  const isSuccessfulCheck =
+    botAccess.installationStatus === 'installed' ||
+    botAccess.installationStatus === 'not_installed';
 
   await upsertGuildDiagnostic(env.DB, {
     guildId,
     name: botAccess.guildNameFromBot ?? authz.guild.name,
     iconHash: botAccess.guildIconFromBot ?? authz.guild.icon,
     installed: botAccess.installationStatus === 'installed',
+    isSuccessfulCheck,
     diagnosticStatus: botAccess.diagnosticStatus,
     summary: botAccess.summary,
     hasAdministrator: botAccess.hasAdministratorGrant === true,
@@ -278,6 +294,8 @@ export async function handleGetGuildDetail(
   ]);
 
   const diagnosticsEnabled = stored?.diagnostics_enabled !== 0;
+  const lastSuccessfulCheckAt =
+    stored?.last_successful_diagnostic_at ?? (isSuccessfulCheck ? checkedAt : null);
 
   const detail: GuildDetail = {
     guild: {
@@ -289,6 +307,7 @@ export async function handleGetGuildDetail(
       diagnosticStatus: botAccess.diagnosticStatus,
       diagnosticsEnabled,
       lastDiagnosticAt: checkedAt,
+      lastSuccessfulCheckAt,
     },
     userAuthority: {
       authorized: true,
@@ -299,11 +318,13 @@ export async function handleGetGuildDetail(
       installationStatus: botAccess.installationStatus,
       hasAdministratorGrant: botAccess.hasAdministratorGrant,
       checkedAt,
+      lastSuccessfulCheckAt,
       summary: botAccess.summary,
       permissions: botAccess.permissions,
       channelScopeNote:
-        'Server-level bot roles are verified below. Per-channel overwrites are not queried yet and are marked unknown.',
+        'Server-level bot roles are verified below. Per-channel overwrites are inspected on Roles & Permissions only for channels you can access.',
     },
+    installSupport: buildGuildInstallSupport(env, guildId),
     module: {
       id: 'diagnostics',
       name: 'Diagnostics',
@@ -353,12 +374,16 @@ export async function handleRefreshDiagnostics(
   const checkedAt = new Date().toISOString();
   const diagnosticsEnabled = await isGuildDiagnosticsEnabled(env.DB, guildId);
   const botAccess = await inspectBotInstallation(env, guildId, fetcher);
+  const isSuccessfulCheck =
+    botAccess.installationStatus === 'installed' ||
+    botAccess.installationStatus === 'not_installed';
 
   await upsertGuildDiagnostic(env.DB, {
     guildId,
     name: botAccess.guildNameFromBot ?? authz.guild.name,
     iconHash: botAccess.guildIconFromBot ?? authz.guild.icon,
     installed: botAccess.installationStatus === 'installed',
+    isSuccessfulCheck,
     diagnosticStatus: botAccess.diagnosticStatus,
     summary: botAccess.summary,
     hasAdministrator: botAccess.hasAdministratorGrant === true,
@@ -472,4 +497,41 @@ export async function handleUpdateGuildSettings(
   });
 
   return handleGetGuildDetail(request, env, guildId, fetcher);
+}
+
+export async function handleGetGuildRoles(
+  request: Request,
+  env: Env,
+  guildId: string,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) {
+    return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
+  }
+
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) {
+    return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  }
+
+  const authz = await authorizeGuildLive(auth.accessToken, guildId, fetcher);
+  if (!authz.ok) {
+    return authz.response;
+  }
+
+  const stored = await getAuthorizedGuildRecord(env.DB, guildId);
+  const lastSuccessfulCheckAt = stored?.last_successful_diagnostic_at ?? null;
+
+  const inspection = await fetchGuildRolesInspection(
+    env,
+    {
+      guild: authz.guild,
+      viewerUserId: auth.session.user_id,
+      viewerAuthorityReason: authz.reason,
+      lastSuccessfulCheckAt,
+    },
+    fetcher,
+  );
+
+  return jsonResponse(inspection);
 }

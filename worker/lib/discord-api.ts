@@ -1,11 +1,21 @@
 import type {
   DiagnosticOverallStatus,
+  GuildInstallSupport,
+  GuildRolesResponse,
   InstallationStatus,
   PermissionDiagnosticItem,
   UserAuthorityReason,
 } from '../../shared/types';
-import type { DiscordGuild, DiscordMember, DiscordPartialGuild, DiscordUser, Env } from '../types';
+import type {
+  DiscordChannel,
+  DiscordGuild,
+  DiscordMember,
+  DiscordPartialGuild,
+  DiscordUser,
+  Env,
+} from '../types';
 import { isConfiguredValue } from './http';
+import { buildGuildRolesInspection, parseRawBits } from './roles';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 
@@ -18,13 +28,55 @@ export const DISCORD_PERMISSIONS = {
   READ_MESSAGE_HISTORY: 1n << 16n,
 } as const;
 
+export const DISCORD_INVITE_MINIMAL_PERMISSIONS = '1024'; // VIEW_CHANNEL only (no Administrator)
+
+export function buildGuildInstallSupport(
+  env: Env,
+  guildId: string,
+): GuildInstallSupport {
+  if (!isConfiguredValue(env.DISCORD_CLIENT_ID)) {
+    return {
+      canGenerateInvite: false,
+      inviteUrl: null,
+      requestedPermissionsBitfield: DISCORD_INVITE_MINIMAL_PERMISSIONS,
+      requestedPermissionLabels: ['View Channel'],
+      note: 'Server-specific install links are unavailable until DISCORD_CLIENT_ID is configured on this Worker.',
+    };
+  }
+
+  const invite = new URL('https://discord.com/oauth2/authorize');
+  invite.searchParams.set('client_id', env.DISCORD_CLIENT_ID);
+  invite.searchParams.set('scope', 'bot applications.commands');
+  invite.searchParams.set('permissions', DISCORD_INVITE_MINIMAL_PERMISSIONS);
+  invite.searchParams.set('guild_id', guildId);
+  invite.searchParams.set('disable_guild_select', 'true');
+
+  return {
+    canGenerateInvite: true,
+    inviteUrl: invite.toString(),
+    requestedPermissionsBitfield: DISCORD_INVITE_MINIMAL_PERMISSIONS,
+    requestedPermissionLabels: ['View Channel'],
+    note: 'Invites Intendant directly to this server with View Channel and slash commands only (no Administrator). Opening the invite does not confirm installation until rechecked.',
+  };
+}
+
+export function parseRetryAfterSeconds(headers: Headers): number | null {
+  const raw = headers.get('retry-after');
+  if (!raw) return null;
+  const parsed = Number.parseFloat(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return null;
+  return Math.ceil(parsed);
+}
+
 export type FetchLike = typeof fetch;
 
 export class DiscordApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  retryAfterSeconds: number | null;
+  constructor(status: number, message: string, retryAfterSeconds: number | null = null) {
     super(message);
     this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -207,7 +259,13 @@ export async function fetchUserGuildsLive(
     signal: AbortSignal.timeout(5000),
   });
   if (!resp.ok) {
-    throw new DiscordApiError(resp.status, 'Failed to fetch current Discord guilds');
+    throw new DiscordApiError(
+      resp.status,
+      resp.status === 429
+        ? 'Discord rate-limited server authorization checks'
+        : 'Failed to fetch current Discord guilds',
+      resp.status === 429 ? parseRetryAfterSeconds(resp.headers) : null,
+    );
   }
   return (await resp.json()) as DiscordPartialGuild[];
 }
@@ -258,6 +316,21 @@ export async function inspectBotInstallation(
       };
     }
 
+    if (guildResp.status === 429) {
+      const retryAfter = parseRetryAfterSeconds(guildResp.headers);
+      return {
+        installationStatus: 'unavailable',
+        diagnosticStatus: 'unavailable',
+        hasAdministratorGrant: null,
+        summary: retryAfter
+          ? `Discord rate-limited bot inspection (retry in ~${retryAfter}s); previous checks may be stale.`
+          : 'Discord rate-limited bot inspection; failing closed until rate limit clears.',
+        permissions: [],
+        guildNameFromBot: null,
+        guildIconFromBot: null,
+      };
+    }
+
     if (!guildResp.ok) {
       return {
         installationStatus: 'unavailable',
@@ -277,11 +350,15 @@ export async function inspectBotInstallation(
     });
 
     if (!memberResp.ok) {
+      const retryAfter = memberResp.status === 429 ? parseRetryAfterSeconds(memberResp.headers) : null;
       return {
         installationStatus: 'unavailable',
         diagnosticStatus: 'unavailable',
         hasAdministratorGrant: null,
-        summary: `Could not read bot member roles (HTTP ${memberResp.status}); permissions cannot be verified.`,
+        summary:
+          memberResp.status === 429 && retryAfter
+            ? `Discord rate-limited bot member lookup (retry in ~${retryAfter}s); permissions cannot be verified.`
+            : `Could not read bot member roles (HTTP ${memberResp.status}); permissions cannot be verified.`,
         permissions: [],
         guildNameFromBot: guild.name,
         guildIconFromBot: guild.icon,
@@ -325,5 +402,220 @@ export async function inspectBotInstallation(
       guildNameFromBot: null,
       guildIconFromBot: null,
     };
+  }
+}
+
+export async function fetchGuildRolesInspection(
+  env: Env,
+  params: {
+    guild: DiscordPartialGuild;
+    viewerUserId: string;
+    viewerAuthorityReason: UserAuthorityReason;
+    lastSuccessfulCheckAt: string | null;
+  },
+  fetcher: FetchLike = fetch,
+  timeoutMs = 4000,
+): Promise<GuildRolesResponse> {
+  const checkedAt = new Date().toISOString();
+  const { guild: partialGuild, viewerUserId, viewerAuthorityReason, lastSuccessfulCheckAt } = params;
+
+  const emptyUnavailable = (opts: {
+    installationStatus: InstallationStatus;
+    rateLimited: boolean;
+    retryAfterSeconds: number | null;
+    statusMessage: string;
+    coverageMessage: string;
+  }): GuildRolesResponse => ({
+    guild: {
+      id: partialGuild.id,
+      name: partialGuild.name,
+      iconHash: partialGuild.icon,
+    },
+    checkedAt,
+    lastSuccessfulCheckAt,
+    userAuthority: {
+      authorized: true,
+      reason: viewerAuthorityReason,
+      checkedAt,
+    },
+    installationStatus: opts.installationStatus,
+    rateLimited: opts.rateLimited,
+    retryAfterSeconds: opts.retryAfterSeconds,
+    statusMessage: opts.statusMessage,
+    botRoleContext: {
+      botHasAdministrator: null,
+      botHasManageRoles: null,
+      botHasViewChannel: null,
+      botHighestRoleId: null,
+      botHighestRoleName: null,
+      botHighestRolePosition: null,
+      botRoleIds: [],
+    },
+    channelCoverage: {
+      status: opts.installationStatus === 'not_installed' ? 'unavailable' : 'unknown',
+      checkedVisibleChannels: 0,
+      summary: opts.coverageMessage,
+      unverifiedScopes: [opts.coverageMessage],
+    },
+    roles: [],
+  });
+
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return emptyUnavailable({
+      installationStatus: 'unknown',
+      rateLimited: false,
+      retryAfterSeconds: null,
+      statusMessage:
+        'Bot token is not configured in this Worker environment; server roles cannot be fetched.',
+      coverageMessage: 'Bot token unconfigured; channel coverage unknown.',
+    });
+  }
+
+  try {
+    const guildResp = await fetcher(`${DISCORD_API_BASE}/guilds/${partialGuild.id}`, {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+
+    if (guildResp.status === 403 || guildResp.status === 404) {
+      return emptyUnavailable({
+        installationStatus: 'not_installed',
+        rateLimited: false,
+        retryAfterSeconds: null,
+        statusMessage:
+          'Intendant is not installed on this server yet, so Discord roles cannot be inspected.',
+        coverageMessage:
+          'Bot is not installed; server roles and channel access cannot be checked.',
+      });
+    }
+
+    if (guildResp.status === 429) {
+      const retryAfter = parseRetryAfterSeconds(guildResp.headers);
+      return emptyUnavailable({
+        installationStatus: 'unavailable',
+        rateLimited: true,
+        retryAfterSeconds: retryAfter,
+        statusMessage: retryAfter
+          ? `Discord rate-limited role lookup (retry in ~${retryAfter}s). Failing safely without treating this as a valid check.`
+          : 'Discord rate-limited role lookup. Please wait a moment and retry.',
+        coverageMessage: 'Channel and role data unavailable due to Discord rate limit.',
+      });
+    }
+
+    if (!guildResp.ok) {
+      return emptyUnavailable({
+        installationStatus: 'unavailable',
+        rateLimited: false,
+        retryAfterSeconds: null,
+        statusMessage: `Discord returned HTTP ${guildResp.status} while reading guild roles.`,
+        coverageMessage: 'Channel and role coverage unavailable due to Discord API error.',
+      });
+    }
+
+    const discordGuild = (await guildResp.json()) as DiscordGuild;
+
+    const memberResp = await fetcher(
+      `${DISCORD_API_BASE}/guilds/${partialGuild.id}/members/@me`,
+      {
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+    );
+
+    if (memberResp.status === 429) {
+      const retryAfter = parseRetryAfterSeconds(memberResp.headers);
+      return emptyUnavailable({
+        installationStatus: 'unavailable',
+        rateLimited: true,
+        retryAfterSeconds: retryAfter,
+        statusMessage: retryAfter
+          ? `Discord rate-limited bot membership lookup (retry in ~${retryAfter}s).`
+          : 'Discord rate-limited bot membership lookup.',
+        coverageMessage: 'Bot role ceiling could not be verified during rate limit.',
+      });
+    }
+
+    if (!memberResp.ok) {
+      return emptyUnavailable({
+        installationStatus: 'unavailable',
+        rateLimited: false,
+        retryAfterSeconds: null,
+        statusMessage: `Could not read bot membership (HTTP ${memberResp.status}) to determine Intendant’s role ceiling.`,
+        coverageMessage: 'Channel and role hierarchy could not be verified.',
+      });
+    }
+
+    const botMember = (await memberResp.json()) as DiscordMember;
+
+    // Fetch channels & viewer membership in parallel to evaluate visible channel overwrites safely
+    const viewerPermsFromOAuth = parseRawBits(partialGuild.permissions);
+    const needsViewerMemberLookup =
+      !partialGuild.owner &&
+      discordGuild.owner_id !== viewerUserId &&
+      (viewerPermsFromOAuth & DISCORD_PERMISSIONS.ADMINISTRATOR) === 0n;
+
+    const [channelsAttempt, viewerMemberAttempt] = await Promise.all([
+      fetcher(`${DISCORD_API_BASE}/guilds/${partialGuild.id}/channels`, {
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+        signal: AbortSignal.timeout(timeoutMs),
+      }).catch(() => null),
+      needsViewerMemberLookup
+        ? fetcher(
+            `${DISCORD_API_BASE}/guilds/${partialGuild.id}/members/${viewerUserId}`,
+            {
+              headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+              signal: AbortSignal.timeout(timeoutMs),
+            },
+          ).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    let channels: DiscordChannel[] | null = null;
+    let channelsErrorReason: string | null = null;
+
+    if (!channelsAttempt) {
+      channelsErrorReason =
+        'Timed out fetching Discord channels; channel overwrites are marked Unknown.';
+    } else if (channelsAttempt.status === 429) {
+      channelsErrorReason =
+        'Discord rate-limited channel lookup; channel overwrites are marked Unknown.';
+    } else if (!channelsAttempt.ok) {
+      channelsErrorReason = `Bot could not read server channels (HTTP ${channelsAttempt.status}); channel overwrites are marked Unknown.`;
+    } else {
+      channels = (await channelsAttempt.json()) as DiscordChannel[];
+    }
+
+    let viewerMember: DiscordMember | null = null;
+    if (needsViewerMemberLookup) {
+      if (viewerMemberAttempt && viewerMemberAttempt.ok) {
+        viewerMember = (await viewerMemberAttempt.json()) as DiscordMember;
+      } else if (channels !== null) {
+        channelsErrorReason =
+          'Your server member roles could not be verified against channels, so channel overwrites are hidden and marked Unknown.';
+      }
+    }
+
+    return buildGuildRolesInspection({
+      guild: discordGuild,
+      botMember,
+      channels,
+      channelsErrorReason,
+      viewerUserId,
+      viewerAuthorityReason,
+      viewerMember,
+      viewerIsOwnerFromOAuth: partialGuild.owner,
+      viewerGuildPermsFromOAuth: viewerPermsFromOAuth,
+      checkedAt,
+      lastSuccessfulCheckAt: checkedAt,
+    });
+  } catch {
+    return emptyUnavailable({
+      installationStatus: 'unavailable',
+      rateLimited: false,
+      retryAfterSeconds: null,
+      statusMessage:
+        'Timed out or failed reaching Discord while reading server roles.',
+      coverageMessage: 'Discord request failed; channel coverage unknown.',
+    });
   }
 }

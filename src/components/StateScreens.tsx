@@ -57,7 +57,7 @@ export function EmptyGuildsState({ isFixture }: { isFixture: boolean }) {
             : 'Intendant only shows servers where you currently hold Server Owner, Administrator, or Manage Server permissions.'}
         </EmptyDescription>
       </EmptyHeader>
-      <p className="max-w-md text-xs text-muted-foreground">
+      <p className="max-w-md text-sm font-normal leading-relaxed text-muted-foreground">
         Next step: verify your role in Discord on a server you manage, then sign out and back in.
       </p>
     </Empty>
@@ -84,7 +84,7 @@ export function AccessDeniedState({
         </EmptyTitle>
         <EmptyDescription>{message}</EmptyDescription>
       </EmptyHeader>
-      <p className="max-w-md text-xs text-muted-foreground">
+      <p className="max-w-md text-sm font-normal leading-relaxed text-muted-foreground">
         Settings, permission checks, and audit history are withheld whenever current server authority cannot be verified.
       </p>
     </Empty>
@@ -105,13 +105,13 @@ export function DegradedUnavailableState({
   return (
     <Alert className="bg-card">
       <WifiOff className="size-4" aria-hidden="true" />
-      <AlertTitle className="text-sm font-medium">
+      <AlertTitle className="text-[17px] leading-[1.35] font-semibold">
         Server verification unavailable
       </AlertTitle>
-      <AlertDescription className="mt-2 space-y-3 text-sm text-muted-foreground">
+      <AlertDescription className="mt-2 space-y-3 text-sm font-normal leading-relaxed text-muted-foreground">
         <p>{message}</p>
         {lastChecked ? (
-          <p className="font-mono text-xs tabular-nums">
+          <p className="font-sans text-sm tabular-nums text-foreground">
             {isFixture ? 'Simulated last check:' : 'Last checked:'} {lastChecked}
           </p>
         ) : null}
@@ -136,35 +136,35 @@ export function LiveSignInScreen({
   return (
     <div className="mx-auto max-w-md py-12">
       <Card>
-        <CardHeader className="space-y-1.5">
-          <CardTitle className="text-xl font-semibold">
+        <CardHeader className="space-y-2">
+          <CardTitle className="text-[28px] leading-[1.2] font-semibold">
             Sign in to Intendant
           </CardTitle>
-          <CardDescription>
+          <CardDescription className="text-sm font-normal leading-relaxed">
             Connect your Discord account to inspect installation status, permissions, and audit history for servers you manage.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {configured && signInUrl ? (
             <>
-              <Button asChild className="w-full">
+              <Button asChild className="w-full text-sm font-medium">
                 <a href={signInUrl}>
                   <LogIn className="size-4" aria-hidden="true" />
                   <span>Continue with Discord</span>
                 </a>
               </Button>
-              <p className="text-xs text-muted-foreground">
-                Requests <code className="font-mono">identify</code> and{' '}
-                <code className="font-mono">guilds</code> scopes only. Intendant verifies your server roles directly with Discord before showing server data.
+              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+                Requests <code className="font-mono text-[13px]">identify</code> and{' '}
+                <code className="font-mono text-[13px]">guilds</code> scopes only. Intendant verifies your server roles directly with Discord before showing server data.
               </p>
             </>
           ) : (
             <Alert>
-              <AlertTitle className="text-sm font-medium">
+              <AlertTitle className="text-[17px] leading-[1.35] font-semibold">
                 Discord sign-in is not configured yet
               </AlertTitle>
-              <AlertDescription className="mt-1 text-xs text-muted-foreground leading-relaxed">
-                This environment is missing Discord OAuth variables (<code className="font-mono">DISCORD_CLIENT_ID</code>, <code className="font-mono">DISCORD_CLIENT_SECRET</code>, <code className="font-mono">DISCORD_REDIRECT_URI</code>, <code className="font-mono">SESSION_SECRET</code>, and <code className="font-mono">TOKEN_ENCRYPTION_KEY</code>).
+              <AlertDescription className="mt-1 text-sm font-normal leading-relaxed text-muted-foreground">
+                This environment is missing Discord OAuth variables (<code className="font-mono text-[13px]">DISCORD_CLIENT_ID</code>, <code className="font-mono text-[13px]">DISCORD_CLIENT_SECRET</code>, <code className="font-mono text-[13px]">DISCORD_REDIRECT_URI</code>, <code className="font-mono text-[13px]">SESSION_SECRET</code>, and <code className="font-mono text-[13px]">TOKEN_ENCRYPTION_KEY</code>).
               </AlertDescription>
             </Alert>
           )}

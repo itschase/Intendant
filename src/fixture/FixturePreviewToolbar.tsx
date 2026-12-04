@@ -17,11 +17,11 @@ export function FixturePreviewBanner() {
     <div
       role="region"
       aria-label="Fixture preview notice"
-      className="border-b border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-4 py-1.5 text-xs text-[var(--status-warning-fg)]"
+      className="border-b border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] px-4 py-1.5 text-[13px] text-[var(--status-warning-fg)]"
     >
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
         <span className="font-semibold">
-          FIXTURE PREVIEW — not connected to Discord or Cloudflare
+          Fixture preview — not connected to Discord or Cloudflare
         </span>
         <span>
           Synthetic data only (Alder &amp; Birch). No live OAuth or production writes run here.
@@ -46,9 +46,11 @@ export function FixturePreviewToolbar({
 }: FixturePreviewToolbarProps) {
   const states: Array<{ id: FixtureReviewState; label: string }> = [
     { id: 'normal', label: 'Normal' },
+    { id: 'not_installed', label: 'Bot missing' },
+    { id: 'large_roles', label: 'Large roles' },
     { id: 'loading', label: 'Loading' },
     { id: 'empty', label: 'Empty' },
-    { id: 'denied', label: 'Access Denied' },
+    { id: 'denied', label: 'Access denied' },
     { id: 'unavailable', label: 'Unavailable' },
   ];
 
@@ -56,7 +58,7 @@ export function FixturePreviewToolbar({
     <div className="border-b border-border bg-muted/30">
       <div className="mx-auto flex max-w-5xl flex-col gap-2.5 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:px-6">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted-foreground">
+          <span className="text-[13px] font-medium text-muted-foreground">
             Persona:
           </span>
           <Select
@@ -65,13 +67,13 @@ export function FixturePreviewToolbar({
           >
             <SelectTrigger
               aria-label="Fixture preview persona"
-              className="h-8 w-[240px] bg-background text-xs"
+              className="h-8 w-[260px] bg-background text-sm font-medium"
             >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               {Object.entries(FIXTURE_PERSONAS).map(([id, item]) => (
-                <SelectItem key={id} value={id} className="text-xs">
+                <SelectItem key={id} value={id} className="text-sm font-medium">
                   {item.label}
                 </SelectItem>
               ))}
@@ -84,7 +86,7 @@ export function FixturePreviewToolbar({
           aria-label="Inspect fixture UI state"
           className="flex flex-wrap items-center gap-1.5"
         >
-          <span className="mr-1 text-xs font-medium text-muted-foreground">
+          <span className="mr-1 text-[13px] font-medium text-muted-foreground">
             State:
           </span>
           {states.map((st) => {
@@ -97,7 +99,7 @@ export function FixturePreviewToolbar({
                 size="sm"
                 aria-pressed={active}
                 onClick={() => onChangeState(st.id)}
-                className="h-7 px-2.5 text-xs"
+                className="text-sm font-medium"
               >
                 {st.label}
               </Button>

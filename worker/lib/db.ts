@@ -6,6 +6,7 @@ export interface StoredGuildRow {
   icon_hash: string | null;
   installed_at: string | null;
   last_diagnostic_at: string | null;
+  last_successful_diagnostic_at: string | null;
   last_diagnostic_status: DiagnosticOverallStatus;
   last_diagnostic_summary: string | null;
   bot_has_administrator: number;
@@ -23,7 +24,8 @@ export async function getGuildSummariesForAuthorizedIds(
   const stmt = db
     .prepare(
       `SELECT g.id, g.name, g.icon_hash, g.installed_at, g.last_diagnostic_at,
-              g.last_diagnostic_status, g.last_diagnostic_summary, g.bot_has_administrator,
+              g.last_successful_diagnostic_at, g.last_diagnostic_status,
+              g.last_diagnostic_summary, g.bot_has_administrator,
               s.diagnostics_enabled
        FROM guilds g
        LEFT JOIN guild_settings s ON s.guild_id = g.id
@@ -45,7 +47,8 @@ export async function getAuthorizedGuildRecord(
   const row = await db
     .prepare(
       `SELECT g.id, g.name, g.icon_hash, g.installed_at, g.last_diagnostic_at,
-              g.last_diagnostic_status, g.last_diagnostic_summary, g.bot_has_administrator,
+              g.last_successful_diagnostic_at, g.last_diagnostic_status,
+              g.last_diagnostic_summary, g.bot_has_administrator,
               s.diagnostics_enabled
        FROM guilds g
        LEFT JOIN guild_settings s ON s.guild_id = g.id
@@ -63,6 +66,7 @@ export async function upsertGuildDiagnostic(
     name: string;
     iconHash: string | null;
     installed: boolean;
+    isSuccessfulCheck: boolean;
     diagnosticStatus: DiagnosticOverallStatus;
     summary: string;
     hasAdministrator: boolean;
@@ -70,19 +74,21 @@ export async function upsertGuildDiagnostic(
   },
 ): Promise<void> {
   const installedAt = params.installed ? params.checkedAt : null;
+  const lastSuccessfulAt = params.isSuccessfulCheck ? params.checkedAt : null;
   await db
     .prepare(
       `INSERT INTO guilds (
-         id, name, icon_hash, installed_at, last_diagnostic_at,
+         id, name, icon_hash, installed_at, last_diagnostic_at, last_successful_diagnostic_at,
          last_diagnostic_status, last_diagnostic_summary, bot_has_administrator,
          created_at, updated_at
        )
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(id) DO UPDATE SET
          name = excluded.name,
          icon_hash = excluded.icon_hash,
          installed_at = COALESCE(guilds.installed_at, excluded.installed_at),
          last_diagnostic_at = excluded.last_diagnostic_at,
+         last_successful_diagnostic_at = COALESCE(excluded.last_successful_diagnostic_at, guilds.last_successful_diagnostic_at),
          last_diagnostic_status = excluded.last_diagnostic_status,
          last_diagnostic_summary = excluded.last_diagnostic_summary,
          bot_has_administrator = excluded.bot_has_administrator,
@@ -94,6 +100,7 @@ export async function upsertGuildDiagnostic(
       params.iconHash,
       installedAt,
       params.checkedAt,
+      lastSuccessfulAt,
       params.diagnosticStatus,
       params.summary,
       params.hasAdministrator ? 1 : 0,

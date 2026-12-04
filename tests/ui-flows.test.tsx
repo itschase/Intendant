@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { GuildDetail, GuildSummary, SessionResponse } from '../shared/types';
+import type {
+  GuildDetail,
+  GuildRolesResponse,
+  GuildSummary,
+  SessionResponse,
+} from '../shared/types';
 import App from '../src/App';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 import { FixtureAppRoot } from '../src/fixture/FixtureAppRoot';
@@ -13,16 +18,24 @@ let matchMediaMatches = false;
 beforeAll(() => {
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
-    value: (query: string) => ({
-      matches: matchMediaMatches && query.includes('max-width'),
-      media: query,
-      onchange: null,
-      addListener: () => {},
-      removeListener: () => {},
-      addEventListener: () => {},
-      removeEventListener: () => {},
-      dispatchEvent: () => false,
-    }),
+    value: (query: string) => {
+      let matches = false;
+      if (query.includes('max-width')) {
+        matches = matchMediaMatches;
+      } else if (query.includes('min-width: 1024px')) {
+        matches = window.innerWidth >= 1024;
+      }
+      return {
+        matches,
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      };
+    },
   });
 
   if (!Element.prototype.scrollIntoView) {
@@ -43,6 +56,89 @@ afterEach(() => {
   window.localStorage.clear();
   document.documentElement.classList.remove('dark');
 });
+
+function makeStubRoles(g: GuildSummary): GuildRolesResponse {
+  return {
+    guild: { id: g.id, name: g.name, iconHash: g.iconHash },
+    checkedAt: '2026-12-04T20:00:00Z',
+    lastSuccessfulCheckAt: '2026-12-04T20:00:00Z',
+    userAuthority: {
+      authorized: true,
+      reason: g.authorityReason,
+      checkedAt: '2026-12-04T20:00:00Z',
+    },
+    installationStatus: g.installationStatus,
+    rateLimited: false,
+    retryAfterSeconds: null,
+    statusMessage: `Loaded 2 roles for ${g.name}.`,
+    botRoleContext: {
+      botHasAdministrator: false,
+      botHasManageRoles: true,
+      botHasViewChannel: true,
+      botHighestRoleId: `${g.id}1`,
+      botHighestRoleName: 'Intendant',
+      botHighestRolePosition: 1,
+      botRoleIds: [`${g.id}1`],
+    },
+    channelCoverage: {
+      status: 'partial_verified',
+      checkedVisibleChannels: 1,
+      summary: `Checked 1 visible channel in ${g.name}.`,
+      unverifiedScopes: ['Threads are not covered.'],
+    },
+    roles: [
+      {
+        id: `${g.id}1`,
+        name: 'Intendant',
+        position: 1,
+        colorHex: null,
+        hoist: false,
+        mentionable: false,
+        isEveryone: false,
+        managed: true,
+        managedReason: 'Integration role bound automatically to a Discord bot application.',
+        botHoldsRole: true,
+        isBotHighestRole: true,
+        hierarchyRelation: 'bot_highest',
+        hierarchyExplanation: `This is Intendant’s highest role in ${g.name}.`,
+        manageability: 'blocked_managed',
+        manageabilityExplanation: 'Integration role cannot be assigned manually.',
+        rawPermissions: String(1n << 28n),
+        hasAdministrator: false,
+        meaningfulPermissions: [
+          {
+            key: 'manage_roles',
+            label: 'Manage Roles',
+            category: 'management',
+            description: 'Can manage roles below its highest role.',
+          },
+        ],
+        channelOverwrites: [],
+      },
+      {
+        id: g.id,
+        name: '@everyone',
+        position: 0,
+        colorHex: null,
+        hoist: false,
+        mentionable: false,
+        isEveryone: true,
+        managed: false,
+        managedReason: null,
+        botHoldsRole: true,
+        isBotHighestRole: false,
+        hierarchyRelation: 'everyone',
+        hierarchyExplanation: '@everyone is position 0.',
+        manageability: 'blocked_everyone',
+        manageabilityExplanation: '@everyone cannot be assigned.',
+        rawPermissions: '0',
+        hasAdministrator: false,
+        meaningfulPermissions: [],
+        channelOverwrites: [],
+      },
+    ],
+  };
+}
 
 describe('Intendant UI flows and state isolation', () => {
   it('defaults to dark theme, toggles to light theme, and opens the account dropdown menu', async () => {
@@ -99,7 +195,10 @@ describe('Intendant UI flows and state isolation', () => {
     // Starts on Alder Community (healthy)
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
     expect(screen.getByText(/No server issues flagged/i)).toBeInTheDocument();
-    expect(screen.getByText(/FIXTURE PREVIEW — not connected to Discord or Cloudflare/i)).toBeInTheDocument();
+    expect(screen.getByText(/Fixture preview — not connected to Discord or Cloudflare/i)).toBeInTheDocument();
+
+    // No uppercase utility classes on headings or section labels
+    expect(document.querySelectorAll('.uppercase').length).toBe(0);
 
     // Open an audit record dialog from Overview
     const alderAuditRow = screen.getByRole('button', {
@@ -135,6 +234,209 @@ describe('Intendant UI flows and state isolation', () => {
     expect(activityMatches.length).toBeGreaterThan(0);
   });
 
+  it('shows Setup actionable checklist, invite-to-recheck flow, and missing-permission remediation', async () => {
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+
+    // Navigate to Setup on Alder (healthy)
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Setup$/i }));
+    expect(await screen.findByRole('heading', { name: 'Setup' })).toBeInTheDocument();
+    expect(screen.getByText(/What needs doing/i)).toBeInTheDocument();
+    expect(screen.getByText(/1\. Account can manage this server/i)).toBeInTheDocument();
+    expect(screen.getByText(/2\. Intendant bot installed/i)).toBeInTheDocument();
+    expect(screen.getByText(/3\. Bot baseline permissions verified/i)).toBeInTheDocument();
+    expect(screen.getByText(/4\. Enable Diagnostics/i)).toBeInTheDocument();
+
+    // Switch to Birch Workshop (missing View Channel)
+    fireEvent.click(screen.getByLabelText('Server'));
+    fireEvent.click(await screen.findByRole('option', { name: /Birch Workshop/i }));
+    expect(
+      await screen.findByText(/open Server Settings → Roles → Intendant and enable View Channel/i),
+    ).toBeInTheDocument();
+
+    // Switch fixture review state to Bot missing (remounts App at Overview), then open Setup
+    fireEvent.click(screen.getByRole('button', { name: /Bot missing/i }));
+    expect(
+      (await screen.findAllByText(/Intendant is not installed on this server/i)).length,
+    ).toBeGreaterThan(0);
+    const sidebarAfterReset = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebarAfterReset).getByRole('button', { name: /^Setup$/i }));
+    expect(
+      await screen.findByText(/In production, Setup generates a server-specific Discord invite here/i),
+    ).toBeInTheDocument();
+  });
+
+  it('supports server-specific invite and explicit installation recheck in live Setup mode', async () => {
+    let installed = false;
+    const guild: GuildSummary = {
+      id: '300000000000000003',
+      name: 'Cedar Guild',
+      iconHash: null,
+      authorityReason: 'owner',
+      installationStatus: 'not_installed',
+      diagnosticStatus: 'not_installed',
+      diagnosticsEnabled: true,
+      lastDiagnosticAt: '2026-12-04T20:00:00Z',
+      lastSuccessfulCheckAt: null,
+    };
+
+    const makeDetail = (): GuildDetail => ({
+      guild: {
+        ...guild,
+        installationStatus: installed ? 'installed' : 'not_installed',
+        diagnosticStatus: installed ? 'healthy' : 'not_installed',
+        lastSuccessfulCheckAt: installed ? '2026-12-04T20:05:00Z' : null,
+      },
+      userAuthority: { authorized: true, reason: 'owner', checkedAt: '2026-12-04T20:05:00Z' },
+      botAccess: {
+        installationStatus: installed ? 'installed' : 'not_installed',
+        hasAdministratorGrant: installed ? false : null,
+        checkedAt: '2026-12-04T20:05:00Z',
+        lastSuccessfulCheckAt: installed ? '2026-12-04T20:05:00Z' : null,
+        summary: installed ? 'Bot installed with minimal permissions.' : 'Bot not installed.',
+        permissions: [],
+        channelScopeNote: 'Server-level scope.',
+      },
+      installSupport: {
+        canGenerateInvite: true,
+        inviteUrl:
+          'https://discord.com/oauth2/authorize?client_id=123&scope=bot%20applications.commands&permissions=1024&guild_id=300000000000000003&disable_guild_select=true',
+        requestedPermissionsBitfield: '1024',
+        requestedPermissionLabels: ['View Channel'],
+        note: 'Uses minimal permissions (View Channel + slash commands). Opening the link does not confirm installation.',
+      },
+      module: {
+        id: 'diagnostics',
+        name: 'Diagnostics',
+        enabled: true,
+        description: 'Diagnostics description.',
+      },
+      attention: [],
+      auditEvents: [],
+    });
+
+    const adapter: IntendantAdapter = {
+      mode: 'live',
+      signInUrl: '/api/auth/login',
+      getSession: async (): Promise<SessionResponse> => ({
+        authenticated: true,
+        configured: true,
+        user: { id: '1', username: 'chase', globalName: 'Chase', avatarHash: null },
+        csrfToken: 'csrf',
+      }),
+      listGuilds: async () => [guild],
+      getGuildDetail: async () => makeDetail(),
+      getGuildRoles: async () => makeStubRoles(guild),
+      refreshDiagnostics: async () => {
+        installed = true;
+        return makeDetail();
+      },
+      setDiagnosticsEnabled: async () => makeDetail(),
+      signOut: async () => {},
+    };
+
+    render(<App adapter={adapter} />);
+    expect(await screen.findByRole('heading', { name: 'Cedar Guild' })).toBeInTheDocument();
+
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Setup$/i }));
+    const inviteLink = await screen.findByRole('link', {
+      name: /Invite Intendant to Cedar Guild/i,
+    });
+    expect(inviteLink).toHaveAttribute('href', expect.stringContaining('permissions=1024'));
+    expect(inviteLink).toHaveAttribute('href', expect.stringContaining('guild_id=300000000000000003'));
+
+    // Clicking invite link marks awaiting recheck rather than assuming installation
+    fireEvent.click(inviteLink);
+    expect(
+      await screen.findByText(/Opening the link does not confirm installation/i),
+    ).toBeInTheDocument();
+
+    const recheckButton = screen.getByRole('button', { name: /Recheck installation/i });
+    fireEvent.click(recheckButton);
+
+    await waitFor(() => {
+      expect(screen.queryByRole('link', { name: /Invite Intendant to Cedar Guild/i })).not.toBeInTheDocument();
+    });
+    expect(screen.getByText(/Confirmed in Cedar Guild/i)).toBeInTheDocument();
+  });
+
+  it('renders Roles & Permissions with hierarchy vs permissions separation, search, filters, and large/error states', async () => {
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Roles & Permissions/i }));
+    expect(await screen.findByRole('heading', { name: 'Example Roles & Permissions' })).toBeInTheDocument();
+
+    // First selected role is Community Admin (position 5, above bot ceiling)
+    expect(await screen.findByRole('heading', { name: 'Community Admin' })).toBeInTheDocument();
+    expect(screen.getByText(/Grants full server-wide control and bypasses all channel permission denies/i)).toBeInTheDocument();
+
+    // Inspect Moderator (manageable + visible channel overwrite #announcements)
+    const modRow = screen.getByRole('button', { name: /Moderator/i });
+    fireEvent.click(modRow);
+    const detailPanel = screen.getByLabelText('Selected role details');
+    expect(await within(detailPanel).findByRole('heading', { name: 'Moderator' })).toBeInTheDocument();
+    expect(within(detailPanel).getByText('#announcements')).toBeInTheDocument();
+    expect(within(detailPanel).getByText(/Timeout Members/i)).toBeInTheDocument();
+
+    // Switch to Birch Workshop (lacks Manage Roles & View Channel)
+    fireEvent.click(screen.getByLabelText('Server'));
+    fireEvent.click(await screen.findByRole('option', { name: /Birch Workshop/i }));
+    expect((await screen.findAllByText(/Intendant \(Limited\)/i)).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Needs Manage Roles/i).length).toBeGreaterThan(0);
+
+    // Exercise Large roles (59 roles) + Search + Filter
+    fireEvent.click(screen.getByRole('button', { name: /Large roles/i }));
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Roles & Permissions/i }));
+    expect(await screen.findByText(/Showing 59 of 59/i)).toBeInTheDocument();
+
+    const searchInput = screen.getByLabelText('Search roles or permissions');
+    fireEvent.change(searchInput, { target: { value: 'Hardware #14' } });
+    expect(await screen.findByText(/Showing 1 of 59/i)).toBeInTheDocument();
+    fireEvent.change(searchInput, { target: { value: '' } });
+
+    const filterGroup = screen.getByRole('group', { name: 'Filter roles' });
+    fireEvent.click(within(filterGroup).getByRole('button', { name: /Above bot/i }));
+    expect(await screen.findByText(/Showing 1 of 59/i)).toBeInTheDocument();
+
+    // Exercise Bot missing + Unavailable states on Roles & Permissions
+    fireEvent.click(screen.getByRole('button', { name: /Bot missing/i }));
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Roles & Permissions/i }));
+    expect(await screen.findByText(/Intendant is not installed on/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Unavailable/i }));
+    expect(await screen.findByText(/Server verification unavailable/i)).toBeInTheDocument();
+  });
+
+  it('opens Role details in a mobile Sheet when viewport width is narrow', async () => {
+    matchMediaMatches = true;
+    window.innerWidth = 375;
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+
+    // Open mobile nav sheet and go to Roles & Permissions
+    fireEvent.click(screen.getAllByRole('button', { name: /Toggle Sidebar/i })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /Roles & Permissions/i }));
+
+    expect(await screen.findByRole('heading', { name: 'Example Roles & Permissions' })).toBeInTheDocument();
+    const modRow = await screen.findByRole('button', { name: /Moderator/i });
+    fireEvent.click(modRow);
+
+    const detailSheet = await screen.findByRole('dialog');
+    expect(detailSheet).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Role details' })).toBeInTheDocument();
+    expect(screen.getByText('#announcements')).toBeInTheDocument();
+
+    fireEvent.keyDown(detailSheet, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+  });
+
   it('exercises all fixture review states (empty, denied, unavailable, loading)', async () => {
     const emptyAdapter = new FixturePreviewAdapter('dual_operator', 'empty');
     const { unmount: unmountEmpty } = render(<App adapter={emptyAdapter} />);
@@ -156,9 +458,11 @@ describe('Intendant UI flows and state isolation', () => {
     expect(screen.getByRole('status', { name: /Loading server diagnostics/i })).toBeInTheDocument();
   });
 
-  it('prevents stale responses from overwriting the newly selected server during rapid switching', async () => {
+  it('prevents stale responses from overwriting the newly selected server during rapid switching across Overview and Roles', async () => {
     let resolveGuildA!: (value: GuildDetail) => void;
     let resolveGuildB!: (value: GuildDetail) => void;
+    let resolveRolesA!: (value: GuildRolesResponse) => void;
+    let resolveRolesB!: (value: GuildRolesResponse) => void;
 
     const guilds: GuildSummary[] = [
       {
@@ -170,6 +474,7 @@ describe('Intendant UI flows and state isolation', () => {
         diagnosticStatus: 'healthy',
         diagnosticsEnabled: true,
         lastDiagnosticAt: '2026-12-04T20:00:00Z',
+        lastSuccessfulCheckAt: '2026-12-04T20:00:00Z',
       },
       {
         id: '200000000000000002',
@@ -180,6 +485,7 @@ describe('Intendant UI flows and state isolation', () => {
         diagnosticStatus: 'healthy',
         diagnosticsEnabled: true,
         lastDiagnosticAt: '2026-12-04T20:00:00Z',
+        lastSuccessfulCheckAt: '2026-12-04T20:00:00Z',
       },
     ];
 
@@ -190,9 +496,17 @@ describe('Intendant UI flows and state isolation', () => {
         installationStatus: 'installed',
         hasAdministratorGrant: false,
         checkedAt: '2026-12-04T20:00:00Z',
+        lastSuccessfulCheckAt: '2026-12-04T20:00:00Z',
         summary: `Summary for ${g.name}`,
         permissions: [],
         channelScopeNote: 'Server-level verified.',
+      },
+      installSupport: {
+        canGenerateInvite: true,
+        inviteUrl: `https://discord.com/oauth2/authorize?guild_id=${g.id}&permissions=1024`,
+        requestedPermissionsBitfield: '1024',
+        requestedPermissionLabels: ['View Channel'],
+        note: 'Minimal invite.',
       },
       module: {
         id: 'diagnostics',
@@ -229,6 +543,16 @@ describe('Intendant UI flows and state isolation', () => {
           resolveGuildB = res;
         });
       },
+      getGuildRoles: async (guildId: string) => {
+        if (guildId === guilds[0].id) {
+          return new Promise((res) => {
+            resolveRolesA = res;
+          });
+        }
+        return new Promise((res) => {
+          resolveRolesB = res;
+        });
+      },
       refreshDiagnostics: async () => makeDetail(guilds[1]),
       setDiagnosticsEnabled: async () => makeDetail(guilds[1]),
       signOut: async () => {},
@@ -260,6 +584,29 @@ describe('Intendant UI flows and state isolation', () => {
       expect(screen.getByRole('heading', { name: 'Birch Server' })).toBeInTheDocument();
     });
     expect(screen.queryByRole('heading', { name: 'Alder Server' })).not.toBeInTheDocument();
+
+    // Now navigate to Roles & Permissions on Birch -> switch to Alder -> switch back to Birch
+    fireEvent.click(screen.getByRole('button', { name: /Roles & Permissions/i }));
+    resolveRolesB(makeStubRoles(guilds[1]));
+    expect(await screen.findByText(/Checked 1 visible channel in Birch Server/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Server'));
+    fireEvent.click(await screen.findByRole('option', { name: /Alder Server/i }));
+    resolveGuildA(makeDetail(guilds[0]));
+
+    fireEvent.click(screen.getByLabelText('Server'));
+    fireEvent.click(await screen.findByRole('option', { name: /Birch Server/i }));
+    resolveGuildB(makeDetail(guilds[1]));
+    resolveRolesB(makeStubRoles(guilds[1]));
+
+    expect(await screen.findByText(/Checked 1 visible channel in Birch Server/i)).toBeInTheDocument();
+
+    // Stale Alder roles resolves last — must NOT overwrite Birch roles
+    resolveRolesA(makeStubRoles(guilds[0]));
+    await waitFor(() => {
+      expect(screen.getByText(/Checked 1 visible channel in Birch Server/i)).toBeInTheDocument();
+    });
+    expect(screen.queryByText(/Checked 1 visible channel in Alder Server/i)).not.toBeInTheDocument();
   });
 
   it('wires sign-in routing, diagnostics toggle feedback, and inline refresh error handling in live mode', async () => {
@@ -274,6 +621,9 @@ describe('Intendant UI flows and state isolation', () => {
       }),
       listGuilds: async () => [],
       getGuildDetail: async () => {
+        throw new Error('unused');
+      },
+      getGuildRoles: async () => {
         throw new Error('unused');
       },
       refreshDiagnostics: async () => {
@@ -300,6 +650,7 @@ describe('Intendant UI flows and state isolation', () => {
       diagnosticStatus: 'healthy',
       diagnosticsEnabled: true,
       lastDiagnosticAt: '2026-12-04T20:00:00Z',
+      lastSuccessfulCheckAt: '2026-12-04T20:00:00Z',
     };
     let diagnosticsEnabled = true;
     const makeLiveDetail = (): GuildDetail => ({
@@ -309,9 +660,17 @@ describe('Intendant UI flows and state isolation', () => {
         installationStatus: 'installed',
         hasAdministratorGrant: false,
         checkedAt: '2026-12-04T20:00:00Z',
+        lastSuccessfulCheckAt: '2026-12-04T20:00:00Z',
         summary: 'Minimal permissions verified.',
         permissions: [],
         channelScopeNote: 'Server-level verified.',
+      },
+      installSupport: {
+        canGenerateInvite: true,
+        inviteUrl: 'https://discord.com/oauth2/authorize?guild_id=100000000000000001&permissions=1024',
+        requestedPermissionsBitfield: '1024',
+        requestedPermissionLabels: ['View Channel'],
+        note: 'Minimal invite.',
       },
       module: {
         id: 'diagnostics',
@@ -342,6 +701,7 @@ describe('Intendant UI flows and state isolation', () => {
       }),
       listGuilds: async () => [guild],
       getGuildDetail: async () => makeLiveDetail(),
+      getGuildRoles: async () => makeStubRoles(guild),
       refreshDiagnostics: refreshSpy,
       setDiagnosticsEnabled: toggleSpy,
       signOut: async () => {},
@@ -355,8 +715,9 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByText(/Discord temporarily rate-limited/i)).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Live Guild' })).toBeInTheDocument();
 
-    // Navigate to Setup & Permissions and toggle Diagnostics switch
-    fireEvent.click(screen.getByRole('button', { name: /Setup & Permissions/i }));
+    // Navigate to Setup and toggle Diagnostics switch
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Setup$/i }));
     const switchEl = await screen.findByRole('switch', { name: /Enable Diagnostics/i });
     fireEvent.click(switchEl);
 

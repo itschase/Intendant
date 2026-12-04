@@ -1,4 +1,4 @@
-import { Activity, LayoutDashboard, SlidersHorizontal } from 'lucide-react';
+import { Activity, LayoutDashboard, Shield, SlidersHorizontal } from 'lucide-react';
 import type { GuildSummary } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import {
@@ -23,7 +23,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 
-export type NavTab = 'overview' | 'setup' | 'activity';
+export type NavTab = 'overview' | 'setup' | 'roles' | 'activity';
 
 interface AppSidebarProps {
   guilds: GuildSummary[];
@@ -40,7 +40,8 @@ const NAV_ITEMS: Array<{
   icon: typeof LayoutDashboard;
 }> = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'setup', label: 'Setup & Permissions', icon: SlidersHorizontal },
+  { id: 'setup', label: 'Setup', icon: SlidersHorizontal },
+  { id: 'roles', label: 'Roles & Permissions', icon: Shield },
   { id: 'activity', label: 'Activity', icon: Activity },
 ];
 
@@ -59,11 +60,11 @@ export function AppSidebar({
     <Sidebar collapsible="offcanvas">
       <SidebarHeader className="gap-3 border-b border-sidebar-border px-3 py-3">
         <div className="flex items-center justify-between px-1">
-          <span className="text-base font-semibold tracking-tight text-sidebar-foreground">
+          <span className="text-[18px] leading-[1.35] font-semibold text-sidebar-foreground">
             Intendant
           </span>
           {isFixture ? (
-            <span className="text-[11px] font-medium text-muted-foreground">
+            <span className="text-[13px] font-medium text-muted-foreground">
               Demo
             </span>
           ) : null}
@@ -73,7 +74,7 @@ export function AppSidebar({
           <div className="space-y-1.5">
             <span
               id="sidebar-server-picker-label"
-              className="block px-1 text-xs font-medium text-muted-foreground"
+              className="block px-1 text-sm font-medium text-muted-foreground"
             >
               Server
             </span>
@@ -86,13 +87,13 @@ export function AppSidebar({
             >
               <SelectTrigger
                 aria-labelledby="sidebar-server-picker-label"
-                className="h-9 w-full bg-background text-sm hover:bg-accent/60 dark:bg-background dark:hover:bg-accent/60"
+                className="h-9 w-full bg-background text-sm font-medium hover:bg-accent/60 dark:bg-background dark:hover:bg-accent/60"
               >
                 <SelectValue placeholder="Select server" />
               </SelectTrigger>
               <SelectContent>
                 {guilds.map((guild) => (
-                  <SelectItem key={guild.id} value={guild.id}>
+                  <SelectItem key={guild.id} value={guild.id} className="text-sm font-medium">
                     <span className="flex min-w-0 items-center gap-2">
                       <GuildAvatar name={guild.name} size="sm" />
                       <span className="truncate">{guild.name}</span>
@@ -107,7 +108,9 @@ export function AppSidebar({
 
       <SidebarContent>
         <SidebarGroup>
-          <SidebarGroupLabel>Workspace</SidebarGroupLabel>
+          <SidebarGroupLabel className="text-[13px] font-medium">
+            Workspace
+          </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
               {NAV_ITEMS.map((item) => {
@@ -117,6 +120,7 @@ export function AppSidebar({
                   <SidebarMenuItem key={item.id}>
                     <SidebarMenuButton
                       isActive={active}
+                      className="h-9 text-sm font-medium"
                       onClick={() => {
                         onSelectTab(item.id);
                         setOpenMobile(false);
@@ -135,12 +139,12 @@ export function AppSidebar({
 
       {selectedGuild ? (
         <SidebarFooter className="border-t border-sidebar-border px-4 py-3">
-          <div className="space-y-0.5 text-xs text-muted-foreground">
+          <div className="space-y-1 text-sm text-muted-foreground">
             <p className="truncate font-medium text-sidebar-foreground">
               {selectedGuild.name}
             </p>
-            <p className="truncate font-mono text-[11px] tabular-nums">
-              ID {selectedGuild.id}
+            <p className="truncate text-[13px]">
+              Server ID <span className="font-mono tabular-nums">{selectedGuild.id}</span>
             </p>
           </div>
         </SidebarFooter>

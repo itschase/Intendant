@@ -229,12 +229,17 @@ export async function handleDiscordInteraction(
             ? 'unavailable'
             : 'unknown';
 
+  const isSuccessfulCheck =
+    botAccess.installationStatus === 'installed' ||
+    botAccess.installationStatus === 'not_installed';
+
   try {
     await upsertGuildDiagnostic(env.DB, {
       guildId,
       name: botAccess.guildNameFromBot ?? `Guild ${guildId}`,
       iconHash: botAccess.guildIconFromBot,
       installed: botAccess.installationStatus === 'installed',
+      isSuccessfulCheck,
       diagnosticStatus: botAccess.diagnosticStatus,
       summary: botAccess.summary,
       hasAdministrator: botAccess.hasAdministratorGrant === true,

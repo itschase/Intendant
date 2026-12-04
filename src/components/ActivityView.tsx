@@ -73,11 +73,11 @@ export function ActivityView({
 
   return (
     <div className="space-y-6">
-      <div className="space-y-1">
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">
+      <div className="space-y-1.5">
+        <h1 className="text-[28px] sm:text-[30px] leading-[1.2] font-semibold text-foreground">
           {isFixture ? 'Example Activity' : 'Activity'}
         </h1>
-        <p className="text-sm text-muted-foreground">
+        <p className="text-sm font-normal leading-relaxed text-muted-foreground">
           {isFixture
             ? `Simulated audit history for ${detail.guild.name}. Select any row to inspect details.`
             : `Audit history scoped to ${detail.guild.name}. Select any row to inspect details.`}
@@ -100,7 +100,7 @@ export function ActivityView({
                 size="sm"
                 onClick={() => setOutcomeFilter(btn.value)}
                 aria-pressed={active}
-                className="h-8 px-2.5 text-xs"
+                className="text-sm font-medium"
               >
                 {btn.label}
               </Button>
@@ -108,7 +108,7 @@ export function ActivityView({
           })}
         </div>
 
-        <div className="relative w-full sm:w-64">
+        <div className="relative w-full sm:w-72">
           <Search
             className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
             aria-hidden="true"
@@ -119,7 +119,7 @@ export function ActivityView({
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter by actor or summary"
             aria-label="Filter activity by actor or summary"
-            className="h-8 pl-8 text-xs"
+            className="h-8 pl-8 text-sm font-normal"
           />
         </div>
       </div>
@@ -137,7 +137,7 @@ export function ActivityView({
               <EmptyDescription>
                 {hasActiveFilters
                   ? `No records for ${detail.guild.name} match the current filter.`
-                  : `Run /intendant check in Discord or run a check from Overview to record the first entry.`}
+                  : 'Run /intendant check in Discord or run a check from Overview to record the first entry.'}
               </EmptyDescription>
             </EmptyHeader>
             {hasActiveFilters ? (
@@ -181,22 +181,24 @@ export function ActivityView({
                         }
                       }}
                     >
-                      <TableCell className="pl-5 font-medium text-foreground">
-                        <div>{formatActionLabel(record.action)}</div>
-                        <div className="text-xs font-normal text-muted-foreground">
+                      <TableCell className="pl-5 align-top whitespace-normal">
+                        <div className="font-medium text-foreground">
+                          {formatActionLabel(record.action)}
+                        </div>
+                        <div className="text-sm font-normal leading-relaxed text-muted-foreground">
                           {record.summary}
                         </div>
                       </TableCell>
-                      <TableCell className="text-sm text-foreground">
+                      <TableCell className="text-sm font-normal text-foreground align-top">
                         {record.actorLabel}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="align-top">
                         <StatusBadge
                           tone={outcomeToTone(record.outcome)}
                           label={outcomeLabel(record.outcome)}
                         />
                       </TableCell>
-                      <TableCell className="pr-5 text-right text-xs tabular-nums text-muted-foreground">
+                      <TableCell className="pr-5 text-right text-sm font-normal tabular-nums text-muted-foreground align-top">
                         {formatLocalTime(record.createdAt, isFixture)}
                       </TableCell>
                     </TableRow>
@@ -223,19 +225,19 @@ export function ActivityView({
                     />
                   </div>
                   <Separator className="my-0.5" />
-                  <dl className="grid grid-cols-2 gap-2 text-xs">
+                  <dl className="grid grid-cols-2 gap-2 text-sm">
                     <div>
-                      <dt className="text-muted-foreground">Actor</dt>
-                      <dd className="font-medium text-foreground">{record.actorLabel}</dd>
+                      <dt className="text-[13px] text-muted-foreground">Actor</dt>
+                      <dd className="font-normal text-foreground">{record.actorLabel}</dd>
                     </div>
                     <div>
-                      <dt className="text-muted-foreground">Time</dt>
-                      <dd className="tabular-nums text-foreground">
+                      <dt className="text-[13px] text-muted-foreground">Time</dt>
+                      <dd className="font-normal tabular-nums text-foreground">
                         {formatLocalTime(record.createdAt, isFixture)}
                       </dd>
                     </div>
                   </dl>
-                  <p className="text-xs text-muted-foreground leading-relaxed">
+                  <p className="text-sm font-normal leading-relaxed text-muted-foreground">
                     {record.summary}
                   </p>
                 </button>

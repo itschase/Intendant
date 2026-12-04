@@ -3,6 +3,7 @@ import { LogOut, Moon, Sun } from 'lucide-react';
 import type {
   AuditRecord,
   GuildDetail,
+  GuildRolesResponse,
   GuildSummary,
   SessionResponse,
 } from '../shared/types';
@@ -11,6 +12,7 @@ import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { OverviewView } from '@/components/OverviewView';
+import { RolesPermissionsView } from '@/components/RolesPermissionsView';
 import { SetupView } from '@/components/SetupView';
 import {
   AccessDeniedState,
@@ -60,7 +62,8 @@ function getInitialTheme(): 'dark' | 'light' {
 
 const SECTION_LABELS: Record<NavTab, string> = {
   overview: 'Overview',
-  setup: 'Setup & Permissions',
+  setup: 'Setup',
+  roles: 'Roles & Permissions',
   activity: 'Activity',
 };
 
@@ -77,19 +80,25 @@ export default function App({
   const [guilds, setGuilds] = useState<GuildSummary[]>([]);
   const [selectedGuildId, setSelectedGuildId] = useState<string | null>(null);
   const [guildDetail, setGuildDetail] = useState<GuildDetail | null>(null);
+  const [rolesData, setRolesData] = useState<GuildRolesResponse | null>(null);
 
   const [loadingSession, setLoadingSession] = useState(true);
   const [loadingGuilds, setLoadingGuilds] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
-  const [mutating, setMutating] = useState(false);
+  const [loadingRoles, setLoadingRoles] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [toggling, setToggling] = useState(false);
 
   const [viewError, setViewError] = useState<AdapterError | null>(null);
+  const [rolesError, setRolesError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [selectedAudit, setSelectedAudit] = useState<AuditRecord | null>(null);
 
-  // Monotonically increasing request counter to drop stale responses during rapid server switches
+  // Monotonically increasing request counters to drop stale responses during rapid server switches
   const detailRequestSeqRef = useRef(0);
+  const rolesRequestSeqRef = useRef(0);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -105,18 +114,59 @@ export default function App({
     }
   }, [theme]);
 
+  const loadGuildRoles = async (guildId: string) => {
+    const reqId = ++rolesRequestSeqRef.current;
+    setLoadingRoles(true);
+    setRolesError(null);
+
+    try {
+      const data = await adapter.getGuildRoles(guildId);
+      if (reqId !== rolesRequestSeqRef.current) return;
+      if (data.guild.id !== guildId) return;
+      setRolesData(data);
+    } catch (err) {
+      if (reqId !== rolesRequestSeqRef.current) return;
+      if (
+        err instanceof AdapterError &&
+        (err.code === 'GUILD_ACCESS_DENIED' ||
+          err.code === 'DISCORD_SESSION_REVOKED' ||
+          err.code === 'UNAUTHENTICATED')
+      ) {
+        setViewError(err);
+        setGuildDetail(null);
+        setRolesData(null);
+      } else {
+        setRolesError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load roles from Discord.',
+        );
+      }
+    } finally {
+      if (reqId === rolesRequestSeqRef.current) {
+        setLoadingRoles(false);
+      }
+    }
+  };
+
   const loadGuildDetail = async (guildId: string) => {
     const reqId = ++detailRequestSeqRef.current;
+    rolesRequestSeqRef.current += 1;
     setLoadingDetail(true);
     setGuildDetail(null);
+    setRolesData(null);
+    setRolesError(null);
+    setLoadingRoles(false);
     setViewError(null);
     setActionError(null);
+    setRefreshFeedback(null);
     setActionFeedback(null);
     setSelectedAudit(null);
 
     try {
       const detail = await adapter.getGuildDetail(guildId);
       if (reqId !== detailRequestSeqRef.current) return;
+      if (detail.guild.id !== guildId) return;
       setGuildDetail(detail);
     } catch (err) {
       if (reqId !== detailRequestSeqRef.current) return;
@@ -138,6 +188,7 @@ export default function App({
   useEffect(() => {
     let cancelled = false;
     const reqId = ++detailRequestSeqRef.current;
+    rolesRequestSeqRef.current += 1;
 
     (async () => {
       try {
@@ -149,6 +200,8 @@ export default function App({
           setGuilds([]);
           setSelectedGuildId(null);
           setGuildDetail(null);
+          setRolesData(null);
+          setRolesError(null);
           setLoadingSession(false);
           return;
         }
@@ -163,6 +216,7 @@ export default function App({
         if (list.length === 0) {
           setSelectedGuildId(null);
           setGuildDetail(null);
+          setRolesData(null);
           return;
         }
 
@@ -176,6 +230,7 @@ export default function App({
       } catch (err) {
         if (cancelled || reqId !== detailRequestSeqRef.current) return;
         setGuildDetail(null);
+        setRolesData(null);
         setLoadingSession(false);
         setLoadingGuilds(false);
         setLoadingDetail(false);
@@ -201,24 +256,57 @@ export default function App({
   const handleSelectGuild = (guildId: string) => {
     setSelectedGuildId(guildId);
     void loadGuildDetail(guildId);
+    if (activeTab === 'roles') {
+      void loadGuildRoles(guildId);
+    }
+  };
+
+  const handleSelectTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    if (
+      tab === 'roles' &&
+      selectedGuildId &&
+      !loadingSession &&
+      !loadingGuilds &&
+      !viewError &&
+      rolesData?.guild.id !== selectedGuildId
+    ) {
+      void loadGuildRoles(selectedGuildId);
+    }
   };
 
   const handleRefreshDiagnostics = async () => {
     if (!selectedGuildId) return;
     const targetGuildId = selectedGuildId;
     const reqId = detailRequestSeqRef.current;
-    setMutating(true);
+    setRefreshing(true);
     setActionError(null);
-    setActionFeedback(null);
+    setRefreshFeedback('Checking Discord...');
     try {
       const updated = await adapter.refreshDiagnostics(targetGuildId);
-      if (reqId !== detailRequestSeqRef.current) return;
+      if (reqId !== detailRequestSeqRef.current || updated.guild.id !== targetGuildId) {
+        return;
+      }
       setGuildDetail(updated);
       setGuilds((prev) =>
         prev.map((g) => (g.id === updated.guild.id ? updated.guild : g)),
       );
+      if (updated.botAccess.installationStatus === 'unavailable') {
+        setRefreshFeedback('Discord unavailable');
+      } else if (updated.botAccess.installationStatus === 'not_installed') {
+        setRefreshFeedback('Not installed');
+      } else if (updated.guild.diagnosticStatus === 'missing_permissions') {
+        setRefreshFeedback('Missing permissions');
+      } else {
+        setRefreshFeedback('Verified');
+      }
+      // Keep Roles & Permissions in sync if it was loaded for this server
+      if (rolesData?.guild.id === targetGuildId) {
+        void loadGuildRoles(targetGuildId);
+      }
     } catch (err) {
       if (reqId !== detailRequestSeqRef.current) return;
+      setRefreshFeedback(null);
       if (
         err instanceof AdapterError &&
         (err.code === 'GUILD_ACCESS_DENIED' ||
@@ -227,6 +315,7 @@ export default function App({
       ) {
         setViewError(err);
         setGuildDetail(null);
+        setRolesData(null);
       } else {
         setActionError(
           err instanceof Error
@@ -236,7 +325,7 @@ export default function App({
       }
     } finally {
       if (reqId === detailRequestSeqRef.current) {
-        setMutating(false);
+        setRefreshing(false);
       }
     }
   };
@@ -245,7 +334,7 @@ export default function App({
     if (!selectedGuildId) return;
     const targetGuildId = selectedGuildId;
     const reqId = detailRequestSeqRef.current;
-    setMutating(true);
+    setToggling(true);
     setActionError(null);
     setActionFeedback('Saving...');
     try {
@@ -253,7 +342,9 @@ export default function App({
         targetGuildId,
         nextEnabled,
       );
-      if (reqId !== detailRequestSeqRef.current) return;
+      if (reqId !== detailRequestSeqRef.current || updated.guild.id !== targetGuildId) {
+        return;
+      }
       setGuildDetail(updated);
       setGuilds((prev) =>
         prev.map((g) => (g.id === updated.guild.id ? updated.guild : g)),
@@ -270,6 +361,7 @@ export default function App({
       ) {
         setViewError(err);
         setGuildDetail(null);
+        setRolesData(null);
       } else {
         setActionError(
           err instanceof Error
@@ -279,13 +371,14 @@ export default function App({
       }
     } finally {
       if (reqId === detailRequestSeqRef.current) {
-        setMutating(false);
+        setToggling(false);
       }
     }
   };
 
   const handleSignOut = async () => {
     detailRequestSeqRef.current += 1;
+    rolesRequestSeqRef.current += 1;
     await adapter.signOut();
     setSession({
       authenticated: false,
@@ -296,8 +389,11 @@ export default function App({
     setGuilds([]);
     setSelectedGuildId(null);
     setGuildDetail(null);
+    setRolesData(null);
+    setRolesError(null);
     setViewError(null);
     setActionError(null);
+    setRefreshFeedback(null);
     setActionFeedback(null);
     setSelectedAudit(null);
   };
@@ -382,6 +478,32 @@ export default function App({
       return <EmptyGuildsState isFixture={isFixture} />;
     }
 
+    if (activeTab === 'roles') {
+      const activeRolesData =
+        rolesData && rolesData.guild.id === selectedGuildSummary?.id
+          ? rolesData
+          : null;
+      return (
+        <RolesPermissionsView
+          key={selectedGuildSummary?.id ?? 'none'}
+          guildName={
+            guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Server'
+          }
+          rolesData={activeRolesData}
+          loading={loadingRoles}
+          isRefreshing={loadingRoles}
+          error={rolesError}
+          isFixture={isFixture}
+          onRefresh={() => {
+            if (selectedGuildId) {
+              void loadGuildRoles(selectedGuildId);
+            }
+          }}
+          onNavigateSetup={() => handleSelectTab('setup')}
+        />
+      );
+    }
+
     if (loadingDetail || !guildDetail) {
       return <DashboardLoadingSkeleton />;
     }
@@ -392,10 +514,10 @@ export default function App({
           key={guildDetail.guild.id}
           detail={guildDetail}
           isFixture={isFixture}
-          isRefreshing={mutating}
+          isRefreshing={refreshing}
           actionError={actionError}
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
-          onNavigate={setActiveTab}
+          onNavigate={handleSelectTab}
           onSelectAudit={setSelectedAudit}
         />
       );
@@ -407,8 +529,10 @@ export default function App({
           key={guildDetail.guild.id}
           detail={guildDetail}
           isFixture={isFixture}
-          isUpdating={mutating}
+          isRefreshing={refreshing}
+          isToggling={toggling}
           actionError={actionError}
+          refreshFeedback={refreshFeedback}
           actionFeedback={actionFeedback}
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
           onToggleDiagnostics={(next) => void handleToggleDiagnostics(next)}
@@ -434,7 +558,7 @@ export default function App({
           {fixtureBanner}
           <header className="border-b border-border bg-background">
             <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
-              <span className="text-base font-semibold tracking-tight text-foreground">
+              <span className="text-[18px] leading-[1.35] font-semibold text-foreground">
                 Intendant
               </span>
               {themeToggleButton}
@@ -470,7 +594,7 @@ export default function App({
             activeTab={activeTab}
             isFixture={isFixture}
             onSelectGuild={handleSelectGuild}
-            onSelectTab={setActiveTab}
+            onSelectTab={handleSelectTab}
           />
 
           <SidebarInset>
@@ -524,7 +648,7 @@ export default function App({
                           <span className="text-sm font-medium text-foreground">
                             {session.user.globalName ?? session.user.username}
                           </span>
-                          <span className="font-mono text-xs text-muted-foreground">
+                          <span className="font-mono text-[13px] text-muted-foreground">
                             @{session.user.username}
                           </span>
                         </div>

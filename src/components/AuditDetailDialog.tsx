@@ -43,9 +43,9 @@ export function AuditDetailDialog({
         </DialogHeader>
 
         {record ? (
-          <div className="space-y-4 text-sm">
+          <div className="space-y-4 text-sm font-normal">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-foreground">
+              <span className="text-sm font-medium text-foreground">
                 {formatActionLabel(record.action)}
               </span>
               <StatusBadge
@@ -58,26 +58,26 @@ export function AuditDetailDialog({
 
             <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <dt className="text-xs text-muted-foreground">Server</dt>
-                <dd className="mt-0.5 font-medium text-foreground">{guildName}</dd>
+                <dt className="text-[13px] text-muted-foreground">Server</dt>
+                <dd className="mt-0.5 text-sm font-normal text-foreground">{guildName}</dd>
               </div>
               <div>
-                <dt className="text-xs text-muted-foreground">Actor</dt>
-                <dd className="mt-0.5 font-medium text-foreground">
+                <dt className="text-[13px] text-muted-foreground">Actor</dt>
+                <dd className="mt-0.5 text-sm font-normal text-foreground">
                   {record.actorLabel}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-muted-foreground">
+                <dt className="text-[13px] text-muted-foreground">
                   {isFixture ? 'Simulated time' : 'Local time'}
                 </dt>
-                <dd className="mt-0.5 tabular-nums text-foreground">
+                <dd className="mt-0.5 text-sm font-normal tabular-nums text-foreground">
                   {formatLocalTime(record.createdAt, isFixture)}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-muted-foreground">Trigger</dt>
-                <dd className="mt-0.5 text-foreground">
+                <dt className="text-[13px] text-muted-foreground">Trigger</dt>
+                <dd className="mt-0.5 text-sm font-normal text-foreground">
                   {record.source === 'interaction'
                     ? 'Discord slash command'
                     : 'Dashboard check'}
@@ -88,35 +88,37 @@ export function AuditDetailDialog({
             <Separator />
 
             <div>
-              <p className="text-xs text-muted-foreground">Outcome summary</p>
-              <p className="mt-1 text-foreground leading-relaxed">{record.summary}</p>
+              <p className="text-[13px] text-muted-foreground">Outcome summary</p>
+              <p className="mt-1 text-sm font-normal leading-relaxed text-foreground">
+                {record.summary}
+              </p>
             </div>
 
             <Separator />
 
             <div className="space-y-1.5">
-              <p className="text-xs font-medium text-muted-foreground">
+              <p className="text-[13px] font-medium text-muted-foreground">
                 Technical details
               </p>
-              <dl className="grid grid-cols-1 gap-2 rounded-md bg-muted/40 p-3 font-mono text-xs text-muted-foreground sm:grid-cols-2">
+              <dl className="grid grid-cols-1 gap-2 rounded-md bg-muted/40 p-3 text-[13px] text-muted-foreground sm:grid-cols-2">
                 <div>
-                  <dt className="text-[11px]">Server ID</dt>
-                  <dd className="text-foreground tabular-nums">{record.guildId}</dd>
+                  <dt className="font-sans text-[13px]">Server ID</dt>
+                  <dd className="font-mono text-foreground tabular-nums">{record.guildId}</dd>
                 </div>
                 <div>
-                  <dt className="text-[11px]">Event key</dt>
-                  <dd className="text-foreground">{record.action}</dd>
+                  <dt className="font-sans text-[13px]">Event key</dt>
+                  <dd className="font-mono text-foreground">{record.action}</dd>
                 </div>
                 <div className="sm:col-span-2">
-                  <dt className="text-[11px]">Timestamp (ISO)</dt>
-                  <dd className="text-foreground tabular-nums break-all">
+                  <dt className="font-sans text-[13px]">Timestamp (ISO)</dt>
+                  <dd className="font-mono text-foreground tabular-nums break-all">
                     {record.createdAt}
                   </dd>
                 </div>
                 {record.interactionId ? (
                   <div className="sm:col-span-2">
-                    <dt className="text-[11px]">Interaction ID</dt>
-                    <dd className="text-foreground tabular-nums">
+                    <dt className="font-sans text-[13px]">Interaction ID</dt>
+                    <dd className="font-mono text-foreground tabular-nums">
                       {record.interactionId}
                     </dd>
                   </div>

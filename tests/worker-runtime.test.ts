@@ -90,6 +90,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     permissions: string;
   }>;
   let discordGuildsStatus: number;
+  let botGuildStatusOverride: number | null;
+  let botChannelsStatusOverride: number | null;
   let botInstalledGuildIds: Set<string>;
   let botGuildFetchCount: number;
 
@@ -152,6 +154,16 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     );
     if (botGuildMatch) {
       botGuildFetchCount += 1;
+      if (botGuildStatusOverride !== null) {
+        return new Response(
+          JSON.stringify({ message: 'Mocked guild status error' }),
+          {
+            status: botGuildStatusOverride,
+            headers:
+              botGuildStatusOverride === 429 ? { 'Retry-After': '12' } : undefined,
+          },
+        );
+      }
       const guildId = botGuildMatch[1];
       if (!botInstalledGuildIds.has(guildId)) {
         return new Response(JSON.stringify({ message: 'Unknown Guild' }), {
@@ -171,6 +183,26 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
               permissions: String(1n << 10n), // VIEW_CHANNEL
               position: 0,
             },
+            {
+              id: `${guildId.slice(0, 15)}101`,
+              name: 'Event Crew',
+              permissions: '0',
+              position: 1,
+            },
+            {
+              id: `${guildId.slice(0, 15)}102`,
+              name: 'Intendant',
+              permissions: String((1n << 10n) | (1n << 28n)), // VIEW_CHANNEL | MANAGE_ROLES
+              position: 2,
+              managed: true,
+              tags: { bot_id: '111111111111111111' },
+            },
+            {
+              id: `${guildId.slice(0, 15)}103`,
+              name: 'Community Admin',
+              permissions: String(1n << 3n), // ADMINISTRATOR
+              position: 3,
+            },
           ],
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -181,10 +213,79 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       /^https:\/\/discord\.com\/api\/v10\/guilds\/(\d+)\/members\/@me$/,
     );
     if (botMemberMatch) {
+      const guildId = botMemberMatch[1];
       return new Response(
         JSON.stringify({
-          roles: [],
-          permissions: String((1n << 10n) | (1n << 16n)), // VIEW_CHANNEL | READ_MESSAGE_HISTORY
+          roles: [`${guildId.slice(0, 15)}102`],
+          permissions: String((1n << 10n) | (1n << 16n) | (1n << 28n)),
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const channelsMatch = url.match(
+      /^https:\/\/discord\.com\/api\/v10\/guilds\/(\d+)\/channels$/,
+    );
+    if (channelsMatch) {
+      if (botChannelsStatusOverride !== null) {
+        return new Response(JSON.stringify({ message: 'Channel error' }), {
+          status: botChannelsStatusOverride,
+        });
+      }
+      const guildId = channelsMatch[1];
+      return new Response(
+        JSON.stringify([
+          {
+            id: `${guildId.slice(0, 15)}901`,
+            name: 'general',
+            type: 0,
+            permission_overwrites: [
+              {
+                id: `${guildId.slice(0, 15)}101`,
+                type: 0,
+                allow: String(1n << 11n),
+                deny: '0',
+              },
+            ],
+          },
+          {
+            id: `${guildId.slice(0, 15)}902`,
+            name: 'secret-staff-lounge',
+            type: 0,
+            permission_overwrites: [
+              {
+                id: guildId, // deny @everyone
+                type: 0,
+                allow: '0',
+                deny: String(1n << 10n),
+              },
+              {
+                id: `${guildId.slice(0, 15)}103`, // allow Community Admin only
+                type: 0,
+                allow: String(1n << 10n),
+                deny: '0',
+              },
+              {
+                id: `${guildId.slice(0, 15)}101`,
+                type: 0,
+                allow: String(1n << 11n),
+                deny: '0',
+              },
+            ],
+          },
+        ]),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const viewerMemberMatch = url.match(
+      /^https:\/\/discord\.com\/api\/v10\/guilds\/(\d+)\/members\/(\d+)$/,
+    );
+    if (viewerMemberMatch) {
+      const guildId = viewerMemberMatch[1];
+      return new Response(
+        JSON.stringify({
+          roles: [`${guildId.slice(0, 15)}101`], // Event Crew only (cannot see secret-staff-lounge)
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
@@ -254,21 +355,28 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     });
     db = (await mf.getD1Database('DB')) as unknown as D1Database;
 
-    const migrationSql = fs.readFileSync(
-      path.resolve(import.meta.dirname, '../migrations/0001_initial.sql'),
-      'utf-8',
-    );
-    // Strip single-line SQL comments and split into statements cleanly for D1 exec/batch
-    const cleanedSql = migrationSql
-      .split('\n')
-      .filter((line) => !line.trim().startsWith('--'))
-      .join('\n');
-    const statements = cleanedSql
-      .split(';')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    for (const stmt of statements) {
-      await db.prepare(stmt).run();
+    const migrationsDir = path.resolve(import.meta.dirname, '../migrations');
+    const migrationFiles = fs
+      .readdirSync(migrationsDir)
+      .filter((f) => f.endsWith('.sql'))
+      .sort();
+    for (const file of migrationFiles) {
+      const migrationSql = fs.readFileSync(
+        path.join(migrationsDir, file),
+        'utf-8',
+      );
+      // Strip single-line SQL comments and split into statements cleanly for D1 exec/batch
+      const cleanedSql = migrationSql
+        .split('\n')
+        .filter((line) => !line.trim().startsWith('--'))
+        .join('\n');
+      const statements = cleanedSql
+        .split(';')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const stmt of statements) {
+        await db.prepare(stmt).run();
+      }
     }
 
     env = {
@@ -291,6 +399,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
   beforeEach(async () => {
     nowMs = Date.now();
     discordGuildsStatus = 200;
+    botGuildStatusOverride = null;
+    botChannelsStatusOverride = null;
     botGuildFetchCount = 0;
     botInstalledGuildIds = new Set([ALDER_ID, BIRCH_ID]);
     userAGuilds = [
@@ -462,11 +572,46 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(alderAfterRevoke.status).toBe(403);
   });
 
-  it('fails closed when Discord API is unavailable or bot is not installed', async () => {
+  it('fails closed when Discord API is unavailable, preserves lastSuccessfulCheckAt on 429 rate limits, and provides minimal install URL when bot is not installed', async () => {
     const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
     const sessionA = await signInUser('code-user-a');
 
-    // Bot removed from Alder
+    // Successful check records lastSuccessfulCheckAt in D1
+    const healthyResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}`, {
+        headers: { Cookie: sessionA.sessionCookie },
+      }),
+      env,
+    );
+    expect(healthyResp.status).toBe(200);
+    const healthyJson = (await healthyResp.json()) as {
+      botAccess: { lastSuccessfulCheckAt: string | null };
+    };
+    const recordedSuccessAt = healthyJson.botAccess.lastSuccessfulCheckAt;
+    expect(recordedSuccessAt).toBeTruthy();
+
+    // 429 rate limit on bot guild probe -> returns unavailable without overwriting lastSuccessfulCheckAt
+    botGuildStatusOverride = 429;
+    const rateLimitedResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}`, {
+        headers: { Cookie: sessionA.sessionCookie },
+      }),
+      env,
+    );
+    expect(rateLimitedResp.status).toBe(200);
+    const rateLimitedJson = (await rateLimitedResp.json()) as {
+      botAccess: {
+        installationStatus: string;
+        lastSuccessfulCheckAt: string | null;
+        summary: string;
+      };
+    };
+    expect(rateLimitedJson.botAccess.installationStatus).toBe('unavailable');
+    expect(rateLimitedJson.botAccess.lastSuccessfulCheckAt).toBe(recordedSuccessAt);
+    expect(rateLimitedJson.botAccess.summary).toContain('12s');
+    botGuildStatusOverride = null;
+
+    // Bot removed from Alder -> not_installed + server-specific invite URL with minimal permissions (1024, no Administrator)
     botInstalledGuildIds.delete(ALDER_ID);
     const notInstalledResp = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}`, {
@@ -477,10 +622,21 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(notInstalledResp.status).toBe(200);
     const notInstalledJson = (await notInstalledResp.json()) as {
       botAccess: { installationStatus: string };
+      installSupport: {
+        canGenerateInvite: boolean;
+        inviteUrl: string | null;
+        requestedPermissionsBitfield: string;
+      };
     };
     expect(notInstalledJson.botAccess.installationStatus).toBe('not_installed');
+    expect(notInstalledJson.installSupport.canGenerateInvite).toBe(true);
+    expect(notInstalledJson.installSupport.requestedPermissionsBitfield).toBe('1024');
+    const invite = new URL(notInstalledJson.installSupport.inviteUrl!);
+    expect(invite.searchParams.get('guild_id')).toBe(ALDER_ID);
+    expect(invite.searchParams.get('permissions')).toBe('1024');
+    expect(invite.searchParams.get('disable_guild_select')).toBe('true');
 
-    // Discord API outage -> 503 fail closed
+    // Discord API outage on user guilds -> 503 fail closed
     discordGuildsStatus = 503;
     const outageResp = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}`, {
@@ -489,6 +645,112 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       env,
     );
     expect(outageResp.status).toBe(503);
+  });
+
+  it('serves GET /api/guilds/:id/roles with hierarchy, cross-guild isolation, revoked authority check, and non-Admin channel hiding', async () => {
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const sessionA = await signInUser('code-user-a');
+    const sessionB = await signInUser('code-user-b');
+
+    // Cross-guild isolation & uniform 403 on /roles
+    const crossRoles = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/roles`, {
+        headers: { Cookie: sessionA.sessionCookie },
+      }),
+      env,
+    );
+    const forgedRoles = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${FORGED_ID}/roles`, {
+        headers: { Cookie: sessionA.sessionCookie },
+      }),
+      env,
+    );
+    expect(crossRoles.status).toBe(403);
+    expect(forgedRoles.status).toBe(403);
+    expect(await crossRoles.json()).toEqual(await forgedRoles.json());
+
+    // User B (Manage Server only, NOT Admin/Owner) views Birch roles -> secret-staff-lounge must NEVER be disclosed
+    const birchRolesResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/roles`, {
+        headers: { Cookie: sessionB.sessionCookie },
+      }),
+      env,
+    );
+    expect(birchRolesResp.status).toBe(200);
+    const birchRolesJson = (await birchRolesResp.json()) as {
+      installationStatus: string;
+      channelCoverage: { status: string; checkedVisibleChannels: number };
+      roles: Array<{
+        name: string;
+        hierarchyRelation: string;
+        manageability: string;
+        channelOverwrites: Array<{ channelName: string }>;
+      }>;
+    };
+    expect(birchRolesJson.installationStatus).toBe('installed');
+    expect(birchRolesJson.channelCoverage.status).toBe('partial_verified');
+    expect(birchRolesJson.channelCoverage.checkedVisibleChannels).toBe(1);
+    expect(birchRolesJson.roles.map((r) => r.name)).toEqual([
+      'Community Admin',
+      'Intendant',
+      'Event Crew',
+      '@everyone',
+    ]);
+    const eventCrew = birchRolesJson.roles.find((r) => r.name === 'Event Crew');
+    expect(eventCrew?.manageability).toBe('manageable');
+    expect(eventCrew?.channelOverwrites.map((c) => c.channelName)).toEqual(['general']);
+    expect(JSON.stringify(birchRolesJson)).not.toContain('secret-staff-lounge');
+
+    // Revoke User B authority -> /roles fails closed immediately
+    userBGuilds = [
+      {
+        id: BIRCH_ID,
+        name: 'Birch Staging',
+        icon: null,
+        owner: false,
+        permissions: '0',
+      },
+    ];
+    const revokedRolesResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/roles`, {
+        headers: { Cookie: sessionB.sessionCookie },
+      }),
+      env,
+    );
+    expect(revokedRolesResp.status).toBe(403);
+
+    // Rate limit on /roles returns unavailable + retryAfterSeconds
+    botGuildStatusOverride = 429;
+    const rateLimitedRolesResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/roles`, {
+        headers: { Cookie: sessionA.sessionCookie },
+      }),
+      env,
+    );
+    expect(rateLimitedRolesResp.status).toBe(200);
+    const rateLimitedRolesJson = (await rateLimitedRolesResp.json()) as {
+      installationStatus: string;
+      rateLimited: boolean;
+      retryAfterSeconds: number | null;
+    };
+    expect(rateLimitedRolesJson.installationStatus).toBe('unavailable');
+    expect(rateLimitedRolesJson.rateLimited).toBe(true);
+    expect(rateLimitedRolesJson.retryAfterSeconds).toBe(12);
+    botGuildStatusOverride = null;
+
+    // Bot removed from Alder -> /roles reports not_installed cleanly
+    botInstalledGuildIds.delete(ALDER_ID);
+    const missingBotRolesResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/roles`, {
+        headers: { Cookie: sessionA.sessionCookie },
+      }),
+      env,
+    );
+    expect(missingBotRolesResp.status).toBe(200);
+    const missingBotRolesJson = (await missingBotRolesResp.json()) as {
+      installationStatus: string;
+    };
+    expect(missingBotRolesJson.installationStatus).toBe('not_installed');
   });
 
   it('verifies Discord PING, rejects invalid signatures with zero D1 writes, deduplicates /intendant check, and respects disabled Diagnostics', async () => {

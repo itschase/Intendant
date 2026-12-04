@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/empty';
 import { Separator } from '@/components/ui/separator';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import type { NavTab } from '@/components/AppSidebar';
 import {
   formatActionLabel,
   formatLocalTime,
@@ -23,7 +24,7 @@ interface OverviewViewProps {
   isRefreshing: boolean;
   actionError: string | null;
   onRefreshDiagnostics: () => void;
-  onNavigate: (tab: 'overview' | 'setup' | 'activity') => void;
+  onNavigate: (tab: NavTab) => void;
   onSelectAudit: (record: AuditRecord) => void;
 }
 
@@ -85,19 +86,25 @@ export function OverviewView({
   const installInfo = installationBadge(detail.botAccess.installationStatus);
   const recentAudit = detail.auditEvents.slice(0, 4);
   const primaryAttention = detail.attention[0] ?? null;
+  const isUnavailable = detail.botAccess.installationStatus === 'unavailable';
+  const lastVerifiedTimestamp =
+    detail.botAccess.lastSuccessfulCheckAt ?? detail.botAccess.checkedAt;
 
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 space-y-1">
-          <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">
+        <div className="min-w-0 space-y-1.5">
+          <h1 className="truncate text-[28px] sm:text-[30px] leading-[1.2] font-semibold text-foreground">
             {detail.guild.name}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            Last checked{' '}
+          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+            {isUnavailable ? 'Last successful check ' : 'Last checked '}
             <span className="tabular-nums text-foreground">
-              {formatLocalTime(detail.botAccess.checkedAt, isFixture)}
+              {detail.botAccess.lastSuccessfulCheckAt
+                ? formatLocalTime(lastVerifiedTimestamp, isFixture)
+                : 'Not verified yet'}
             </span>
+            {isUnavailable ? ' (latest attempt unavailable)' : null}
           </p>
         </div>
 
@@ -128,7 +135,7 @@ export function OverviewView({
             size="sm"
             onClick={() => onNavigate('setup')}
           >
-            <span>Bot permissions</span>
+            <span>Setup</span>
             <ArrowRight className="size-3.5" aria-hidden="true" />
           </Button>
         </div>
@@ -137,34 +144,34 @@ export function OverviewView({
       {actionError ? (
         <Alert variant="destructive">
           <AlertTitle className="text-sm font-medium">Check failed</AlertTitle>
-          <AlertDescription className="text-sm">{actionError}</AlertDescription>
+          <AlertDescription className="text-sm leading-relaxed">{actionError}</AlertDescription>
         </Alert>
       ) : null}
 
       {primaryAttention ? (
         <Alert className="bg-card">
-          <AlertTitle className="flex flex-wrap items-center gap-2 text-sm font-medium">
+          <AlertTitle className="flex flex-wrap items-center gap-2 text-[17px] leading-[1.35] font-semibold">
             <StatusBadge
               tone={severityBadge(primaryAttention.severity).tone}
               label={severityBadge(primaryAttention.severity).label}
             />
             <span>{primaryAttention.title}</span>
           </AlertTitle>
-          <AlertDescription className="mt-2 space-y-1.5 text-sm text-muted-foreground">
+          <AlertDescription className="mt-2 space-y-1.5 text-sm font-normal leading-relaxed text-muted-foreground">
             <p>{primaryAttention.reason}</p>
             <p className="text-foreground">
               <span className="font-medium">Next step:</span>{' '}
               {primaryAttention.nextStep}
             </p>
             {primaryAttention.affectedTarget ? (
-              <p className="text-xs text-muted-foreground">
-                Target: {primaryAttention.affectedTarget}
+              <p className="text-[13px] text-muted-foreground">
+                Target: <span className="font-mono">{primaryAttention.affectedTarget}</span>
               </p>
             ) : null}
           </AlertDescription>
         </Alert>
       ) : (
-        <div className="rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+        <div className="rounded-lg border border-border bg-card px-4 py-3 text-sm font-normal leading-relaxed text-muted-foreground">
           <span className="font-medium text-foreground">No server issues flagged.</span>{' '}
           Installation and baseline permissions are verified. Per-channel overwrites are not checked yet.
         </div>
@@ -172,26 +179,26 @@ export function OverviewView({
 
       <section aria-labelledby="server-status-heading" className="rounded-lg border border-border bg-card">
         <div className="px-5 py-3.5">
-          <h2 id="server-status-heading" className="text-sm font-semibold text-foreground">
+          <h2 id="server-status-heading" className="text-[17px] sm:text-[18px] leading-[1.35] font-semibold text-foreground">
             Server status
           </h2>
         </div>
         <Separator />
         <div className="divide-y divide-border">
-          <div className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 space-y-0.5">
               <p className="text-sm font-medium text-foreground">Bot installation</p>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
                 {detail.botAccess.summary}
               </p>
             </div>
             <StatusBadge tone={installInfo.tone} label={installInfo.label} className="self-start sm:self-center" />
           </div>
 
-          <div className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 space-y-0.5">
               <p className="text-sm font-medium text-foreground">Your access</p>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
                 Verified from your current Discord roles on this server.
               </p>
             </div>
@@ -202,10 +209,10 @@ export function OverviewView({
             />
           </div>
 
-          <div className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 space-y-0.5">
               <p className="text-sm font-medium text-foreground">Diagnostics</p>
-              <p className="text-xs text-muted-foreground">
+              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
                 {detail.module.description}
               </p>
             </div>
@@ -215,19 +222,37 @@ export function OverviewView({
               className="self-start sm:self-center"
             />
           </div>
+
+          <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-medium text-foreground">Roles &amp; hierarchy</p>
+              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+                Inspect Discord role order, the bot’s role ceiling, and plain-language permissions.
+              </p>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => onNavigate('roles')}
+              className="self-start sm:self-center shrink-0"
+            >
+              <span>Inspect roles</span>
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       </section>
 
       <section aria-labelledby="recent-activity-heading" className="rounded-lg border border-border bg-card">
         <div className="flex items-center justify-between gap-4 px-5 py-3.5">
-          <h2 id="recent-activity-heading" className="text-sm font-semibold text-foreground">
+          <h2 id="recent-activity-heading" className="text-[17px] sm:text-[18px] leading-[1.35] font-semibold text-foreground">
             {isFixture ? 'Example recent activity' : 'Recent activity'}
           </h2>
           <Button
             variant="ghost"
             size="sm"
             onClick={() => onNavigate('activity')}
-            className="h-7 px-2 text-xs"
+            className="text-sm"
           >
             View all
           </Button>
@@ -238,7 +263,7 @@ export function OverviewView({
             <EmptyHeader>
               <EmptyTitle>No activity recorded yet</EmptyTitle>
               <EmptyDescription>
-                Run <code className="font-mono text-xs">/intendant check</code> in Discord or run a check above to record the first entry for {detail.guild.name}.
+                Run <code className="font-mono text-[13px]">/intendant check</code> in Discord or run a check above to record the first entry for {detail.guild.name}.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -249,13 +274,13 @@ export function OverviewView({
                 <button
                   type="button"
                   onClick={() => onSelectAudit(record)}
-                  className="flex w-full flex-col gap-2 px-5 py-3 text-left transition-colors hover:bg-accent/70 focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none sm:flex-row sm:items-center sm:justify-between"
+                  className="flex w-full flex-col gap-2 px-5 py-3.5 text-left transition-colors hover:bg-accent/70 focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="min-w-0 space-y-0.5">
                     <p className="truncate text-sm font-medium text-foreground">
                       {formatActionLabel(record.action)}
                     </p>
-                    <p className="truncate text-xs text-muted-foreground">
+                    <p className="truncate text-sm font-normal text-muted-foreground">
                       {record.actorLabel}
                       <span aria-hidden="true"> · </span>
                       <span className="tabular-nums">
