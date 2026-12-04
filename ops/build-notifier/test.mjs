@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import worker, {notification} from './index.mjs';
+const event=(type,workerName='intendant',branch='main')=>({source:{type:'workersBuilds.worker',workerName},type:'cf.workersBuilds.worker.'+type,payload:{buildUuid:'build-123',buildTriggerMetadata:{branch,commitHash:'aabbccd123',commitMessage:'@everyone',author:'private@example.com'}}});
+for(const [type,title] of [['build.started','Build in progress'],['build.succeeded','Deployment succeeded'],['build.failed','Build or deployment failed'],['build.canceled','Build canceled']]) assert.ok(notification(event(type)).embeds[0].title.endsWith(title));
+assert.equal(notification(event('build.succeeded','intendant','preview')).embeds[0].url,undefined);
+assert.equal(notification(event('build.started','other')),null);
+assert.equal(notification(event('build.unknown')),null);
+assert.equal(notification(event('build.started')).allowed_mentions.parse.length,0);
+assert.ok(!JSON.stringify(notification(event('build.started'))).includes('private@example.com'));
+const items=[]; const msg={body:event('build.started'),ack(){items.push('ack')},retry(o){items.push(o.delaySeconds)}};
+const env={DISCORD_BUILD_WEBHOOK:'https://discord.com/api/webhooks/1/fake'};
+globalThis.fetch=async(url, req)=>{assert.equal(url.searchParams.get('wait'),'true');assert.equal(req.redirect,'error');return Response.json({id:'test'})};
+await worker.queue({messages:[msg]},env);
+globalThis.fetch=async()=>new Response('',{status:429,headers:{'Retry-After':'42'}});
+await worker.queue({messages:[msg]},env);
+assert.deepEqual(items,['ack',42]);
+console.log('Notifier event handling, filtering, mention safety, and retries passed.');
