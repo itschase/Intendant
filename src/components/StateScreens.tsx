@@ -8,6 +8,13 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card';
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export function DashboardLoadingSkeleton() {
@@ -18,49 +25,42 @@ export function DashboardLoadingSkeleton() {
       aria-live="polite"
       aria-label="Loading server diagnostics"
     >
-      <div className="space-y-2">
-        <Skeleton className="h-7 w-56" />
-        <Skeleton className="h-4 w-80 max-w-full" />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-2">
+          <Skeleton className="h-7 w-52" />
+          <Skeleton className="h-4 w-64 max-w-full" />
+        </div>
+        <Skeleton className="h-8 w-28" />
       </div>
-      <Skeleton className="h-24 w-full rounded-lg" />
-      <Card>
-        <CardHeader className="pb-3">
-          <Skeleton className="h-5 w-40" />
-          <Skeleton className="h-4 w-72 max-w-full" />
-        </CardHeader>
-        <CardContent className="space-y-4">
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-12 w-full" />
-          <Skeleton className="h-12 w-full" />
-        </CardContent>
-      </Card>
+      <Skeleton className="h-14 w-full rounded-lg" />
+      <div className="rounded-lg border border-border bg-card p-5 space-y-4">
+        <Skeleton className="h-5 w-32" />
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-12 w-full" />
+      </div>
     </div>
   );
 }
 
 export function EmptyGuildsState({ isFixture }: { isFixture: boolean }) {
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <ServerOff className="size-4" aria-hidden="true" />
-          <span className="text-xs font-medium">No eligible servers</span>
-        </div>
-        <CardTitle className="text-lg font-semibold">
-          No manageable Discord servers found
-        </CardTitle>
-        <CardDescription>
+    <Empty className="border bg-card py-12">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <ServerOff aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle>No manageable Discord servers found</EmptyTitle>
+        <EmptyDescription>
           {isFixture
-            ? 'This simulated account has no servers where it holds Owner, Administrator, or Manage Server authority.'
-            : 'Intendant only displays Discord servers where you currently hold Server Owner, Administrator, or Manage Server authority.'}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="text-sm text-muted-foreground space-y-2">
-        <p>
-          Next step: verify your role in Discord on a test server you administer, then sign out and back in or select another server.
-        </p>
-      </CardContent>
-    </Card>
+            ? 'This simulated account does not have Owner, Administrator, or Manage Server access on any preview server.'
+            : 'Intendant only shows servers where you currently hold Server Owner, Administrator, or Manage Server permissions.'}
+        </EmptyDescription>
+      </EmptyHeader>
+      <p className="max-w-md text-xs text-muted-foreground">
+        Next step: verify your role in Discord on a server you manage, then sign out and back in.
+      </p>
+    </Empty>
   );
 }
 
@@ -72,23 +72,22 @@ export function AccessDeniedState({
   message: string;
 }) {
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex items-center gap-2 text-[var(--status-danger-fg)]">
-          <Lock className="size-4" aria-hidden="true" />
-          <span className="text-xs font-medium">Access denied</span>
-        </div>
-        <CardTitle className="text-lg font-semibold">
+    <Empty className="border bg-card py-12">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Lock aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle>
           {serverLabel
-            ? `Authority revoked or missing for ${serverLabel}`
+            ? `Access revoked or missing for ${serverLabel}`
             : 'Server access denied'}
-        </CardTitle>
-        <CardDescription>{message}</CardDescription>
-      </CardHeader>
-      <CardContent className="text-sm text-muted-foreground">
-        Intendant withholds settings, bot details, and audit history whenever current server authority cannot be verified.
-      </CardContent>
-    </Card>
+        </EmptyTitle>
+        <EmptyDescription>{message}</EmptyDescription>
+      </EmptyHeader>
+      <p className="max-w-md text-xs text-muted-foreground">
+        Settings, permission checks, and audit history are withheld whenever current server authority cannot be verified.
+      </p>
+    </Empty>
   );
 }
 
@@ -107,7 +106,7 @@ export function DegradedUnavailableState({
     <Alert className="bg-card">
       <WifiOff className="size-4" aria-hidden="true" />
       <AlertTitle className="text-sm font-medium">
-        Discord authority or bot check unavailable
+        Server verification unavailable
       </AlertTitle>
       <AlertDescription className="mt-2 space-y-3 text-sm text-muted-foreground">
         <p>{message}</p>
@@ -119,7 +118,7 @@ export function DegradedUnavailableState({
         {onRetry && !isFixture ? (
           <Button variant="outline" size="sm" onClick={onRetry}>
             <RefreshCw className="size-3.5" aria-hidden="true" />
-            <span>Retry verification</span>
+            <span>Retry check</span>
           </Button>
         ) : null}
       </AlertDescription>
@@ -135,31 +134,37 @@ export function LiveSignInScreen({
   signInUrl: string | null;
 }) {
   return (
-    <div className="mx-auto max-w-lg py-10">
+    <div className="mx-auto max-w-md py-12">
       <Card>
-        <CardHeader>
+        <CardHeader className="space-y-1.5">
           <CardTitle className="text-xl font-semibold">
             Sign in to Intendant
           </CardTitle>
           <CardDescription>
-            Phase 0 connects to Discord with minimal <code className="font-mono text-xs">identify</code> and <code className="font-mono text-xs">guilds</code> scopes to verify which servers you currently manage.
+            Connect your Discord account to inspect installation status, permissions, and audit history for servers you manage.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {configured && signInUrl ? (
-            <Button asChild className="w-full sm:w-auto">
-              <a href={signInUrl}>
-                <LogIn className="size-4" aria-hidden="true" />
-                <span>Sign in with Discord</span>
-              </a>
-            </Button>
+            <>
+              <Button asChild className="w-full">
+                <a href={signInUrl}>
+                  <LogIn className="size-4" aria-hidden="true" />
+                  <span>Continue with Discord</span>
+                </a>
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Requests <code className="font-mono">identify</code> and{' '}
+                <code className="font-mono">guilds</code> scopes only. Intendant verifies your server roles directly with Discord before showing server data.
+              </p>
+            </>
           ) : (
             <Alert>
               <AlertTitle className="text-sm font-medium">
-                Staging environment not yet configured
+                Discord sign-in is not configured yet
               </AlertTitle>
               <AlertDescription className="mt-1 text-xs text-muted-foreground leading-relaxed">
-                This Worker runtime does not have Discord OAuth credentials configured yet (fail-closed default). Configure <code className="font-mono">DISCORD_CLIENT_ID</code>, <code className="font-mono">DISCORD_CLIENT_SECRET</code>, <code className="font-mono">DISCORD_REDIRECT_URI</code>, <code className="font-mono">SESSION_SECRET</code>, and <code className="font-mono">TOKEN_ENCRYPTION_KEY</code> in Cloudflare Secrets or <code className="font-mono">.dev.vars</code> to enable sign-in.
+                This environment is missing Discord OAuth variables (<code className="font-mono">DISCORD_CLIENT_ID</code>, <code className="font-mono">DISCORD_CLIENT_SECRET</code>, <code className="font-mono">DISCORD_REDIRECT_URI</code>, <code className="font-mono">SESSION_SECRET</code>, and <code className="font-mono">TOKEN_ENCRYPTION_KEY</code>).
               </AlertDescription>
             </Alert>
           )}

@@ -1,22 +1,27 @@
-import { ArrowRight, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ArrowRight, RefreshCw } from 'lucide-react';
 import type { AuditRecord, GuildDetail } from '../../shared/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from '@/components/ui/empty';
 import { Separator } from '@/components/ui/separator';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
-import { outcomeLabel, outcomeToTone } from '@/lib/audit-format';
+import {
+  formatActionLabel,
+  formatLocalTime,
+  outcomeLabel,
+  outcomeToTone,
+} from '@/lib/audit-format';
 
 interface OverviewViewProps {
   detail: GuildDetail;
   isFixture: boolean;
   isRefreshing: boolean;
+  actionError: string | null;
   onRefreshDiagnostics: () => void;
   onNavigate: (tab: 'overview' | 'setup' | 'activity') => void;
   onSelectAudit: (record: AuditRecord) => void;
@@ -59,12 +64,12 @@ function severityBadge(
 ): { tone: StatusTone; label: string } {
   switch (severity) {
     case 'error':
-      return { tone: 'danger', label: 'Error' };
+      return { tone: 'danger', label: 'Action needed' };
     case 'warning':
-      return { tone: 'warning', label: 'Warning' };
+      return { tone: 'warning', label: 'Needs attention' };
     case 'unknown':
     default:
-      return { tone: 'unknown', label: 'Unknown' };
+      return { tone: 'unknown', label: 'Unverified' };
   }
 }
 
@@ -72,47 +77,41 @@ export function OverviewView({
   detail,
   isFixture,
   isRefreshing,
+  actionError,
   onRefreshDiagnostics,
   onNavigate,
   onSelectAudit,
 }: OverviewViewProps) {
   const installInfo = installationBadge(detail.botAccess.installationStatus);
   const recentAudit = detail.auditEvents.slice(0, 4);
-
   const primaryAttention = detail.attention[0] ?? null;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-foreground">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0 space-y-1">
+          <h1 className="truncate text-xl font-semibold tracking-tight text-foreground">
             {detail.guild.name}
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            <span className="font-mono text-xs tabular-nums">ID {detail.guild.id}</span>
-            <span aria-hidden="true"> · </span>
-            <span>
-              {isFixture ? 'Simulated check:' : 'Last checked:'}{' '}
-              <span className="font-mono text-xs tabular-nums">
-                {detail.botAccess.checkedAt}
-              </span>
+          <p className="text-sm text-muted-foreground">
+            Last checked{' '}
+            <span className="tabular-nums text-foreground">
+              {formatLocalTime(detail.botAccess.checkedAt, isFixture)}
             </span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {isFixture ? (
             <Button
-              variant="outline"
               size="sm"
               disabled
-              title="Live Discord refresh is not connected in this fixture preview"
+              title="Live Discord checks are disabled in fixture preview"
             >
-              Not connected in this demo
+              Run a check (demo only)
             </Button>
           ) : (
             <Button
-              variant="outline"
               size="sm"
               onClick={onRefreshDiagnostics}
               disabled={isRefreshing}
@@ -121,19 +120,26 @@ export function OverviewView({
                 className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span>{isRefreshing ? 'Checking...' : 'Run live check'}</span>
+              <span>{isRefreshing ? 'Checking...' : 'Run a check'}</span>
             </Button>
           )}
           <Button
-            variant="secondary"
+            variant="ghost"
             size="sm"
             onClick={() => onNavigate('setup')}
           >
-            <span>Inspect permissions</span>
+            <span>Bot permissions</span>
             <ArrowRight className="size-3.5" aria-hidden="true" />
           </Button>
         </div>
       </div>
+
+      {actionError ? (
+        <Alert variant="destructive">
+          <AlertTitle className="text-sm font-medium">Check failed</AlertTitle>
+          <AlertDescription className="text-sm">{actionError}</AlertDescription>
+        </Alert>
+      ) : null}
 
       {primaryAttention ? (
         <Alert className="bg-card">
@@ -147,71 +153,58 @@ export function OverviewView({
           <AlertDescription className="mt-2 space-y-1.5 text-sm text-muted-foreground">
             <p>{primaryAttention.reason}</p>
             <p className="text-foreground">
-              <span className="font-medium">Next step:</span> {primaryAttention.nextStep}
+              <span className="font-medium">Next step:</span>{' '}
+              {primaryAttention.nextStep}
             </p>
             {primaryAttention.affectedTarget ? (
-              <p className="font-mono text-xs tabular-nums text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Target: {primaryAttention.affectedTarget}
-                {primaryAttention.checkedAt
-                  ? ` · ${isFixture ? 'Simulated time' : 'Checked'}: ${primaryAttention.checkedAt}`
-                  : ''}
               </p>
             ) : null}
           </AlertDescription>
         </Alert>
       ) : (
-        <Alert className="bg-card">
-          <ShieldCheck className="size-4" aria-hidden="true" />
-          <AlertTitle className="text-sm font-medium">
-            Phase 0 baseline verified
-          </AlertTitle>
-          <AlertDescription className="text-sm text-muted-foreground">
-            Installation, user management authority, and baseline bot permissions are healthy for{' '}
-            {detail.guild.name}. Per-channel overwrites remain marked unknown in Phase 0.
-          </AlertDescription>
-        </Alert>
+        <div className="rounded-lg border border-border bg-card px-4 py-3 text-sm text-muted-foreground">
+          <span className="font-medium text-foreground">No server issues flagged.</span>{' '}
+          Installation and baseline permissions are verified. Per-channel overwrites are not checked yet.
+        </div>
       )}
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base font-medium">
-            Server status summary
-          </CardTitle>
-          <CardDescription>
-            Independent checks for your current Discord authority, bot installation, and Phase 0 Diagnostics module.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="divide-y divide-border p-0">
-          <div className="flex flex-col gap-2 px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-0.5">
+      <section aria-labelledby="server-status-heading" className="rounded-lg border border-border bg-card">
+        <div className="px-5 py-3.5">
+          <h2 id="server-status-heading" className="text-sm font-semibold text-foreground">
+            Server status
+          </h2>
+        </div>
+        <Separator />
+        <div className="divide-y divide-border">
+          <div className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-0.5">
               <p className="text-sm font-medium text-foreground">Bot installation</p>
               <p className="text-xs text-muted-foreground">
                 {detail.botAccess.summary}
               </p>
             </div>
-            <StatusBadge tone={installInfo.tone} label={installInfo.label} />
+            <StatusBadge tone={installInfo.tone} label={installInfo.label} className="self-start sm:self-center" />
           </div>
 
-          <div className="flex flex-col gap-2 px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-0.5">
-              <p className="text-sm font-medium text-foreground">
-                Your server authority
-              </p>
+          <div className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-medium text-foreground">Your access</p>
               <p className="text-xs text-muted-foreground">
-                Checked server-side via Discord guild membership ({authorityLabel(detail.userAuthority.reason)}).
+                Verified from your current Discord roles on this server.
               </p>
             </div>
             <StatusBadge
               tone={detail.userAuthority.authorized ? 'success' : 'danger'}
               label={authorityLabel(detail.userAuthority.reason)}
+              className="self-start sm:self-center"
             />
           </div>
 
-          <div className="flex flex-col gap-2 px-6 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-0.5">
-              <p className="text-sm font-medium text-foreground">
-                Module: {detail.module.name}
-              </p>
+          <div className="flex flex-col gap-2 px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-sm font-medium text-foreground">Diagnostics</p>
               <p className="text-xs text-muted-foreground">
                 {detail.module.description}
               </p>
@@ -219,74 +212,68 @@ export function OverviewView({
             <StatusBadge
               tone={detail.module.enabled ? 'success' : 'warning'}
               label={detail.module.enabled ? 'Enabled' : 'Disabled'}
+              className="self-start sm:self-center"
             />
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </section>
 
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between gap-4 pb-3">
-          <div>
-            <CardTitle className="text-base font-medium">
-              {isFixture ? 'Example activity' : 'Recent audit activity'}
-            </CardTitle>
-            <CardDescription>
-              {isFixture
-                ? 'Sample records for this server only. Select any record to inspect scope and metadata.'
-                : 'Recent guild-scoped outcomes from /intendant check and dashboard checks.'}
-            </CardDescription>
-          </div>
+      <section aria-labelledby="recent-activity-heading" className="rounded-lg border border-border bg-card">
+        <div className="flex items-center justify-between gap-4 px-5 py-3.5">
+          <h2 id="recent-activity-heading" className="text-sm font-semibold text-foreground">
+            {isFixture ? 'Example recent activity' : 'Recent activity'}
+          </h2>
           <Button
             variant="ghost"
             size="sm"
             onClick={() => onNavigate('activity')}
-            className="shrink-0"
+            className="h-7 px-2 text-xs"
           >
             View all
           </Button>
-        </CardHeader>
+        </div>
         <Separator />
-        <CardContent className="p-0">
-          {recentAudit.length === 0 ? (
-            <div className="px-6 py-8 text-sm text-muted-foreground">
-              No audit records recorded for {detail.guild.name} yet. Run{' '}
-              <code className="font-mono text-xs text-foreground">/intendant check</code>{' '}
-              in Discord or trigger a live diagnostic check.
-            </div>
-          ) : (
-            <ul className="divide-y divide-border">
-              {recentAudit.map((record) => (
-                <li key={record.id}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectAudit(record)}
-                    className="flex w-full flex-col gap-2 px-6 py-3.5 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/60 focus-visible:outline-none sm:flex-row sm:items-center sm:justify-between"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="truncate text-sm font-medium text-foreground">
-                        {isFixture ? 'Example audit record · ' : ''}
-                        {record.action}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {record.actorLabel}
-                        <span aria-hidden="true"> · </span>
-                        <span className="font-mono tabular-nums">
-                          {record.createdAt}
-                        </span>
-                      </p>
-                    </div>
-                    <StatusBadge
-                      tone={outcomeToTone(record.outcome)}
-                      label={outcomeLabel(record.outcome)}
-                      className="self-start sm:self-center"
-                    />
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </CardContent>
-      </Card>
+        {recentAudit.length === 0 ? (
+          <Empty className="border-0 py-8">
+            <EmptyHeader>
+              <EmptyTitle>No activity recorded yet</EmptyTitle>
+              <EmptyDescription>
+                Run <code className="font-mono text-xs">/intendant check</code> in Discord or run a check above to record the first entry for {detail.guild.name}.
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
+        ) : (
+          <ul className="divide-y divide-border">
+            {recentAudit.map((record) => (
+              <li key={record.id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectAudit(record)}
+                  className="flex w-full flex-col gap-2 px-5 py-3 text-left transition-colors hover:bg-accent/70 focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="truncate text-sm font-medium text-foreground">
+                      {formatActionLabel(record.action)}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {record.actorLabel}
+                      <span aria-hidden="true"> · </span>
+                      <span className="tabular-nums">
+                        {formatLocalTime(record.createdAt, isFixture)}
+                      </span>
+                    </p>
+                  </div>
+                  <StatusBadge
+                    tone={outcomeToTone(record.outcome)}
+                    label={outcomeLabel(record.outcome)}
+                    className="self-start sm:self-center"
+                  />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </div>
   );
 }

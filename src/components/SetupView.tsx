@@ -2,14 +2,8 @@ import { RefreshCw, ShieldAlert } from 'lucide-react';
 import type { GuildDetail, PermissionCheckStatus } from '../../shared/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
 import { Separator } from '@/components/ui/separator';
+import { Switch } from '@/components/ui/switch';
 import {
   Table,
   TableBody,
@@ -19,11 +13,14 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import { formatLocalTime } from '@/lib/audit-format';
 
 interface SetupViewProps {
   detail: GuildDetail;
   isFixture: boolean;
   isUpdating: boolean;
+  actionError: string | null;
+  actionFeedback: string | null;
   onRefreshDiagnostics: () => void;
   onToggleDiagnostics: (nextEnabled: boolean) => void;
 }
@@ -49,35 +46,35 @@ export function SetupView({
   detail,
   isFixture,
   isUpdating,
+  actionError,
+  actionFeedback,
   onRefreshDiagnostics,
   onToggleDiagnostics,
 }: SetupViewProps) {
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div className="space-y-1">
           <h1 className="text-xl font-semibold tracking-tight text-foreground">
             Setup &amp; Permissions
           </h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Installation, human authority, and bot capability diagnostics for{' '}
+          <p className="text-sm text-muted-foreground">
+            Installation status, your server access, and bot capabilities for{' '}
             <span className="font-medium text-foreground">{detail.guild.name}</span>.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="shrink-0">
           {isFixture ? (
             <Button
-              variant="outline"
               size="sm"
               disabled
-              title="Discord OAuth and bot installation are not connected in this fixture preview"
+              title="Live Discord checks are disabled in fixture preview"
             >
-              Connect in future integration
+              Run a check (demo only)
             </Button>
           ) : (
             <Button
-              variant="outline"
               size="sm"
               onClick={onRefreshDiagnostics}
               disabled={isUpdating}
@@ -86,143 +83,172 @@ export function SetupView({
                 className={`size-3.5 ${isUpdating ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
-              <span>{isUpdating ? 'Checking...' : 'Refresh diagnostics'}</span>
+              <span>{isUpdating ? 'Checking...' : 'Run a check'}</span>
             </Button>
           )}
         </div>
       </div>
 
-      {isFixture ? (
-        <Alert className="bg-card">
-          <AlertTitle className="text-sm font-medium">
-            Not connected in this demo
-          </AlertTitle>
-          <AlertDescription className="text-sm text-muted-foreground">
-            Live Discord OAuth, bot installation links, and Cloudflare D1 writes are inactive in this visual preview. In staging, Intendant runs four separate checks: bot installation, current user server authority, guild-level bot permissions, and channel-specific overwrites where supported.
-          </AlertDescription>
+      {actionError ? (
+        <Alert variant="destructive">
+          <AlertTitle className="text-sm font-medium">Update failed</AlertTitle>
+          <AlertDescription className="text-sm">{actionError}</AlertDescription>
         </Alert>
       ) : null}
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base font-medium">
-            Diagnostics module control
-          </CardTitle>
-          <CardDescription>
-            Disabling Diagnostics prevents <code className="font-mono text-xs">/intendant check</code> from inspecting live bot permissions on this server while still recording a <code className="font-mono text-xs">disabled</code> audit entry.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-2.5">
-            <StatusBadge
-              tone={detail.module.enabled ? 'success' : 'warning'}
-              label={detail.module.enabled ? 'Enabled' : 'Disabled'}
-            />
-            <span className="text-sm text-muted-foreground">
-              {detail.module.enabled
-                ? 'Active for this server only'
-                : 'Paused for this server only'}
-            </span>
+      <section aria-labelledby="diagnostics-control-heading" className="rounded-lg border border-border bg-card">
+        <div className="divide-y divide-border">
+          <div className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2.5">
+                <label
+                  id="diagnostics-control-heading"
+                  htmlFor="diagnostics-toggle"
+                  className="text-sm font-medium text-foreground"
+                >
+                  Enable Diagnostics
+                </label>
+                <StatusBadge
+                  tone={detail.module.enabled ? 'success' : 'warning'}
+                  label={detail.module.enabled ? 'Enabled' : 'Disabled'}
+                />
+              </div>
+              <p className="text-xs text-muted-foreground">
+                When turned off, <code className="font-mono">/intendant check</code> records that Diagnostics are disabled without inspecting bot permissions.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-3 shrink-0">
+              {actionFeedback ? (
+                <span
+                  role="status"
+                  aria-live="polite"
+                  className="text-xs text-muted-foreground"
+                >
+                  {actionFeedback}
+                </span>
+              ) : isFixture ? (
+                <span className="text-xs text-muted-foreground">
+                  Read-only in demo
+                </span>
+              ) : null}
+              <Switch
+                id="diagnostics-toggle"
+                checked={detail.module.enabled}
+                disabled={isUpdating || isFixture}
+                onCheckedChange={(checked) => onToggleDiagnostics(checked)}
+              />
+            </div>
           </div>
 
-          <Button
-            variant={detail.module.enabled ? 'outline' : 'default'}
-            size="sm"
-            disabled={isUpdating || isFixture}
-            onClick={() => onToggleDiagnostics(!detail.module.enabled)}
-            title={
-              isFixture
-                ? 'Not connected in this demo'
-                : undefined
-            }
-          >
-            {isFixture
-              ? 'Not connected in this demo'
-              : detail.module.enabled
-                ? 'Disable Diagnostics'
-                : 'Enable Diagnostics'}
-          </Button>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base font-medium">
-            Permission &amp; capability breakdown
-          </CardTitle>
-          <CardDescription>
-            {detail.botAccess.channelScopeNote}
-          </CardDescription>
-        </CardHeader>
-        <Separator />
-        <CardContent className="p-0">
-          {detail.botAccess.permissions.length === 0 ? (
-            <div className="px-6 py-6 text-sm text-muted-foreground">
-              {detail.botAccess.summary}
+          <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+            <div className="px-5 py-3.5 space-y-1">
+              <p className="text-xs text-muted-foreground">Bot installation</p>
+              <p className="text-sm font-medium text-foreground">
+                {detail.botAccess.installationStatus === 'installed'
+                  ? 'Installed on server'
+                  : detail.botAccess.installationStatus === 'not_installed'
+                    ? 'Not installed'
+                    : detail.botAccess.installationStatus === 'unavailable'
+                      ? 'Could not verify'
+                      : 'Unknown'}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Checked {formatLocalTime(detail.botAccess.checkedAt, isFixture)}
+              </p>
             </div>
-          ) : (
-            <>
-              <div className="hidden md:block">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="pl-6">Capability</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead className="pr-6">Explanation</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {detail.botAccess.permissions.map((perm) => {
-                      const badge = permissionTone(perm.status);
-                      return (
-                        <TableRow key={perm.key}>
-                          <TableCell className="pl-6 font-medium text-foreground align-top whitespace-normal">
-                            <div>{perm.label}</div>
-                            {perm.requiredForPhase0 ? (
-                              <span className="text-xs font-normal text-muted-foreground">
-                                Required for Phase 0
-                              </span>
-                            ) : (
-                              <span className="text-xs font-normal text-muted-foreground">
-                                Baseline / informational
-                              </span>
-                            )}
-                          </TableCell>
-                          <TableCell className="align-top">
-                            <StatusBadge tone={badge.tone} label={badge.label} />
-                          </TableCell>
-                          <TableCell className="pr-6 text-sm text-muted-foreground align-top whitespace-normal">
-                            {perm.explanation}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
+            <div className="px-5 py-3.5 space-y-1">
+              <p className="text-xs text-muted-foreground">Your server access</p>
+              <p className="text-sm font-medium text-foreground">
+                {detail.userAuthority.reason === 'owner'
+                  ? 'Server Owner'
+                  : detail.userAuthority.reason === 'administrator'
+                    ? 'Administrator'
+                    : detail.userAuthority.reason === 'manage_guild'
+                      ? 'Manage Server'
+                      : 'Not authorized'}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Verified from Discord server membership
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
 
-              <div className="divide-y divide-border md:hidden">
-                {detail.botAccess.permissions.map((perm) => {
-                  const badge = permissionTone(perm.status);
-                  return (
-                    <div key={perm.key} className="space-y-2 px-6 py-4">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-sm font-medium text-foreground">
-                          {perm.label}
-                        </span>
-                        <StatusBadge tone={badge.tone} label={badge.label} />
-                      </div>
-                      <p className="text-xs text-muted-foreground leading-relaxed">
-                        {perm.explanation}
-                      </p>
+      <section aria-labelledby="bot-permissions-heading" className="rounded-lg border border-border bg-card">
+        <div className="px-5 py-3.5 space-y-1">
+          <h2 id="bot-permissions-heading" className="text-sm font-semibold text-foreground">
+            Bot permissions
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            {detail.botAccess.channelScopeNote}
+          </p>
+        </div>
+        <Separator />
+
+        {detail.botAccess.permissions.length === 0 ? (
+          <div className="px-5 py-6 text-sm text-muted-foreground">
+            {detail.botAccess.summary}
+          </div>
+        ) : (
+          <>
+            <div className="hidden md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="pl-5">Capability</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="pr-5">Details</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {detail.botAccess.permissions.map((perm) => {
+                    const badge = permissionTone(perm.status);
+                    return (
+                      <TableRow key={perm.key}>
+                        <TableCell className="pl-5 font-medium text-foreground align-top whitespace-normal">
+                          <div>{perm.label}</div>
+                          <span className="text-xs font-normal text-muted-foreground">
+                            {perm.requiredForPhase0
+                              ? 'Required for /intendant check'
+                              : 'Baseline / informational'}
+                          </span>
+                        </TableCell>
+                        <TableCell className="align-top">
+                          <StatusBadge tone={badge.tone} label={badge.label} />
+                        </TableCell>
+                        <TableCell className="pr-5 text-sm text-muted-foreground align-top whitespace-normal">
+                          {perm.explanation}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+
+            <div className="divide-y divide-border md:hidden">
+              {detail.botAccess.permissions.map((perm) => {
+                const badge = permissionTone(perm.status);
+                return (
+                  <div key={perm.key} className="space-y-1.5 px-5 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-sm font-medium text-foreground">
+                        {perm.label}
+                      </span>
+                      <StatusBadge tone={badge.tone} label={badge.label} />
                     </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      {perm.explanation}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </section>
 
       <Alert className="bg-card">
         <ShieldAlert className="size-4" aria-hidden="true" />
@@ -230,7 +256,7 @@ export function SetupView({
           About Discord Administrator permission
         </AlertTitle>
         <AlertDescription className="text-sm text-muted-foreground">
-          Phase 0 uses minimal permissions by default and does not require Administrator. If a server owner later chooses to grant Administrator to the bot, Intendant surfaces that broad grant here—it still cannot bypass Discord role hierarchy, and it never authorizes human dashboard users.
+          Intendant asks for minimal permissions by default and does not require Administrator. If a server owner grants Administrator to the bot, Intendant surfaces that broad grant here—it still cannot bypass Discord role hierarchy, and it never grants dashboard access to members.
         </AlertDescription>
       </Alert>
     </div>

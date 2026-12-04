@@ -42,11 +42,11 @@ function buildAttentionNotices(params: {
     notices.push({
       id: 'diagnostics-disabled',
       severity: 'warning',
-      title: 'Diagnostics module is disabled for this server',
-      affectedTarget: 'Module: Diagnostics',
+      title: 'Diagnostics are turned off for this server',
+      affectedTarget: 'Diagnostics',
       checkedAt: params.checkedAt,
-      reason: 'Server managers turned off the Diagnostics module. /intendant check will report disabled without inspecting permissions.',
-      nextStep: 'Re-enable Diagnostics in Setup if you want /intendant check to run live checks.',
+      reason: 'Server managers disabled Diagnostics. Running /intendant check records disabled without inspecting permissions.',
+      nextStep: 'Enable Diagnostics in Setup & Permissions if you want /intendant check to inspect bot permissions.',
     });
   }
 
@@ -54,41 +54,41 @@ function buildAttentionNotices(params: {
     notices.push({
       id: 'bot-not-installed',
       severity: 'error',
-      title: 'Intendant bot is not installed on this server',
-      affectedTarget: 'Discord guild installation',
+      title: 'Intendant is not installed on this server',
+      affectedTarget: 'Server installation',
       checkedAt: params.checkedAt,
-      reason: 'Discord did not return the bot as a member of this server.',
-      nextStep: 'Invite the Intendant staging app using the minimal permission install link.',
+      reason: 'Discord did not return Intendant as a member of this server.',
+      nextStep: 'Invite the Intendant bot to this server with minimal permissions, then run a check.',
     });
   } else if (params.botAccess.installationStatus === 'unavailable') {
     notices.push({
       id: 'discord-unavailable',
       severity: 'unknown',
       title: 'Bot installation status could not be verified',
-      affectedTarget: 'Discord REST API',
+      affectedTarget: 'Discord API',
       checkedAt: params.checkedAt,
       reason: params.botAccess.summary,
-      nextStep: 'Wait a moment and refresh diagnostics. Intendant fails closed when Discord is unreachable.',
+      nextStep: 'Wait a moment and run a check again. Intendant withholds permission claims when Discord is unreachable.',
     });
   } else if (params.botAccess.installationStatus === 'unknown') {
     notices.push({
       id: 'bot-token-unconfigured',
       severity: 'unknown',
-      title: 'Bot installation check is unavailable in this environment',
-      affectedTarget: 'Worker bot token',
+      title: 'Bot installation check is unavailable',
+      affectedTarget: 'Bot configuration',
       checkedAt: params.checkedAt,
       reason: params.botAccess.summary,
-      nextStep: 'Configure DISCORD_BOT_TOKEN as a Worker secret in staging.',
+      nextStep: 'Ensure the bot token is configured in the server environment.',
     });
   } else if (params.botAccess.diagnosticStatus === 'missing_permissions') {
     notices.push({
       id: 'missing-permissions',
       severity: 'warning',
       title: 'Bot is missing baseline permissions',
-      affectedTarget: 'Guild role permissions',
+      affectedTarget: 'Server role permissions',
       checkedAt: params.checkedAt,
       reason: params.botAccess.summary,
-      nextStep: 'Grant View Channel to the Intendant bot role or review channel overwrites.',
+      nextStep: 'Grant View Channel to the Intendant bot role in Server Settings.',
     });
   }
 
@@ -99,8 +99,8 @@ function buildAttentionNotices(params: {
       title: 'Bot currently holds Discord Administrator',
       affectedTarget: 'Bot role grant',
       checkedAt: params.checkedAt,
-      reason: 'Administrator grants broad access across channels, though it still respects Discord role hierarchy and does not authorize Intendant dashboard users.',
-      nextStep: 'Prefer minimal explicit permissions unless your staging test specifically evaluates Administrator.',
+      reason: 'Administrator grants broad access across channels, though it still respects Discord role hierarchy and never authorizes dashboard users.',
+      nextStep: 'Consider switching to minimal explicit permissions when broad access is unnecessary.',
     });
   }
 
@@ -302,14 +302,14 @@ export async function handleGetGuildDetail(
       summary: botAccess.summary,
       permissions: botAccess.permissions,
       channelScopeNote:
-        'Phase 0 evaluates guild-level bot roles. Per-channel overwrites are not queried and are marked unknown.',
+        'Server-level bot roles are verified below. Per-channel overwrites are not queried yet and are marked unknown.',
     },
     module: {
       id: 'diagnostics',
       name: 'Diagnostics',
       enabled: diagnosticsEnabled,
       description:
-        'Read-only installation, authority, and permission diagnostics triggered by /intendant check or dashboard refresh.',
+        'Read-only installation, access, and permission checks run from Discord (/intendant check) or the dashboard.',
     },
     attention: buildAttentionNotices({
       botAccess,

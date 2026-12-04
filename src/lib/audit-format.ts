@@ -27,7 +27,7 @@ export function outcomeLabel(outcome: AuditRecord['outcome']): string {
     case 'not_installed':
       return 'Not installed';
     case 'disabled':
-      return 'Module disabled';
+      return 'Diagnostics off';
     case 'denied':
       return 'Denied';
     case 'unavailable':
@@ -36,4 +36,44 @@ export function outcomeLabel(outcome: AuditRecord['outcome']): string {
     default:
       return 'Unknown';
   }
+}
+
+export function formatActionLabel(action: string): string {
+  switch (action) {
+    case 'intendant.check':
+      return 'Slash command check (/intendant check)';
+    case 'diagnostics.refresh':
+      return 'Dashboard permission check';
+    case 'module.toggle':
+      return 'Diagnostics setting updated';
+    default:
+      return action;
+  }
+}
+
+export function formatLocalTime(raw: string | null | undefined, isFixture = false): string {
+  if (!raw) return 'Not checked yet';
+  if (raw.includes('(simulated)') || isFixture) {
+    const cleaned = raw.replace(/\s*\(simulated\)\s*$/i, '').trim();
+    const parsed = Date.parse(cleaned);
+    if (!Number.isNaN(parsed)) {
+      const formatted = new Intl.DateTimeFormat(undefined, {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      }).format(new Date(parsed));
+      return `${formatted} (simulated)`;
+    }
+    return raw;
+  }
+  const parsed = Date.parse(raw);
+  if (Number.isNaN(parsed)) return raw;
+  return new Intl.DateTimeFormat(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(new Date(parsed));
 }

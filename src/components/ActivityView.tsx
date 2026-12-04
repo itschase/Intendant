@@ -1,12 +1,16 @@
 import { useMemo, useState } from 'react';
+import { History, Search } from 'lucide-react';
 import type { AuditOutcome, AuditRecord, GuildDetail } from '../../shared/types';
+import { Button } from '@/components/ui/button';
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/components/ui/card';
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from '@/components/ui/empty';
+import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
 import {
   Table,
@@ -17,7 +21,12 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { StatusBadge } from '@/components/StatusBadge';
-import { outcomeLabel, outcomeToTone } from '@/lib/audit-format';
+import {
+  formatActionLabel,
+  formatLocalTime,
+  outcomeLabel,
+  outcomeToTone,
+} from '@/lib/audit-format';
 
 interface ActivityViewProps {
   detail: GuildDetail;
@@ -33,160 +42,208 @@ export function ActivityView({
   onSelectAudit,
 }: ActivityViewProps) {
   const [outcomeFilter, setOutcomeFilter] = useState<FilterOption>('all');
+  const [searchQuery, setSearchQuery] = useState('');
 
   const filtered = useMemo(() => {
-    if (outcomeFilter === 'all') return detail.auditEvents;
-    return detail.auditEvents.filter((item) => item.outcome === outcomeFilter);
-  }, [detail.auditEvents, outcomeFilter]);
+    const query = searchQuery.trim().toLowerCase();
+    return detail.auditEvents.filter((item) => {
+      if (outcomeFilter !== 'all' && item.outcome !== outcomeFilter) {
+        return false;
+      }
+      if (!query) return true;
+      const actionLabel = formatActionLabel(item.action).toLowerCase();
+      return (
+        actionLabel.includes(query) ||
+        item.actorLabel.toLowerCase().includes(query) ||
+        item.summary.toLowerCase().includes(query)
+      );
+    });
+  }, [detail.auditEvents, outcomeFilter, searchQuery]);
 
   const filterButtons: Array<{ value: FilterOption; label: string }> = [
     { value: 'all', label: 'All' },
     { value: 'ok', label: 'Passed' },
     { value: 'missing_permissions', label: 'Missing permissions' },
-    { value: 'disabled', label: 'Disabled' },
+    { value: 'disabled', label: 'Diagnostics off' },
     { value: 'denied', label: 'Denied' },
     { value: 'unknown', label: 'Unknown' },
   ];
 
+  const hasActiveFilters = outcomeFilter !== 'all' || searchQuery.trim() !== '';
+
   return (
     <div className="space-y-6">
-      <div>
+      <div className="space-y-1">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          {isFixture ? 'Example Activity' : 'Activity & Audit History'}
+          {isFixture ? 'Example Activity' : 'Activity'}
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="text-sm text-muted-foreground">
           {isFixture
-            ? `Simulated audit records isolated to ${detail.guild.name}. These demonstrate the Phase 0 audit view and do not represent live Discord interactions.`
-            : `Guild-scoped diagnostic outcomes stored in D1 for ${detail.guild.name}.`}
+            ? `Simulated audit history for ${detail.guild.name}. Select any row to inspect details.`
+            : `Audit history scoped to ${detail.guild.name}. Select any row to inspect details.`}
         </p>
       </div>
 
-      <div
-        role="group"
-        aria-label="Filter activity by outcome"
-        className="flex flex-wrap items-center gap-1.5"
-      >
-        {filterButtons.map((btn) => {
-          const active = outcomeFilter === btn.value;
-          return (
-            <button
-              key={btn.value}
-              type="button"
-              onClick={() => setOutcomeFilter(btn.value)}
-              aria-pressed={active}
-              className={`rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                active
-                  ? 'border-primary bg-primary text-primary-foreground'
-                  : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              {btn.label}
-            </button>
-          );
-        })}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          role="group"
+          aria-label="Filter activity by result"
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {filterButtons.map((btn) => {
+            const active = outcomeFilter === btn.value;
+            return (
+              <Button
+                key={btn.value}
+                type="button"
+                variant={active ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setOutcomeFilter(btn.value)}
+                aria-pressed={active}
+                className="h-8 px-2.5 text-xs"
+              >
+                {btn.label}
+              </Button>
+            );
+          })}
+        </div>
+
+        <div className="relative w-full sm:w-64">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Filter by actor or summary"
+            aria-label="Filter activity by actor or summary"
+            className="h-8 pl-8 text-xs"
+          />
+        </div>
       </div>
 
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base font-medium">
-            {isFixture ? 'Example audit records' : 'Recorded outcomes'}
-          </CardTitle>
-          <CardDescription>
-            Click or press Enter on any record to inspect actor, scope, and interaction deduplication metadata.
-          </CardDescription>
-        </CardHeader>
-        <Separator />
-        <CardContent className="p-0">
-          {filtered.length === 0 ? (
-            <div className="px-6 py-8 text-sm text-muted-foreground">
-              No audit records match the selected filter for {detail.guild.name}.
-            </div>
-          ) : (
-            <>
-              <div className="hidden md:block">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead className="pl-6">Action</TableHead>
-                      <TableHead>Actor</TableHead>
-                      <TableHead>Outcome</TableHead>
-                      <TableHead className="pr-6 text-right">
-                        {isFixture ? 'Example time' : 'Timestamp'}
-                      </TableHead>
+      <section aria-label="Audit records" className="rounded-lg border border-border bg-card">
+        {filtered.length === 0 ? (
+          <Empty className="border-0 py-10">
+            <EmptyHeader>
+              <EmptyMedia variant="icon">
+                <History aria-hidden="true" />
+              </EmptyMedia>
+              <EmptyTitle>
+                {hasActiveFilters ? 'No matching activity' : 'No activity recorded yet'}
+              </EmptyTitle>
+              <EmptyDescription>
+                {hasActiveFilters
+                  ? `No records for ${detail.guild.name} match the current filter.`
+                  : `Run /intendant check in Discord or run a check from Overview to record the first entry.`}
+              </EmptyDescription>
+            </EmptyHeader>
+            {hasActiveFilters ? (
+              <EmptyContent>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setOutcomeFilter('all');
+                    setSearchQuery('');
+                  }}
+                >
+                  Clear filters
+                </Button>
+              </EmptyContent>
+            ) : null}
+          </Empty>
+        ) : (
+          <>
+            <div className="hidden md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="pl-5">Action</TableHead>
+                    <TableHead>Actor</TableHead>
+                    <TableHead>Result</TableHead>
+                    <TableHead className="pr-5 text-right">Time</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filtered.map((record) => (
+                    <TableRow
+                      key={record.id}
+                      className="cursor-pointer hover:bg-accent/70 focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2"
+                      tabIndex={0}
+                      onClick={() => onSelectAudit(record)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelectAudit(record);
+                        }
+                      }}
+                    >
+                      <TableCell className="pl-5 font-medium text-foreground">
+                        <div>{formatActionLabel(record.action)}</div>
+                        <div className="text-xs font-normal text-muted-foreground">
+                          {record.summary}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-sm text-foreground">
+                        {record.actorLabel}
+                      </TableCell>
+                      <TableCell>
+                        <StatusBadge
+                          tone={outcomeToTone(record.outcome)}
+                          label={outcomeLabel(record.outcome)}
+                        />
+                      </TableCell>
+                      <TableCell className="pr-5 text-right text-xs tabular-nums text-muted-foreground">
+                        {formatLocalTime(record.createdAt, isFixture)}
+                      </TableCell>
                     </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {filtered.map((record) => (
-                      <TableRow
-                        key={record.id}
-                        className="cursor-pointer"
-                        tabIndex={0}
-                        onClick={() => onSelectAudit(record)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onSelectAudit(record);
-                          }
-                        }}
-                      >
-                        <TableCell className="pl-6 font-medium text-foreground">
-                          <div>{record.action}</div>
-                          <div className="text-xs font-normal text-muted-foreground">
-                            {record.summary}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-sm text-foreground">
-                          {record.actorLabel}
-                        </TableCell>
-                        <TableCell>
-                          <StatusBadge
-                            tone={outcomeToTone(record.outcome)}
-                            label={outcomeLabel(record.outcome)}
-                          />
-                        </TableCell>
-                        <TableCell className="pr-6 text-right font-mono text-xs tabular-nums text-muted-foreground">
-                          {record.createdAt}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
 
-              <div className="divide-y divide-border md:hidden">
-                {filtered.map((record) => (
-                  <button
-                    key={record.id}
-                    type="button"
-                    onClick={() => onSelectAudit(record)}
-                    className="flex w-full flex-col gap-2 px-6 py-4 text-left transition-colors hover:bg-muted/50 focus-visible:bg-muted/60 focus-visible:outline-none"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-foreground">
-                        {record.action}
-                      </span>
-                      <StatusBadge
-                        tone={outcomeToTone(record.outcome)}
-                        label={outcomeLabel(record.outcome)}
-                      />
+            <div className="divide-y divide-border md:hidden">
+              {filtered.map((record) => (
+                <button
+                  key={record.id}
+                  type="button"
+                  onClick={() => onSelectAudit(record)}
+                  className="flex w-full flex-col gap-2 px-5 py-4 text-left transition-colors hover:bg-accent/70 focus-visible:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset focus-visible:outline-none"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-foreground">
+                      {formatActionLabel(record.action)}
+                    </span>
+                    <StatusBadge
+                      tone={outcomeToTone(record.outcome)}
+                      label={outcomeLabel(record.outcome)}
+                    />
+                  </div>
+                  <Separator className="my-0.5" />
+                  <dl className="grid grid-cols-2 gap-2 text-xs">
+                    <div>
+                      <dt className="text-muted-foreground">Actor</dt>
+                      <dd className="font-medium text-foreground">{record.actorLabel}</dd>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      {record.actorLabel}
-                      <span aria-hidden="true"> · </span>
-                      <span className="font-mono tabular-nums">
-                        {record.createdAt}
-                      </span>
-                    </p>
-                    <p className="text-xs text-foreground leading-relaxed">
-                      {record.summary}
-                    </p>
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </CardContent>
-      </Card>
+                    <div>
+                      <dt className="text-muted-foreground">Time</dt>
+                      <dd className="tabular-nums text-foreground">
+                        {formatLocalTime(record.createdAt, isFixture)}
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="text-xs text-muted-foreground leading-relaxed">
+                    {record.summary}
+                  </p>
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
     </div>
   );
 }

@@ -21,7 +21,7 @@
     "vite.fixture.config.ts",
     "vitest.config.ts",
     "scripts",
-    "tests",
+    "tests/**/*.ts",
     "node_modules/@cloudflare/workers-types/index.d.ts"
   ]
 }

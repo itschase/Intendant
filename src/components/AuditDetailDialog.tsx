@@ -8,7 +8,12 @@ import {
 } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
 import { StatusBadge } from '@/components/StatusBadge';
-import { outcomeLabel, outcomeToTone } from '@/lib/audit-format';
+import {
+  formatActionLabel,
+  formatLocalTime,
+  outcomeLabel,
+  outcomeToTone,
+} from '@/lib/audit-format';
 
 interface AuditDetailDialogProps {
   record: AuditRecord | null;
@@ -28,19 +33,21 @@ export function AuditDetailDialog({
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {isFixture ? 'Example audit record' : 'Audit record detail'}
+            {isFixture ? 'Example audit record' : 'Activity details'}
           </DialogTitle>
           <DialogDescription>
             {isFixture
-              ? 'Simulated Phase 0 diagnostic record for interface review. Not backed by Discord or Cloudflare D1.'
-              : 'Immutable Phase 0 guild-scoped audit outcome recorded in Cloudflare D1.'}
+              ? 'Simulated diagnostic record for previewing this server.'
+              : `Recorded for ${guildName} only.`}
           </DialogDescription>
         </DialogHeader>
 
         {record ? (
           <div className="space-y-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-medium text-foreground">{record.action}</span>
+              <span className="font-medium text-foreground">
+                {formatActionLabel(record.action)}
+              </span>
               <StatusBadge
                 tone={outcomeToTone(record.outcome)}
                 label={outcomeLabel(record.outcome)}
@@ -62,30 +69,18 @@ export function AuditDetailDialog({
               </div>
               <div>
                 <dt className="text-xs text-muted-foreground">
-                  {isFixture ? 'Simulated time' : 'Recorded at'}
+                  {isFixture ? 'Simulated time' : 'Local time'}
                 </dt>
-                <dd className="mt-0.5 font-mono text-xs tabular-nums text-foreground">
-                  {record.createdAt}
+                <dd className="mt-0.5 tabular-nums text-foreground">
+                  {formatLocalTime(record.createdAt, isFixture)}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs text-muted-foreground">Source</dt>
+                <dt className="text-xs text-muted-foreground">Trigger</dt>
                 <dd className="mt-0.5 text-foreground">
                   {record.source === 'interaction'
-                    ? 'Discord interaction (/intendant check)'
-                    : 'Dashboard diagnostic check'}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted-foreground">Scope</dt>
-                <dd className="mt-0.5 font-mono text-xs text-foreground">
-                  guild:{record.guildId}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-muted-foreground">Interaction ID</dt>
-                <dd className="mt-0.5 font-mono text-xs text-foreground">
-                  {record.interactionId ?? 'Dashboard action (no interaction ID)'}
+                    ? 'Discord slash command'
+                    : 'Dashboard check'}
                 </dd>
               </div>
             </dl>
@@ -93,8 +88,40 @@ export function AuditDetailDialog({
             <Separator />
 
             <div>
-              <p className="text-xs text-muted-foreground">Summary</p>
+              <p className="text-xs text-muted-foreground">Outcome summary</p>
               <p className="mt-1 text-foreground leading-relaxed">{record.summary}</p>
+            </div>
+
+            <Separator />
+
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-muted-foreground">
+                Technical details
+              </p>
+              <dl className="grid grid-cols-1 gap-2 rounded-md bg-muted/40 p-3 font-mono text-xs text-muted-foreground sm:grid-cols-2">
+                <div>
+                  <dt className="text-[11px]">Server ID</dt>
+                  <dd className="text-foreground tabular-nums">{record.guildId}</dd>
+                </div>
+                <div>
+                  <dt className="text-[11px]">Event key</dt>
+                  <dd className="text-foreground">{record.action}</dd>
+                </div>
+                <div className="sm:col-span-2">
+                  <dt className="text-[11px]">Timestamp (ISO)</dt>
+                  <dd className="text-foreground tabular-nums break-all">
+                    {record.createdAt}
+                  </dd>
+                </div>
+                {record.interactionId ? (
+                  <div className="sm:col-span-2">
+                    <dt className="text-[11px]">Interaction ID</dt>
+                    <dd className="text-foreground tabular-nums">
+                      {record.interactionId}
+                    </dd>
+                  </div>
+                ) : null}
+              </dl>
             </div>
           </div>
         ) : null}

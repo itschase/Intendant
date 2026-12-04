@@ -71,55 +71,55 @@ export function evaluatePermissionBitsForPhase0(
   const permissions: PermissionDiagnosticItem[] = [
     {
       key: 'application_commands',
-      label: 'Slash command registration & responses',
+      label: 'Slash command responses',
       requiredForPhase0: true,
       status: 'granted',
       explanation:
-        'Verified when Discord delivers signed interactions for /intendant check. Ephemeral replies do not require channel Send Messages.',
+        'Allows /intendant check to reply privately to the member who ran it without posting in channels.',
     },
     {
       key: 'view_channel',
-      label: 'View Channel (guild baseline)',
+      label: 'View Channel (server baseline)',
       requiredForPhase0: false,
       status: hasViewChannel ? 'granted' : 'missing',
       explanation: hasViewChannel
-        ? 'Granted at the guild role level. Channel-specific overwrites remain uninspected in Phase 0.'
-        : 'Missing from guild-level roles. Future channel diagnostics will report unknown or inaccessible.',
+        ? 'Granted at the server role level. Per-channel overwrites are not evaluated yet.'
+        : 'Missing from server-level roles. Channel visibility checks will report unavailable until granted.',
     },
     {
       key: 'read_message_history',
-      label: 'Read Message History (guild baseline)',
+      label: 'Read Message History (server baseline)',
       requiredForPhase0: false,
       status: hasReadHistory ? 'granted' : 'missing',
       explanation: hasReadHistory
-        ? 'Granted at the guild role level for future read checks.'
-        : 'Not granted at the guild role level. Needed only if future features inspect message context.',
+        ? 'Granted at the server role level.'
+        : 'Not granted at the server role level. Only needed if later features inspect channel history.',
     },
     {
       key: 'send_messages',
-      label: 'Send Messages (future modules)',
+      label: 'Send Messages (optional)',
       requiredForPhase0: false,
       status: hasSendMessages ? 'granted' : 'missing',
       explanation: hasSendMessages
-        ? 'Granted at the guild role level. Phase 0 /intendant check never posts to channels.'
-        : 'Not granted. Phase 0 does not post to channels, so this is optional now.',
+        ? 'Granted at the server role level. Diagnostic checks never post messages to channels.'
+        : 'Not granted. Diagnostic checks reply privately and never post to channels.',
     },
     {
       key: 'embed_links',
-      label: 'Embed Links (future modules)',
+      label: 'Embed Links (optional)',
       requiredForPhase0: false,
       status: hasEmbedLinks ? 'granted' : 'missing',
       explanation: hasEmbedLinks
-        ? 'Granted at the guild role level for future embed workflows.'
-        : 'Not granted. Optional in Phase 0.',
+        ? 'Granted at the server role level.'
+        : 'Not granted. Optional for read-only diagnostics.',
     },
     {
       key: 'channel_overwrites',
-      label: 'Per-channel overwrite check',
+      label: 'Per-channel overwrites',
       requiredForPhase0: false,
       status: 'unknown',
       explanation:
-        'Channel-specific overwrites and private thread visibility are not evaluated in Phase 0 and remain marked unknown.',
+        'Channel-specific overwrites and private threads are not checked yet and remain marked unknown.',
     },
   ];
 
@@ -129,10 +129,10 @@ export function evaluatePermissionBitsForPhase0(
     : 'healthy';
 
   const summary = hasAdministrator
-    ? 'Bot installed with broad Administrator permission. Intendant still checks human authority and channel scope separately.'
+    ? 'Bot installed with broad Administrator permission. Intendant still verifies your access and channel scope separately.'
     : missingRecommended
-      ? 'Bot installed, but baseline View Channel permission is missing at the guild role level.'
-      : 'Bot installed with minimal Phase 0 permissions; guild-level baseline verified.';
+      ? 'Bot installed, but baseline View Channel permission is missing at the server role level.'
+      : 'Bot installed with minimal permissions; server-level baseline verified.';
 
   return {
     hasAdministrator,

@@ -1,21 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  Activity,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  Moon,
-  Settings2,
-  Sun,
-} from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { LogOut, Moon, Sun } from 'lucide-react';
 import type {
   AuditRecord,
   GuildDetail,
   GuildSummary,
   SessionResponse,
 } from '../shared/types';
-import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { ActivityView } from '@/components/ActivityView';
+import { AppSidebar, type NavTab } from '@/components/AppSidebar';
+import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { OverviewView } from '@/components/OverviewView';
 import { SetupView } from '@/components/SetupView';
@@ -35,25 +28,19 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import { TooltipProvider } from '@/components/ui/tooltip';
+  SidebarInset,
+  SidebarProvider,
+  SidebarTrigger,
+} from '@/components/ui/sidebar';
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip';
 import { AdapterError, type IntendantAdapter } from '@/lib/data-adapter';
-
-type NavTab = 'overview' | 'setup' | 'activity';
 
 interface AppProps {
   adapter: IntendantAdapter;
@@ -71,6 +58,12 @@ function getInitialTheme(): 'dark' | 'light' {
   return 'dark';
 }
 
+const SECTION_LABELS: Record<NavTab, string> = {
+  overview: 'Overview',
+  setup: 'Setup & Permissions',
+  activity: 'Activity',
+};
+
 export default function App({
   adapter,
   fixtureBanner,
@@ -79,8 +72,6 @@ export default function App({
   const isFixture = adapter.mode === 'fixture';
   const [theme, setTheme] = useState<'dark' | 'light'>(getInitialTheme);
   const [activeTab, setActiveTab] = useState<NavTab>('overview');
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const mobileMenuTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const [session, setSession] = useState<SessionResponse | null>(null);
   const [guilds, setGuilds] = useState<GuildSummary[]>([]);
@@ -93,7 +84,12 @@ export default function App({
   const [mutating, setMutating] = useState(false);
 
   const [viewError, setViewError] = useState<AdapterError | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [selectedAudit, setSelectedAudit] = useState<AuditRecord | null>(null);
+
+  // Monotonically increasing request counter to drop stale responses during rapid server switches
+  const detailRequestSeqRef = useRef(0);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -109,77 +105,46 @@ export default function App({
     }
   }, [theme]);
 
-  const loadGuildDetail = useCallback(
-    async (guildId: string) => {
-      setLoadingDetail(true);
-      setViewError(null);
-      try {
-        const detail = await adapter.getGuildDetail(guildId);
-        setGuildDetail(detail);
-      } catch (err) {
-        setGuildDetail(null);
-        if (err instanceof AdapterError) {
-          setViewError(err);
-        } else {
-          setViewError(
-            new AdapterError(500, 'UNKNOWN', 'Could not load server diagnostics.'),
-          );
-        }
-      } finally {
-        setLoadingDetail(false);
-      }
-    },
-    [adapter],
-  );
-
-  const bootstrap = useCallback(async () => {
-    setLoadingSession(true);
+  const loadGuildDetail = async (guildId: string) => {
+    const reqId = ++detailRequestSeqRef.current;
+    setLoadingDetail(true);
+    setGuildDetail(null);
     setViewError(null);
+    setActionError(null);
+    setActionFeedback(null);
+    setSelectedAudit(null);
+
     try {
-      const nextSession = await adapter.getSession();
-      setSession(nextSession);
-      if (!nextSession.authenticated) {
-        setGuilds([]);
-        setSelectedGuildId(null);
-        setGuildDetail(null);
-        return;
-      }
-
-      setLoadingGuilds(true);
-      const list = await adapter.listGuilds();
-      setGuilds(list);
-
-      if (list.length === 0) {
-        setSelectedGuildId(null);
-        setGuildDetail(null);
-        return;
-      }
-
-      const nextId = list[0].id;
-      setSelectedGuildId(nextId);
-      await loadGuildDetail(nextId);
+      const detail = await adapter.getGuildDetail(guildId);
+      if (reqId !== detailRequestSeqRef.current) return;
+      setGuildDetail(detail);
     } catch (err) {
+      if (reqId !== detailRequestSeqRef.current) return;
       setGuildDetail(null);
       if (err instanceof AdapterError) {
         setViewError(err);
       } else {
         setViewError(
-          new AdapterError(503, 'DISCORD_API_UNAVAILABLE', 'Unable to connect to Intendant API.'),
+          new AdapterError(500, 'UNKNOWN', 'Could not load server diagnostics.'),
         );
       }
     } finally {
-      setLoadingSession(false);
-      setLoadingGuilds(false);
+      if (reqId === detailRequestSeqRef.current) {
+        setLoadingDetail(false);
+      }
     }
-  }, [adapter, loadGuildDetail]);
+  };
 
   useEffect(() => {
     let cancelled = false;
+    const reqId = ++detailRequestSeqRef.current;
+
     (async () => {
       try {
         const nextSession = await adapter.getSession();
-        if (cancelled) return;
+        if (cancelled || reqId !== detailRequestSeqRef.current) return;
         setSession(nextSession);
+
         if (!nextSession.authenticated) {
           setGuilds([]);
           setSelectedGuildId(null);
@@ -190,7 +155,7 @@ export default function App({
 
         setLoadingGuilds(true);
         const list = await adapter.listGuilds();
-        if (cancelled) return;
+        if (cancelled || reqId !== detailRequestSeqRef.current) return;
         setGuilds(list);
         setLoadingGuilds(false);
         setLoadingSession(false);
@@ -205,11 +170,11 @@ export default function App({
         setSelectedGuildId(nextId);
         setLoadingDetail(true);
         const detail = await adapter.getGuildDetail(nextId);
-        if (cancelled) return;
+        if (cancelled || reqId !== detailRequestSeqRef.current) return;
         setGuildDetail(detail);
         setLoadingDetail(false);
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || reqId !== detailRequestSeqRef.current) return;
         setGuildDetail(null);
         setLoadingSession(false);
         setLoadingGuilds(false);
@@ -218,7 +183,11 @@ export default function App({
           setViewError(err);
         } else {
           setViewError(
-            new AdapterError(503, 'DISCORD_API_UNAVAILABLE', 'Unable to connect to Intendant API.'),
+            new AdapterError(
+              503,
+              'DISCORD_API_UNAVAILABLE',
+              'Unable to connect to Intendant API.',
+            ),
           );
         }
       }
@@ -229,51 +198,94 @@ export default function App({
     };
   }, [adapter]);
 
-  const handleSelectGuild = async (guildId: string) => {
+  const handleSelectGuild = (guildId: string) => {
     setSelectedGuildId(guildId);
-    await loadGuildDetail(guildId);
+    void loadGuildDetail(guildId);
   };
 
   const handleRefreshDiagnostics = async () => {
     if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    const reqId = detailRequestSeqRef.current;
     setMutating(true);
+    setActionError(null);
+    setActionFeedback(null);
     try {
-      const updated = await adapter.refreshDiagnostics(selectedGuildId);
+      const updated = await adapter.refreshDiagnostics(targetGuildId);
+      if (reqId !== detailRequestSeqRef.current) return;
       setGuildDetail(updated);
       setGuilds((prev) =>
         prev.map((g) => (g.id === updated.guild.id ? updated.guild : g)),
       );
     } catch (err) {
-      if (err instanceof AdapterError) {
+      if (reqId !== detailRequestSeqRef.current) return;
+      if (
+        err instanceof AdapterError &&
+        (err.code === 'GUILD_ACCESS_DENIED' ||
+          err.code === 'DISCORD_SESSION_REVOKED' ||
+          err.code === 'UNAUTHENTICATED')
+      ) {
         setViewError(err);
+        setGuildDetail(null);
+      } else {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : 'Could not run check right now.',
+        );
       }
     } finally {
-      setMutating(false);
+      if (reqId === detailRequestSeqRef.current) {
+        setMutating(false);
+      }
     }
   };
 
   const handleToggleDiagnostics = async (nextEnabled: boolean) => {
     if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    const reqId = detailRequestSeqRef.current;
     setMutating(true);
+    setActionError(null);
+    setActionFeedback('Saving...');
     try {
       const updated = await adapter.setDiagnosticsEnabled(
-        selectedGuildId,
+        targetGuildId,
         nextEnabled,
       );
+      if (reqId !== detailRequestSeqRef.current) return;
       setGuildDetail(updated);
       setGuilds((prev) =>
         prev.map((g) => (g.id === updated.guild.id ? updated.guild : g)),
       );
+      setActionFeedback(nextEnabled ? 'Saved (enabled)' : 'Saved (disabled)');
     } catch (err) {
-      if (err instanceof AdapterError) {
+      if (reqId !== detailRequestSeqRef.current) return;
+      setActionFeedback(null);
+      if (
+        err instanceof AdapterError &&
+        (err.code === 'GUILD_ACCESS_DENIED' ||
+          err.code === 'DISCORD_SESSION_REVOKED' ||
+          err.code === 'UNAUTHENTICATED')
+      ) {
         setViewError(err);
+        setGuildDetail(null);
+      } else {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : 'Could not update Diagnostics setting.',
+        );
       }
     } finally {
-      setMutating(false);
+      if (reqId === detailRequestSeqRef.current) {
+        setMutating(false);
+      }
     }
   };
 
   const handleSignOut = async () => {
+    detailRequestSeqRef.current += 1;
     await adapter.signOut();
     setSession({
       authenticated: false,
@@ -284,60 +296,52 @@ export default function App({
     setGuilds([]);
     setSelectedGuildId(null);
     setGuildDetail(null);
+    setViewError(null);
+    setActionError(null);
+    setActionFeedback(null);
+    setSelectedAudit(null);
   };
 
   const selectedGuildSummary =
     guilds.find((g) => g.id === selectedGuildId) ?? null;
 
-  const navItems: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
-    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-    { id: 'setup', label: 'Setup & Permissions', icon: Settings2 },
-    { id: 'activity', label: 'Activity', icon: Activity },
-  ];
-
-  const renderNavContent = (onAfterSelect?: () => void) => (
-    <nav aria-label="Workspace sections" className="flex flex-col gap-1">
-      {navItems.map((item) => {
-        const Icon = item.icon;
-        const active = activeTab === item.id;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => {
-              setActiveTab(item.id);
-              onAfterSelect?.();
-            }}
-            aria-current={active ? 'page' : undefined}
-            className={`flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              active
-                ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                : 'text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground'
-            }`}
-          >
-            <Icon className="size-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">{item.label}</span>
-          </button>
-        );
-      })}
-    </nav>
+  const themeToggleButton = (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={
+            theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+          }
+          onClick={() =>
+            setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
+          }
+          className="size-8 shrink-0"
+        >
+          {theme === 'dark' ? (
+            <Sun className="size-4" aria-hidden="true" />
+          ) : (
+            <Moon className="size-4" aria-hidden="true" />
+          )}
+        </Button>
+      </TooltipTrigger>
+      <TooltipContent>
+        {theme === 'dark' ? 'Light theme' : 'Dark theme'}
+      </TooltipContent>
+    </Tooltip>
   );
 
-  const renderWorkspaceBody = () => {
+  const renderWorkspaceContent = () => {
     if (loadingSession || loadingGuilds) {
       return <DashboardLoadingSkeleton />;
     }
 
-    if (session && !session.authenticated) {
-      return (
-        <LiveSignInScreen
-          configured={session.configured}
-          signInUrl={adapter.signInUrl}
-        />
-      );
-    }
-
-    if (viewError && (viewError.code === 'DISCORD_SESSION_REVOKED' || viewError.code === 'UNAUTHENTICATED')) {
+    if (
+      viewError &&
+      (viewError.code === 'DISCORD_SESSION_REVOKED' ||
+        viewError.code === 'UNAUTHENTICATED')
+    ) {
       return (
         <LiveSignInScreen
           configured={session?.configured ?? true}
@@ -366,7 +370,9 @@ export default function App({
           lastChecked={selectedGuildSummary?.lastDiagnosticAt}
           isFixture={isFixture}
           onRetry={
-            selectedGuildId ? () => void loadGuildDetail(selectedGuildId) : () => void bootstrap()
+            selectedGuildId
+              ? () => void loadGuildDetail(selectedGuildId)
+              : undefined
           }
         />
       );
@@ -383,9 +389,11 @@ export default function App({
     if (activeTab === 'overview') {
       return (
         <OverviewView
+          key={guildDetail.guild.id}
           detail={guildDetail}
           isFixture={isFixture}
           isRefreshing={mutating}
+          actionError={actionError}
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
           onNavigate={setActiveTab}
           onSelectAudit={setSelectedAudit}
@@ -396,9 +404,12 @@ export default function App({
     if (activeTab === 'setup') {
       return (
         <SetupView
+          key={guildDetail.guild.id}
           detail={guildDetail}
           isFixture={isFixture}
           isUpdating={mutating}
+          actionError={actionError}
+          actionFeedback={actionFeedback}
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
           onToggleDiagnostics={(next) => void handleToggleDiagnostics(next)}
         />
@@ -407,6 +418,7 @@ export default function App({
 
     return (
       <ActivityView
+        key={guildDetail.guild.id}
         detail={guildDetail}
         isFixture={isFixture}
         onSelectAudit={setSelectedAudit}
@@ -414,9 +426,34 @@ export default function App({
     );
   };
 
+  // Unauthenticated live sign-in shell (no empty sidebar chrome)
+  if (!loadingSession && session && !session.authenticated) {
+    return (
+      <TooltipProvider>
+        <div className="min-h-svh bg-background text-foreground flex flex-col">
+          {fixtureBanner}
+          <header className="border-b border-border bg-background">
+            <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
+              <span className="text-base font-semibold tracking-tight text-foreground">
+                Intendant
+              </span>
+              {themeToggleButton}
+            </div>
+          </header>
+          <main id="main-content" className="mx-auto w-full max-w-5xl flex-1 px-4 sm:px-6">
+            <LiveSignInScreen
+              configured={session.configured}
+              signInUrl={adapter.signInUrl}
+            />
+          </main>
+        </div>
+      </TooltipProvider>
+    );
+  }
+
   return (
     <TooltipProvider>
-      <div className="min-h-screen bg-background text-foreground flex flex-col">
+      <div className="flex min-h-svh flex-col bg-background text-foreground">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-primary focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-primary-foreground"
@@ -426,220 +463,104 @@ export default function App({
 
         {fixtureBanner}
 
-        <header className="sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/85">
-          <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-            <div className="flex min-w-0 items-center gap-3">
-              {session?.authenticated ? (
-                <Button
-                  ref={mobileMenuTriggerRef}
-                  variant="ghost"
-                  size="icon"
-                  className="lg:hidden shrink-0"
-                  aria-label="Open navigation menu"
-                  onClick={() => setMobileNavOpen(true)}
-                >
-                  <Menu className="size-4" aria-hidden="true" />
-                </Button>
-              ) : null}
+        <SidebarProvider className="min-h-0 flex-1">
+          <AppSidebar
+            guilds={guilds}
+            selectedGuildId={selectedGuildId}
+            activeTab={activeTab}
+            isFixture={isFixture}
+            onSelectGuild={handleSelectGuild}
+            onSelectTab={setActiveTab}
+          />
 
-              <span className="text-base font-semibold tracking-tight text-foreground whitespace-nowrap shrink-0">
-                Intendant
-              </span>
-
-              {isFixture ? (
-                <span className="hidden sm:inline-block text-xs font-medium text-muted-foreground whitespace-nowrap shrink-0">
-                  Demo · fixture data
-                </span>
-              ) : null}
-            </div>
-
-            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-              {session?.authenticated && guilds.length > 0 ? (
-                <div className="min-w-0">
-                  <Select
-                    value={selectedGuildId ?? undefined}
-                    onValueChange={(val) => void handleSelectGuild(val)}
-                  >
-                    <SelectTrigger
-                      aria-label="Select Discord server"
-                      className="h-9 w-[170px] sm:w-[230px] bg-background text-sm"
-                    >
-                      <SelectValue placeholder="Select server" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {guilds.map((g) => (
-                        <SelectItem key={g.id} value={g.id}>
-                          <span className="flex items-center gap-2 truncate">
-                            <GuildAvatar name={g.name} size="sm" />
-                            <span className="truncate">{g.name}</span>
-                          </span>
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              ) : null}
-
-              <Button
-                variant="ghost"
-                size="icon"
-                aria-label={
-                  theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
-                }
-                onClick={() =>
-                  setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))
-                }
-                className="shrink-0"
-              >
-                {theme === 'dark' ? (
-                  <Sun className="size-4" aria-hidden="true" />
-                ) : (
-                  <Moon className="size-4" aria-hidden="true" />
-                )}
-              </Button>
-
-              {session?.authenticated && session.user ? (
-                <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      variant="outline"
+          <SidebarInset>
+            <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/85">
+              <div className="flex min-w-0 items-center gap-2">
+                <SidebarTrigger className="-ml-1 shrink-0" />
+                <Separator orientation="vertical" className="mr-1 h-4 shrink-0" />
+                {selectedGuildSummary ? (
+                  <div className="flex min-w-0 items-center gap-2">
+                    <GuildAvatar
+                      name={selectedGuildSummary.name}
                       size="sm"
-                      className="hidden sm:inline-flex max-w-[160px] shrink-0"
-                    >
-                      <span className="truncate">
-                        {session.user.globalName ?? session.user.username}
-                      </span>
-                    </Button>
-                  </DropdownMenuTrigger>
-                  <DropdownMenuContent align="end" className="w-56">
-                    <DropdownMenuLabel className="font-normal">
-                      <div className="flex flex-col space-y-0.5">
-                        <span className="text-sm font-medium text-foreground">
-                          {session.user.globalName ?? session.user.username}
-                        </span>
-                        <span className="font-mono text-xs text-muted-foreground">
-                          @{session.user.username}
-                        </span>
-                      </div>
-                    </DropdownMenuLabel>
-                    <DropdownMenuSeparator />
-                    {isFixture ? (
-                      <DropdownMenuItem disabled>
-                        Sign out (disabled in demo)
-                      </DropdownMenuItem>
-                    ) : (
-                      <DropdownMenuItem onClick={() => void handleSignOut()}>
-                        <LogOut className="size-4" aria-hidden="true" />
-                        <span>Sign out</span>
-                      </DropdownMenuItem>
-                    )}
-                  </DropdownMenuContent>
-                </DropdownMenu>
-              ) : null}
-            </div>
-          </div>
-        </header>
-
-        {fixtureToolbar}
-
-        <div className="mx-auto flex w-full max-w-6xl flex-1 gap-8 px-4 py-6 sm:px-6">
-          {session?.authenticated ? (
-            <aside
-              aria-label="Server navigation"
-              className="hidden lg:flex w-56 shrink-0 flex-col gap-5"
-            >
-              {selectedGuildSummary ? (
-                <div className="rounded-lg border border-border bg-card p-3">
-                  <div className="flex items-center gap-2.5">
-                    <GuildAvatar name={selectedGuildSummary.name} />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-foreground">
-                        {selectedGuildSummary.name}
-                      </p>
-                      <p className="truncate font-mono text-[11px] tabular-nums text-muted-foreground">
-                        {selectedGuildSummary.id}
-                      </p>
-                    </div>
+                      className="md:hidden"
+                    />
+                    <span className="truncate text-sm font-medium text-foreground">
+                      {selectedGuildSummary.name}
+                    </span>
+                    <span className="hidden sm:inline text-muted-foreground" aria-hidden="true">
+                      /
+                    </span>
+                    <span className="hidden sm:inline text-sm text-muted-foreground whitespace-nowrap">
+                      {SECTION_LABELS[activeTab]}
+                    </span>
                   </div>
-                </div>
-              ) : null}
+                ) : (
+                  <span className="text-sm font-medium text-muted-foreground">
+                    {SECTION_LABELS[activeTab]}
+                  </span>
+                )}
+              </div>
 
-              {renderNavContent()}
-            </aside>
-          ) : null}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {themeToggleButton}
 
-          <main id="main-content" className="min-w-0 flex-1">
-            {renderWorkspaceBody()}
-          </main>
-        </div>
-
-        <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent
-            side="left"
-            className="w-72"
-            onCloseAutoFocus={(e) => {
-              e.preventDefault();
-              mobileMenuTriggerRef.current?.focus();
-            }}
-          >
-            <SheetHeader>
-              <SheetTitle>Intendant</SheetTitle>
-              <SheetDescription>
-                {isFixture
-                  ? 'Demo · fixture data'
-                  : 'Phase 0 server diagnostics'}
-              </SheetDescription>
-            </SheetHeader>
-
-            <div className="mt-4 space-y-4">
-              {selectedGuildSummary ? (
-                <div className="rounded-lg border border-border bg-muted/40 p-3">
-                  <p className="text-xs text-muted-foreground">Selected server</p>
-                  <p className="mt-0.5 truncate text-sm font-medium text-foreground">
-                    {selectedGuildSummary.name}
-                  </p>
-                  <p className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                    {selectedGuildSummary.id}
-                  </p>
-                </div>
-              ) : null}
-
-              {renderNavContent(() => setMobileNavOpen(false))}
-
-              {session?.authenticated && session.user ? (
-                <>
-                  <Separator />
-                  <div className="space-y-2 px-1">
-                    <p className="text-xs text-muted-foreground">
-                      Signed in as{' '}
-                      <span className="font-medium text-foreground">
-                        {session.user.globalName ?? session.user.username}
-                      </span>
-                    </p>
-                    {!isFixture ? (
+                {session?.authenticated && session.user ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
                       <Button
                         variant="outline"
                         size="sm"
-                        className="w-full justify-start"
-                        onClick={() => {
-                          setMobileNavOpen(false);
-                          void handleSignOut();
-                        }}
+                        className="h-8 max-w-[140px] sm:max-w-[180px]"
                       >
-                        <LogOut className="size-4" aria-hidden="true" />
-                        <span>Sign out</span>
+                        <span className="truncate">
+                          {session.user.globalName ?? session.user.username}
+                        </span>
                       </Button>
-                    ) : null}
-                  </div>
-                </>
-              ) : null}
-            </div>
-          </SheetContent>
-        </Sheet>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-56">
+                      <DropdownMenuLabel className="font-normal">
+                        <div className="flex flex-col space-y-0.5">
+                          <span className="text-sm font-medium text-foreground">
+                            {session.user.globalName ?? session.user.username}
+                          </span>
+                          <span className="font-mono text-xs text-muted-foreground">
+                            @{session.user.username}
+                          </span>
+                        </div>
+                      </DropdownMenuLabel>
+                      <DropdownMenuSeparator />
+                      {isFixture ? (
+                        <DropdownMenuItem disabled>
+                          Sign out (disabled in demo)
+                        </DropdownMenuItem>
+                      ) : (
+                        <DropdownMenuItem onClick={() => void handleSignOut()}>
+                          <LogOut className="size-4" aria-hidden="true" />
+                          <span>Sign out</span>
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
+              </div>
+            </header>
+
+            {fixtureToolbar}
+
+            <main id="main-content" className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6">
+              {renderWorkspaceContent()}
+            </main>
+          </SidebarInset>
+        </SidebarProvider>
 
         <AuditDetailDialog
           record={selectedAudit}
-          guildName={guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Unknown server'}
+          guildName={
+            guildDetail?.guild.name ??
+            selectedGuildSummary?.name ??
+            'Unknown server'
+          }
           isFixture={isFixture}
           onOpenChange={(open) => {
             if (!open) setSelectedAudit(null);
