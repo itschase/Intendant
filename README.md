@@ -44,41 +44,22 @@ npm run build
   3. Run the Worker + SPA locally: `npm run dev:worker`
   4. Note on local HTTP cookies: over `http://localhost`, cookies omit the `Secure` attribute; in HTTPS staging (`https://*.workers.dev`), cookies set `Secure; HttpOnly; SameSite=Lax`.
 
-## Staging Setup & Two-Server Smoke Test
+## Production setup
 
-1. **Create isolated staging resources**:
-   - Create a disposable test-only Discord application in the Discord Developer Portal.
-   - Configure OAuth2 Redirect URL to `https://<your-worker>.workers.dev/api/auth/callback` (using only `identify` and `guilds` scopes).
-   - Set Interactions Endpoint URL to `https://<your-worker>.workers.dev/interactions` (after Worker deployment so Discord's PING check passes).
-   - Create two disposable test Discord servers (e.g., **Alder Staging** and **Birch Staging**). Invite the bot to Alder with minimal permissions (`View Channel`, `Read Message History`), and leave Birch either uninstalled or missing `View Channel` to test contrasting states.
-2. **Initialize the Intendant D1 database**:
-   - Cloudflare Workers Builds deploys `main` to the existing `intendant` Worker at `https://intendant.itschase.workers.dev`. The repository configuration binds its dedicated `intendant-staging-db`. Do not point it at another project's database.
-   - For a separate account, provision your own database and update `database_id` and the Worker name. To enable Discord here, set `DISCORD_CLIENT_ID`, `DISCORD_PUBLIC_KEY`, `DISCORD_REDIRECT_URI`, and `APP_ORIGIN` in `wrangler.jsonc` `vars`.
-   - Apply staging migrations: `npm run db:migrate:staging`
-3. **Configure Cloudflare Worker secrets** (never commit secrets):
-   ```bash
-   npx wrangler secret put DISCORD_CLIENT_SECRET
-   npx wrangler secret put DISCORD_BOT_TOKEN
-   npx wrangler secret put SESSION_SECRET
-   npx wrangler secret put TOKEN_ENCRYPTION_KEY
-   ```
-   (`SESSION_SECRET` and `TOKEN_ENCRYPTION_KEY` should each be 32 random bytes encoded as base64, e.g., `openssl rand -base64 32`.)
-4. **Build and deploy manually when ready**:
-   ```bash
-   npm run build
-   npx wrangler deploy
-   ```
-5. **Register `/intendant check` on a test guild** (manual script, never runs at startup):
+`main` deploys to the existing `intendant` Worker at https://intendant.itschase.workers.dev. There is no staging deployment or deployed preview URL. Local development and fixture preview do not connect to production.
+
+1. In Cloudflare, use **Intendant → Settings → Variables and Secrets**. Set the runtime variables `DISCORD_CLIENT_ID`, `APP_ORIGIN` (the live origin above), and `DISCORD_REDIRECT_URI` (the origin plus `/api/auth/callback`). Set `DISCORD_CLIENT_SECRET`, `DISCORD_BOT_TOKEN`, and `DISCORD_PUBLIC_KEY` as secrets. Production values are dashboard-managed. The `keep_vars` setting preserves them; do not put production placeholders or credentials in Wrangler config.
+2. Generate a distinct 32-byte Base64 value for each of `SESSION_SECRET` and `TOKEN_ENCRYPTION_KEY`. Run `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` separately for each secret. Save them in Cloudflare, not in the repository. Don't rotate either key as part of a routine deploy.
+3. In the Discord Developer Portal, configure the OAuth2 redirect at the live `/api/auth/callback` URL and Interactions Endpoint at the live `/interactions` URL. OAuth scopes are `identify` and `guilds`.
+4. The only deployed Worker uses the already-initialized D1 database. Its Cloudflare name is still `intendant-staging-db` for historical reasons; it is not a separate environment. Use `npm run db:migrate:production` only for reviewed migrations.
+5. Register `/intendant check` manually on an authorized guild; registration never runs at startup:
    ```bash
    DISCORD_APPLICATION_ID=<app_id> DISCORD_BOT_TOKEN=<bot_token> DISCORD_TEST_GUILD_ID=<guild_id> node scripts/register-command.mjs
    ```
-6. **Run the two-server smoke test**:
-   - Sign in as User A (manages Alder only) and verify Birch URL/API access returns `403`.
-   - Run `/intendant check` in Alder and confirm an ephemeral diagnostic reply and one D1 audit row.
-   - Remove User A's `Manage Server` role in Alder and verify the next dashboard check denies access (`403`).
-   - Toggle Diagnostics off on Alder, run `/intendant check`, and confirm `disabled` is recorded.
+6. Smoke-test in two authorized guilds. Verify that the dashboard blocks access to a guild the user does not manage and that diagnostics respect Discord permissions and the guild's settings.
+
 
 ## Recovery & Rollback Notes
 
-- Record the deployed Worker version ID (`npx wrangler versions list`) before each staging deploy; rolling back a Worker (`npx wrangler rollback`) does not revert D1 schema migrations or data.
+- Record the deployed Worker version ID (`npx wrangler versions list`) before each production deploy; rolling back a Worker (`npx wrangler rollback`) does not revert D1 schema migrations or data.
 - Rehearse D1 export/import (`npx wrangler d1 export`) into a separate disposable database before testing Time Travel (`npx wrangler d1 time-travel restore`), which rewrites the target database in place.

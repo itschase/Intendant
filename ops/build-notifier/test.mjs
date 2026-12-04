@@ -9,7 +9,7 @@ assert.equal(notification(event('build.started')).allowed_mentions.parse.length,
 assert.ok(!JSON.stringify(notification(event('build.started'))).includes('private@example.com'));
 const items=[]; const msg={body:event('build.started'),ack(){items.push('ack')},retry(o){items.push(o.delaySeconds)}};
 const env={DISCORD_BUILD_WEBHOOK:'https://discord.com/api/webhooks/1/fake'};
-globalThis.fetch=async(url, req)=>{assert.equal(url.searchParams.get('wait'),'true');assert.equal(req.redirect,'error');return Response.json({id:'test'})};
+globalThis.fetch=async(url, req)=>{assert.equal(new URL(url).searchParams.get('wait'),'true');assert.equal(req.redirect,'manual');return Response.json({id:'test'})};
 await worker.queue({messages:[msg]},env);
 globalThis.fetch=async()=>new Response('',{status:429,headers:{'Retry-After':'42'}});
 await worker.queue({messages:[msg]},env);

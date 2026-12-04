@@ -34,11 +34,15 @@ export default {
       const event = msg.body;
       const body = notification(event);
       if (!body) { msg.ack(); continue; }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      let phase = 'binding';
       try {
-        const url = new URL(env.DISCORD_BUILD_WEBHOOK);
+        const url = new URL(String(env.DISCORD_BUILD_WEBHOOK ?? '').trim());
         if (url.origin !== "https://discord.com" || !/^\/api\/webhooks\/\d+\/[\w-]+$/.test(url.pathname) || url.username || url.password) throw new Error("Invalid webhook binding");
         url.searchParams.set("wait", "true");
-        const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), redirect: "error", signal: AbortSignal.timeout(10000) });
+        phase = "request";
+        const res = await fetch(url.href, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), redirect: "manual", signal: controller.signal });
         if (!res.ok) {
           const delay = res.status === 429 ? Math.ceil(Number(res.headers.get("Retry-After")) || 30) : 30;
           console.warn("discord_webhook_rejected", res.status, event.type);
@@ -48,9 +52,11 @@ export default {
         const sent = await res.json().catch(() => ({}));
         console.log("discord_build_notification_delivered", event.type, event.payload?.buildUuid, sent.id);
         msg.ack();
-      } catch {
-        console.warn("discord_webhook_delivery_failed", event.type);
+      } catch (error) {
+        console.warn("discord_webhook_delivery_failed", event.type, phase, error?.name ?? "Error");
         msg.retry({ delaySeconds: 30 });
+      } finally {
+        clearTimeout(timer);
       }
     }
   },
