@@ -105,9 +105,6 @@ export function getSocialProviderCapabilities(env: Env): SocialProviderCapabilit
     isConfiguredValue(env.TWITCH_CLIENT_ID) &&
     isConfiguredValue(env.TWITCH_CLIENT_SECRET) &&
     isConfiguredValue(env.TWITCH_EVENTSUB_SECRET);
-  const kickReady =
-    isConfiguredValue(env.KICK_CLIENT_ID) &&
-    isConfiguredValue(env.KICK_CLIENT_SECRET);
   const ytSigned = isConfiguredValue(env.YOUTUBE_PUBSUB_SECRET);
 
   return [
@@ -131,13 +128,13 @@ export function getSocialProviderCapabilities(env: Env): SocialProviderCapabilit
       provider: 'youtube',
       label: 'YouTube',
       transport: 'pubsub_atom',
-      ready: true,
+      ready: ytSigned,
       setupNote: ytSigned
-        ? 'PubSubHubbub Atom webhook active with HMAC verification at /api/webhooks/youtube.'
-        : 'PubSubHubbub Atom webhook active at /api/webhooks/youtube (configure YOUTUBE_PUBSUB_SECRET for HMAC verification).',
+        ? 'Register the channel feed with the YouTube hub using /api/webhooks/youtube as the callback and the configured signing secret.'
+        : 'Set YOUTUBE_PUBSUB_SECRET on the Worker to receive signed YouTube updates.',
       eventTypes: [{ id: 'upload', label: 'New video upload (ignores title/description edits)' }],
       accountRequirement: 'YouTube channel ID (UC...) or channel/UC... URL',
-      freshnessNote: 'Push notifications via YouTube PubSubHubbub with automatic lease tracking.',
+      freshnessNote: 'Push notifications begin after the channel feed is subscribed at the hub.',
       sampleHandlePlaceholder: 'UCxxxxxxxxxxxxxxxxxxxxxx or https://youtube.com/channel/UC...',
     },
     {
@@ -177,10 +174,8 @@ export function getSocialProviderCapabilities(env: Env): SocialProviderCapabilit
       provider: 'kick',
       label: 'Kick',
       transport: 'oauth_eventsub',
-      ready: kickReady,
-      setupNote: kickReady
-        ? 'Kick OAuth client configured for channel live notifications.'
-        : 'Requires KICK_CLIENT_ID and KICK_CLIENT_SECRET from Kick Developer settings to verify webhook events.',
+      ready: false,
+      setupNote: 'Kick live delivery is pending webhook integration.',
       eventTypes: [{ id: 'live', label: 'Stream goes live' }],
       accountRequirement: 'Kick channel slug or https://kick.com/<slug>',
       freshnessNote: 'Requires registered Kick app webhook credentials.',

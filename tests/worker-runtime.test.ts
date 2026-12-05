@@ -101,7 +101,6 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
   let channelMessageStatusOverride: number | null;
   let channelMessagePostCount: number;
   let channelMessageEditCount: number;
-  let channelMessageDeleteCount: number;
   let webhookPostCount: number;
   let webhookEditCount: number;
   let webhookGuildOverride: string | null;
@@ -452,7 +451,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     );
     if (verifyWebhookMatch && (!init?.method || init.method === 'GET')) {
       const whId = verifyWebhookMatch[1];
-      const gId = whId === '777777777777777777' ? BIRCH_ID : (webhookGuildOverride ?? BIRCH_ID);
+      const gId = whId === '881122334455667788' ? ALDER_ID : (webhookGuildOverride ?? BIRCH_ID);
       return new Response(
         JSON.stringify({
           id: whId,
@@ -524,7 +523,6 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       );
     }
     if (editOrDeleteMsgMatch && init?.method === 'DELETE') {
-      channelMessageDeleteCount += 1;
       return new Response(null, { status: 204 });
     }
 
@@ -666,7 +664,6 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     channelMessageStatusOverride = null;
     channelMessagePostCount = 0;
     channelMessageEditCount = 0;
-    channelMessageDeleteCount = 0;
     webhookPostCount = 0;
     webhookEditCount = 0;
     webhookGuildOverride = null;
@@ -694,7 +691,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     ];
 
     await db.prepare('DELETE FROM social_alert_deliveries').run();
-    await db.prepare('DELETE FROM social_events').run();
+    await db.prepare('DELETE FROM social_provider_events').run();
     await db.prepare('DELETE FROM social_alert_rules').run();
     await db.prepare('DELETE FROM social_sources').run();
     await db.prepare('DELETE FROM scheduled_publications').run();
@@ -1993,8 +1990,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(editOkResp.status).toBe(200);
     expect(webhookEditCount).toBe(1);
 
-    // Publish revision v3 switching to Components V2 -> in-place edit MUST fail 409
-    await handler.fetch(
+    // Editing with a revision in another message mode must fail.
+    const publishV2Response = await handler.fetch(
       new Request(
         `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/templates/${alderTemplate.id}/publish-revision`,
         {
@@ -2020,6 +2017,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       ),
       env,
     );
+    expect(publishV2Response.status).toBe(200);
+    const { revision: v2Revision } = await publishV2Response.json() as { revision: { id: string } };
     const editMismatchResp = await handler.fetch(
       new Request(
         `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/publications/${pubJson.publication.id}`,
@@ -2031,7 +2030,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
             'X-CSRF-Token': alice.csrfToken,
             'Content-Type': 'application/json',
           },
-          body: JSON.stringify({}),
+          body: JSON.stringify({ revisionId: v2Revision.id }),
         },
       ),
       env,
@@ -2154,6 +2153,23 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const alderTpl = wsA.templates.find((t) => t.category === 'creator_activity') ?? wsA.templates[0];
     const birchTpl = wsB.templates.find((t) => t.category === 'creator_activity') ?? wsB.templates[0];
 
+    const birchRevision = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/embeds/templates/${birchTpl.id}/publish-revision`, {
+        method: 'POST',
+        headers: {
+          Cookie: bob.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': bob.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          draftPayload: { content: '{{event.title}}', embeds: [], linkButtons: [], attachments: [], componentsV2: [] },
+        }),
+      }),
+      env,
+    );
+    expect(birchRevision.status).toBe(200);
+
     // Birch verifies its own webhook for creator alerts
     const birchHook = (await (
       await handler.fetch(
@@ -2190,6 +2206,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
           channelName: 'general',
           templateId: alderTpl.id,
           senderMode: 'bot',
+          eventTypes: ['live', 'offline'],
           offlineEditEnabled: true,
         }),
       }),
@@ -2215,6 +2232,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
           templateId: birchTpl.id,
           senderMode: 'existing_webhook',
           webhookId: birchHook.webhook.id,
+          cooldownSeconds: 0,
           offlineEditEnabled: false,
         }),
       }),
@@ -2301,7 +2319,10 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     );
     expect(liveResp1.status).toBe(204);
     expect(channelMessagePostCount).toBe(1);
-    expect(webhookPostCount).toBe(1);
+    const birchDelivery = await db.prepare(
+      'SELECT status, error_message FROM social_alert_deliveries WHERE guild_id = ?',
+    ).bind(BIRCH_ID).first();
+    expect(webhookPostCount, JSON.stringify(birchDelivery)).toBe(1);
     expect(JSON.stringify(lastPostedChannelMessageBody)).not.toContain('@everyone');
     expect(JSON.stringify(lastPostedWebhookBody)).not.toContain('@everyone');
 
@@ -2521,6 +2542,13 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
           <updated>2026-12-05T10:02:00Z</updated>
         </entry>
       </feed>`;
+    const unsignedYoutube = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/webhooks/youtube', {
+        method: 'POST', body: freshUploadAtom,
+      }),
+      env,
+    );
+    expect(unsignedYoutube.status).toBe(403);
     await handler.fetch(
       new Request('https://staging.example.workers.dev/api/webhooks/youtube', {
         method: 'POST',

@@ -902,8 +902,8 @@ export async function fetchDiscordNativeAuditLog(
 export async function fetchDiscordGuildLiveContext(
   env: Env,
   guildId: string,
-  viewerUserId: string,
-  viewerGuild: DiscordPartialGuild,
+  viewerUserId: string | null,
+  viewerGuild: DiscordPartialGuild | null,
   fetcher: FetchLike = fetch,
 ): Promise<{
   status: 'ok' | 'not_installed' | 'unavailable';
@@ -951,8 +951,9 @@ export async function fetchDiscordGuildLiveContext(
     }
 
     const discordGuild = (await guildResp.json()) as DiscordGuild;
-    const viewerBits = parseRawBits(viewerGuild.permissions);
+    const viewerBits = parseRawBits(viewerGuild?.permissions);
     const needsViewerLookup =
+      viewerUserId !== null && viewerGuild !== null &&
       !viewerGuild.owner &&
       discordGuild.owner_id !== viewerUserId &&
       (viewerBits & DISCORD_PERMISSIONS.ADMINISTRATOR) === 0n;

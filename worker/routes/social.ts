@@ -29,6 +29,7 @@ import {
   buildDestinationChannelsForViewer,
   resolveWorkerAppOrigin,
 } from '../lib/publisher';
+import { canViewerSeeChannel, parseRawBits } from '../lib/roles';
 import {
   dispatchNormalizedSocialEvent,
   getSocialProviderCapabilities,
@@ -42,7 +43,7 @@ import {
   verifyTwitchEventSubRequest,
   verifyYouTubeHubSignature,
 } from '../lib/social-providers';
-import type { Env } from '../types';
+import type { DiscordPartialGuild, Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
 
@@ -55,6 +56,32 @@ const VALID_PROVIDERS = new Set<SocialProviderId>([
   'bluesky',
 ]);
 const VALID_SENDER_MODES = new Set<PublishSenderMode>(['bot', 'managed_webhook', 'existing_webhook']);
+
+async function checkSocialDestination(
+  env: Env,
+  guildId: string,
+  viewerUserId: string,
+  viewerGuild: DiscordPartialGuild,
+  channelId: string,
+  fetcher: FetchLike,
+): Promise<Response | null> {
+  const context = await fetchDiscordGuildLiveContext(env, guildId, viewerUserId, viewerGuild, fetcher);
+  if (!context.guild || !context.channels) {
+    return errorResponse(503, 'Could not verify the destination with Discord.', 'DISCORD_API_UNAVAILABLE');
+  }
+  const channel = context.channels.find((entry) => entry.id === channelId && (entry.type === 0 || entry.type === 5));
+  if (!channel || !canViewerSeeChannel({
+    channel,
+    guild: context.guild,
+    viewerUserId,
+    viewerMember: context.viewerMember,
+    viewerIsOwnerFromOAuth: viewerGuild.owner,
+    viewerGuildPermsFromOAuth: parseRawBits(viewerGuild.permissions),
+  })) {
+    return errorResponse(403, 'Choose a Discord channel you can view on this server.', 'CHANNEL_ACCESS_DENIED');
+  }
+  return null;
+}
 
 async function buildSocialWorkspace(params: {
   request: Request;
@@ -214,6 +241,8 @@ export async function handleCreateSocialRule(
   if (!isValidSnowflake(channelId) || !templateId) {
     return errorResponse(400, 'Select a valid destination channel and message template.', 'INVALID_RULE_CONFIG');
   }
+  const destinationError = await checkSocialDestination(env, guildId, auth.session.user_id, authz.guild, channelId, fetcher);
+  if (destinationError) return destinationError;
 
   const tplBundle = await getGuildTemplateAndRevision(
     env.DB,
@@ -235,7 +264,7 @@ export async function handleCreateSocialRule(
 
   const capabilities = getSocialProviderCapabilities(env);
   const cap = capabilities.find((c) => c.provider === provider)!;
-  const initialSourceStatus = cap.ready ? 'active' : 'setup_required';
+  const initialSourceStatus = cap.ready ? 'pending' : 'setup_required';
   const nowIso = new Date().toISOString();
 
   await ensureGuildParentRow(env.DB, guildId, authz.guild.name, authz.guild.icon, nowIso);
@@ -422,6 +451,10 @@ export async function handleUpdateOrDeleteSocialRule(
   const nextEnabled = typeof body.enabled === 'boolean' ? (body.enabled ? 1 : 0) : existing.enabled;
   const nextName = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : existing.name;
   const nextChannelId = typeof body.channelId === 'string' && isValidSnowflake(body.channelId) ? body.channelId : existing.channel_id;
+  if (nextChannelId !== existing.channel_id || (nextEnabled && !existing.enabled)) {
+    const destinationError = await checkSocialDestination(env, guildId, auth.session.user_id, authz.guild, nextChannelId, fetcher);
+    if (destinationError) return destinationError;
+  }
   const nextChannelName = typeof body.channelName === 'string' && body.channelName.trim() ? body.channelName.trim().slice(0, 64).replace(/^#/, '') : existing.channel_name;
   const nextTemplateId = typeof body.templateId === 'string' && body.templateId.trim() ? body.templateId : existing.template_id;
   const nextRevisionId = typeof body.revisionId === 'string' && body.revisionId.trim() ? body.revisionId : existing.revision_id;
@@ -688,35 +721,24 @@ export async function handleYouTubePubSubWebhook(
   fetcher: FetchLike = fetch,
 ): Promise<Response> {
   const url = new URL(request.url);
+  const secret = env.YOUTUBE_PUBSUB_SECRET;
+  if (!isConfiguredValue(secret)) {
+    return errorResponse(503, 'YouTube push delivery requires a signing secret.', 'PROVIDER_NOT_CONFIGURED');
+  }
   if (request.method === 'GET') {
     const mode = url.searchParams.get('hub.mode');
     const topic = url.searchParams.get('hub.topic') ?? '';
     const challenge = url.searchParams.get('hub.challenge') ?? '';
-    const leaseSeconds = Number.parseInt(url.searchParams.get('hub.lease_seconds') ?? '432000', 10);
 
     if (!challenge || (mode !== 'subscribe' && mode !== 'unsubscribe')) {
       return errorResponse(400, 'Invalid PubSubHubbub verification query.', 'INVALID_PUBSUB_CHALLENGE');
     }
 
-    const channelMatch = topic.match(/channel_id=(UC[A-Za-z0-9_-]+)/);
-    if (channelMatch) {
-      const nowMs = Date.now();
-      const leaseIso = Number.isFinite(leaseSeconds)
-        ? new Date(nowMs + leaseSeconds * 1000).toISOString()
-        : null;
-      await env.DB.prepare(
-        `UPDATE social_sources
-         SET subscription_status = ?, lease_expires_at = ?, updated_at = ?
-         WHERE provider = 'youtube' AND external_id = ?`,
-      )
-        .bind(
-          mode === 'subscribe' ? 'active' : 'disconnected',
-          mode === 'subscribe' ? leaseIso : null,
-          new Date(nowMs).toISOString(),
-          channelMatch[1],
-        )
-        .run();
-    }
+    const channelId = /^https:\/\/www\.youtube\.com\/xml\/feeds\/videos\.xml\?channel_id=(UC[A-Za-z0-9_-]+)$/.exec(topic)?.[1];
+    const source = channelId && await env.DB.prepare(
+      `SELECT id FROM social_sources WHERE provider = 'youtube' AND external_id = ?`,
+    ).bind(channelId).first();
+    if (!source) return errorResponse(404, 'YouTube topic is not registered.', 'UNKNOWN_PUBSUB_TOPIC');
 
     return new Response(challenge, {
       status: 200,
@@ -725,12 +747,9 @@ export async function handleYouTubePubSubWebhook(
   }
 
   const rawBody = await request.text();
-  if (isConfiguredValue(env.YOUTUBE_PUBSUB_SECRET)) {
-    const sig = request.headers.get('X-Hub-Signature');
-    const valid = await verifyYouTubeHubSignature(rawBody, sig, env.YOUTUBE_PUBSUB_SECRET);
-    if (!valid) {
-      return errorResponse(403, 'Invalid YouTube X-Hub-Signature.', 'INVALID_SIGNATURE');
-    }
+  const sig = request.headers.get('X-Hub-Signature');
+  if (!(await verifyYouTubeHubSignature(rawBody, sig, secret))) {
+    return errorResponse(403, 'Invalid YouTube X-Hub-Signature.', 'INVALID_SIGNATURE');
   }
 
   const parsed = parseYouTubeAtomNotification(rawBody);

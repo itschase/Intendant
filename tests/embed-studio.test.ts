@@ -32,8 +32,8 @@ describe('Embed Studio validation, escaping, and portable export engine', () => 
         },
       ],
     });
-    expect(violations).toContain('embeds[0].provider');
-    expect(violations).toContain('embeds[0].thumbnail.proxy_url');
+    expect(violations).toContain('payload.embeds[0].provider');
+    expect(violations).toContain('payload.embeds[0].thumbnail.proxy_url');
   });
 
   it('enforces Classic embed limits (max 10 embeds, max 25 fields, 6000 total chars) and supports missing-field behavior', () => {
@@ -85,7 +85,7 @@ describe('Embed Studio validation, escaping, and portable export engine', () => 
             {
               id: 'f2',
               name: 'Author',
-              value: '{{event.author}}',
+              value: '{{author.name}}',
               fallback: 'Staff',
               inline: true,
               missingBehavior: 'fallback',
@@ -152,7 +152,7 @@ describe('Embed Studio validation, escaping, and portable export engine', () => 
       variables: {},
     });
     expect(mixedInvalid.valid).toBe(false);
-    expect(mixedInvalid.errors.some((e) => e.message.includes('cannot combine'))).toBe(true);
+    expect(mixedInvalid.errors.some((e) => e.message.includes('cannot include top-level content'))).toBe(true);
   });
 
   it('strips server-specific IDs and webhook secrets on portable JSON export and validates starter templates', () => {

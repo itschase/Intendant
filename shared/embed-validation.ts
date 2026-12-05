@@ -769,7 +769,7 @@ export function validateAndRenderEmbedDraft(params: {
   // Classic mode validation & rendering
   const renderedContentRes = interpolateTemplateString(params.draft.content, variables);
   renderedContentRes.unknownTokens.forEach((t) => unknownTokens.add(t));
-  const renderedContent = renderedContentRes.text;
+  const renderedContent = renderedContentRes.text.trimEnd();
 
   if (renderedContent.length > DISCORD_LIMITS.CONTENT_MAX) {
     errors.push({

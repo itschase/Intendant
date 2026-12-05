@@ -77,6 +77,11 @@ The starting source includes the role placement check and read-only Issues view.
 - Production was running code that used `oauth_states.return_to` before its D1 column existed. Migration `0003_manager_experience.sql` is now applied and recorded in the production D1 ledger. A normal login request and a deep-link login request both returned Discord OAuth redirects with PKCE and a secure nonce cookie. A live authenticated callback has yet to be confirmed.
 - Before shipping a Worker change backed by new D1 columns or tables, verify the exact production binding and apply compatible pending migrations before the version uses them. Run the login and authenticated dashboard smoke checks after deployment.
 
+### 2026-12-05 — Embed Studio deployment recovery
+
+- AI Studio's `1151613` adds the editor, publisher, bot profiles and social alert routes. Cloudflare rejected its frozen Bun install because both lockfiles described a different theme dependency set. The deployment repair restores the lockfiles that match `package.json` and verifies D1 migration `0004`.
+- Use a real Discord test channel to validate sends as the bot, managed and existing webhooks, profile updates, and the authenticated OAuth callback. YouTube needs a signed hub subscription and Twitch needs an EventSub subscription with production credentials. Kick delivery remains pending. Scheduled publishing and regular feed polling require a production cron trigger and a separate live check.
+
 ## Official references
 
 - [Google AI Studio Build mode](https://aistudio.google.com/docs/aistudio-build-mode)

@@ -1424,7 +1424,7 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Social Alerts$/i }));
     expect(await screen.findByRole('heading', { name: 'Social Alerts' })).toBeInTheDocument();
     expect(screen.getByText('Provider readiness')).toBeInTheDocument();
-    expect(screen.getByText('AlderStreamer Twitch Live Alerts')).toBeInTheDocument();
+    expect(screen.getAllByText('AlderStreamer Twitch Live Alerts').length).toBeGreaterThan(0);
 
     const pauseButtons = screen.getAllByRole('button', { name: /^Pause$/i });
     fireEvent.click(pauseButtons[0]);

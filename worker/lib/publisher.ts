@@ -21,6 +21,7 @@ import {
   fetchGuildActiveThreads,
   inspectBotInstallation,
   type FetchLike,
+  verifyDiscordWebhookToken,
 } from './discord-api';
 import {
   getGuildMediaBinaryRecords,
@@ -281,13 +282,13 @@ export async function publishTemplateRevisionToDiscord(
   }
 
   // Verify channel & (if manager-initiated) viewer visibility
-  let targetChannelName = `#${params.channelId}`;
+  let targetChannelName: string;
   let targetThreadName: string | null = null;
-  let resolvedAllowedRoles: string[] = [];
+  let resolvedAllowedRoles: string[];
 
-  if (params.viewerGuild) {
+  {
     const [context, threads] = await Promise.all([
-      fetchDiscordGuildLiveContext(env, guildId, params.actorUserId, params.viewerGuild, fetcher),
+      fetchDiscordGuildLiveContext(env, guildId, params.viewerGuild ? params.actorUserId : null, params.viewerGuild ?? null, fetcher),
       params.threadId ? fetchGuildActiveThreads(env, guildId, fetcher) : Promise.resolve([]),
     ]);
     if (context.status !== 'ok' || !context.guild || !context.channels) {
@@ -308,14 +309,13 @@ export async function publishTemplateRevisionToDiscord(
         error: 'Destination text channel was not found on this server.',
       };
     }
-    const viewerPerms = parseRawBits(params.viewerGuild.permissions);
-    const viewerVisible = canViewerSeeChannel({
+    const viewerVisible = !params.viewerGuild || canViewerSeeChannel({
       channel: ch,
       guild: context.guild,
       viewerUserId: params.actorUserId,
       viewerMember: context.viewerMember,
       viewerIsOwnerFromOAuth: params.viewerGuild.owner,
-      viewerGuildPermsFromOAuth: viewerPerms,
+      viewerGuildPermsFromOAuth: parseRawBits(params.viewerGuild.permissions),
     });
     if (!viewerVisible) {
       return {
@@ -360,8 +360,6 @@ export async function publishTemplateRevisionToDiscord(
     resolvedAllowedRoles = rawRoles.filter(
       (id) => isValidSnowflake(id) && id !== guildId && validGuildRoleIds.has(id),
     );
-  } else {
-    resolvedAllowedRoles = rawRoles.filter((id) => isValidSnowflake(id) && id !== guildId);
   }
 
   // Verify webhook if webhook mode is selected
@@ -415,6 +413,15 @@ export async function publishTemplateRevisionToDiscord(
         code: 'WEBHOOK_MODE_MISMATCH',
         error: 'Selected webhook is an external webhook, not Intendant-managed.',
       };
+    }
+    const verifiedWebhook = await verifyDiscordWebhookToken(
+      webhookData.record.discordWebhookId, webhookData.decryptedToken, fetcher,
+    );
+    if (!verifiedWebhook.ok) {
+      return { ok: false, status: verifiedWebhook.status, code: 'WEBHOOK_VERIFICATION_FAILED', error: verifiedWebhook.error };
+    }
+    if (verifiedWebhook.webhook.guildId !== guildId || verifiedWebhook.webhook.channelId !== params.channelId) {
+      return { ok: false, status: 409, code: 'WEBHOOK_DESTINATION_CHANGED', error: 'The webhook has moved. Re-verify its current Discord channel before publishing.' };
     }
     targetChannelName = `#${webhookData.record.channelName}`;
     senderNameSnapshot = webhookData.record.name;
