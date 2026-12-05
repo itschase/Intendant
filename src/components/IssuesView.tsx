@@ -1,5 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Bell, Check, Link2, RefreshCw, RotateCcw, Search } from 'lucide-react';
+import {
+  IconBell as Bell,
+  IconCheck as Check,
+  IconRefresh as RefreshCw,
+  IconRotate as RotateCcw,
+  IconSearch as Search,
+} from '@tabler/icons-react';
 import type {
   AttentionNotice,
   AuditRecord,
@@ -66,7 +72,6 @@ interface IssuesViewProps {
   onSelectIssue?: (issueId: string | null) => void;
   onAcknowledgeIssue?: (issueId: string) => void;
   onReopenIssue?: (issueId: string) => void;
-  onCopyIssueLink?: (issueId: string) => void;
   onSelectAudit?: (record: AuditRecord) => void;
   onRefresh: () => void;
   onOpenSetup: () => void;
@@ -118,7 +123,6 @@ export default function IssuesView({
   onSelectIssue,
   onAcknowledgeIssue,
   onReopenIssue,
-  onCopyIssueLink,
   onSelectAudit,
   onRefresh,
   onOpenSetup,
@@ -434,20 +438,7 @@ export default function IssuesView({
           {selectedIssue ? (
             <>
               <SheetHeader className="space-y-2 pr-6">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <StatusBadge {...SEVERITY[selectedIssue.severity]} />
-                  {onCopyIssueLink ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => onCopyIssueLink(selectedIssue.id)}
-                    >
-                      <Link2 className="size-3.5" aria-hidden="true" />
-                      <span>Copy link</span>
-                    </Button>
-                  ) : null}
-                </div>
+                <StatusBadge className="w-fit" {...SEVERITY[selectedIssue.severity]} />
                 <SheetTitle>{selectedIssue.title}</SheetTitle>
                 <SheetDescription>
                   Status: {LIFECYCLE_LABELS[selectedIssue.status]}

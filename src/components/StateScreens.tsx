@@ -1,5 +1,13 @@
 import { Input } from '@/components/ui/input';
-import { Compass, Lock, LogIn, Plus, RefreshCw, ServerOff, WifiOff } from 'lucide-react';
+import {
+  IconCompass as Compass,
+  IconLock as Lock,
+  IconLogin as LogIn,
+  IconPlus as Plus,
+  IconRefresh as RefreshCw,
+  IconServerOff as ServerOff,
+  IconWifiOff as WifiOff,
+} from '@tabler/icons-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {

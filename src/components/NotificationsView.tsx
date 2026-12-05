@@ -1,15 +1,15 @@
 import { useState } from 'react';
 import {
-  AlertTriangle,
-  Bell,
-  Check,
-  CheckCheck,
-  Inbox,
-  RefreshCw,
-  RotateCcw,
-  Send,
-  ShieldAlert,
-} from 'lucide-react';
+  IconAlertTriangle as AlertTriangle,
+  IconBell as Bell,
+  IconCheck as Check,
+  IconChecks as CheckCheck,
+  IconInbox as Inbox,
+  IconRefresh as RefreshCw,
+  IconRotate as RotateCcw,
+  IconSend as Send,
+  IconShieldExclamation as ShieldAlert,
+} from '@tabler/icons-react';
 import type {
   GuildRoleItem,
   IssueSeverity,

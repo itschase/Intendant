@@ -218,6 +218,17 @@ function makeStubRoles(g: GuildSummary): GuildRolesResponse {
 }
 
 describe('Intendant UI flows and state isolation', () => {
+  it('uses the server picker without copy-link controls or a global quick-switch hotkey', async () => {
+    render(<FixtureAppRoot />);
+    await screen.findByRole('heading', { name: 'Alder Community' });
+    expect(screen.getByRole('combobox', { name: 'Server' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /copy link|quick switch/i })).not.toBeInTheDocument();
+    const keyboardEvent = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true });
+    window.dispatchEvent(keyboardEvent);
+    expect(keyboardEvent.defaultPrevented).toBe(false);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
   it('defaults to dark theme, toggles to light theme, and opens the account dropdown menu', async () => {
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();

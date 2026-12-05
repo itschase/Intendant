@@ -1,14 +1,14 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import {
-  ArrowRight,
-  ChevronRight,
-  HelpCircle,
-  Lock,
-  RefreshCw,
-  Search,
-  Shield,
-  TriangleAlert,
-} from 'lucide-react';
+  IconArrowRight as ArrowRight,
+  IconChevronRight as ChevronRight,
+  IconHelpCircle as HelpCircle,
+  IconLock as Lock,
+  IconRefresh as RefreshCw,
+  IconSearch as Search,
+  IconShield as Shield,
+  IconAlertTriangle as TriangleAlert,
+} from '@tabler/icons-react';
 import type {
   GuildRoleItem,
   GuildRolesResponse,

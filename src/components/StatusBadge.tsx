@@ -1,4 +1,9 @@
-import { AlertCircle, CheckCircle2, HelpCircle, TriangleAlert } from 'lucide-react';
+import {
+  IconAlertCircle as AlertCircle,
+  IconCircleCheck as CheckCircle2,
+  IconHelpCircle as HelpCircle,
+  IconAlertTriangle as TriangleAlert,
+} from '@tabler/icons-react';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 

@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import {
-  AlertTriangle,
-  Monitor,
-  Palette,
-  RefreshCw,
-  RotateCcw,
-  Shield,
-  Smartphone,
-} from 'lucide-react';
+  IconAlertTriangle as AlertTriangle,
+  IconDeviceDesktop as Monitor,
+  IconPalette as Palette,
+  IconRefresh as RefreshCw,
+  IconRotate as RotateCcw,
+  IconShield as Shield,
+  IconDeviceMobile as Smartphone,
+} from '@tabler/icons-react';
 import type {
   AppearanceAvatarFrame,
   AppearanceBackgroundPattern,

@@ -1,6 +1,13 @@
 # Intendant AI Studio working README
 
-Use the existing Intendant source from the `codex/admin-setup-readiness` review branch. Import the branch source into Build mode and ask AI Studio to follow this README directly. The [manager experience plan](../intendant-manager-experience.md) provides product context.
+Use the existing Intendant source from the review branch named in the latest handoff. Import that source into Build mode and follow the current priorities below. The [manager experience plan](../intendant-manager-experience.md) provides product context.
+
+## Current interface rules
+
+- Use shadcn/ui preset `bjIxxMVD0` with the Radix base and Vite. The preset uses Rhea components, zinc tokens, sky chart colors, Tabler icons, IBM Plex Sans body text, and Noto Sans headings. Reuse the installed primitives and shared theme. Keep the accessible Intendant status colors and reduced-motion behavior.
+- Extend real server-manager workflows using the existing pages and actions. Keep normal URL navigation, reload, Back/Forward, and issue, audit, and member detail routes. The browser address bar already provides access to the current URL.
+- Keep the regular server picker and navigation. Do not add dedicated copy-link buttons, duplicate quick-switch menus, shortcut hints, global hotkeys, placeholder controls, or decorative widgets. Before adding a control, identify the actual user action and why an existing control does not cover it.
+- Put verification ahead of optional UI. Use the time available for the requested feature, usability, and tests. Confirm migrations and required bindings before a Worker version starts using them.
 
 ## Current status
 
@@ -8,7 +15,7 @@ Use the existing Intendant source from the `codex/admin-setup-readiness` review 
 | --- | --- | --- |
 | Administrator installation and role placement | Implemented | Setup identifies the higher role and rechecks on return from Discord. |
 | Current issues, audit navigation, and server icons | Implemented | Issues shows server-scoped setup findings with suggested fixes. The bell counts current findings. Server icons use the Discord CDN with an initials fallback. |
-| URL routing and workspace polish | Implemented (verified in fixture UI + Worker SPA routing) | Durable `/app/servers/:guildId/{overview,setup,roles,issues,activity,notifications,members,appearance}` routes + `/issues/:issueId`, `/activity/:auditId`, `/members/:memberId` detail paths; validated query filters; `popstate` Back/Forward; `NotFoundRouteState`; `⌘K` quick switcher; OAuth `returnTo` binding (`oauth_states.return_to`); Worker SPA nested asset fallback. Verified in `tests/ui-flows.test.tsx` & `tests/worker-runtime.test.ts`; live browser deployment pending Cloudflare deploy. |
+| URL routing and workspace polish | Implemented, with interface cleanup on the review branch | Durable server and detail routes, validated filters, Back/Forward, and OAuth `returnTo`. The regular navigation is the supported path through the dashboard. |
 | Persistent issues, audit connections, and notification delivery | Implemented (verified in fixture UI + Worker/D1 w/ mocked Discord) | D1 `guild_issues` lifecycle (`open`/`acknowledged`/`resolved`/`reopened` + `stale` preservation), Sheet detail, `/issues/:id/{acknowledge,reopen}`, Discord native audit log (`GET /api/guilds/:id/discord-audit-log`), per-manager `manager_notifications` & `notification_preferences`, opt-in staff-channel test/digest/urgent sends (`notification_deliveries`, `allowed_mentions: { parse: [], roles }`, ambiguous reconciliation & deduplication). Live Discord channel delivery & OAuth smoke test require deployed Worker secrets. |
 | Member exploration and appearance | Implemented (verified in fixture UI + Worker/D1 w/ mocked Discord) | Paginated Member Directory, profile Sheet, read-only Channel Access Explainer enforcing `canViewerSeeChannel` (hidden channels withheld), Discord server icon/banner/splash CDN previews + fallbacks, versioned `guild_appearance_settings` presets/surfaces/patterns/frames + reduced-motion toggle, safe HTTPS non-SVG URL validation, and Administrator-gated audited bot nickname PATCH. Live member listing requires enabling Discord `GUILD_MEMBERS` privileged intent. |
 
@@ -25,13 +32,13 @@ Continue building Intendant, the existing Discord server management app. Inspect
 
 Make Overview useful when an owner signs in. Show their selected server, icon, server banner when available, recent audit activity, and the highest-priority issue with a direct action. Create a coherent desktop and mobile shell with clear server switching, responsive navigation, readable typography, and consistent status labels. Give owners a way to find Issues, Audit, Notifications, Members, and Appearance without digging through Setup. Reveal secondary detail in a Sheet or details region. Keep existing working routes and setup behavior.
 
-Use the installed editable shadcn/ui registry and components.json. Use Avatar and Avatar Group for identity, Sidebar and Command/Combobox for navigation, Data Table and Pagination for browsing, Sheet and Tabs for detail, Alert/Badge/Empty/Skeleton for states, and Dialog/Alert Dialog/Switch/Checkbox/Radio Group/Calendar/Field where the workflow calls for them. Use Aspect Ratio and accessible asset previews for imagery, and Sonner only in addition to persistent feedback. Add official editable primitives as needed and avoid placeholder screens and ornamental components. Make layout, typography, focus, contrast, and information density consistent in light and dark.
+Follow the current interface rules and use the installed editable shadcn/ui registry and components.json. Use Avatar and Avatar Group for identity, Sidebar and the server picker for navigation, Data Table and Pagination for browsing, Sheet and Tabs for detail, Alert/Badge/Empty/Skeleton for states, and Dialog/Alert Dialog/Switch/Checkbox/Radio Group/Calendar/Field where the workflow calls for them. Use Aspect Ratio and accessible asset previews for imagery, and Sonner in addition to persistent feedback. Add official editable primitives as a workflow needs them. Make layout, typography, focus, contrast, and information density consistent in light and dark.
 
-Implement durable dashboard addresses. Adopt a single route map for paths such as /app/servers/:guildId/overview, /setup, /roles, /issues, /activity, /notifications, /members, and /appearance under the same server prefix. Add shareable issue, audit-event, and member-detail links when those records exist. Refresh, browser Back and Forward, server switching, the mobile sidebar, and a copied link must restore the same authorized view. Preserve existing public, OAuth, API, and Discord interaction URLs. Give unknown screens a useful not-found view and preserve authorized navigation when switching servers.
+Maintain durable dashboard addresses for server pages and issue, audit-event, and member details. Refresh, browser Back and Forward, server switching, and opening a direct URL must restore the same authorized view. Preserve existing public, OAuth, API, and Discord interaction URLs. Give unknown screens a useful not-found view and preserve authorized navigation when switching servers.
 
 Keep safe view options such as page, sort, filter, and selected tab in validated URL parameters. Use allowlisted keys and values, sensible defaults, and stable canonical paths. Never put credentials, private audit text, or sensitive member filters in a URL. A notification link is only a pointer and must never grant access. Recheck the current user's guild and record authority on the server, including for direct URLs. Clear guild-specific detail and filters when they do not apply to the destination server. Give forged and unauthorized resources the same non-disclosing response where appropriate.
 
-If sign-in should return to a deep link, bind an allowlisted same-origin application path to the OAuth flow and revalidate it before redirecting. Reject external or protocol-relative targets and invalid paths. Keep the Worker and Discord interaction routes outside the SPA fallback, and test a fresh browser load of a nested path through Cloudflare's SPA asset routing. Build a safe copy-link control and distinguish navigable links from actions that mutate state.
+For deep-link sign-in, bind an allowlisted same-origin application path to the OAuth flow and revalidate it before redirecting. Reject external or protocol-relative targets and invalid paths. Keep the Worker and Discord interaction routes outside the SPA fallback, and test a fresh browser load of a nested path through Cloudflare's SPA asset routing.
 
 2. Persist issues and connect them to audit activity
 
@@ -97,6 +104,12 @@ The starting source includes the role placement check and read-only Issues view.
   - Requires applying `migrations/0003_manager_experience.sql` to remote D1 and verifying live OAuth `returnTo` round-trip, live channel delivery (`POST /channels/:id/messages`), live bot nickname update (`PATCH /guilds/:id/members/@me`), and Discord Developer Portal **Server Members Intent (`GUILD_MEMBERS`)** toggle for live Member Directory enumeration.
 - **Next task for Codex**:
   - Review the diff, apply `migrations/0003_manager_experience.sql` to D1, deploy to Cloudflare Workers, and execute a live two-server smoke test covering OAuth `returnTo`, `GuildAudit` + `GuildMembers` (`GUILD_MEMBERS` intent), opt-in staff channel test notification, and mobile Safari/Chrome responsive checks.
+
+### 2026-12-05 — Interface cleanup and production login recovery
+
+- The `codex/clean-dashboard-theme` review branch applies preset `bjIxxMVD0` to the Vite app and removes the copy-link controls and quick-switch hotkey. Existing direct routes remain available.
+- Production was running code that used `oauth_states.return_to` before its D1 column existed. Migration `0003_manager_experience.sql` is now applied and recorded in the production D1 ledger. A normal login request and a deep-link login request both returned Discord OAuth redirects with PKCE and a secure nonce cookie. A live authenticated callback has yet to be confirmed.
+- Before shipping a Worker change backed by new D1 columns or tables, verify the exact production binding and apply compatible pending migrations before the version uses them. Run the login and authenticated dashboard smoke checks after deployment.
 
 ## Official references
 

@@ -1,4 +1,4 @@
-import { ExternalLink, RefreshCw } from 'lucide-react';
+import { IconExternalLink as ExternalLink, IconRefresh as RefreshCw } from '@tabler/icons-react';
 import type { InstallPermissionMode, InstallUrlsResponse } from '../../shared/types';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';

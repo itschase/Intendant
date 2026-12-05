@@ -1,4 +1,11 @@
-import { ArrowRight, Inbox, Link2, Palette, Plus, RefreshCw, Users } from 'lucide-react';
+import {
+  IconArrowRight as ArrowRight,
+  IconInbox as Inbox,
+  IconPalette as Palette,
+  IconPlus as Plus,
+  IconRefresh as RefreshCw,
+  IconUsers as Users,
+} from '@tabler/icons-react';
 import type { AuditRecord, GuildDetail, NavTab } from '../../shared/types';
 import {
   buildDiscordGuildBannerUrl,
@@ -32,7 +39,6 @@ interface OverviewViewProps {
   onOpenIssue?: (issueId: string) => void;
   onSelectAudit: (record: AuditRecord) => void;
   onInviteBot?: () => void;
-  onCopyLink?: () => void;
 }
 
 function installationBadge(
@@ -91,7 +97,6 @@ export function OverviewView({
   onOpenIssue,
   onSelectAudit,
   onInviteBot,
-  onCopyLink,
 }: OverviewViewProps) {
   const installInfo = installationBadge(detail.botAccess.installationStatus);
   const recentAudit = detail.auditEvents.slice(0, 4);
@@ -143,17 +148,6 @@ export function OverviewView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {onCopyLink ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={onCopyLink}
-            >
-              <Link2 className="size-3.5" aria-hidden="true" />
-              <span>Copy link</span>
-            </Button>
-          ) : null}
           {isFixture ? (
             <Button
               size="sm"

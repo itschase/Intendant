@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import {
-  CheckCircle2,
-  ExternalLink,
-  RefreshCw,
-  ShieldAlert,
-  TriangleAlert,
-} from 'lucide-react';
+  IconCircleCheck as CheckCircle2,
+  IconExternalLink as ExternalLink,
+  IconRefresh as RefreshCw,
+  IconShieldExclamation as ShieldAlert,
+  IconAlertTriangle as TriangleAlert,
+} from '@tabler/icons-react';
 import type {
   GuildDetail,
   InstallPermissionMode,

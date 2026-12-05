@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
-  AlertTriangle,
-  Link2,
-  RefreshCw,
-  Search,
-  Shield,
-  Sparkles,
-  Users,
-} from 'lucide-react';
+  IconAlertTriangle as AlertTriangle,
+  IconRefresh as RefreshCw,
+  IconSearch as Search,
+  IconShield as Shield,
+  IconSparkles as Sparkles,
+  IconUsers as Users,
+} from '@tabler/icons-react';
 import type {
   AuditRecord,
   GuildMembersResponse,
@@ -87,7 +86,6 @@ interface MembersViewProps {
     channelId: string,
   ) => Promise<MemberChannelAccessResponse>;
   onSelectAudit?: (record: AuditRecord) => void;
-  onCopyMemberLink?: (memberId: string) => void;
 }
 
 const PAGE_SIZE = 10;
@@ -195,7 +193,6 @@ export function MembersView({
   onLoadMore,
   onExplainChannelAccess,
   onSelectAudit,
-  onCopyMemberLink,
 }: MembersViewProps) {
   const [selectedChannelId, setSelectedChannelId] = useState<string>('');
   const [accessState, setAccessState] = useState<{
@@ -624,25 +621,10 @@ export function MembersView({
           {selectedMember ? (
             <>
               <SheetHeader>
-                <div className="flex flex-wrap items-start justify-between gap-2 pr-6">
-                  <div className="space-y-1">
-                    <SheetTitle>{selectedMember.displayName}</SheetTitle>
-                    <SheetDescription className="font-mono text-[13px]">
-                      @{selectedMember.username} · {selectedMember.userId}
-                    </SheetDescription>
-                  </div>
-                  {onCopyMemberLink ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => onCopyMemberLink(selectedMember.userId)}
-                    >
-                      <Link2 className="size-3.5" aria-hidden="true" />
-                      <span>Copy link</span>
-                    </Button>
-                  ) : null}
-                </div>
+                <SheetTitle>{selectedMember.displayName}</SheetTitle>
+                <SheetDescription className="font-mono text-[13px]">
+                  @{selectedMember.username} · {selectedMember.userId}
+                </SheetDescription>
               </SheetHeader>
 
               <div className="mt-5 space-y-5 px-4 pb-6">

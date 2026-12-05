@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { History, RefreshCw, Search } from 'lucide-react';
+import { IconHistory as History, IconRefresh as RefreshCw, IconSearch as Search } from '@tabler/icons-react';
 import type {
   AuditOutcome,
   AuditRecord,
@@ -158,7 +158,7 @@ export function ActivityView({
         <p className="text-sm font-normal leading-relaxed text-muted-foreground">
           {isFixture
             ? `Simulated audit history and Discord native audit log for ${detail.guild.name}.`
-            : `Audit history scoped to ${detail.guild.name}. Select any Intendant row to inspect or copy a shareable link.`}
+            : `Audit history for ${detail.guild.name}.`}
         </p>
       </div>
 

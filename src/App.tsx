@@ -1,5 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Bell, Link2, LogOut, Moon, Sun, X } from 'lucide-react';
+import {
+  IconBell as Bell,
+  IconLogout as LogOut,
+  IconMoon as Moon,
+  IconSun as Sun,
+  IconX as X,
+} from '@tabler/icons-react';
 import { toast } from 'sonner';
 import type {
   AuditRecord,
@@ -37,14 +43,6 @@ import {
 } from '@/components/StateScreens';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  CommandDialog,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from '@/components/ui/command';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -100,17 +98,6 @@ const SECTION_LABELS: Record<NavTab, string> = {
   members: 'Members',
   appearance: 'Appearance',
 };
-
-const QUICK_NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'setup', label: 'Setup' },
-  { id: 'roles', label: 'Roles & Permissions' },
-  { id: 'issues', label: 'Issues' },
-  { id: 'activity', label: 'Activity' },
-  { id: 'notifications', label: 'Notifications' },
-  { id: 'members', label: 'Members' },
-  { id: 'appearance', label: 'Appearance' },
-];
 
 const IssuesView = lazy(() => import('@/components/IssuesView'));
 
@@ -184,7 +171,6 @@ export default function App({
   const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [selectedAudit, setSelectedAudit] = useState<AuditRecord | null>(null);
-  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
 
   const [installDialogOpen, setInstallDialogOpen] = useState(false);
   const [installTargetGuild, setInstallTargetGuild] = useState<{
@@ -225,17 +211,6 @@ export default function App({
       // Ignore storage errors
     }
   }, [theme]);
-
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault();
-        setQuickSwitcherOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
 
   const writeBrowserUrl = (path: string, replace = false) => {
     try {
@@ -319,30 +294,6 @@ export default function App({
       },
       { replace: true },
     );
-  };
-
-  const copyDashboardLink = async (relativePath?: string) => {
-    const targetPath =
-      relativePath ??
-      (selectedGuildId
-        ? buildDashboardPath({
-            guildId: selectedGuildId,
-            tab: activeTab,
-            issueId: selectedIssueId,
-            auditId: deepLinkedAuditId,
-            memberId: selectedMemberId,
-            query: routeQuery,
-          })
-        : window.location.pathname + window.location.search);
-    const fullUrl = `${window.location.origin}${targetPath}`;
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(fullUrl);
-      }
-      toast.success('Link copied to clipboard');
-    } catch {
-      toast.info(fullUrl);
-    }
   };
 
   const loadInstallUrls = async (guildId: string | null) => {
@@ -1636,15 +1587,6 @@ export default function App({
             adapter.getMemberChannelAccess(selectedGuildId, memberId, channelId)
           }
           onSelectAudit={(record) => setSelectedAudit(record)}
-          onCopyMemberLink={(memberId) =>
-            void copyDashboardLink(
-              buildDashboardPath({
-                guildId: selectedGuildId,
-                tab: 'members',
-                memberId,
-              }),
-            )
-          }
         />
       );
     }
@@ -1718,11 +1660,6 @@ export default function App({
               name: guildDetail.guild.name,
             })
           }
-          onCopyLink={() =>
-            void copyDashboardLink(
-              buildDashboardPath({ guildId: guildDetail.guild.id, tab: 'overview' }),
-            )
-          }
         />
       );
     }
@@ -1783,15 +1720,6 @@ export default function App({
             }
             onReopenIssue={(issueId) =>
               void handleIssueTransition(issueId, 'reopen')
-            }
-            onCopyIssueLink={(issueId) =>
-              void copyDashboardLink(
-                buildDashboardPath({
-                  guildId: guildDetail.guild.id,
-                  tab: 'issues',
-                  issueId,
-                }),
-              )
             }
             onSelectAudit={(record) => setSelectedAudit(record)}
             onRefresh={() => void handleRefreshDiagnostics()}
@@ -1925,7 +1853,6 @@ export default function App({
             onSelectTab={handleSelectTab}
             onRefreshServers={() => void refreshServersAndSelection()}
             onOpenAddToDiscord={() => openAddToDiscord(null)}
-            onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
             onInviteGuild={(guild) =>
               openAddToDiscord({ id: guild.id, name: guild.name })
             }
@@ -1967,23 +1894,6 @@ export default function App({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
-                {selectedGuildId && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-8"
-                        aria-label="Copy link"
-                        onClick={() => void copyDashboardLink()}
-                      >
-                        <Link2 className="size-4" aria-hidden="true" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>Copy shareable link</TooltipContent>
-                  </Tooltip>
-                )}
-
                 {selectedGuildSummary && (
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -2090,51 +2000,6 @@ export default function App({
 
         {installDialog}
 
-        <CommandDialog open={quickSwitcherOpen} onOpenChange={setQuickSwitcherOpen}>
-          <CommandInput placeholder="Switch server or jump to workspace..." />
-          <CommandList>
-            <CommandEmpty>No matching server or section.</CommandEmpty>
-            {guilds.length > 0 ? (
-              <CommandGroup heading="Servers">
-                {guilds.map((guild) => (
-                  <CommandItem
-                    key={guild.id}
-                    value={`server ${guild.name} ${guild.id}`}
-                    onSelect={() => {
-                      setQuickSwitcherOpen(false);
-                      handleSelectGuild(guild.id);
-                    }}
-                  >
-                    <GuildAvatar
-                      name={guild.name}
-                      guildId={guild.id}
-                      iconHash={guild.iconHash}
-                      size="sm"
-                    />
-                    <span className="truncate">{guild.name}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ) : null}
-            {selectedGuildId ? (
-              <CommandGroup heading="Sections">
-                {QUICK_NAV_ITEMS.map((item) => (
-                  <CommandItem
-                    key={item.id}
-                    value={`section ${item.label}`}
-                    onSelect={() => {
-                      setQuickSwitcherOpen(false);
-                      handleSelectTab(item.id);
-                    }}
-                  >
-                    <span>{item.label}</span>
-                  </CommandItem>
-                ))}
-              </CommandGroup>
-            ) : null}
-          </CommandList>
-        </CommandDialog>
-
         <AuditDetailDialog
           record={resolvedSelectedAudit}
           guildName={
@@ -2143,17 +2008,6 @@ export default function App({
             'Unknown server'
           }
           isFixture={isFixture}
-          onCopyLink={(record) => {
-            const gId = record.guildId || selectedGuildId;
-            if (!gId) return;
-            void copyDashboardLink(
-              buildDashboardPath({
-                guildId: gId,
-                tab: 'activity',
-                auditId: record.id,
-              }),
-            );
-          }}
           onOpenChange={(open) => {
             if (!open) {
               setSelectedAudit(null);

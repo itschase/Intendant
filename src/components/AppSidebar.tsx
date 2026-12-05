@@ -1,16 +1,15 @@
 import {
-  Activity,
-  Bell,
-  Inbox,
-  LayoutDashboard,
-  Palette,
-  Plus,
-  RefreshCw,
-  Search,
-  Shield,
-  SlidersHorizontal,
-  Users,
-} from 'lucide-react';
+  IconActivity as Activity,
+  IconBell as Bell,
+  IconInbox as Inbox,
+  IconLayoutDashboard as LayoutDashboard,
+  IconPalette as Palette,
+  IconPlus as Plus,
+  IconRefresh as RefreshCw,
+  IconShield as Shield,
+  IconAdjustmentsHorizontal as SlidersHorizontal,
+  IconUsers as Users,
+} from '@tabler/icons-react';
 import type { GuildSummary, NavTab } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { Button } from '@/components/ui/button';
@@ -51,7 +50,6 @@ interface AppSidebarProps {
   onSelectTab: (tab: NavTab) => void;
   onRefreshServers: () => void;
   onOpenAddToDiscord: () => void;
-  onOpenQuickSwitcher?: () => void;
   onInviteGuild: (guild: GuildSummary) => void;
 }
 
@@ -96,7 +94,6 @@ export function AppSidebar({
   onSelectTab,
   onRefreshServers,
   onOpenAddToDiscord,
-  onOpenQuickSwitcher,
   onInviteGuild,
 }: AppSidebarProps) {
   const { setOpenMobile } = useSidebar();
@@ -152,7 +149,7 @@ export function AppSidebar({
             >
               <SelectTrigger
                 aria-labelledby="sidebar-server-picker-label"
-                className="h-9 w-full bg-background text-sm font-medium hover:bg-accent/60 dark:bg-background dark:hover:bg-accent/60"
+                className="h-9 w-full"
               >
                 <SelectValue placeholder="Select server" />
               </SelectTrigger>
@@ -186,27 +183,6 @@ export function AppSidebar({
               No manageable servers found yet.
             </p>
           )}
-
-          {onOpenQuickSwitcher ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="w-full justify-between px-2 text-[13px] font-normal text-muted-foreground hover:text-foreground"
-              onClick={() => {
-                onOpenQuickSwitcher();
-                setOpenMobile(false);
-              }}
-            >
-              <span className="flex items-center gap-2">
-                <Search className="size-3.5" aria-hidden="true" />
-                <span>Quick switch</span>
-              </span>
-              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-                ⌘K
-              </kbd>
-            </Button>
-          ) : null}
 
           {selectedGuild && selectedGuild.installationStatus === 'not_installed' ? (
             <Button

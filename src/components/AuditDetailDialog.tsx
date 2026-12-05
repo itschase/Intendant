@@ -1,6 +1,4 @@
-import { Link2 } from 'lucide-react';
 import type { AuditRecord } from '../../shared/types';
-import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -22,7 +20,6 @@ interface AuditDetailDialogProps {
   guildName: string;
   isFixture: boolean;
   onOpenChange: (open: boolean) => void;
-  onCopyLink?: (record: AuditRecord) => void;
 }
 
 export function AuditDetailDialog({
@@ -30,35 +27,15 @@ export function AuditDetailDialog({
   guildName,
   isFixture,
   onOpenChange,
-  onCopyLink,
 }: AuditDetailDialogProps) {
   return (
     <Dialog open={record !== null} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <div className="flex flex-wrap items-start justify-between gap-2 pr-6">
-            <div>
-              <DialogTitle>
-                {isFixture ? 'Example audit record' : 'Activity details'}
-              </DialogTitle>
-              <DialogDescription>
-                {isFixture
-                  ? 'Simulated diagnostic record for previewing this server.'
-                  : `Recorded for ${guildName} only.`}
-              </DialogDescription>
-            </div>
-            {record && onCopyLink ? (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => onCopyLink(record)}
-              >
-                <Link2 className="size-3.5" aria-hidden="true" />
-                <span>Copy link</span>
-              </Button>
-            ) : null}
-          </div>
+          <DialogTitle>{isFixture ? 'Example audit record' : 'Activity details'}</DialogTitle>
+          <DialogDescription>
+            {isFixture ? 'Simulated diagnostic record.' : `Recorded for ${guildName}.`}
+          </DialogDescription>
         </DialogHeader>
 
         {record ? (
