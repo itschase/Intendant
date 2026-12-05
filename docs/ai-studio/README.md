@@ -1,6 +1,6 @@
 # Intendant AI Studio working README
 
-Start from the existing GitHub source on the `codex/embed-studio-handoff` review branch. The active build is [Embed Studio and social alerts](EMBED-STUDIO.md). Read that work order and the rules below before changing code.
+Start from the latest `main` in `itschase/Intendant`. The active build is [Embed Studio and social alerts](EMBED-STUDIO.md). Read that work order and the rules below before changing code.
 
 The [manager experience plan](../intendant-manager-experience.md) is background for the existing dashboard. Start with the new work order and reuse the components and backend that already work.
 
@@ -17,7 +17,7 @@ The [manager experience plan](../intendant-manager-experience.md) is background 
 | --- | --- | --- |
 | Administrator installation and role placement | Implemented | Setup identifies the higher role and rechecks on return from Discord. |
 | Current issues, audit navigation, and server icons | Implemented | Issues shows server-scoped setup findings with suggested fixes. The bell counts current findings. Server icons use the Discord CDN with an initials fallback. |
-| URL routing and workspace polish | Implemented, with interface cleanup on the review branch | Durable server and detail routes, validated filters, Back/Forward, and OAuth `returnTo`. The regular navigation is the supported path through the dashboard. |
+| URL routing and workspace polish | Implemented and deployed | Durable server and detail routes, validated filters, Back/Forward, and OAuth `returnTo`. The regular navigation is the supported path through the dashboard. |
 | Persistent issues, audit connections, and notification delivery | Implemented (verified in fixture UI + Worker/D1 w/ mocked Discord) | D1 `guild_issues` lifecycle (`open`/`acknowledged`/`resolved`/`reopened` + `stale` preservation), Sheet detail, `/issues/:id/{acknowledge,reopen}`, Discord native audit log (`GET /api/guilds/:id/discord-audit-log`), per-manager `manager_notifications` & `notification_preferences`, opt-in staff-channel test/digest/urgent sends (`notification_deliveries`, `allowed_mentions: { parse: [], roles }`, ambiguous reconciliation & deduplication). Live Discord channel delivery & OAuth smoke test require deployed Worker secrets. |
 | Member exploration and appearance | Implemented (verified in fixture UI + Worker/D1 w/ mocked Discord) | Paginated Member Directory, profile Sheet, read-only Channel Access Explainer enforcing `canViewerSeeChannel` (hidden channels withheld), Discord server icon/banner/splash CDN previews + fallbacks, versioned `guild_appearance_settings` presets/surfaces/patterns/frames + reduced-motion toggle, safe HTTPS non-SVG URL validation, and Administrator-gated audited bot nickname PATCH. Live member listing requires enabling Discord `GUILD_MEMBERS` privileged intent. |
 | Embed Studio and channel publishing | Ready for AI Studio | Template library, draft/preview, bot and webhook delivery, publication history, and revision-aware message editing. |
@@ -37,7 +37,7 @@ Build the [Embed Studio and social alerts work order](EMBED-STUDIO.md). Deliver 
 
 The existing Notifications workspace concerns manager and audit delivery. Social Alerts are configurable source-to-channel publishing rules. Both can reuse transport and audit primitives while keeping their settings clear.
 
-Use separate reviewable changes for the editor, publisher, appearance, and provider adapters. Implement what can be verified and record exact external setup or access blockers while continuing independent work. Keep changes off main so Cloudflare does not deploy unfinished work.
+Use separate commits for the editor, publisher, appearance, and provider adapters. Implement what can be verified and record exact external setup or access blockers while continuing independent work. Publish each completed, verified Intendant update to `main` as part of the same handoff. Cloudflare deploys from `main` only, with branch previews disabled. Apply compatible production migrations before pushing code that uses the new schema. If AI Studio cannot commit the changes, return the branch or ZIP for Codex to finish publishing.
 
 Update the status table and Session handoff after each milestone. Include source commit, final branch or export, checks actually performed, migration and binding requirements, and the remaining risks or work.
 

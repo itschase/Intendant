@@ -48,7 +48,7 @@ npm run build
 
 ## Production setup
 
-`main` deploys to the existing `intendant` Worker at https://intendant.itschase.workers.dev. There is no staging deployment or deployed preview URL. Local development and fixture preview do not connect to production.
+`main` deploys to the existing `intendant` Worker at https://intendant.itschase.workers.dev. Merge each completed, verified update into `main` as part of the same handoff and verify the resulting deployment. Cloudflare branch previews are disabled. Local development and fixture preview do not connect to production.
 
 1. In Cloudflare, use **Intendant → Settings → Variables and Secrets**. Set the runtime variables `DISCORD_CLIENT_ID`, `APP_ORIGIN` (the live origin above), and `DISCORD_REDIRECT_URI` (the origin plus `/api/auth/callback`). Set `DISCORD_CLIENT_SECRET`, `DISCORD_BOT_TOKEN`, and `DISCORD_PUBLIC_KEY` as secrets. Production values are dashboard-managed. The `keep_vars` setting preserves them; do not put production placeholders or credentials in Wrangler config.
 2. Generate a distinct 32-byte Base64 value for each of `SESSION_SECRET` and `TOKEN_ENCRYPTION_KEY`. Run `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"` separately for each secret. Save them in Cloudflare, not in the repository. Don't rotate either key as part of a routine deploy.

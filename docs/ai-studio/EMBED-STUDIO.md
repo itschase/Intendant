@@ -67,4 +67,4 @@ Run `npm ci`, `npm run lint`, `npm run typecheck`, `npm test`, and `npm run buil
 
 Demonstrate the full loop with two guilds following the same test creator. One posts as Intendant with an embedded thumbnail. The other posts through a verified webhook with its own logo and a reusable background card. An incoming duplicate creates no extra posts, and pausing one rule leaves the other guild's delivery intact.
 
-Update the working README's status and Session handoff with the source revision, branch or export, unimplemented work, new routes and migration order, provider/environment settings, validation evidence, and the safest starting point for Codex review. Preserve branch history and return reviewable changes. Production deploys run from `main` only.
+Update the working README's status and Session handoff with the source revision, branch or export, unimplemented work, new routes and migration order, provider settings, and validation evidence. Publish each completed, verified update to `main` in the same handoff. If AI Studio cannot publish it, return the branch or ZIP with exact steps for Codex to finish. Production deploys run from `main` only.
