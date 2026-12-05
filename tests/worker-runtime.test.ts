@@ -1,4 +1,4 @@
-import type { YouTubeUploadSendResult } from '../shared/types';
+import type { SocialDeliveryPage, YouTubeUploadSendResult } from '../shared/types';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Miniflare } from 'miniflare';
@@ -155,6 +155,10 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     }
 
     if (url.startsWith('https://discord.com/api/v10/users/@me/guilds')) {
+      if (authHeader === 'Bot synthetic-bot-token') {
+        const after = new URL(url).searchParams.get('after');
+        return Response.json([...botInstalledGuildIds].filter((id) => !after || id > after).map((id) => ({ id })));
+      }
       if (discordGuildsStatus !== 200) {
         return new Response(JSON.stringify({ message: 'Discord status error' }), {
           status: discordGuildsStatus,
@@ -2668,5 +2672,56 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     ]));
     expect((await deleteTest(alice.csrfToken)).status).toBe(200);
     expect(deletedChannelMessages).toEqual([firstPostDelivery.discordMessageId, testDelivery.discordMessageId, newTestDelivery.discordMessageId]);
-  }, 55000);
+
+    // A post remains live even after the original was deleted and replaced.
+    const secondCopy = await sendPast('post', 'pastClip001', movedChannel, { resendId: crypto.randomUUID() });
+    expect(secondCopy.status).toBe(200);
+    const secondCopyBody = await secondCopy.json() as YouTubeUploadSendResult;
+    const newestPost = secondCopyBody.deliveries.find((item) => !item.isTest && item.status === 'sent' && item.eventTitle === 'Recorded channel upload' && !item.messageRemoved)!;
+    expect(secondCopyBody.rules.find((item) => item.id === ytCreated.rule.id)?.previewImageUrl)
+      .toMatch(/^https:\/\/i\.ytimg\.com\/vi\//);
+    const historyPath = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/deliveries';
+    const history = (page: number, includeRemoved = false) => handler.fetch(new Request(
+      historyPath + '?provider=youtube&page=' + page + (includeRemoved ? '&includeRemoved=1' : ''), { headers: { Cookie: alice.sessionCookie } },
+    ), env);
+    const pageOne = await (await history(1, true)).json() as SocialDeliveryPage;
+    const pageTwo = await (await history(2, true)).json() as SocialDeliveryPage;
+    expect(pageOne).toMatchObject({ page: 1, pageSize: 5 });
+    expect(pageOne.deliveries).toHaveLength(5);
+    expect(pageTwo.page).toBe(2);
+    expect(pageTwo.deliveries.length).toBeGreaterThan(0);
+    expect(pageTwo.deliveries.some((item) => pageOne.deliveries.some((other) => other.id === item.id))).toBe(false);
+
+    const bulk = (ids: string[], csrf?: string) => handler.fetch(new Request(historyPath, {
+      method: 'POST',
+      headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev', 'Content-Type': 'application/json',
+        ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+      body: JSON.stringify({ ids }),
+    }), env);
+    expect((await bulk([newestPost.id])).status).toBe(403);
+    const partial = await bulk([newestPost.id, firstPostDelivery.id, 'sdel_unknown'], alice.csrfToken);
+    expect(await partial.json()).toMatchObject({ removedIds: [newestPost.id, firstPostDelivery.id], failed: [{ id: 'sdel_unknown' }] });
+    expect(await (await handler.fetch(new Request(uploadsPath, { headers: { Cookie: alice.sessionCookie } }), env)).json())
+      .toMatchObject({ videos: [{ alreadyPosted: true }] });
+
+    const olderCopy = resend.deliveries.find((item) => !item.isTest && item.eventTitle === 'Recorded channel upload' && item.status === 'sent' && !item.messageRemoved)!;
+    expect(await (await bulk([olderCopy.id], alice.csrfToken)).json()).toMatchObject({ removedIds: [olderCopy.id], failed: [] });
+    expect(await (await handler.fetch(new Request(uploadsPath, { headers: { Cookie: alice.sessionCookie } }), env)).json())
+      .toMatchObject({ videos: [{ alreadyPosted: false }] });
+    const cleaned = await (await history(1)).json() as SocialDeliveryPage;
+    expect(cleaned.deliveries.every((item) => !item.messageRemoved)).toBe(true);
+
+    // The canonical automatic dedupe record survives removal. A fresh manual post uses a new receipt.
+    const beforeFresh = channelMessagePostCount;
+    const duplicateAtom = freshUploadAtom.replaceAll('vid_fresh_1', 'pastClip001');
+    await handler.fetch(new Request('https://staging.example.workers.dev/api/webhooks/youtube', {
+      method: 'POST', headers: { 'X-Hub-Signature': await signYt(duplicateAtom) }, body: duplicateAtom,
+    }), env);
+    expect(channelMessagePostCount).toBe(beforeFresh);
+    const fresh = await sendPast('post');
+    expect(fresh.status, await fresh.clone().text()).toBe(200);
+    expect(await fresh.json()).toMatchObject({ ok: true, alreadyPosted: false });
+    expect(await (await sendPast('post')).json()).toMatchObject({ ok: true, alreadyPosted: true });
+    expect(channelMessagePostCount).toBe(beforeFresh + 1);
+  }, 75000);
 });

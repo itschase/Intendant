@@ -1,4 +1,4 @@
-import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import type { SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { socialMessagePreset } from '../../shared/social-alert-message';
 import type {
   AuditRecord,
@@ -1651,7 +1651,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     return { ok: true, rules: deepClone(social.rules) };
   }
 
-  private readonly postedFixtureUploads = new Set<string>();
+  private readonly fixtureUploadByDelivery = new Map<string, string>();
 
   async getYouTubeUploads(guildId: string, ruleId: string): Promise<YouTubeUploadList> {
     this.assertGuildAllowed(guildId);
@@ -1659,11 +1659,36 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     if (!rule) throw new AdapterError(404, 'UNKNOWN', 'YouTube alert rule not found.');
     const videos = ['Behind the scenes', 'Last week’s highlight'].map((title, index) => ({
       id: 'fixturevid' + index, title, authorName: rule.source.displayName,
-      url: 'https://www.youtube.com/watch?v=fixturevid' + index, thumbnailUrl: '',
+      url: 'https://www.youtube.com/watch?v=fixturevid' + index, thumbnailUrl: index === 0 ? 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg' : '',
       publishedAt: new Date(Date.now() - (index + 1) * 86_400_000).toISOString(),
-      alreadyPosted: this.postedFixtureUploads.has(ruleId + ':fixturevid' + index),
+      alreadyPosted: this.socialByGuild[guildId].deliveries.some((item) =>
+        item.ruleId === ruleId && item.discordMessageId && !item.isTest && !item.messageRemoved &&
+        this.fixtureUploadByDelivery.get(item.id) === 'fixturevid' + index),
     }));
     return { videos, channelId: rule.channelId, channelName: rule.channelName, roleCount: rule.allowRoleMentions.length };
+  }
+
+  async getSocialDeliveries(guildId: string, requestedPage: number, provider?: SocialProviderId, includeRemoved = false): Promise<SocialDeliveryPage> {
+    this.assertGuildAllowed(guildId);
+    const records = (this.socialByGuild[guildId]?.deliveries ?? []).filter((item) =>
+      (!provider || item.provider === provider) && (includeRemoved || !item.messageRemoved));
+    const pageSize = 5;
+    const page = Math.max(1, Math.min(requestedPage, Math.ceil(records.length / pageSize)));
+    return { page, pageSize, total: records.length, deliveries: deepClone(records.slice((page - 1) * pageSize, page * pageSize)) };
+  }
+
+  async removeSocialDeliveryMessages(guildId: string, ids: string[]): Promise<SocialDeliveryRemoveResult> {
+    this.assertGuildAllowed(guildId);
+    const result: SocialDeliveryRemoveResult = { removedIds: [], failed: [] };
+    for (const id of new Set(ids)) {
+      try {
+        await this.deleteSocialDeliveryMessage(guildId, id);
+        result.removedIds.push(id);
+      } catch {
+        result.failed.push({ id, message: 'Social alert message not found.' });
+      }
+    }
+    return result;
   }
 
   async deleteSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }> {
@@ -1694,13 +1719,13 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     if (social.deliveries[0]) {
       social.deliveries[0].eventTitle = video.title;
       social.deliveries[0].isTest = input.mode === 'test';
+      this.fixtureUploadByDelivery.set(social.deliveries[0].id, video.id);
+      const rule = social.rules.find((item) => item.id === ruleId);
+      if (rule && video.thumbnailUrl) rule.previewImageUrl = video.thumbnailUrl;
     }
-    if (result.ok && input.mode === 'post') {
-      this.postedFixtureUploads.add(ruleId + ':' + video.id);
-      if (input.resendId) this.fixtureResendAttempts.add(attemptKey);
-    }
+    if (result.ok && input.mode === 'post' && input.resendId) this.fixtureResendAttempts.add(attemptKey);
     if (result.ok && previous) previous.messageRemoved = true;
-    return { ...result, cleanupNotice: result.ok && previous ? 'Previous message removed.' : undefined, deliveries: deepClone(social.deliveries) };
+    return { ...result, cleanupNotice: result.ok && previous ? 'Previous message removed.' : undefined, rules: deepClone(social.rules), deliveries: deepClone(social.deliveries) };
   }
 
   async testSocialRule(

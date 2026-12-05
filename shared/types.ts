@@ -524,6 +524,9 @@ export interface SessionUser {
   username: string;
   globalName: string | null;
   avatarHash: string | null;
+  bannerHash?: string | null;
+  accentColor?: number | null;
+  avatarDecorationAsset?: string | null;
 }
 
 export interface SessionResponse {
@@ -865,6 +868,7 @@ export interface SocialAlertRuleRecord {
   lastDeliveredAt: string | null;
   lastError: string | null;
   source: SocialSourceRecord;
+  previewImageUrl?: string;
   updatedAt: string;
 }
 
@@ -894,6 +898,18 @@ export interface SocialAlertDeliveryRecord {
   errorMessage: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SocialDeliveryPage {
+  deliveries: SocialAlertDeliveryRecord[];
+  page: number;
+  total: number;
+  pageSize: number;
+}
+
+export interface SocialDeliveryRemoveResult {
+  removedIds: string[];
+  failed: Array<{ id: string; message: string }>;
 }
 
 export interface YouTubeUploadOption {

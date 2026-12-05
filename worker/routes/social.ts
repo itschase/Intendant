@@ -5,6 +5,7 @@ import { prepareSocialAlertMessage, saveSocialMessageSnapshot } from '../lib/soc
 import type {
   PublishSenderMode,
   SocialProviderId,
+  SocialDeliveryRemoveResult,
   SocialWorkspaceResponse,
 } from '../../shared/types';
 import { getAuthorizedGuildRecord, insertAuditEventIdempotent } from '../lib/db';
@@ -38,6 +39,7 @@ import {
   dispatchNormalizedSocialEvent,
   getSocialProviderCapabilities,
   listGuildSocialDeliveries,
+  listGuildSocialDeliveryPage,
   listGuildSocialRules,
   type NormalizedSocialEvent,
   parseYouTubeAtomNotification,
@@ -68,8 +70,9 @@ async function checkSocialDestination(
   viewerGuild: DiscordPartialGuild,
   channelId: string,
   fetcher: FetchLike,
+  verifiedContext?: Awaited<ReturnType<typeof fetchDiscordGuildLiveContext>>,
 ): Promise<Response | null> {
-  const context = await fetchDiscordGuildLiveContext(env, guildId, viewerUserId, viewerGuild, fetcher);
+  const context = verifiedContext ?? await fetchDiscordGuildLiveContext(env, guildId, viewerUserId, viewerGuild, fetcher);
   if (!context.guild || !context.channels) {
     return errorResponse(503, 'Could not verify the destination with Discord.', 'DISCORD_API_UNAVAILABLE');
   }
@@ -304,6 +307,10 @@ export async function handleCreateSocialRule(
     .bind(provider, resolved.externalId)
     .first<RawSocialSourceRow>();
 
+  // An initial rule can show a real upload before it has any deliveries.
+  const initialPreview = provider === 'youtube' && !savedSource?.metadata_json
+    ? getYouTubeRecentUploads(resolved.externalId, fetcher, 1400).then((uploads) => uploads?.[0]?.thumbnailUrl, () => undefined)
+    : Promise.resolve(undefined);
   const ruleId = `srule_${crypto.randomUUID()}`;
   const snapshot = await saveSocialMessageSnapshot(env.DB, {
     guildId, ruleId, draft: legacy?.payload ?? prepared.draft, vars: legacy?.sampleVars ?? prepared.vars,
@@ -369,6 +376,12 @@ export async function handleCreateSocialRule(
     )
     .run();
 
+  const previewImageUrl = await initialPreview;
+  if (previewImageUrl) {
+    await env.DB.prepare(
+      "UPDATE social_sources SET metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.latestPreviewImageUrl', ?) WHERE id = ? AND metadata_json IS NULL",
+    ).bind(previewImageUrl, savedSource!.id).run();
+  }
   const actorLabel = auth.session.global_name ?? auth.session.username;
   await insertAuditEventIdempotent(env.DB, {
     id: crypto.randomUUID(),
@@ -661,6 +674,127 @@ export async function handleDeleteSocialDeliveryMessage(
   return jsonResponse({ ok: true, deliveries: await listGuildSocialDeliveries(env.DB, guildId) });
 }
 
+export async function handleSocialDeliveryHistory(
+  request: Request, env: Env, guildId: string, fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  if (request.method === 'POST') {
+    if (!verifySameOrigin(request, env)) return errorResponse(403, 'Cross-origin mutation rejected.', 'ORIGIN_MISMATCH');
+    if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
+      return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
+    }
+  }
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  if (request.method === 'GET') {
+    const query = new URL(request.url).searchParams;
+    const rawPage = query.get('page') ?? '1';
+    const provider = query.get('provider') as SocialProviderId | null;
+    if (!/^[1-9][0-9]{0,8}$/.test(rawPage) || (provider && !VALID_PROVIDERS.has(provider))) {
+      return errorResponse(400, 'Invalid history page or provider.', 'INVALID_HISTORY_QUERY');
+    }
+    return jsonResponse(await listGuildSocialDeliveryPage(env.DB, guildId, Number(rawPage), provider || undefined, query.get('includeRemoved') === '1'));
+  }
+
+  let body: { ids?: unknown } | null;
+  try { body = await request.json() as typeof body; }
+  catch { return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON'); }
+  const ids = body?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 25 ||
+      ids.some((id: unknown) => typeof id !== 'string' || !/^sdel_[A-Za-z0-9_-]{1,80}$/.test(id))) {
+    return errorResponse(400, 'Select between 1 and 25 alert deliveries.', 'INVALID_DELIVERY_SELECTION');
+  }
+  const selected = Array.from(new Set(ids as string[]));
+  const records = (await env.DB.prepare(
+    "SELECT d.id, p.id AS publication_id, p.channel_id, p.sender_mode, p.status " +
+    "FROM social_alert_deliveries d JOIN embed_publications p ON p.id = d.publication_id AND p.guild_id = d.guild_id " +
+    "WHERE d.guild_id = ? AND p.discord_message_id IS NOT NULL AND p.status IN ('sent','edited','deleted') " +
+    "AND d.id IN (" + selected.map(() => '?').join(',') + ")",
+  ).bind(guildId, ...selected).all<{ id: string; publication_id: string; channel_id: string; sender_mode: PublishSenderMode; status: string }>()).results;
+  const byId = new Map(records.map((row) => [row.id, row]));
+  const pending = records.filter((row) => row.status !== 'deleted');
+  const context = pending.length ? await fetchDiscordGuildLiveContext(env, guildId, auth.session.user_id, authz.guild, fetcher) : undefined;
+  const botAccess = pending.some((row) => row.sender_mode === 'bot') ? await inspectBotInstallation(env, guildId, fetcher) : undefined;
+  const result: SocialDeliveryRemoveResult = { removedIds: [], failed: [] };
+  let rateLimited = false;
+  for (const id of selected) {
+    const row = byId.get(id);
+    if (!row) {
+      result.failed.push({ id, message: 'No removable message was found on this server.' });
+      continue;
+    }
+    if (row.status === 'deleted') {
+      result.removedIds.push(id);
+      continue;
+    }
+    if (rateLimited) {
+      result.failed.push({ id, message: 'Discord rate-limited removal. Try the remaining selection shortly.' });
+      continue;
+    }
+    const denied = await checkSocialDestination(env, guildId, auth.session.user_id, authz.guild, row.channel_id, fetcher, context);
+    if (denied) {
+      result.failed.push({ id, message: 'Could not verify access to this Discord channel.' });
+      continue;
+    }
+    if (row.sender_mode === 'bot' && (botAccess?.installationStatus !== 'installed' || botAccess.hasAdministratorGrant !== true)) {
+      result.failed.push({ id, message: 'Intendant needs verified Administrator to remove this message.' });
+      continue;
+    }
+    try {
+      const removed = await deletePublishedDiscordMessage({
+        env, fetcher, guildId, publicationId: row.publication_id,
+        actorUserId: auth.session.user_id, actorLabel: auth.session.global_name ?? auth.session.username,
+        botAdministratorVerified: row.sender_mode === 'bot' ? true : undefined,
+      });
+      if (!removed.ok) {
+        rateLimited = removed.status === 429;
+        result.failed.push({ id, message: rateLimited ? 'Discord rate-limited removal. Try again shortly.' : removed.error });
+        continue;
+      }
+      await env.DB.prepare(
+        'UPDATE social_alert_rules SET last_live_publication_id = NULL WHERE guild_id = ? AND last_live_publication_id = ?',
+      ).bind(guildId, row.publication_id).run();
+      result.removedIds.push(id);
+    } catch {
+      result.failed.push({ id, message: 'Removal could not be confirmed. Try again or check Discord.' });
+    }
+  }
+  return jsonResponse(result);
+}
+
+interface UploadDeliveryState {
+  active: boolean;
+  unresolved: boolean;
+  lastRemovedId: string | null;
+}
+
+async function getUploadDeliveryStates(
+  env: Env, guildId: string, ruleId: string, videoIds: string[],
+): Promise<Map<string, UploadDeliveryState>> {
+  const states = new Map<string, UploadDeliveryState>();
+  if (!videoIds.length) return states;
+  const prefix = 'social:' + ruleId + ':youtube:upload:';
+  const rows = await env.DB.prepare(
+    "WITH selected(video_id, delivery_key) AS (VALUES " + videoIds.map(() => '(?, ?)').join(',') + ") " +
+    "SELECT selected.video_id, p.id, p.status FROM selected JOIN embed_publications p ON p.guild_id = ? " +
+    "AND p.idempotency_key IS NOT NULL AND p.idempotency_key >= selected.delivery_key " +
+    "AND p.idempotency_key < selected.delivery_key || ';' " +
+    "WHERE p.status IN ('sent','edited','deleted','pending','ambiguous') ORDER BY p.rowid DESC",
+  ).bind(...videoIds.flatMap((id) => [id, prefix + id]), guildId)
+    .all<{ video_id: string; id: string; status: string }>();
+  for (const row of rows.results) {
+    const state = states.get(row.video_id) ?? { active: false, unresolved: false, lastRemovedId: null };
+    if (row.status === 'sent' || row.status === 'edited') state.active = true;
+    else if (row.status === 'pending' || row.status === 'ambiguous') state.unresolved = true;
+    else if (row.status === 'deleted' && !state.lastRemovedId) state.lastRemovedId = row.id;
+    states.set(row.video_id, state);
+  }
+  return states;
+}
+
 export async function handleYouTubeUploads(
   request: Request, env: Env, guildId: string, ruleId: string, fetcher: FetchLike = fetch,
 ): Promise<Response> {
@@ -700,25 +834,23 @@ export async function handleYouTubeUploads(
   if (!videos) return errorResponse(503, 'YouTube’s public feed is unavailable right now. Try again shortly.', 'YOUTUBE_FEED_UNAVAILABLE');
 
   if (!input) {
-    if (videos.length) {
-      const keys = videos.map((video) => 'social:' + rule.id + ':youtube:upload:' + video.id);
-      const posted = await env.DB.prepare(
-        'SELECT idempotency_key FROM embed_publications WHERE guild_id = ? AND status IN (\'sent\', \'edited\', \'deleted\') AND idempotency_key IN (' +
-        keys.map(() => '?').join(',') + ')',
-      ).bind(guildId, ...keys).all<{ idempotency_key: string }>();
-      const seen = new Set(posted.results.map((row) => row.idempotency_key));
-      videos.forEach((video, i) => { video.alreadyPosted = seen.has(keys[i]); });
-    }
+    const states = await getUploadDeliveryStates(env, guildId, rule.id, videos.map((video) => video.id));
+    videos.forEach((video) => { video.alreadyPosted = states.get(video.id)?.active === true; });
     return jsonResponse({ videos, channelId: rule.channelId, channelName: rule.channelName, roleCount: rule.allowRoleMentions.length });
   }
   const video = videos.find((option) => option.id === input.videoId);
   if (!video) return errorResponse(404, 'That video is no longer in this channel’s recent public feed.', 'VIDEO_NOT_IN_FEED');
   const event = eventForPastYouTubeUpload(video, rule.source.externalId, rule.source.handle);
-  if (input.resendId) {
-    const priorPost = await env.DB.prepare(
-      "SELECT id FROM embed_publications WHERE guild_id = ? AND idempotency_key = ? AND status IN ('sent','edited','deleted')",
-    ).bind(guildId, 'social:' + rule.id + ':' + event.dedupeKey).first();
-    if (!priorPost) return errorResponse(409, 'This video has not been posted yet. Use Post video first.', 'UPLOAD_NOT_PREVIOUSLY_POSTED');
+  const state = input.mode === 'post'
+    ? (await getUploadDeliveryStates(env, guildId, rule.id, [video.id])).get(video.id) : undefined;
+  if (input.resendId && !state?.active) {
+    return errorResponse(409, 'No previous post remains. Reopen recent uploads and choose Post video.', 'UPLOAD_NOT_PREVIOUSLY_POSTED');
+  }
+  if (!input.resendId && state?.active) {
+    return jsonResponse({ ok: true, alreadyPosted: true, rules: await listGuildSocialRules(env.DB, guildId), deliveries: await listGuildSocialDeliveries(env.DB, guildId) });
+  }
+  if (!input.resendId && state?.unresolved) {
+    return errorResponse(409, 'A prior delivery still needs confirmation. Check Discord and delivery history before posting again.', 'UPLOAD_DELIVERY_UNRESOLVED');
   }
   const previous = input.replacePrevious === true && (input.mode === 'test' || input.resendId)
     ? await env.DB.prepare(
@@ -734,7 +866,7 @@ export async function handleYouTubeUploads(
     env, fetcher, appOrigin: resolveWorkerAppOrigin(request.url, env), sourceId: rule.sourceId,
     event,
     isTest: input.mode === 'test', targetRuleId: rule.id,
-    manualPost: input.mode === 'post' ? { resendId: input.resendId, pingRoles: input.pingRoles === true, actorLabel: auth.session.global_name ?? auth.session.username } : undefined,
+    manualPost: input.mode === 'post' ? { resendId: input.resendId, freshAfterId: state?.lastRemovedId ?? undefined, pingRoles: input.pingRoles === true, actorLabel: auth.session.global_name ?? auth.session.username } : undefined,
   });
   const first = result.results[0];
   if (first?.status !== 'sent' && first?.status !== 'edited') {

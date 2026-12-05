@@ -1,4 +1,4 @@
-import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import type { SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -34,31 +34,26 @@ import type {
   SocialWorkspaceResponse,
   TemplateSampleVariables,
 } from '../../shared/types';
-import { AdapterError, type ApiErrorCode, type IntendantAdapter } from './data-adapter';
+import type { IntendantAdapter } from './data-adapter';
+import { parseError, readGuildWithRetry } from './guild-read-retry';
 import { sanitizeAppReturnPath } from './routing';
-
-async function parseError(response: Response): Promise<AdapterError> {
-  try {
-    const payload = (await response.json()) as { error?: string; code?: string };
-    const code = (payload.code as ApiErrorCode) ?? 'UNKNOWN';
-    return new AdapterError(
-      response.status,
-      code,
-      payload.error ?? `Request failed with HTTP ${response.status}`,
-    );
-  } catch {
-    return new AdapterError(
-      response.status,
-      'UNKNOWN',
-      `Request failed with HTTP ${response.status}`,
-    );
-  }
-}
 
 export class LiveWorkerAdapter implements IntendantAdapter {
   readonly mode = 'live' as const;
   readonly signInUrl = '/api/auth/login';
   private csrfToken: string | null = null;
+  private readonly inFlightGuildReads = new Map<string, Promise<unknown>>();
+
+  private readGuild<T>(path: string, read: (response: Response) => Promise<T>): Promise<T> {
+    // Identical UI reads are safe to share while in flight. Never reuse an earlier authority result.
+    const active = this.inFlightGuildReads.get(path);
+    if (active) return active as Promise<T>;
+    const request = readGuildWithRetry(path, read).finally(() => {
+      this.inFlightGuildReads.delete(path);
+    });
+    this.inFlightGuildReads.set(path, request);
+    return request;
+  }
 
   private jsonHeaders(withBody = false): Record<string, string> {
     const h: Record<string, string> = {
@@ -102,38 +97,18 @@ export class LiveWorkerAdapter implements IntendantAdapter {
 
   async listGuilds(serverId?: string): Promise<GuildSummary[]> {
     const query = serverId ? '?serverId=' + encodeURIComponent(serverId) : '';
-    const resp = await fetch('/api/guilds' + query, {
-      cache: 'no-store',
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
+    return this.readGuild('/api/guilds' + query, async (response) => {
+      const data = await response.json() as { guilds: GuildSummary[] };
+      return data.guilds;
     });
-    if (!resp.ok) {
-      throw await parseError(resp);
-    }
-    const data = (await resp.json()) as { guilds: GuildSummary[] };
-    return data.guilds;
   }
 
   async getGuildDetail(guildId: string): Promise<GuildDetail> {
-    const resp = await fetch(`/api/guilds/${encodeURIComponent(guildId)}`, {
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    });
-    if (!resp.ok) {
-      throw await parseError(resp);
-    }
-    return (await resp.json()) as GuildDetail;
+    return this.readGuild('/api/guilds/' + encodeURIComponent(guildId), async (response) => await response.json() as GuildDetail);
   }
 
   async getGuildRoles(guildId: string): Promise<GuildRolesResponse> {
-    const resp = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/roles`, {
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    });
-    if (!resp.ok) {
-      throw await parseError(resp);
-    }
-    return (await resp.json()) as GuildRolesResponse;
+    return this.readGuild('/api/guilds/' + encodeURIComponent(guildId) + '/roles', async (response) => await response.json() as GuildRolesResponse);
   }
 
   async refreshDiagnostics(guildId: string): Promise<GuildDetail> {
@@ -987,6 +962,23 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     const resp = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/social/rules/' + encodeURIComponent(ruleId) + '/uploads', { credentials: 'same-origin' });
     if (!resp.ok) throw await parseError(resp);
     return await resp.json() as YouTubeUploadList;
+  }
+
+  async getSocialDeliveries(guildId: string, page: number, provider?: SocialProviderId, includeRemoved = false): Promise<SocialDeliveryPage> {
+    const query = new URLSearchParams({ page: String(page) });
+    if (provider) query.set('provider', provider);
+    if (includeRemoved) query.set('includeRemoved', '1');
+    const resp = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/social/deliveries?' + query, { credentials: 'same-origin' });
+    if (!resp.ok) throw await parseError(resp);
+    return await resp.json() as SocialDeliveryPage;
+  }
+
+  async removeSocialDeliveryMessages(guildId: string, ids: string[]): Promise<SocialDeliveryRemoveResult> {
+    const resp = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/social/deliveries', {
+      method: 'POST', credentials: 'same-origin', headers: this.jsonHeaders(true), body: JSON.stringify({ ids }),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return await resp.json() as SocialDeliveryRemoveResult;
   }
 
   async deleteSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }> {

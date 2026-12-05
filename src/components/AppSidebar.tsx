@@ -12,6 +12,7 @@ import {
   IconAdjustmentsHorizontal as SlidersHorizontal,
   IconUsers as Users,
 } from '@tabler/icons-react';
+import type { MouseEvent } from 'react';
 import type { GuildSummary, NavTab } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { Button } from '@/components/ui/button';
@@ -49,6 +50,7 @@ interface AppSidebarProps {
   issueCount?: number;
   unreadNotificationCount?: number;
   onSelectGuild: (guildId: string) => void;
+  onHomeLink: (event: MouseEvent<HTMLAnchorElement>) => void;
   onSelectTab: (tab: NavTab) => void;
   onRefreshServers: () => void;
   onOpenAddToDiscord: () => void;
@@ -95,6 +97,7 @@ export function AppSidebar({
   issueCount = 0,
   unreadNotificationCount = 0,
   onSelectGuild,
+  onHomeLink,
   onSelectTab,
   onRefreshServers,
   onOpenAddToDiscord,
@@ -102,14 +105,18 @@ export function AppSidebar({
 }: AppSidebarProps) {
   const { setOpenMobile } = useSidebar();
   const selectedGuild = guilds.find((g) => g.id === selectedGuildId) ?? null;
+  const workspaceGuilds = guilds.filter((guild) => guild.installationStatus === 'installed' || guild.id === selectedGuildId);
 
   return (
     <Sidebar collapsible="offcanvas">
-      <SidebarHeader className="gap-3 border-b border-sidebar-border px-3 py-3">
+      <SidebarHeader className="select-none gap-3 border-b border-sidebar-border px-3 py-3">
         <div className="flex items-center justify-between px-1">
-          <span className="text-[18px] leading-[1.35] font-semibold text-sidebar-foreground">
-            Intendant
-          </span>
+          <a href="/app" aria-label="Intendant home"
+            className="select-none text-lg font-semibold text-sidebar-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
+            onClick={(event) => {
+              onHomeLink(event);
+              if (event.defaultPrevented) setOpenMobile(false);
+            }}>Intendant</a>
           {isFixture ? (
             <span className="text-[13px] font-medium text-muted-foreground">
               Demo
@@ -143,9 +150,9 @@ export function AppSidebar({
             ) : null}
           </div>
 
-          {guilds.length > 0 ? (
+          {workspaceGuilds.length > 0 ? (
             <Select
-              value={selectedGuildId ?? undefined}
+              value={selectedGuildId ?? ''}
               onValueChange={(val) => {
                 onSelectGuild(val);
                 setOpenMobile(false);
@@ -158,7 +165,7 @@ export function AppSidebar({
                 <SelectValue placeholder="Select server" />
               </SelectTrigger>
               <SelectContent>
-                {guilds.map((guild) => {
+                {workspaceGuilds.map((guild) => {
                   const hint = shortInstallHint(guild.installationStatus);
                   return (
                     <SelectItem
@@ -184,7 +191,7 @@ export function AppSidebar({
             </Select>
           ) : (
             <p className="px-1 text-[13px] font-normal text-muted-foreground">
-              No manageable servers found yet.
+              No installed servers to switch to.
             </p>
           )}
 
@@ -220,7 +227,7 @@ export function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
-        <SidebarGroup>
+        {selectedGuildId ? <SidebarGroup className="select-none">
           <SidebarGroupLabel className="text-[13px] font-medium">
             Workspace
           </SidebarGroupLabel>
@@ -258,7 +265,7 @@ export function AppSidebar({
               })}
             </SidebarMenu>
           </SidebarGroupContent>
-        </SidebarGroup>
+        </SidebarGroup> : null}
       </SidebarContent>
 
       {selectedGuild ? (
@@ -268,7 +275,7 @@ export function AppSidebar({
               {selectedGuild.name}
             </p>
             <p className="truncate text-[13px]">
-              Server ID <span className="font-mono tabular-nums">{selectedGuild.id}</span>
+              Server ID <span className="select-text font-mono tabular-nums">{selectedGuild.id}</span>
             </p>
           </div>
         </SidebarFooter>

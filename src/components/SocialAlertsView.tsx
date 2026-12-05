@@ -18,12 +18,14 @@ import { Textarea } from '@/components/ui/textarea';
 import type {
   PublishSenderMode,
   SocialAlertMessage,
-  SocialAlertDeliveryRecord,
+  SocialDeliveryPage,
+  SocialDeliveryRemoveResult,
   SocialAlertRuleRecord,
   SocialProviderId,
   SocialWorkspaceResponse,
 } from '../../shared/types';
-import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import { StatusBadge } from '@/components/StatusBadge';
+import { SocialDeliveryHistory } from '@/components/SocialDeliveryHistory';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -57,14 +59,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table';
 import { formatLocalTime } from '@/lib/audit-format';
 
 interface SocialAlertsViewProps {
@@ -114,27 +108,10 @@ interface SocialAlertsViewProps {
   onTestRule: (ruleId: string) => Promise<void>;
   onLoadUploads?: (ruleId: string) => Promise<YouTubeUploadList>;
   onRemoveDeliveryMessage?: (deliveryId: string) => Promise<void>;
+  onLoadDeliveries?: (page: number, provider?: SocialProviderId, includeRemoved?: boolean) => Promise<SocialDeliveryPage>;
+  onRemoveDeliveryMessages?: (ids: string[]) => Promise<SocialDeliveryRemoveResult>;
   onSendUpload?: (ruleId: string, input: YouTubeUploadSendInput) => Promise<YouTubeUploadSendResult>;
   onCheckRuleNow: (ruleId: string) => Promise<{ ok: boolean; message: string } | null>;
-}
-
-function deliveryStatusTone(status: SocialAlertDeliveryRecord['status']): StatusTone {
-  switch (status) {
-    case 'sent':
-    case 'edited':
-      return 'success';
-    case 'paused':
-    case 'skipped_cooldown':
-    case 'skipped_filter':
-    case 'pending':
-    case 'ambiguous':
-    case 'rate_limited':
-      return 'warning';
-    case 'failed':
-    case 'blocked_permissions':
-    default:
-      return 'danger';
-  }
 }
 
 export function SocialAlertsView(props: SocialAlertsViewProps) {
@@ -170,7 +147,7 @@ export function SocialAlertsView(props: SocialAlertsViewProps) {
 
   return (
     <SocialAlertsBody
-      key={`${workspace.guild.id}:${workspace.rules.length}`}
+      key={workspace.guild.id}
       {...props}
       workspace={workspace}
     />
@@ -193,6 +170,8 @@ function SocialAlertsBody({
   onTestRule,
   onLoadUploads,
   onRemoveDeliveryMessage,
+  onRemoveDeliveryMessages,
+  onLoadDeliveries,
   onSendUpload,
   onCheckRuleNow,
 }: SocialAlertsViewProps & { workspace: SocialWorkspaceResponse }) {
@@ -202,9 +181,6 @@ function SocialAlertsBody({
   const providers = [...workspace.capabilities].sort((a, b) => Number(b.ready) - Number(a.ready));
   const initialProvider = providers.find((item) => item.ready)?.provider ?? ('youtube' as const);
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<SocialAlertRuleRecord | null>(null);
-  const [removeDelivery, setRemoveDelivery] = useState<SocialAlertDeliveryRecord | null>(null);
-  const [removing, setRemoving] = useState(false);
-  const [removeError, setRemoveError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [deliveryRule, setDeliveryRule] = useState<SocialAlertRuleRecord | null>(null);
@@ -234,10 +210,6 @@ function SocialAlertsBody({
   const filteredRules = providerFilter
     ? workspace.rules.filter((r) => r.provider === providerFilter)
     : workspace.rules;
-
-  const filteredDeliveries = providerFilter
-    ? workspace.deliveries.filter((d) => d.provider === providerFilter)
-    : workspace.deliveries;
 
   const handleCreateSubmit = async () => {
     setWizardError(null);
@@ -370,49 +342,52 @@ function SocialAlertsBody({
                     selected ? 'border-foreground bg-muted/40' : 'border-border bg-card'
                   }`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <BroadcastIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-                        <span className="text-sm font-semibold text-foreground">{rule.name}</span>
-                        <Badge variant="outline" className="text-xs">
-                          {rule.provider}
-                        </Badge>
-                        <StatusBadge
-                          tone={rule.enabled ? 'success' : 'warning'}
-                          label={rule.enabled ? 'Active' : 'Paused'}
-                        />
-                        {rule.source.subscriptionStatus !== 'active' ? (
+                  <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_auto]">
+                    <div className="flex min-w-0 items-start gap-3">
+                      {rule.provider === 'youtube' ? <RuleVideoPreview url={rule.previewImageUrl} /> : null}
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <BroadcastIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                          <span className="min-w-0 break-words text-sm font-semibold text-foreground">{rule.name}</span>
+                          <Badge variant="outline" className="text-xs">
+                            {rule.provider}
+                          </Badge>
                           <StatusBadge
-                            tone="warning"
-                            label={rule.source.subscriptionStatus.replace('_', ' ')}
+                            tone={rule.enabled ? 'success' : 'warning'}
+                            label={rule.enabled ? 'Active' : 'Paused'}
                           />
+                          {rule.source.subscriptionStatus !== 'active' ? (
+                            <StatusBadge
+                              tone="warning"
+                              label={rule.source.subscriptionStatus.replace('_', ' ')}
+                            />
+                          ) : null}
+                        </div>
+                        <p className="break-words text-xs text-muted-foreground">
+                          Source: {rule.provider === 'youtube' && rule.source.canonicalUrl ? (
+                            <a className="break-words font-medium text-foreground underline underline-offset-2"
+                              href={rule.source.canonicalUrl} target="_blank" rel="noreferrer">{rule.source.displayName}</a>
+                          ) : <span className="break-all font-mono">{rule.source.handle}</span>} · Channel:{' '}
+                          <span className="font-medium text-foreground">#{rule.channelName}</span> ·
+                          Message: {rule.message ? (rule.message.layout === 'card' ? 'Alert card' : 'Compact') : 'Existing layout'} · Sender:{' '}
+                          {rule.senderMode.replace('_', ' ')}
+                        </p>
+                        {rule.provider === 'youtube' && rule.source.subscriptionStatus === 'pending' ? (
+                          <a className="break-words text-xs text-muted-foreground underline underline-offset-2"
+                            href={'https://www.youtube.com/xml/feeds/videos.xml?channel_id=' + encodeURIComponent(rule.source.externalId)}
+                            target="_blank" rel="noreferrer">Open resolved YouTube feed URL</a>
                         ) : null}
+                        <p className="text-xs text-muted-foreground tabular-nums">
+                          Last received:{' '}
+                          {rule.lastReceivedAt ? formatLocalTime(rule.lastReceivedAt) : 'None yet'} ·
+                          Last delivered:{' '}
+                          {rule.lastDeliveredAt ? formatLocalTime(rule.lastDeliveredAt) : 'None yet'}
+                        </p>
                       </div>
-                      <p className="break-words text-xs text-muted-foreground">
-                        Source: {rule.provider === 'youtube' && rule.source.canonicalUrl ? (
-                          <a className="break-words font-medium text-foreground underline underline-offset-2"
-                            href={rule.source.canonicalUrl} target="_blank" rel="noreferrer">{rule.source.displayName}</a>
-                        ) : <span className="break-all font-mono">{rule.source.handle}</span>} · Channel:{' '}
-                        <span className="font-medium text-foreground">#{rule.channelName}</span> ·
-                        Message: {rule.message ? (rule.message.layout === 'card' ? 'Alert card' : 'Compact') : 'Existing layout'} · Sender:{' '}
-                        {rule.senderMode.replace('_', ' ')}
-                      </p>
-                      {rule.provider === 'youtube' && rule.source.subscriptionStatus === 'pending' ? (
-                        <a className="break-words text-xs text-muted-foreground underline underline-offset-2"
-                          href={'https://www.youtube.com/xml/feeds/videos.xml?channel_id=' + encodeURIComponent(rule.source.externalId)}
-                          target="_blank" rel="noreferrer">Open resolved YouTube feed URL</a>
-                      ) : null}
-                      <p className="text-xs text-muted-foreground tabular-nums">
-                        Last received:{' '}
-                        {rule.lastReceivedAt ? formatLocalTime(rule.lastReceivedAt) : 'None yet'} ·
-                        Last delivered:{' '}
-                        {rule.lastDeliveredAt ? formatLocalTime(rule.lastDeliveredAt) : 'None yet'}
-                      </p>
                     </div>
 
                     <div
-                      className="flex flex-wrap items-center gap-1.5"
+                      className="flex min-w-0 flex-wrap items-start gap-1.5"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Button type="button" variant="outline" size="sm" disabled={mutating}
@@ -495,69 +470,8 @@ function SocialAlertsBody({
         </CardContent>
       </Card>
 
-      {/* Delivery History */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-[18px] font-semibold">
-            Alert delivery history
-          </CardTitle>
-          <CardDescription className="text-sm">
-            Recent provider events evaluated for {workspace.guild.name}.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {filteredDeliveries.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No alert deliveries recorded yet.</p>
-          ) : (
-            <Table className="table-fixed">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="w-24 sm:w-32">Status</TableHead>
-                  <TableHead className="hidden sm:table-cell">Rule</TableHead>
-                  <TableHead>Event</TableHead>
-                  <TableHead className="hidden w-36 sm:table-cell">Time</TableHead>
-                  <TableHead className="w-12 text-right"><span className="sr-only">Actions</span></TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {filteredDeliveries.slice(0, 20).map((del) => (
-                  <TableRow key={del.id}>
-                    <TableCell>
-                      <StatusBadge
-                        tone={del.messageRemoved ? 'unknown' : deliveryStatusTone(del.status)}
-                        label={del.messageRemoved ? 'Removed' : del.status.replaceAll('_', ' ')}
-                      />
-                      {del.isTest ? <p className="mt-1 text-xs text-muted-foreground">Test</p> : null}
-                    </TableCell>
-                    <TableCell className="hidden whitespace-normal break-words text-sm sm:table-cell">
-                      <span className="font-medium">{del.ruleName}</span>{' '}
-                      <span className="break-words text-xs text-muted-foreground">({del.provider})</span>
-                    </TableCell>
-                    <TableCell className="whitespace-normal break-words text-sm">
-                      <p>{del.eventTitle}</p>
-                      <p className="text-xs text-muted-foreground sm:hidden">{del.ruleName} · {formatLocalTime(del.createdAt)}</p>
-                      {del.errorMessage ? (
-                        <p className="break-words text-xs text-muted-foreground">{del.errorMessage}</p>
-                      ) : null}
-                    </TableCell>
-                    <TableCell className="hidden text-xs text-muted-foreground tabular-nums sm:table-cell">
-                      {formatLocalTime(del.createdAt)}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      {onRemoveDeliveryMessage && del.discordMessageId && !del.messageRemoved && (del.status === 'sent' || del.status === 'edited') ? (
-                        <Button size="icon-sm" variant="ghost" aria-label={'Remove Discord message: ' + del.eventTitle}
-                          onClick={() => { setRemoveError(null); setRemoveDelivery(del); }}>
-                          <Trash2 aria-hidden="true" />
-                        </Button>
-                      ) : null}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+      <SocialDeliveryHistory guildName={workspace.guild.name} latest={workspace.deliveries} provider={providerFilter}
+        onLoadPage={onLoadDeliveries} onRemove={onRemoveDeliveryMessages} onRemoveOne={onRemoveDeliveryMessage} />
 
       <Card>
         <CardHeader>
@@ -579,36 +493,6 @@ function SocialAlertsBody({
           </div>
         </CardContent>
       </Card>
-
-      <AlertDialog open={Boolean(removeDelivery)} onOpenChange={(open) => { if (!open && !removing) setRemoveDelivery(null); }}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Remove this Discord message?</AlertDialogTitle>
-            <AlertDialogDescription>
-              “{removeDelivery?.eventTitle}” will be removed from Discord. The delivery record stays in Intendant.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {removeError ? <p role="alert" className="text-sm text-destructive">{removeError}</p> : null}
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" disabled={removing} onClick={async (event) => {
-              event.preventDefault();
-              if (!removeDelivery || !onRemoveDeliveryMessage || removing) return;
-              setRemoving(true);
-              setRemoveError(null);
-              try {
-                await onRemoveDeliveryMessage(removeDelivery.id);
-                setRemoveDelivery(null);
-                setStatusNotice('Discord message removed.');
-              } catch (err) {
-                setRemoveError(err instanceof Error ? err.message : 'Could not remove the Discord message.');
-              } finally {
-                setRemoving(false);
-              }
-            }}>{removing ? 'Removing…' : 'Remove message'}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       {guide ? <ProviderHelp provider={guide} cap={providers.find((cap) => cap.provider === guide)} onClose={() => setGuide(null)} /> : null}
       {uploadsRule && onLoadUploads && onSendUpload ? (
@@ -871,6 +755,19 @@ function SocialAlertsBody({
       </AlertDialog>
     </div>
   );
+}
+
+function RuleVideoPreview({ url }: { url?: string }) {
+  const [unavailable, setUnavailable] = useState<string | null>(null);
+  const safeThumbnail = url && /^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/.test(url) ? url : null;
+  if (safeThumbnail && unavailable !== safeThumbnail) {
+    return <img className="aspect-video w-24 shrink-0 rounded-sm bg-muted object-cover sm:w-28" width={112} height={63}
+      src={safeThumbnail} alt="Latest YouTube video thumbnail" loading="lazy" decoding="async"
+      onError={() => setUnavailable(safeThumbnail)} />;
+  }
+  return <div className="grid aspect-video w-24 shrink-0 place-items-center rounded-sm border border-border bg-muted/40 px-1 text-center text-[11px] text-muted-foreground sm:w-28">
+    No video preview
+  </div>;
 }
 
 function AlertMessageEditor({ provider, value, onChange }: {
@@ -1176,8 +1073,8 @@ function RecentYouTubeUploads({ rule, onClose, onLoad, onSend }: {
             <Label htmlFor="recent-youtube-video">Video</Label>
             <Select value={selected} disabled={busy || confirmPost} onValueChange={(id) => { setSelected(id); setPing(false); setReplacePrevious(false); resendAttempt.current = undefined; setNotice(''); setError(''); }}>
               <SelectTrigger id="recent-youtube-video" className="w-full"><SelectValue /></SelectTrigger>
-              <SelectContent className="max-w-[min(30rem,calc(100vw-2rem))]">
-                {list.videos.map((item) => <SelectItem key={item.id} value={item.id}>{item.title}{item.alreadyPosted ? ' (posted)' : ''}</SelectItem>)}
+              <SelectContent position="popper" align="start" className="max-w-[calc(100vw-3rem)]">
+                {list.videos.map((item) => <SelectItem key={item.id} value={item.id} className="whitespace-normal break-words">{item.title}</SelectItem>)}
               </SelectContent>
             </Select>
             {video ? (

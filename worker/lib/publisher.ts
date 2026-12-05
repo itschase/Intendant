@@ -920,6 +920,7 @@ export async function deletePublishedDiscordMessage(params: {
   publicationId: string;
   actorUserId: string;
   actorLabel: string;
+  botAdministratorVerified?: true;
 }): Promise<{ ok: true; publication: EmbedPublicationRecord } | { ok: false; status: number; code: string; error: string }> {
   const { env, fetcher, guildId, publicationId } = params;
   const pubRow = await env.DB.prepare(
@@ -945,14 +946,16 @@ export async function deletePublishedDiscordMessage(params: {
 
   let delRes: { ok: true } | { ok: false; status: number; error: string };
   if (existing.senderMode === 'bot') {
-    const botAccess = await inspectBotInstallation(env, guildId, fetcher);
-    if (botAccess.installationStatus !== 'installed' || botAccess.hasAdministratorGrant !== true) {
-      return {
-        ok: false,
-        status: 409,
-        code: 'BOT_ADMINISTRATOR_REQUIRED',
-        error: 'Verified Administrator is required before deleting bot messages.',
-      };
+    if (!params.botAdministratorVerified) {
+      const botAccess = await inspectBotInstallation(env, guildId, fetcher);
+      if (botAccess.installationStatus !== 'installed' || botAccess.hasAdministratorGrant !== true) {
+        return {
+          ok: false,
+          status: 409,
+          code: 'BOT_ADMINISTRATOR_REQUIRED',
+          error: 'Verified Administrator is required before deleting bot messages.',
+        };
+      }
     }
     delRes = await deleteDiscordBotMessage(
       env,

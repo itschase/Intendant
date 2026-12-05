@@ -13,6 +13,7 @@ import type {
   PublishSenderMode,
   SocialAlertDeliveryRecord,
   SocialAlertRuleRecord,
+  SocialDeliveryPage,
   SocialProviderCapability,
   SocialProviderId,
   SocialSourceRecord,
@@ -61,6 +62,7 @@ export interface RawSocialSourceRow {
 }
 
 export interface RawSocialRuleJoinedRow {
+  preview_image_url?: string | null;
   id: string;
   guild_id: string;
   guild_name: string;
@@ -361,6 +363,7 @@ export function mapSocialRuleRow(row: RawSocialRuleJoinedRow): SocialAlertRuleRe
     lastReceivedAt: row.last_received_at,
     lastDeliveredAt: row.last_delivered_at,
     lastError: row.last_error,
+    previewImageUrl: safeYouTubePreview(row.preview_image_url),
     source: {
       id: row.source_id,
       provider: row.provider,
@@ -378,6 +381,10 @@ export function mapSocialRuleRow(row: RawSocialRuleJoinedRow): SocialAlertRuleRe
   };
 }
 
+function safeYouTubePreview(value: string | null | undefined): string | undefined {
+  return value && /^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/.test(value) ? value : undefined;
+}
+
 export async function listGuildSocialRules(
   db: D1Database,
   guildId: string,
@@ -389,6 +396,16 @@ export async function listGuildSocialRules(
               r.channel_id, r.channel_name, r.thread_id, r.template_id, r.revision_id,
               COALESCE(rev.version, 1) AS pinned_version,
               json_extract(rev.payload_json, '$.socialMessage') AS message_json,
+              CASE WHEN r.provider = 'youtube' THEN COALESCE((
+                SELECT json_extract(e.normalized_payload_json, '$.thumbnailUrl')
+                FROM (
+                  SELECT provider_event_id FROM social_alert_deliveries
+                  WHERE rule_id = r.id AND guild_id = r.guild_id ORDER BY created_at DESC LIMIT 20
+                ) AS recent
+                JOIN social_provider_events e ON e.id = recent.provider_event_id AND e.source_id = r.source_id
+                WHERE json_extract(e.normalized_payload_json, '$.thumbnailUrl') <> ''
+                ORDER BY e.occurred_at DESC, e.created_at DESC LIMIT 1
+              ), json_extract(s.metadata_json, '$.latestPreviewImageUrl')) END AS preview_image_url,
               COALESCE(tpl.published_version, 1) AS latest_published_version,
               r.sender_mode, r.webhook_id, r.sender_profile_id,
               r.sender_name_override, r.sender_avatar_override,
@@ -419,7 +436,10 @@ export async function listGuildSocialRules(
 export async function listGuildSocialDeliveries(
   db: D1Database,
   guildId: string,
-  limit = 40,
+  limit = 5,
+  offset = 0,
+  provider?: SocialProviderId,
+  includeRemoved = true,
 ): Promise<SocialAlertDeliveryRecord[]> {
   const rows = await db
     .prepare(
@@ -433,11 +453,12 @@ export async function listGuildSocialDeliveries(
        LEFT JOIN embed_publications p ON p.id = d.publication_id AND p.guild_id = d.guild_id
        LEFT JOIN social_alert_rules r ON r.id = d.rule_id
        LEFT JOIN social_provider_events evt ON evt.id = d.provider_event_id
-       WHERE d.guild_id = ?
-       ORDER BY d.created_at DESC
-       LIMIT ?`,
+       WHERE d.guild_id = ? AND (? IS NULL OR COALESCE(r.provider, evt.provider, 'rss') = ?)
+         AND (? = 1 OR p.status IS NULL OR p.status <> 'deleted')
+       ORDER BY d.created_at DESC, d.rowid DESC
+       LIMIT ? OFFSET ?`,
     )
-    .bind(guildId, limit)
+    .bind(guildId, provider ?? null, provider ?? null, includeRemoved ? 1 : 0, limit, offset)
     .all<{
       id: string;
       guild_id: string;
@@ -473,6 +494,24 @@ export async function listGuildSocialDeliveries(
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   }));
+}
+
+export async function listGuildSocialDeliveryPage(
+  db: D1Database, guildId: string, requestedPage: number, provider?: SocialProviderId, includeRemoved = false,
+): Promise<SocialDeliveryPage> {
+  const pageSize = 5;
+  const counted = await db.prepare(
+    `SELECT count(*) AS total
+     FROM social_alert_deliveries d
+     LEFT JOIN embed_publications p ON p.id = d.publication_id AND p.guild_id = d.guild_id
+     LEFT JOIN social_alert_rules r ON r.id = d.rule_id
+     LEFT JOIN social_provider_events evt ON evt.id = d.provider_event_id
+     WHERE d.guild_id = ? AND (? IS NULL OR COALESCE(r.provider, evt.provider, 'rss') = ?)
+       AND (? = 1 OR p.status IS NULL OR p.status <> 'deleted')`,
+  ).bind(guildId, provider ?? null, provider ?? null, includeRemoved ? 1 : 0).first<{ total: number }>();
+  const total = counted?.total ?? 0;
+  const page = Math.max(1, Math.min(requestedPage, Math.ceil(total / pageSize)));
+  return { deliveries: await listGuildSocialDeliveries(db, guildId, pageSize, (page - 1) * pageSize, provider, includeRemoved), total, page, pageSize };
 }
 
 async function computeHmacHex(secret: string, message: string, algorithm: 'SHA-256' | 'SHA-1' = 'SHA-256'): Promise<string> {
@@ -758,7 +797,7 @@ export async function dispatchNormalizedSocialEvent(params: {
   event: NormalizedSocialEvent;
   isTest?: boolean;
   targetRuleId?: string;
-  manualPost?: { pingRoles: boolean; actorLabel: string; resendId?: string };
+  manualPost?: { pingRoles: boolean; actorLabel: string; resendId?: string; freshAfterId?: string };
 }): Promise<{
   providerEventId: string;
   results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string; deduplicated?: boolean }>;
@@ -768,7 +807,8 @@ export async function dispatchNormalizedSocialEvent(params: {
   const isTest = params.isTest === true;
   const manual = params.targetRuleId ? params.manualPost : undefined;
   const automated = !isTest && !manual;
-  const eventDeliveryKey = manual?.resendId ? event.dedupeKey + ':resend:' + manual.resendId : event.dedupeKey;
+  const eventDeliveryKey = event.dedupeKey + (manual?.resendId ? ':resend:' + manual.resendId
+    : manual?.freshAfterId ? ':fresh:' + manual.freshAfterId : '');
 
   // Store normalized provider event (or deduplicate live event globally per source event)
   let providerEventId = `sevt_${crypto.randomUUID()}`;

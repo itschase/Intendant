@@ -323,8 +323,65 @@ function makeStubRoles(g: GuildSummary): GuildRolesResponse {
   };
 }
 
+function openGuild(id = '100000000000000001') {
+  window.history.replaceState({}, '', '/app/servers/' + id + '/overview');
+}
+
 describe('Intendant UI flows and state isolation', () => {
+  it('starts on the installed server home, opens a workspace, and returns via the wordmark or browser navigation', async () => {
+    window.history.replaceState({}, '', '/app');
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Your servers' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Alder Community' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Server' })).toHaveTextContent('Select server');
+    fireEvent.click(screen.getByRole('link', { name: 'Alder Community' }));
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    const logo = document.querySelector('[data-sidebar="sidebar"] a[aria-label="Intendant home"]');
+    expect(logo).toHaveClass('select-none');
+    fireEvent.click(logo!);
+    expect(await screen.findByRole('heading', { name: 'Your servers' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/app');
+    window.history.replaceState({}, '', '/app/servers/100000000000000001/overview');
+    fireEvent(window, new PopStateEvent('popstate'));
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    window.history.replaceState({}, '', '/app');
+    fireEvent(window, new PopStateEvent('popstate'));
+    expect(await screen.findByRole('heading', { name: 'Your servers' })).toBeInTheDocument();
+  });
+
+  it('retries a failed deep workspace load without leaving a blank tab', async () => {
+    const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+    Object.defineProperty(adapter, 'mode', { value: 'live' });
+    const getGuildDetail = adapter.getGuildDetail.bind(adapter);
+    let deferred!: () => void;
+    let attempts = 0;
+    let restoreWorkspace!: () => void;
+    const getSocialWorkspace = adapter.getSocialWorkspace.bind(adapter);
+    vi.spyOn(adapter, 'getSocialWorkspace').mockImplementation(async (id) => {
+      await new Promise<void>((resolve) => { restoreWorkspace = resolve });
+      return getSocialWorkspace(id);
+    });
+    vi.spyOn(adapter, 'getGuildDetail').mockImplementation(async (id) => {
+      if (++attempts === 1) throw new AdapterError(503, 'DISCORD_AUTHORITY_UNAVAILABLE', 'Discord temporarily rate limited.');
+      await new Promise<void>((resolve) => { deferred = resolve });
+      return getGuildDetail(id);
+    });
+    window.history.replaceState({}, '', '/app/servers/100000000000000001/social');
+    render(<App adapter={adapter} />);
+    // Fixture data and deferred responses exercise the live retry presentation.
+    expect(await screen.findByText('Server verification unavailable')).toBeInTheDocument();
+    expect(screen.getByText('Discord temporarily rate limited.')).toBeInTheDocument();
+    expect(restoreWorkspace).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Retry check' }));
+    expect(await screen.findByRole('status', { name: 'Loading server diagnostics' })).toBeInTheDocument();
+    expect(restoreWorkspace).toBeUndefined();
+    deferred();
+    await waitFor(() => expect(restoreWorkspace).toBeTypeOf('function'));
+    restoreWorkspace();
+    expect(await screen.findByRole('heading', { name: 'Social Alerts' })).toBeInTheDocument();
+  });
   it('uses the server picker without copy-link controls or a global quick-switch hotkey', async () => {
+    openGuild();
     render(<FixtureAppRoot />);
     await screen.findByRole('heading', { name: 'Alder Community' });
     expect(screen.getByRole('combobox', { name: 'Server' })).toBeInTheDocument();
@@ -336,6 +393,7 @@ describe('Intendant UI flows and state isolation', () => {
   });
 
   it('defaults to dark theme, toggles to light theme, and opens the account dropdown menu', async () => {
+    openGuild();
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
 
@@ -362,6 +420,7 @@ describe('Intendant UI flows and state isolation', () => {
   it('opens mobile Sheet navigation, switches server, and closes Sheet on selection', async () => {
     matchMediaMatches = true;
     window.innerWidth = 375;
+    openGuild();
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
 
@@ -384,6 +443,7 @@ describe('Intendant UI flows and state isolation', () => {
   });
 
   it('renders contrasting fixture servers (Alder & Birch), switches servers, opens audit dialog, and filters activity', async () => {
+    openGuild();
     render(<FixtureAppRoot />);
 
     // Alder has Administrator but still needs a role placement change.
@@ -429,6 +489,7 @@ describe('Intendant UI flows and state isolation', () => {
   });
 
   it('shows only the selected server’s issues and links to its audit activity', async () => {
+    openGuild();
     render(<FixtureAppRoot />);
     await screen.findByRole('heading', { name: 'Alder Community' });
     fireEvent.click(screen.getByRole('button', { name: 'Server issues (1)' }));
@@ -447,6 +508,7 @@ describe('Intendant UI flows and state isolation', () => {
   });
 
   it('shows Setup actionable checklist, invite-to-recheck flow, and missing-permission remediation', async () => {
+    openGuild();
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
 
@@ -561,6 +623,7 @@ describe('Intendant UI flows and state isolation', () => {
       signOut: async () => {},
     };
 
+    openGuild('300000000000000003');
     render(<App adapter={adapter} />);
     expect(await screen.findByRole('heading', { name: 'Cedar Guild' })).toBeInTheDocument();
 
@@ -736,22 +799,27 @@ describe('Intendant UI flows and state isolation', () => {
     });
 
     // Server becomes manageable; Refresh servers loads it without signing out
-    guilds = [newGuild];
+    guilds = [{ ...newGuild, installationStatus: 'installed', diagnosticStatus: 'healthy' }];
     fireEvent.click(within(main).getByRole('button', { name: /Refresh servers/i }));
+    expect(await within(main).findByRole('link', { name: 'Cedar Guild' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/app');
+    fireEvent.click(within(main).getByRole('link', { name: 'Cedar Guild' }));
     expect(await screen.findByRole('heading', { name: 'Cedar Guild' })).toBeInTheDocument();
 
     unmount();
+    window.history.replaceState({}, '', '/app');
     guilds = [];
     render(<App adapter={adapter} />);
     const serverId = await screen.findByLabelText('Discord server ID');
     fireEvent.change(serverId, { target: { value: newGuild.id } });
     fireEvent.submit(serverId.closest('form')!);
-    expect(await screen.findByRole('heading', { name: 'Cedar Guild' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Setup' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/app/servers/' + newGuild.id + '/setup');
     window.sessionStorage.removeItem('intendant:server:1');
   });
 
   it('shows pre-install servers with Invite bot, ignores forged URL params, and rechecks live Discord state on focus return', async () => {
-    window.history.replaceState({}, '', '/?guild_id=300000000000000003&permissions=8');
+    window.history.replaceState({}, '', '/app/servers/300000000000000003/overview?guild_id=300000000000000003&permissions=8');
 
     let installed = false;
     const baseCedar: GuildSummary = {
@@ -857,7 +925,7 @@ describe('Intendant UI flows and state isolation', () => {
     expect(within(sidebar).getByRole('button', { name: /Refresh servers/i })).toBeInTheDocument();
 
     fireEvent.click(within(sidebar).getByLabelText('Server'));
-    expect(await screen.findByText("Couldn't verify")).toBeInTheDocument();
+    expect(screen.queryByText("Couldn't verify")).not.toBeInTheDocument();
     fireEvent.keyDown(document.body, { key: 'Escape' });
 
     // Clicking Invite bot opens server-locked dialog; returning while still not_installed (canceled) keeps Not installed
@@ -888,6 +956,7 @@ describe('Intendant UI flows and state isolation', () => {
   });
 
   it('renders Roles & Permissions with hierarchy vs permissions separation, search, filters, and large/error states', async () => {
+    openGuild();
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
 
@@ -940,6 +1009,7 @@ describe('Intendant UI flows and state isolation', () => {
   it('opens Role details in a mobile Sheet when viewport width is narrow', async () => {
     matchMediaMatches = true;
     window.innerWidth = 375;
+    openGuild();
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
 
@@ -968,6 +1038,7 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByText(/No manageable Discord servers found/i)).toBeInTheDocument();
     unmountEmpty();
 
+    openGuild();
     const deniedAdapter = new FixturePreviewAdapter('dual_operator', 'denied');
     const { unmount: unmountDenied } = render(<App adapter={deniedAdapter} />);
     expect(await screen.findByText(/Access revoked or missing/i)).toBeInTheDocument();
@@ -1088,6 +1159,7 @@ describe('Intendant UI flows and state isolation', () => {
       signOut: async () => {},
     };
 
+    openGuild();
     render(<App adapter={adapter} />);
     expect(await screen.findByRole('heading', { name: 'Alder Server' })).toBeInTheDocument();
 
@@ -1123,10 +1195,13 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(screen.getByLabelText('Server'));
     fireEvent.click(await screen.findByRole('option', { name: /Alder Server/i }));
     resolveGuildA(makeDetail(guilds[0]));
+    await waitFor(() => expect(resolveRolesA).toBeTypeOf('function'));
 
+    const previousRolesB = resolveRolesB;
     fireEvent.click(screen.getByLabelText('Server'));
     fireEvent.click(await screen.findByRole('option', { name: /Birch Server/i }));
     resolveGuildB(makeDetail(guilds[1]));
+    await waitFor(() => expect(resolveRolesB).not.toBe(previousRolesB));
     resolveRolesB(makeStubRoles(guilds[1]));
 
     expect(await screen.findByText(/Checked 1 visible channel in Birch Server/i)).toBeInTheDocument();
@@ -1244,6 +1319,7 @@ describe('Intendant UI flows and state isolation', () => {
       signOut: async () => {},
     };
 
+    openGuild();
     render(<App adapter={liveAdapter} />);
     expect(await screen.findByRole('heading', { name: 'Live Guild' })).toBeInTheDocument();
 
@@ -1335,6 +1411,7 @@ describe('Intendant UI flows and state isolation', () => {
   });
 
   it('supports Issues acknowledge/reopen, Notifications delivery & inbox, Members channel explainer, and Appearance mobile preview', async () => {
+    openGuild();
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
 
@@ -1381,6 +1458,7 @@ describe('Intendant UI flows and state isolation', () => {
   });
 
   it('supports Embed Studio library, field reordering, Components V2 preview, portable JSON export, Appearance 3 sections, and Social Alerts rules', async () => {
+    openGuild();
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
 

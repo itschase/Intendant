@@ -4,6 +4,8 @@ Intendant is a Discord server management bot and dashboard designed for multiple
 
 See the [product proposal](INTENDANT_PROPOSAL.md) and [project roadmap](PROJECT_ROADMAP.md) for the broader phased plan, and the [build brief](INTENDANT_AI_STUDIO_BUILD_BRIEF.md) and [design brief](INTENDANT_AI_STUDIO_DESIGN_BRIEF.md) for Phase 0 scope.
 
+The [interface conventions](docs/interface-conventions.md) govern current dashboard navigation, styling, and workflow checks.
+
 The [living AI Studio README](docs/ai-studio/README.md) contains the build work order and handoff history for dashboard routing, issues, audit, notifications, members, and appearance.
 
 ## Phase 0 Implementation Overview

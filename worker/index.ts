@@ -52,6 +52,7 @@ import {
 import {
   handleCreateSocialRule,
   handleDeleteSocialDeliveryMessage,
+  handleSocialDeliveryHistory,
   handleGetSocialWorkspace,
   handleYouTubeUploads,
   handleTestOrCheckSocialRule,
@@ -123,7 +124,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       }
 
       if (pathname === '/api/auth/session' && request.method === 'GET') {
-        return handleAuthSession(request, env);
+        return handleAuthSession(request, env, fetcher);
       }
 
       if (pathname === '/api/auth/logout' && request.method === 'POST') {
@@ -340,6 +341,11 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const socialWorkspaceMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social$/);
       if (socialWorkspaceMatch && request.method === 'GET') {
         return handleGetSocialWorkspace(request, env, socialWorkspaceMatch[1], fetcher);
+      }
+
+      const socialHistoryMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/deliveries$/);
+      if (socialHistoryMatch && (request.method === 'GET' || request.method === 'POST')) {
+        return handleSocialDeliveryHistory(request, env, socialHistoryMatch[1], fetcher);
       }
 
       const socialDeliveryMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/deliveries\/([^/]+)\/message$/);

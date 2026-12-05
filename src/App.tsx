@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell as Bell,
   IconLogout as LogOut,
@@ -29,6 +29,8 @@ import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
 import { AppearanceView } from '@/components/AppearanceView';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
+import { DiscordAccountAvatar, DiscordAccountProfile } from '@/components/DiscordAccount';
+import { ServerHome } from '@/components/ServerHome';
 import { EmbedStudioView } from '@/components/EmbedStudioView';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { MembersView } from '@/components/MembersView';
@@ -41,7 +43,6 @@ import {
   AccessDeniedState,
   DashboardLoadingSkeleton,
   DegradedUnavailableState,
-  EmptyGuildsState,
   LiveSignInScreen,
   NotFoundRouteState,
 } from '@/components/StateScreens';
@@ -114,6 +115,19 @@ function getRecoveredServer(userId: string | undefined): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function mergeGuildSummary(guilds: GuildSummary[], next: GuildSummary): GuildSummary[] {
+  if (!guilds.some((guild) => guild.id === next.id)) return [...guilds, next];
+  return guilds.map((guild) => {
+    if (guild.id !== next.id) return guild;
+    // A failed diagnostics check is not evidence that a previously verified bot left.
+    if (guild.installationStatus === 'installed' &&
+        (next.installationStatus === 'unavailable' || next.installationStatus === 'unknown')) {
+      return { ...next, installationStatus: 'installed' };
+    }
+    return next;
+  });
 }
 
 export default function App({
@@ -265,7 +279,7 @@ export default function App({
       ruleId?: string | null;
       query?: RouteQueryState;
     },
-    options?: { replace?: boolean },
+    options?: { replace?: boolean; updateUrl?: boolean },
   ) => {
     const cleanQuery = next.query ?? {};
     routeStateRef.current = {
@@ -298,7 +312,7 @@ export default function App({
       ruleId: next.ruleId ?? null,
       query: cleanQuery,
     });
-    writeBrowserUrl(path, Boolean(options?.replace));
+    if (options?.updateUrl !== false) writeBrowserUrl(path, Boolean(options?.replace));
   };
 
   const updateRouteQuery = (patch: Partial<RouteQueryState>) => {
@@ -640,11 +654,16 @@ export default function App({
 
     try {
       const detail = await adapter.getGuildDetail(guildId);
-      if (reqId !== detailRequestSeqRef.current || detail.guild.id !== guildId) return;
+      if (reqId !== detailRequestSeqRef.current) return;
+      if (detail.guild.id !== guildId) {
+        throw new AdapterError(503, 'DISCORD_API_UNAVAILABLE', 'Discord could not verify the requested server.');
+      }
       setGuildDetail(detail);
-      setGuilds((prev) =>
-        prev.map((g) => (g.id === detail.guild.id ? detail.guild : g)),
-      );
+      setGuilds((prev) => mergeGuildSummary(prev, detail.guild));
+      const current = routeStateRef.current;
+      if (!options?.preserveScopedBuffers && current.guildId === guildId) {
+        ensureTabDataLoaded(guildId, current.tab, current.query);
+      }
     } catch (err) {
       if (reqId !== detailRequestSeqRef.current) return;
       setGuildDetail(null);
@@ -659,6 +678,51 @@ export default function App({
       if (reqId === detailRequestSeqRef.current) {
         setLoadingDetail(false);
       }
+    }
+  };
+
+  const returnToServerHome = (updateUrl = true) => {
+    detailRequestSeqRef.current += 1;
+    resetGuildScopedBuffers();
+    routeStateRef.current = {
+      guildId: null, tab: 'overview', issueId: null, auditId: null,
+      memberId: null, templateId: null, ruleId: null, query: {},
+    };
+    setSelectedGuildId(null);
+    setGuildDetail(null);
+    setLoadingDetail(false);
+    setActiveTab('overview');
+    setRouteQuery({});
+    setSelectedIssueId(null);
+    setDeepLinkedAuditId(null);
+    setSelectedMemberId(null);
+    setSelectedTemplateId(null);
+    setSelectedRuleId(null);
+    setNotFoundRoute(false);
+    setViewError(null);
+    setActionError(null);
+    setRefreshFeedback(null);
+    setActionFeedback(null);
+    setInstallReturnNotice(null);
+    if (updateUrl) writeBrowserUrl('/app', false);
+  };
+
+  const handleHomeLink = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey ||
+        event.altKey || event.defaultPrevented || loadingSession || loadingGuilds) return;
+    event.preventDefault();
+    returnToServerHome();
+  };
+
+  const loadManagedGuilds = async (explicitId?: string) => {
+    const wanted = explicitId ?? recoveredServer.current;
+    if (!wanted) return adapter.listGuilds();
+    try {
+      return await adapter.listGuilds(wanted);
+    } catch (error) {
+      // A stale remembered lookup must not hide otherwise reachable servers.
+      if (explicitId || !(error instanceof AdapterError) || error.code !== 'DISCORD_SERVER_LOOKUP_UNAVAILABLE') throw error;
+      return adapter.listGuilds();
     }
   };
 
@@ -679,10 +743,7 @@ export default function App({
     }
 
     try {
-      const requestedId = options?.lookupServerId ?? recoveredServer.current;
-      const list = requestedId
-        ? await adapter.listGuilds(requestedId)
-        : await adapter.listGuilds();
+      const list = await loadManagedGuilds(options?.lookupServerId);
       if (reqId !== guildsRequestSeqRef.current) return;
       setGuilds(list);
       if (options?.lookupServerId) {
@@ -705,50 +766,44 @@ export default function App({
         }
       }
 
-      if (list.length === 0) {
-        setSelectedGuildId(null);
-        setGuildDetail(null);
-        resetGuildScopedBuffers();
-        if (options?.fromInviteReturn) {
-          setRefreshFeedback(null);
-          setInstallReturnNotice(
-            'Checked Discord after you returned: no manageable servers were found for this account yet.',
-          );
-        }
+      const current = routeStateRef.current;
+      const preferred = options?.preferredGuildId ?? current.guildId;
+      const nextId = list.some((guild) => guild.id === preferred) ? preferred : null;
+
+      if (options?.lookupServerId && nextId) {
+        navigateToRoute({ guildId: nextId, tab: 'setup' });
+        await loadGuildDetail(nextId);
         return;
       }
 
-      const preferred = options?.preferredGuildId ?? selectedGuildId;
-      const nextId =
-        preferred && list.some((g) => g.id === preferred) ? preferred : list[0].id;
-
-      setSelectedGuildId(nextId);
-      const detailReqId = ++detailRequestSeqRef.current;
-      const detail = await adapter.getGuildDetail(nextId);
-      if (detailReqId !== detailRequestSeqRef.current || detail.guild.id !== nextId) {
+      if (!options?.fromInviteReturn) {
+        // Refresh never chooses a server on the account home.
+        if (current.guildId && nextId) await loadGuildDetail(nextId);
+        else if (current.guildId) returnToServerHome();
         return;
       }
-      setGuildDetail(detail);
-      setGuilds((prev) =>
-        prev.map((g) => (g.id === detail.guild.id ? detail.guild : g)),
-      );
-      writeBrowserUrl(
-        buildDashboardPath({ guildId: nextId, tab: activeTab, query: routeQuery }),
-        true,
-      );
-      ensureTabDataLoaded(nextId, activeTab, routeQuery);
 
-      if (
-        options?.fromInviteReturn &&
-        !options.preferredGuildId &&
-        list.length > 1
-      ) {
+      if (!nextId) {
         setRefreshFeedback(null);
-        setInstallReturnNotice(
-          'Servers refreshed. Select the server you used in Discord to verify installation.',
-        );
-        setInstallDialogOpen(false);
-      } else if (options?.fromInviteReturn) {
+        setInstallReturnNotice(list.length
+          ? 'Servers refreshed. If the new installation appears, open it from Your servers.'
+          : 'Discord did not return any manageable servers for this account yet.');
+        if (list.length) setInstallDialogOpen(false);
+        return;
+      }
+
+      // An invite can target a server from the account home; verify it without opening its workspace.
+      const detailReqId = detailRequestSeqRef.current;
+      const detail = await adapter.getGuildDetail(nextId);
+      if (reqId !== guildsRequestSeqRef.current || detailReqId !== detailRequestSeqRef.current || detail.guild.id !== nextId) return;
+      const activeRoute = routeStateRef.current;
+      setGuilds((prev) => mergeGuildSummary(prev, detail.guild));
+      if (activeRoute.guildId === nextId) {
+        setGuildDetail(detail);
+        ensureTabDataLoaded(nextId, activeRoute.tab, activeRoute.query);
+      }
+
+      if (options?.fromInviteReturn) {
         if (
           detail.botAccess.installationStatus === 'installed' &&
           detail.botAccess.hasAdministratorGrant === false
@@ -872,29 +927,20 @@ export default function App({
         return;
       }
 
-      const fallbackGuildId = guilds[0]?.id ?? null;
-      const targetGuildId =
-        parsed.kind === 'server' && parsed.guildId
-          ? parsed.guildId
-          : fallbackGuildId;
-
+      if (parsed.kind === 'root') {
+        returnToServerHome(false);
+        return;
+      }
+      const targetGuildId = parsed.guildId;
       if (!targetGuildId) return;
-
       const guildChanged = targetGuildId !== selectedGuildId;
-      setNotFoundRoute(false);
-      setSelectedGuildId(targetGuildId);
-      setActiveTab(parsed.tab);
-      setRouteQuery(parsed.query);
-      setSelectedIssueId(parsed.issueId);
-      setDeepLinkedAuditId(parsed.auditId);
-      setSelectedMemberId(parsed.memberId);
-      setSelectedTemplateId(parsed.templateId);
-      setSelectedRuleId(parsed.ruleId);
+      navigateToRoute({ ...parsed, guildId: targetGuildId }, { updateUrl: false });
 
       if (guildChanged || guildDetail?.guild.id !== targetGuildId) {
         void loadGuildDetail(targetGuildId);
+      } else {
+        ensureTabDataLoaded(targetGuildId, parsed.tab, parsed.query);
       }
-      ensureTabDataLoaded(targetGuildId, parsed.tab, parsed.query);
     };
   });
 
@@ -933,9 +979,7 @@ export default function App({
         recoveredServer.current = isFixture
           ? undefined
           : getRecoveredServer(nextSession.user?.id);
-        const list = recoveredServer.current
-          ? await adapter.listGuilds(recoveredServer.current)
-          : await adapter.listGuilds();
+        const list = await loadManagedGuilds();
         if (cancelled || reqId !== detailRequestSeqRef.current) return;
         setGuilds(list);
         setLoadingGuilds(false);
@@ -946,34 +990,22 @@ export default function App({
           return;
         }
 
-        if (list.length === 0) {
-          setSelectedGuildId(null);
-          setGuildDetail(null);
-          resetGuildScopedBuffers();
+        if (bootRoute.kind === 'root' || !bootRoute.guildId) {
+          returnToServerHome(false);
+          if (window.location.pathname !== '/app') writeBrowserUrl('/app', true);
           return;
         }
 
-        const nextId =
-          bootRoute.kind === 'server' && bootRoute.guildId
-            ? bootRoute.guildId
-            : list.find((guild) => guild.id === recoveredServer.current)?.id ??
-              list[0].id;
-
+        const nextId = bootRoute.guildId;
         setSelectedGuildId(nextId);
-        if (bootRoute.kind === 'root') {
-          writeBrowserUrl(
-            buildDashboardPath({ guildId: nextId, tab: 'overview' }),
-            true,
-          );
-        }
-
         setLoadingDetail(true);
         const detail = await adapter.getGuildDetail(nextId);
         if (cancelled || reqId !== detailRequestSeqRef.current) return;
+        if (detail.guild.id !== nextId) {
+          throw new AdapterError(503, 'DISCORD_API_UNAVAILABLE', 'Discord could not verify the requested server.');
+        }
         setGuildDetail(detail);
-        setGuilds((prev) =>
-          prev.map((g) => (g.id === detail.guild.id ? detail.guild : g)),
-        );
+        setGuilds((prev) => mergeGuildSummary(prev, detail.guild));
         setLoadingDetail(false);
 
         if (bootRoute.kind === 'server') {
@@ -1012,12 +1044,12 @@ export default function App({
       ? (guildDetail.auditEvents.find((evt) => evt.id === deepLinkedAuditId) ?? null)
       : null);
 
-  const handleSelectGuild = (guildId: string) => {
+  const handleSelectGuild = (guildId: string, tab: NavTab = selectedGuildId ? activeTab : 'overview') => {
     setInstallReturnNotice(null);
     // Switching servers always clears guild-specific filters and detail selections
     navigateToRoute({
       guildId,
-      tab: activeTab,
+      tab,
       issueId: null,
       auditId: null,
       memberId: null,
@@ -1026,14 +1058,10 @@ export default function App({
       query: {},
     });
     void loadGuildDetail(guildId);
-    ensureTabDataLoaded(guildId, activeTab, {});
   };
 
   const handleSelectTab = (tab: NavTab) => {
-    if (!selectedGuildId) {
-      setActiveTab(tab);
-      return;
-    }
+    if (!selectedGuildId) return;
     const nextQuery = tab === activeTab ? routeQuery : {};
     navigateToRoute({
       guildId: selectedGuildId,
@@ -1048,6 +1076,7 @@ export default function App({
     if (
       !loadingSession &&
       !loadingGuilds &&
+      !loadingDetail &&
       !viewError
     ) {
       if (tab === 'roles' && rolesData?.guild.id !== selectedGuildId) {
@@ -1097,9 +1126,7 @@ export default function App({
         return;
       }
       setGuildDetail(updated);
-      setGuilds((prev) =>
-        prev.map((g) => (g.id === updated.guild.id ? updated.guild : g)),
-      );
+      setGuilds((prev) => mergeGuildSummary(prev, updated.guild));
       if (updated.botAccess.installationStatus === 'unavailable') {
         setRefreshFeedback('Discord unavailable');
       } else if (updated.botAccess.installationStatus === 'not_installed') {
@@ -1147,9 +1174,7 @@ export default function App({
         return;
       }
       setGuildDetail(updated);
-      setGuilds((prev) =>
-        prev.map((g) => (g.id === updated.guild.id ? updated.guild : g)),
-      );
+      setGuilds((prev) => mergeGuildSummary(prev, updated.guild));
       setActionFeedback(nextEnabled ? 'Saved (enabled)' : 'Saved (disabled)');
       toast.success(nextEnabled ? 'Diagnostics enabled' : 'Diagnostics disabled');
     } catch (err) {
@@ -1547,8 +1572,8 @@ export default function App({
   );
 
   const renderWorkspaceContent = () => {
-    if (loadingSession || loadingGuilds) {
-      return <DashboardLoadingSkeleton />;
+    if (loadingSession || loadingGuilds || loadingDetail || refreshingServers) {
+      return <DashboardLoadingSkeleton label={selectedGuildId ? 'Loading server diagnostics' : 'Loading your servers'} />;
     }
 
     if (
@@ -1569,13 +1594,11 @@ export default function App({
       return (
         <NotFoundRouteState
           onBackToOverview={() => {
-            const fallbackId = selectedGuildId ?? guilds[0]?.id;
-            if (fallbackId) {
-              navigateToRoute({ guildId: fallbackId, tab: 'overview' });
-              void loadGuildDetail(fallbackId);
+            if (selectedGuildId) {
+              navigateToRoute({ guildId: selectedGuildId, tab: 'overview' });
+              void loadGuildDetail(selectedGuildId);
             } else {
-              setNotFoundRoute(false);
-              writeBrowserUrl('/', true);
+              returnToServerHome();
             }
           }}
         />
@@ -1594,11 +1617,7 @@ export default function App({
       );
     }
 
-    if (
-      viewError &&
-      (viewError.code === 'DISCORD_API_UNAVAILABLE' ||
-        viewError.code === 'DISCORD_AUTHORITY_UNAVAILABLE')
-    ) {
+    if (viewError) {
       return (
         <DegradedUnavailableState
           message={viewError.message}
@@ -1613,15 +1632,16 @@ export default function App({
       );
     }
 
-    if (guilds.length === 0) {
+    if (!selectedGuildId) {
       return (
-        <EmptyGuildsState
+        <ServerHome
+          guilds={guilds}
           isFixture={isFixture}
-          isRefreshing={refreshingServers}
-          onRefreshServers={() => void refreshServersAndSelection()}
-          onOpenAddToDiscord={() => openAddToDiscord(null)}
-          account={session?.user?.username}
+          refreshing={refreshingServers}
           lookupError={serverLookupError}
+          onRefresh={() => void refreshServersAndSelection()}
+          onOpen={handleSelectGuild}
+          onInstall={(guild) => openAddToDiscord(guild ? { id: guild.id, name: guild.name } : null)}
           onLookup={(serverId) =>
             void refreshServersAndSelection({
               lookupServerId: serverId,
@@ -2239,6 +2259,10 @@ export default function App({
             if (!adapter.getYouTubeUploads) throw new Error('Recent uploads are unavailable.');
             return adapter.getYouTubeUploads(selectedGuildId, ruleId);
           }}
+          onLoadDeliveries={adapter.getSocialDeliveries ? (page, provider, includeRemoved) =>
+            adapter.getSocialDeliveries!(selectedGuildId, page, provider, includeRemoved) : undefined}
+          onRemoveDeliveryMessages={adapter.removeSocialDeliveryMessages ? (ids) =>
+            adapter.removeSocialDeliveryMessages!(selectedGuildId, ids) : undefined}
           onRemoveDeliveryMessage={adapter.deleteSocialDeliveryMessage ? async (deliveryId) => {
             const res = await adapter.deleteSocialDeliveryMessage!(selectedGuildId, deliveryId);
             if (!res.ok) throw new Error('Could not remove the Discord message.');
@@ -2501,9 +2525,9 @@ export default function App({
           {fixtureBanner}
           <header className="border-b border-border bg-background">
             <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
-              <span className="text-[18px] leading-[1.35] font-semibold text-foreground">
+              <a href="/app" aria-label="Intendant home" className="select-none text-lg font-semibold text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/30">
                 Intendant
-              </span>
+              </a>
               {themeToggleButton}
             </div>
           </header>
@@ -2559,6 +2583,7 @@ export default function App({
             issueCount={currentIssueCount}
             unreadNotificationCount={currentUnreadNotifCount}
             onSelectGuild={handleSelectGuild}
+            onHomeLink={handleHomeLink}
             onSelectTab={handleSelectTab}
             onRefreshServers={() => void refreshServersAndSelection()}
             onOpenAddToDiscord={() => openAddToDiscord(null)}
@@ -2567,10 +2592,12 @@ export default function App({
             }
           />
 
-          <SidebarInset className="min-w-0">
+          <SidebarInset className="min-w-0 peer-data-[state=collapsed]:[&_[data-header-wordmark]]:inline-flex">
             <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/85">
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 select-none items-center gap-2">
                 <SidebarTrigger className="-ml-1 shrink-0" />
+                <a href="/app" data-header-wordmark aria-label="Intendant home" onClick={handleHomeLink}
+                  className="shrink-0 select-none text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/30 md:hidden">Intendant</a>
                 <Separator orientation="vertical" className="mr-1 h-4 shrink-0" />
                 {selectedGuildSummary ? (
                   <div className="flex min-w-0 items-center gap-2">
@@ -2597,7 +2624,7 @@ export default function App({
                   </div>
                 ) : (
                   <span className="text-sm font-medium text-muted-foreground">
-                    {SECTION_LABELS[activeTab]}
+                    {selectedGuildId ? SECTION_LABELS[activeTab] : 'Your servers'}
                   </span>
                 )}
               </div>
@@ -2641,21 +2668,15 @@ export default function App({
                         size="sm"
                         className="h-8 max-w-[140px] sm:max-w-[180px]"
                       >
-                        <span className="truncate">
+                        <DiscordAccountAvatar user={session.user} />
+                        <span className="sr-only sm:not-sr-only sm:truncate">
                           {session.user.globalName ?? session.user.username}
                         </span>
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-56">
-                      <DropdownMenuLabel className="font-normal">
-                        <div className="flex flex-col space-y-0.5">
-                          <span className="text-sm font-medium text-foreground">
-                            {session.user.globalName ?? session.user.username}
-                          </span>
-                          <span className="font-mono text-[13px] text-muted-foreground">
-                            @{session.user.username}
-                          </span>
-                        </div>
+                    <DropdownMenuContent align="end" className="w-60 max-w-[calc(100vw-1rem)]">
+                      <DropdownMenuLabel className="p-1 font-normal">
+                        <DiscordAccountProfile user={session.user} />
                       </DropdownMenuLabel>
                       <DropdownMenuSeparator />
                       {isFixture ? (

@@ -24,6 +24,7 @@ export interface DiscordUser {
   global_name?: string | null;
   avatar?: string | null;
   banner?: string | null;
+  accent_color?: number | null;
   bot?: boolean;
   avatar_decoration_data?: {
     asset?: string;

@@ -3,10 +3,10 @@ import type { FetchLike } from './discord-api';
 import { safeFetchBounded } from './media-safety';
 import { parseYouTubeAtomNotification, type NormalizedSocialEvent } from './social-providers';
 
-export async function getYouTubeRecentUploads(channelId: string, fetcher: FetchLike): Promise<YouTubeUploadOption[] | null> {
+export async function getYouTubeRecentUploads(channelId: string, fetcher: FetchLike, timeoutMs = 5000): Promise<YouTubeUploadOption[] | null> {
   if (!/^UC[A-Za-z0-9_-]{22}$/.test(channelId)) return null;
   const result = await safeFetchBounded('https://www.youtube.com/feeds/videos.xml?channel_id=' + channelId, {
-    allowHttp: false, maxBytes: 192 * 1024, timeoutMs: 5000, maxRedirects: 0,
+    allowHttp: false, maxBytes: 192 * 1024, timeoutMs, maxRedirects: 0,
     headers: { Accept: 'application/atom+xml, application/xml, text/xml' }, fetcher,
   });
   if (!result.ok) return null;

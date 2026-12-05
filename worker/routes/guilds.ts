@@ -20,6 +20,7 @@ import {
   buildInstallUrlsResponse,
   DiscordApiError,
   evaluateUserGuildAuthority,
+  fetchBotGuildMembership,
   fetchDiscordGuildLiveContext,
   fetchDiscordNativeAuditLog,
   fetchGuildRolesInspection,
@@ -144,6 +145,19 @@ function buildAttentionNotices(params: {
   return notices;
 }
 
+function discordAuthorityUnavailable(error: unknown, fallback: string, code = 'DISCORD_AUTHORITY_UNAVAILABLE'): Response {
+  const rateLimited = error instanceof DiscordApiError && error.status === 429;
+  const after = rateLimited ? error.retryAfterSeconds : null;
+  const message = rateLimited
+    ? after ? 'Discord is rate limiting verification. Try again in about ' + after + ' seconds.'
+      : 'Discord is rate limiting verification. Please try again in a moment.'
+    : fallback;
+  return jsonResponse({ error: message, code }, {
+    status: 503,
+    headers: after === null ? undefined : { 'Retry-After': String(after) },
+  });
+}
+
 export async function authorizeGuildLive(
   auth: AuthenticatedContext,
   env: Env,
@@ -167,34 +181,15 @@ export async function authorizeGuildLive(
         ),
       };
     }
-    if (err instanceof DiscordApiError && err.status === 429) {
-      const waitMsg = err.retryAfterSeconds
-        ? `Discord rate-limited authority verification (retry in ~${err.retryAfterSeconds}s). Failing closed until Discord responds.`
-        : 'Discord rate-limited authority verification. Please wait a moment and try again.';
-      return {
-        ok: false,
-        response: errorResponse(503, waitMsg, 'DISCORD_AUTHORITY_UNAVAILABLE'),
-      };
-    }
-    return {
-      ok: false,
-      response: errorResponse(
-        503,
-        'Unable to verify current Discord server authority; failing closed.',
-        'DISCORD_AUTHORITY_UNAVAILABLE',
-      ),
-    };
+    return { ok: false, response: discordAuthorityUnavailable(err, 'Could not verify access with Discord. Try again in a moment.') };
   }
 
   let matched = userGuilds.find((g) => g.id === guildId);
   if (!matched) {
     try {
       matched = await fetchManageableGuildViaBot(env, guildId, auth.session.user_id, fetcher) ?? undefined;
-    } catch {
-      return {
-        ok: false,
-        response: errorResponse(503, 'Discord could not verify this server right now.', 'DISCORD_AUTHORITY_UNAVAILABLE'),
-      };
+    } catch (error) {
+      return { ok: false, response: discordAuthorityUnavailable(error, 'Discord could not verify this server right now.') };
     }
   }
   if (!matched) {
@@ -250,19 +245,19 @@ export async function handleListGuilds(
         'DISCORD_SESSION_REVOKED',
       );
     }
-    return errorResponse(
-      503,
-      'Could not reach Discord to verify your servers; failing closed.',
-      'DISCORD_API_UNAVAILABLE',
-    );
+    return discordAuthorityUnavailable(err, 'Could not reach Discord to verify your servers.', 'DISCORD_API_UNAVAILABLE');
   }
 
+  let recoveredId: string | undefined;
   if (requestedId && !liveGuilds.some((guild) => guild.id === requestedId)) {
     try {
       const recovered = await fetchManageableGuildViaBot(env, requestedId, auth.session.user_id, fetcher);
-      if (recovered) liveGuilds = [...liveGuilds, recovered];
-    } catch {
-      return errorResponse(503, 'Discord could not verify this server right now.', 'DISCORD_AUTHORITY_UNAVAILABLE');
+      if (recovered) {
+        liveGuilds = [...liveGuilds, recovered];
+        recoveredId = recovered.id;
+      }
+    } catch (error) {
+      return discordAuthorityUnavailable(error, 'Discord could not verify this server right now.', 'DISCORD_SERVER_LOOKUP_UNAVAILABLE');
     }
   }
 
@@ -277,16 +272,23 @@ export async function handleListGuilds(
     }
   }
 
-  const storedMap = await getGuildSummariesForAuthorizedIds(
-    env.DB,
-    authorizedGuilds.map((item) => item.guild.id),
-  );
+  const authorizedIds = authorizedGuilds.map((item) => item.guild.id);
+  const chunks: string[][] = [];
+  for (let i = 0; i < authorizedIds.length; i += 80) chunks.push(authorizedIds.slice(i, i + 80));
+  const [storedGroups, liveMembership] = await Promise.all([
+    Promise.all(chunks.map((ids) => getGuildSummariesForAuthorizedIds(env.DB, ids))),
+    authorizedIds.length ? fetchBotGuildMembership(env, fetcher) : null,
+  ]);
+  const storedMap = new Map(storedGroups.flatMap((map) => Array.from(map.entries())));
 
   const guilds: GuildSummary[] = authorizedGuilds.map(({ guild, reason }) => {
     const stored = storedMap.get(guild.id);
-    const diagnosticStatus = stored?.last_diagnostic_status ?? 'unknown';
+    const liveInstalled = recoveredId === guild.id || liveMembership?.ids.has(guild.id);
+    const cachedDiagnostic = stored?.last_diagnostic_status ?? 'unknown';
+    const diagnosticStatus = liveInstalled && cachedDiagnostic === 'not_installed' ? 'unknown'
+      : !liveInstalled && liveMembership?.complete ? 'not_installed' : cachedDiagnostic;
     const installationStatus =
-      diagnosticStatus === 'healthy' || diagnosticStatus === 'missing_permissions'
+      liveInstalled || diagnosticStatus === 'healthy' || diagnosticStatus === 'missing_permissions'
         ? 'installed'
         : diagnosticStatus === 'not_installed'
           ? 'not_installed'

@@ -317,6 +317,7 @@ export async function handleAuthCallback(
 export async function handleAuthSession(
   request: Request,
   env: Env,
+  fetcher: FetchLike = fetch,
 ): Promise<Response> {
   const configured = isOAuthConfigured(env);
   if (!configured) {
@@ -340,6 +341,12 @@ export async function handleAuthSession(
     return jsonResponse(body);
   }
 
+  // Profile cosmetics are optional. A slow or unavailable Discord API cannot invalidate the local session.
+  const profile = await fetchDiscordCurrentUser(auth.accessToken, fetcher, 1300).catch(() => null);
+  const appearance = profile?.id === auth.session.user_id ? profile : null;
+  const hash = (value: unknown) => typeof value === 'string' && /^(?:a_)?[a-f0-9]{32}$/i.test(value) ? value : null;
+  const decoration = appearance?.avatar_decoration_data?.asset;
+  const accent = appearance?.accent_color;
   const body: SessionResponse = {
     authenticated: true,
     configured: true,
@@ -347,7 +354,10 @@ export async function handleAuthSession(
       id: auth.session.user_id,
       username: auth.session.username,
       globalName: auth.session.global_name,
-      avatarHash: auth.session.avatar_hash,
+      avatarHash: appearance ? hash(appearance.avatar) : auth.session.avatar_hash,
+      bannerHash: hash(appearance?.banner),
+      accentColor: typeof accent === 'number' && Number.isInteger(accent) && accent >= 0 && accent <= 0xffffff ? accent : null,
+      avatarDecorationAsset: typeof decoration === 'string' && /^a_[a-f0-9]{32}$/i.test(decoration) ? decoration : null,
     },
     csrfToken: auth.csrfToken,
   };

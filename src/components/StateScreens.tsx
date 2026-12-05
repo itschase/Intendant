@@ -27,13 +27,13 @@ import {
 } from '@/components/ui/empty';
 import { Skeleton } from '@/components/ui/skeleton';
 
-export function DashboardLoadingSkeleton() {
+export function DashboardLoadingSkeleton({ label = 'Loading server diagnostics' }: { label?: string } = {}) {
   return (
     <div
       className="space-y-6"
       role="status"
       aria-live="polite"
-      aria-label="Loading server diagnostics"
+      aria-label={label}
     >
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-2">

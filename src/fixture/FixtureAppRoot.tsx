@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import App from '../App';
 import { FixturePreviewAdapter } from './fixture-adapter';
-import type { FixturePersonaId, FixtureReviewState } from './fixture-data';
+import { FIXTURE_PERSONAS, type FixturePersonaId, type FixtureReviewState } from './fixture-data';
 import {
   FixturePreviewBanner,
   FixturePreviewToolbar,
@@ -27,7 +27,10 @@ export function FixtureAppRoot() {
 
   const handleChangeState = (nextState: FixtureReviewState) => {
     try {
-      window.history.replaceState(null, '', '/');
+      // Choosing a server-specific simulation is an explicit fixture action, not a production default.
+      const targeted = nextState === 'not_installed' || nextState === 'large_roles' || nextState === 'denied' || nextState === 'unavailable';
+      const target = FIXTURE_PERSONAS[personaId].allowedGuildIds[0];
+      window.history.replaceState(null, '', targeted && target ? '/app/servers/' + target + '/overview' : '/app');
     } catch {
       // Ignore
     }

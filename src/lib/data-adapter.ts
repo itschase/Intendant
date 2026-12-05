@@ -1,4 +1,4 @@
-import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import type { SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -42,6 +42,7 @@ export type ApiErrorCode =
   | 'GUILD_ACCESS_DENIED'
   | 'DISCORD_API_UNAVAILABLE'
   | 'DISCORD_AUTHORITY_UNAVAILABLE'
+  | 'DISCORD_SERVER_LOOKUP_UNAVAILABLE'
   | 'OAUTH_NOT_CONFIGURED'
   | 'UNSAFE_MENTIONS_BLOCKED'
   | 'DELIVERY_DISABLED'
@@ -344,6 +345,8 @@ export interface IntendantAdapter {
     ruleId: string,
   ): Promise<{ ok: boolean; rules: SocialAlertRuleRecord[] }>;
   getYouTubeUploads?(guildId: string, ruleId: string): Promise<YouTubeUploadList>;
+  getSocialDeliveries?(guildId: string, page: number, provider?: SocialProviderId, includeRemoved?: boolean): Promise<SocialDeliveryPage>;
+  removeSocialDeliveryMessages?(guildId: string, ids: string[]): Promise<SocialDeliveryRemoveResult>;
   deleteSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }>;
   sendYouTubeUpload?(guildId: string, ruleId: string, input: YouTubeUploadSendInput): Promise<YouTubeUploadSendResult>;
   testSocialRule(

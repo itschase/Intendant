@@ -25,6 +25,60 @@ import { buildGuildRolesInspection, compareRolesHighestFirst, parseRawBits } fro
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 const DISCORD_EPOCH_MS = 1420070400000n;
 
+/** Retry only the explicitly selected Discord GETs, within one small time budget. */
+export async function fetchDiscordReadWithRetry(
+  url: string,
+  headers: HeadersInit,
+  fetcher: FetchLike,
+  budgetMs = 4100,
+): Promise<Response> {
+  const deadline = Date.now() + budgetMs;
+  for (let attempt = 0; ; attempt++) {
+    let response: Response | undefined;
+    try {
+      response = await fetcher(url, { headers, signal: AbortSignal.timeout(Math.max(1, Math.min(2500, deadline - Date.now()))) });
+    } catch (error) {
+      if (attempt >= 2 || deadline - Date.now() < 350) throw error;
+    }
+    if (response && ![429, 500, 502, 503, 504].includes(response.status)) return response;
+    if (attempt >= 2 && response) return response;
+
+    let delay = attempt === 0 ? 140 : 330;
+    if (response?.status === 429) {
+      const retryAfter = await discordRetryDelay(response);
+      // If Discord does not give a safe retry window, let the caller display a recoverable state.
+      if (retryAfter === null) return response;
+      delay = Math.max(retryAfter, 100);
+    }
+    if (deadline - Date.now() < delay + 300) {
+      if (response) return response;
+      throw new DiscordApiError(503, 'Discord timed out during verification');
+    }
+    if (response?.body) void response.body.cancel().catch(() => {});
+    await new Promise<void>((resolve) => setTimeout(resolve, delay));
+  }
+}
+
+async function discordRetryDelay(response: Response): Promise<number | null> {
+  const header = response.headers.get('retry-after');
+  if (header?.trim()) {
+    const seconds = Number(header);
+    if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
+  }
+  try {
+    const body = await response.clone().json() as { retry_after?: number };
+    return typeof body.retry_after === 'number' && Number.isFinite(body.retry_after) && body.retry_after >= 0
+      ? Math.ceil(body.retry_after * 1000) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function discordRetryAfterSeconds(response: Response): Promise<number | null> {
+  const delay = await discordRetryDelay(response);
+  return delay === null ? null : Math.ceil(delay / 1000);
+}
+
 export const DISCORD_PERMISSIONS = {
   ADMINISTRATOR: 1n << 3n,
   MANAGE_GUILD: 1n << 5n,
@@ -319,10 +373,11 @@ export async function exchangeDiscordCode(
 export async function fetchDiscordCurrentUser(
   accessToken: string,
   fetcher: FetchLike = fetch,
+  timeoutMs = 5000,
 ): Promise<DiscordUser> {
   const resp = await fetcher(`${DISCORD_API_BASE}/users/@me`, {
     headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(5000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!resp.ok) {
     throw new DiscordApiError(resp.status, 'Failed to fetch Discord user identity');
@@ -334,17 +389,15 @@ export async function fetchUserGuildsLive(
   accessToken: string,
   fetcher: FetchLike = fetch,
 ): Promise<DiscordPartialGuild[]> {
-  const resp = await fetcher(`${DISCORD_API_BASE}/users/@me/guilds?with_counts=false`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-    signal: AbortSignal.timeout(5000),
-  });
+  const resp = await fetchDiscordReadWithRetry(DISCORD_API_BASE + '/users/@me/guilds?with_counts=false',
+    { Authorization: 'Bearer ' + accessToken }, fetcher);
   if (!resp.ok) {
     throw new DiscordApiError(
       resp.status,
       resp.status === 429
         ? 'Discord rate-limited server authorization checks'
         : 'Failed to fetch current Discord guilds',
-      resp.status === 429 ? parseRetryAfterSeconds(resp.headers) : null,
+      resp.status === 429 ? await discordRetryAfterSeconds(resp) : null,
     );
   }
   const guilds: unknown = await resp.json();
@@ -357,6 +410,41 @@ export async function fetchUserGuildsLive(
   return guilds as DiscordPartialGuild[];
 }
 
+/** Membership for the installed-server home. Never use this list to authorize a viewer. */
+export async function fetchBotGuildMembership(
+  env: Env,
+  fetcher: FetchLike,
+): Promise<{ ids: Set<string>; complete: boolean }> {
+  const ids = new Set<string>();
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return { ids, complete: false };
+
+  let after: string | undefined;
+  const deadline = Date.now() + 3200;
+  try {
+    for (let page = 0; page < 3 && deadline - Date.now() >= 350; page++) {
+      const query = new URLSearchParams({ with_counts: 'false', limit: '200' });
+      if (after) query.set('after', after);
+      const response = await fetchDiscordReadWithRetry(DISCORD_API_BASE + '/users/@me/guilds?' + query,
+        { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, fetcher, deadline - Date.now());
+      if (!response.ok) return { ids, complete: false };
+      const result = await response.json() as unknown;
+      if (!Array.isArray(result) || result.length > 200) return { ids, complete: false };
+      const next = new Set<string>();
+      for (const raw of result as Array<{ id?: unknown } | null>) {
+        if (!raw || typeof raw.id !== 'string' || !isValidSnowflake(raw.id) || ids.has(raw.id) || next.has(raw.id) ||
+            (after && BigInt(raw.id) <= BigInt(after))) return { ids, complete: false };
+        next.add(raw.id);
+      }
+      for (const id of next) ids.add(id);
+      if (next.size < 200) return { ids, complete: true };
+      after = Array.from(next).reduce((highest, id) => BigInt(id) > BigInt(highest) ? id : highest, '0');
+    }
+  } catch {
+    // A failed membership read neither grants authority nor marks unseen servers as absent.
+  }
+  return { ids, complete: false };
+}
+
 export async function fetchManageableGuildViaBot(
   env: Env,
   guildId: string,
@@ -365,14 +453,14 @@ export async function fetchManageableGuildViaBot(
 ): Promise<DiscordPartialGuild | null> {
   if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return null;
   const headers = { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN };
-  const signal = AbortSignal.timeout(5000);
   const [guildResponse, memberResponse] = await Promise.all([
-    fetcher(DISCORD_API_BASE + '/guilds/' + guildId, { headers, signal }),
-    fetcher(DISCORD_API_BASE + '/guilds/' + guildId + '/members/' + userId, { headers, signal }),
+    fetchDiscordReadWithRetry(DISCORD_API_BASE + '/guilds/' + guildId, headers, fetcher),
+    fetchDiscordReadWithRetry(DISCORD_API_BASE + '/guilds/' + guildId + '/members/' + userId, headers, fetcher),
   ]);
   for (const response of [guildResponse, memberResponse]) {
     if (!response.ok && ![403, 404].includes(response.status)) {
-      throw new DiscordApiError(response.status, 'Discord could not verify this server');
+      throw new DiscordApiError(response.status, 'Discord could not verify this server',
+        response.status === 429 ? await discordRetryAfterSeconds(response) : null);
     }
   }
   if (!guildResponse.ok || !memberResponse.ok) return null;
@@ -433,10 +521,8 @@ export async function inspectBotInstallation(
   }
 
   try {
-    const guildResp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}`, {
-      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const headers = { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN };
+    const guildResp = await fetchDiscordReadWithRetry(DISCORD_API_BASE + '/guilds/' + guildId, headers, fetcher, timeoutMs);
 
     if (guildResp.status === 403 || guildResp.status === 404) {
       return {
@@ -453,7 +539,7 @@ export async function inspectBotInstallation(
     }
 
     if (guildResp.status === 429) {
-      const retryAfter = parseRetryAfterSeconds(guildResp.headers);
+      const retryAfter = await discordRetryAfterSeconds(guildResp);
       return {
         installationStatus: 'unavailable',
         diagnosticStatus: 'unavailable',
@@ -484,13 +570,12 @@ export async function inspectBotInstallation(
     }
 
     const guild = (await guildResp.json()) as DiscordGuild;
-    const memberResp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/members/${env.DISCORD_CLIENT_ID}`, {
-      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const memberResp = await fetchDiscordReadWithRetry(
+      DISCORD_API_BASE + '/guilds/' + guildId + '/members/' + env.DISCORD_CLIENT_ID, headers, fetcher, timeoutMs,
+    );
 
     if (!memberResp.ok) {
-      const retryAfter = memberResp.status === 429 ? parseRetryAfterSeconds(memberResp.headers) : null;
+      const retryAfter = memberResp.status === 429 ? await discordRetryAfterSeconds(memberResp) : null;
       return {
         installationStatus: 'unavailable',
         diagnosticStatus: 'unavailable',
@@ -1738,8 +1823,12 @@ export async function deleteDiscordBotMessage(
         signal: AbortSignal.timeout(4000),
       },
     );
-    if (resp.status === 204 || resp.status === 200 || resp.status === 404) {
-      return { ok: true };
+    if (resp.status === 204 || resp.status === 200) return { ok: true };
+    // Discord can also return 404 for a lost channel or webhook. Only Unknown
+    // Message proves the target is already gone.
+    if (resp.status === 404) {
+      const detail = await resp.json<{ code?: number }>().catch(() => null);
+      if (detail?.code === 10008) return { ok: true };
     }
     return {
       ok: false,
@@ -2092,8 +2181,12 @@ export async function deleteDiscordWebhookMessage(
       method: 'DELETE',
       signal: AbortSignal.timeout(4000),
     });
-    if (resp.status === 204 || resp.status === 200 || resp.status === 404) {
-      return { ok: true };
+    if (resp.status === 204 || resp.status === 200) return { ok: true };
+    // Discord can also return 404 for a lost channel or webhook. Only Unknown
+    // Message proves the target is already gone.
+    if (resp.status === 404) {
+      const detail = await resp.json<{ code?: number }>().catch(() => null);
+      if (detail?.code === 10008) return { ok: true };
     }
     return { ok: false, status: resp.status, error: `Discord refused deleting webhook message (HTTP ${resp.status}).` };
   } catch {
