@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { LogOut, Moon, Sun, X } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Bell, LogOut, Moon, Sun, X } from 'lucide-react';
 import type {
   AuditRecord,
   GuildDetail,
@@ -68,8 +68,10 @@ const SECTION_LABELS: Record<NavTab, string> = {
   overview: 'Overview',
   setup: 'Setup',
   roles: 'Roles & Permissions',
+  issues: 'Issues',
   activity: 'Activity',
 };
+const IssuesView = lazy(() => import('@/components/IssuesView'));
 
 function getRecoveredServer(userId: string | undefined): string | undefined {
   if (!userId) return undefined;
@@ -131,6 +133,7 @@ export default function App({
     mode: InstallPermissionMode;
     guildId: string | null;
   } | null>(null);
+  const pendingRoleSetupGuildRef = useRef<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -375,6 +378,11 @@ export default function App({
   useEffect(() => {
     onWindowReturnRef.current = () => {
       const pending = pendingInviteRef.current;
+      const roleSetupGuildId = pendingRoleSetupGuildRef.current;
+      pendingRoleSetupGuildRef.current = null;
+      if (!pending && roleSetupGuildId && roleSetupGuildId === selectedGuildId && session?.authenticated && !isFixture) {
+        void loadGuildDetail(roleSetupGuildId);
+      }
       if (!pending) return;
       pendingInviteRef.current = null;
 
@@ -539,9 +547,13 @@ export default function App({
       } else if (updated.botAccess.installationStatus === 'not_installed') {
         setRefreshFeedback('Not installed');
       } else if (updated.guild.diagnosticStatus === 'missing_permissions') {
-        setRefreshFeedback('Missing permissions');
+        setRefreshFeedback('Administrator required');
+      } else if (updated.botAccess.hasAdministratorGrant !== true) {
+        setRefreshFeedback('Could not verify Administrator');
+      } else if (updated.botAccess.roleHierarchy?.rolesAboveBot) {
+        setRefreshFeedback('Role placement needs attention');
       } else {
-        setRefreshFeedback('Verified');
+        setRefreshFeedback('Administrator verified');
       }
       if (rolesData?.guild.id === targetGuildId) {
         void loadGuildRoles(targetGuildId);
@@ -648,6 +660,9 @@ export default function App({
 
   const selectedGuildSummary =
     guilds.find((g) => g.id === selectedGuildId) ?? null;
+  const currentIssueCount = !viewError && guildDetail?.guild.id === selectedGuildId
+    ? guildDetail?.attention.length ?? 0
+    : 0;
 
   const themeToggleButton = (
     <Tooltip>
@@ -790,7 +805,7 @@ export default function App({
       );
     }
 
-    if (loadingDetail || !guildDetail) {
+    if (loadingDetail || !guildDetail || guildDetail.guild.id !== selectedGuildId) {
       return <DashboardLoadingSkeleton />;
     }
 
@@ -829,7 +844,24 @@ export default function App({
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
           onToggleDiagnostics={(next) => void handleToggleDiagnostics(next)}
           onInviteOpened={(mode, guildId) => handleInviteOpened(mode, guildId)}
+          onRoleSetupOpened={() => { pendingRoleSetupGuildRef.current = guildDetail.guild.id; }}
         />
+      );
+    }
+
+    if (activeTab === 'issues') {
+      return (
+        <Suspense fallback={<DashboardLoadingSkeleton />}>
+          <IssuesView
+            detail={guildDetail}
+            isFixture={isFixture}
+            isRefreshing={refreshing}
+            actionError={actionError}
+            onRefresh={() => void handleRefreshDiagnostics()}
+            onOpenSetup={() => handleSelectTab('setup')}
+            onOpenActivity={() => handleSelectTab('activity')}
+          />
+        </Suspense>
       );
     }
 
@@ -917,6 +949,8 @@ export default function App({
                   <div className="flex min-w-0 items-center gap-2">
                     <GuildAvatar
                       name={selectedGuildSummary.name}
+                      guildId={selectedGuildSummary.id}
+                      iconHash={selectedGuildSummary.iconHash}
                       size="sm"
                       className="md:hidden"
                     />
@@ -938,6 +972,32 @@ export default function App({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
+                {selectedGuildSummary && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="relative"
+                        aria-label={currentIssueCount
+                          ? `Server issues (${currentIssueCount})`
+                          : 'Server issues'}
+                        onClick={() => handleSelectTab('issues')}
+                      >
+                        <Bell className="size-4" aria-hidden="true" />
+                        {currentIssueCount > 0 && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute right-0 top-0 rounded-full bg-destructive px-1 text-[10px] leading-4 text-white tabular-nums"
+                          >
+                            {currentIssueCount}
+                          </span>
+                        )}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Server issues</TooltipContent>
+                  </Tooltip>
+                )}
                 {themeToggleButton}
 
                 {session?.authenticated && session.user ? (

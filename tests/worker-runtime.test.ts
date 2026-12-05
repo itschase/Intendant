@@ -95,6 +95,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
   let botInstalledGuildIds: Set<string>;
   let botGuildFetchCount: number;
   let botHasAdmin: boolean;
+  let botRolePosition: number;
 
   const mockFetcher: typeof fetch = async (input, init) => {
     const url =
@@ -194,7 +195,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
               id: `${guildId.slice(0, 15)}102`,
               name: 'Intendant',
               permissions: String((1n << 10n) | (1n << 28n) | (botHasAdmin ? 8n : 0n)),
-              position: 2,
+              position: botRolePosition,
               managed: true,
               tags: { bot_id: '111111111111111111' },
             },
@@ -404,6 +405,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     botGuildStatusOverride = null;
     botChannelsStatusOverride = null;
     botHasAdmin = true;
+    botRolePosition = 2;
     botGuildFetchCount = 0;
     botInstalledGuildIds = new Set([ALDER_ID, BIRCH_ID]);
     userAGuilds = [
@@ -1061,6 +1063,49 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       .toMatchObject({ botAccess: { installationStatus: 'installed', hasAdministratorGrant: false }, guild: { diagnosticStatus: 'missing_permissions' } });
     discordGuildsStatus = 429;
     expect((await request(lookup, alice.sessionCookie)).status).toBe(503);
+  });
+
+  it('checks top-role placement with one Discord inspection per diagnostic refresh', async () => {
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const alice = await signInUser('code-user-a');
+    const refresh = () => handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/diagnostics/refresh`, {
+        method: 'POST',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+        },
+      }),
+      env,
+    );
+    botGuildFetchCount = 0;
+    const before = await refresh();
+    expect(before.status).toBe(200);
+    expect(await before.json()).toMatchObject({
+      botAccess: {
+        hasAdministratorGrant: true,
+        roleHierarchy: {
+          highestBotRoleName: 'Intendant',
+          highestServerRoleName: 'Community Admin',
+          rolesAboveBot: 1,
+        },
+      },
+      attention: expect.arrayContaining([expect.objectContaining({ id: 'bot-role-not-first' })]),
+    });
+    expect(botGuildFetchCount).toBe(1);
+
+    botRolePosition = 4;
+    const after = await refresh();
+    expect(after.status).toBe(200);
+    const ready = await after.json();
+    expect(ready).toMatchObject({
+      botAccess: { roleHierarchy: { highestServerRoleName: 'Intendant', rolesAboveBot: 0 } },
+    });
+    expect(ready).not.toMatchObject({
+      attention: expect.arrayContaining([expect.objectContaining({ id: 'bot-role-not-first' })]),
+    });
+    expect(botGuildFetchCount).toBe(2);
   });
 
   it('never imports fixture data or mock auth into production entry points or Worker code', () => {

@@ -115,6 +115,11 @@ export interface GuildDetail {
     lastSuccessfulCheckAt: string | null;
     summary: string;
     permissions: PermissionDiagnosticItem[];
+    roleHierarchy?: {
+      highestBotRoleName: string;
+      highestServerRoleName: string;
+      rolesAboveBot: number;
+    };
     channelScopeNote: string;
   };
   installSupport: GuildInstallSupport;

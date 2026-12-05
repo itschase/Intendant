@@ -38,6 +38,7 @@ interface SetupViewProps {
   onRefreshDiagnostics: () => void;
   onToggleDiagnostics: (nextEnabled: boolean) => void;
   onInviteOpened?: (mode: InstallPermissionMode, guildId: string) => void;
+  onRoleSetupOpened: () => void;
 }
 
 function permissionTone(status: PermissionCheckStatus): {
@@ -84,6 +85,7 @@ export function SetupView({
   onRefreshDiagnostics,
   onToggleDiagnostics,
   onInviteOpened,
+  onRoleSetupOpened,
 }: SetupViewProps) {
   const [inviteOpenedGuildId, setInviteOpenedGuildId] = useState<string | null>(
     null,
@@ -104,6 +106,9 @@ export function SetupView({
     isInstalled && detail.guild.diagnosticStatus === 'healthy';
   const isMissingPermissions =
     isInstalled && detail.guild.diagnosticStatus === 'missing_permissions';
+  const hierarchy = detail.botAccess.roleHierarchy;
+  const rolesAboveBot = hierarchy?.rolesAboveBot;
+  const cannotEnableDiagnostics = !detail.module.enabled && detail.botAccess.hasAdministratorGrant !== true;
 
   const lastSuccessfulCheck = detail.botAccess.lastSuccessfulCheckAt;
   const isCheckStale =
@@ -395,7 +400,46 @@ export function SetupView({
             ) : null}
           </li>
 
-          {/* 4. Diagnostics toggle */}
+          <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-medium text-foreground">4. Intendant role at the top</span>
+                <StatusBadge
+                  tone={rolesAboveBot === 0 ? 'success' : rolesAboveBot ? 'warning' : 'unknown'}
+                  label={rolesAboveBot === 0 ? 'Verified' : rolesAboveBot ? 'Needs attention' : 'Unknown'}
+                />
+              </div>
+              {hierarchy && rolesAboveBot === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  {hierarchy.highestBotRoleName} is the highest server role.
+                </p>
+              ) : hierarchy ? (
+                <p className="text-sm leading-relaxed text-muted-foreground">
+                  In Discord, open Server Settings → Roles. Ask the server owner to move {hierarchy.highestBotRoleName} above {hierarchy.highestServerRoleName} and save. Intendant will check again when you return.
+                </p>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  {isInstalled ? 'Discord hasn’t verified Intendant’s role position yet.' : 'Install Intendant before checking its role position.'}
+                </p>
+              )}
+            </div>
+            {!isFixture && hierarchy && hierarchy.rolesAboveBot > 0 ? (
+              <Button variant="outline" size="sm" className="w-fit shrink-0" asChild>
+                <a
+                  href={`https://discord.com/channels/${detail.guild.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={onRoleSetupOpened}
+                >
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                  Open server in Discord
+                  <span className="sr-only"> (new tab)</span>
+                </a>
+              </Button>
+            ) : null}
+          </li>
+
+          {/* 5. Diagnostics toggle */}
           <li className="flex flex-col gap-4 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -404,21 +448,21 @@ export function SetupView({
                   htmlFor="diagnostics-toggle"
                   className="text-sm font-medium text-foreground"
                 >
-                  4. Enable Diagnostics
+                  5. Enable Diagnostics
                 </label>
                 <StatusBadge
                   tone={detail.module.enabled ? 'success' : 'warning'}
                   label={detail.module.enabled ? 'Enabled' : 'Disabled'}
                 />
               </div>
-              <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+              <p id="diagnostics-toggle-description" className="text-sm font-normal leading-relaxed text-muted-foreground">
                 {detail.module.enabled
                   ? (
                       <>
                         Active: <code className="font-mono text-[13px]">/intendant check</code> and dashboard checks inspect bot permissions.
                       </>
                     )
-                  : (
+                  : cannotEnableDiagnostics ? 'Verify Administrator before enabling Diagnostics.' : (
                       <>
                         Next step: turn on Enable Diagnostics if you want{' '}
                         <code className="font-mono text-[13px]">/intendant check</code> to inspect bot permissions.
@@ -443,8 +487,9 @@ export function SetupView({
               ) : null}
               <Switch
                 id="diagnostics-toggle"
+                aria-describedby="diagnostics-toggle-description"
                 checked={detail.module.enabled}
-                disabled={isToggling || isRefreshing || isFixture}
+                disabled={isToggling || isRefreshing || isFixture || cannotEnableDiagnostics}
                 onCheckedChange={(checked) => onToggleDiagnostics(checked)}
               />
             </div>

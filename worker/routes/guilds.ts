@@ -42,18 +42,6 @@ function buildAttentionNotices(params: {
 }): AttentionNotice[] {
   const notices: AttentionNotice[] = [];
 
-  if (!params.diagnosticsEnabled) {
-    notices.push({
-      id: 'diagnostics-disabled',
-      severity: 'warning',
-      title: 'Diagnostics are turned off for this server',
-      affectedTarget: 'Diagnostics',
-      checkedAt: params.checkedAt,
-      reason: 'Server managers disabled Diagnostics. Running /intendant check records disabled without inspecting permissions.',
-      nextStep: 'Enable Diagnostics in Setup & Permissions if you want /intendant check to inspect bot permissions.',
-    });
-  }
-
   if (params.botAccess.installationStatus === 'not_installed') {
     notices.push({
       id: 'bot-not-installed',
@@ -93,6 +81,42 @@ function buildAttentionNotices(params: {
       checkedAt: params.checkedAt,
       reason: params.botAccess.summary,
       nextStep: 'Restore Administrator for the Intendant role in Discord, then recheck.',
+    });
+  }
+
+  const hierarchy = params.botAccess.roleHierarchy;
+  if (params.botAccess.hasAdministratorGrant === true && hierarchy && hierarchy.rolesAboveBot > 0) {
+    const count = hierarchy.rolesAboveBot;
+    notices.push({
+      id: 'bot-role-not-first',
+      severity: 'warning',
+      title: 'Move Intendant to the top of the role list',
+      affectedTarget: 'Role hierarchy',
+      checkedAt: params.checkedAt,
+      reason: `${count} server ${count === 1 ? 'role ranks' : 'roles rank'} above ${hierarchy.highestBotRoleName}. Discord limits role and member management at or above Intendant’s highest role.`,
+      nextStep: 'In Discord, open Server Settings → Roles, move Intendant above the other roles, and save.',
+    });
+  } else if (params.botAccess.hasAdministratorGrant === true && !hierarchy) {
+    notices.push({
+      id: 'bot-role-unverified',
+      severity: 'unknown',
+      title: 'Intendant’s role placement could not be verified',
+      affectedTarget: 'Role hierarchy',
+      checkedAt: params.checkedAt,
+      reason: 'Discord returned incomplete role information for Intendant.',
+      nextStep: 'Run a check again, or ask the server owner to confirm Intendant is at the top under Server Settings → Roles.',
+    });
+  }
+
+  if (!params.diagnosticsEnabled) {
+    notices.push({
+      id: 'diagnostics-disabled',
+      severity: 'warning',
+      title: 'Diagnostics are turned off for this server',
+      affectedTarget: 'Diagnostics',
+      checkedAt: params.checkedAt,
+      reason: 'Server managers disabled Diagnostics. Running /intendant check records disabled without inspecting permissions.',
+      nextStep: 'Enable Diagnostics in Setup if you want /intendant check to inspect bot permissions.',
     });
   }
 
@@ -303,6 +327,16 @@ export async function handleGetGuildDetail(
     checkedAt,
   });
 
+  return guildDetailResponse(env, guildId, authz, botAccess, checkedAt);
+}
+
+async function guildDetailResponse(
+  env: Env,
+  guildId: string,
+  authz: { guild: DiscordPartialGuild; reason: UserAuthorityReason },
+  botAccess: BotInspectionResult,
+  checkedAt: string,
+): Promise<Response> {
   const [stored, auditEvents] = await Promise.all([
     getAuthorizedGuildRecord(env.DB, guildId),
     listGuildAuditEvents(env.DB, guildId, 25),
@@ -310,7 +344,7 @@ export async function handleGetGuildDetail(
 
   const diagnosticsEnabled = stored?.diagnostics_enabled !== 0;
   const lastSuccessfulCheckAt =
-    stored?.last_successful_diagnostic_at ?? (isSuccessfulCheck ? checkedAt : null);
+    stored?.last_successful_diagnostic_at ?? null;
 
   const detail: GuildDetail = {
     guild: {
@@ -336,6 +370,7 @@ export async function handleGetGuildDetail(
       lastSuccessfulCheckAt,
       summary: botAccess.summary,
       permissions: botAccess.permissions,
+      roleHierarchy: botAccess.roleHierarchy,
       channelScopeNote:
         'Server-level bot roles are verified below. Per-channel overwrites are inspected on Roles & Permissions only for channels you can access.',
     },
@@ -438,7 +473,7 @@ export async function handleRefreshDiagnostics(
     createdAt: checkedAt,
   });
 
-  return handleGetGuildDetail(request, env, guildId, fetcher);
+  return guildDetailResponse(env, guildId, authz, botAccess, checkedAt);
 }
 
 export async function handleUpdateGuildSettings(

@@ -208,9 +208,9 @@ describe('Intendant UI flows and state isolation', () => {
   it('renders contrasting fixture servers (Alder & Birch), switches servers, opens audit dialog, and filters activity', async () => {
     render(<FixtureAppRoot />);
 
-    // Starts on Alder Community (healthy)
+    // Alder has Administrator but still needs a role placement change.
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
-    expect(screen.getByText(/No server issues flagged/i)).toBeInTheDocument();
+    expect(screen.getByText(/Move Intendant to the top of the role list/i)).toBeInTheDocument();
     expect(screen.getByText(/Fixture preview — not connected to Discord or Cloudflare/i)).toBeInTheDocument();
 
     // No uppercase utility classes on headings or section labels
@@ -250,6 +250,24 @@ describe('Intendant UI flows and state isolation', () => {
     expect(activityMatches.length).toBeGreaterThan(0);
   });
 
+  it('shows only the selected server’s issues and links to its audit activity', async () => {
+    render(<FixtureAppRoot />);
+    await screen.findByRole('heading', { name: 'Alder Community' });
+    fireEvent.click(screen.getByRole('button', { name: 'Server issues (1)' }));
+    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    expect(screen.getByText('Suggested fix')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Server'));
+    fireEvent.click(await screen.findByRole('option', { name: /Birch Workshop/i }));
+    expect(await screen.findByRole('heading', { name: /Bot channel access could not be verified/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Move Intendant to the top/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Restore Administrator for Intendant in Birch Workshop/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View audit activity' }));
+    expect(await screen.findByRole('heading', { name: 'Example Activity' })).toBeInTheDocument();
+  });
+
   it('shows Setup actionable checklist, invite-to-recheck flow, and missing-permission remediation', async () => {
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
@@ -262,7 +280,8 @@ describe('Intendant UI flows and state isolation', () => {
     expect(screen.getByText(/1\. Account can manage this server/i)).toBeInTheDocument();
     expect(screen.getByText(/2\. Intendant bot installed/i)).toBeInTheDocument();
     expect(screen.getByText(/3\. Administrator verified/i)).toBeInTheDocument();
-    expect(screen.getByText(/4\. Enable Diagnostics/i)).toBeInTheDocument();
+    expect(screen.getByText(/Intendant role at the top/i)).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: /Enable Diagnostics/i })).toBeInTheDocument();
 
     // Switch to Birch Workshop (missing View Channel)
     fireEvent.click(screen.getByLabelText('Server'));
@@ -285,6 +304,7 @@ describe('Intendant UI flows and state isolation', () => {
 
   it('supports server-specific Administrator invites and explicit installation recheck in live Setup mode', async () => {
     let installed = false;
+    let movedToTop = false;
     const guild: GuildSummary = {
       id: '300000000000000003',
       name: 'Cedar Guild',
@@ -311,6 +331,11 @@ describe('Intendant UI flows and state isolation', () => {
         checkedAt: '2026-12-04T20:05:00Z',
         lastSuccessfulCheckAt: installed ? '2026-12-04T20:05:00Z' : null,
         summary: installed ? 'Bot installed with Administrator.' : 'Bot not installed.',
+        roleHierarchy: installed ? {
+          highestBotRoleName: 'Intendant',
+          highestServerRoleName: movedToTop ? 'Intendant' : 'Community Admin',
+          rolesAboveBot: movedToTop ? 0 : 1,
+        } : undefined,
         permissions: [],
         channelScopeNote: 'Server-level scope.',
       },
@@ -387,6 +412,14 @@ describe('Intendant UI flows and state isolation', () => {
       expect(screen.queryByRole('link', { name: /Install with limited permissions/i })).not.toBeInTheDocument();
     });
     expect(screen.getByText(/Confirmed in Cedar Guild/i)).toBeInTheDocument();
+    expect(screen.getByText(/move Intendant above Community Admin/i)).toBeInTheDocument();
+
+    const roleSetupLink = screen.getByRole('link', { name: /Open server in Discord/i });
+    expect(roleSetupLink).toHaveAttribute('href', 'https://discord.com/channels/300000000000000003');
+    fireEvent.click(roleSetupLink);
+    movedToTop = true;
+    fireEvent.focus(window);
+    expect(await screen.findByText('Intendant is the highest server role.')).toBeInTheDocument();
   });
 
   it('provides Add to Discord on signed-out landing page while keeping sign-in scopes separate', async () => {
