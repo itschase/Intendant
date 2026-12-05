@@ -25,7 +25,7 @@ const instant = (value: unknown): value is string =>
 
 export function safeAnnouncementMemberName(value: unknown): string | undefined {
   if (typeof value !== 'string') return;
-  const cleaned = Array.from(value.normalize('NFC').replace(/[^\p{L}\p{M}\p{N} .’'\-]/gu, ' ')
+  const cleaned = Array.from(value.normalize('NFC').replace(/[^\p{L}\p{M}\p{N} .’'-]/gu, ' ')
     .replace(/\s+/g, ' ').trim()).slice(0, 40).join('');
   return cleaned || undefined;
 }
