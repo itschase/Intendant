@@ -1,19 +1,29 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Bell, LogOut, Moon, Sun, X } from 'lucide-react';
+import { Bell, Link2, LogOut, Moon, Sun, X } from 'lucide-react';
+import { toast } from 'sonner';
 import type {
   AuditRecord,
+  DiscordNativeAuditResponse,
+  GuildAppearanceResponse,
+  GuildAppearanceSettings,
   GuildDetail,
+  GuildMembersResponse,
   GuildRolesResponse,
   GuildSummary,
   InstallPermissionMode,
   InstallUrlsResponse,
+  NotificationPreferences,
+  NotificationsWorkspaceResponse,
   SessionResponse,
 } from '../shared/types';
 import { ActivityView } from '@/components/ActivityView';
 import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
+import { AppearanceView } from '@/components/AppearanceView';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { GuildAvatar } from '@/components/GuildAvatar';
+import { MembersView } from '@/components/MembersView';
+import { NotificationsView } from '@/components/NotificationsView';
 import { OverviewView } from '@/components/OverviewView';
 import { RolesPermissionsView } from '@/components/RolesPermissionsView';
 import { SetupView } from '@/components/SetupView';
@@ -23,9 +33,18 @@ import {
   DegradedUnavailableState,
   EmptyGuildsState,
   LiveSignInScreen,
+  NotFoundRouteState,
 } from '@/components/StateScreens';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from '@/components/ui/command';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,6 +59,7 @@ import {
   SidebarProvider,
   SidebarTrigger,
 } from '@/components/ui/sidebar';
+import { Toaster } from '@/components/ui/sonner';
 import {
   Tooltip,
   TooltipContent,
@@ -47,6 +67,12 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip';
 import { AdapterError, type IntendantAdapter } from '@/lib/data-adapter';
+import {
+  buildDashboardPath,
+  parseDashboardUrl,
+  sanitizeAppReturnPath,
+  type RouteQueryState,
+} from '@/lib/routing';
 
 interface AppProps {
   adapter: IntendantAdapter;
@@ -70,13 +96,31 @@ const SECTION_LABELS: Record<NavTab, string> = {
   roles: 'Roles & Permissions',
   issues: 'Issues',
   activity: 'Activity',
+  notifications: 'Notifications',
+  members: 'Members',
+  appearance: 'Appearance',
 };
+
+const QUICK_NAV_ITEMS: Array<{ id: NavTab; label: string }> = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'setup', label: 'Setup' },
+  { id: 'roles', label: 'Roles & Permissions' },
+  { id: 'issues', label: 'Issues' },
+  { id: 'activity', label: 'Activity' },
+  { id: 'notifications', label: 'Notifications' },
+  { id: 'members', label: 'Members' },
+  { id: 'appearance', label: 'Appearance' },
+];
+
 const IssuesView = lazy(() => import('@/components/IssuesView'));
 
 function getRecoveredServer(userId: string | undefined): string | undefined {
   if (!userId) return undefined;
-  try { return sessionStorage.getItem('intendant:server:' + userId) ?? undefined; }
-  catch { return undefined; }
+  try {
+    return sessionStorage.getItem('intendant:server:' + userId) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export default function App({
@@ -85,31 +129,62 @@ export default function App({
   fixtureToolbar,
 }: AppProps) {
   const isFixture = adapter.mode === 'fixture';
+  const initialRoute = parseDashboardUrl(
+    window.location.pathname,
+    window.location.search,
+  );
+
   const [theme, setTheme] = useState<'dark' | 'light'>(getInitialTheme);
-  const [activeTab, setActiveTab] = useState<NavTab>('overview');
+  const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
+  const [routeQuery, setRouteQuery] = useState<RouteQueryState>(initialRoute.query);
+  const [selectedIssueId, setSelectedIssueId] = useState<string | null>(initialRoute.issueId);
+  const [deepLinkedAuditId, setDeepLinkedAuditId] = useState<string | null>(initialRoute.auditId);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(initialRoute.memberId);
+  const [notFoundRoute, setNotFoundRoute] = useState<boolean>(initialRoute.kind === 'not_found');
 
   const [session, setSession] = useState<SessionResponse | null>(null);
   const [serverLookupError, setServerLookupError] = useState<string | null>(null);
   const recoveredServer = useRef<string | undefined>(undefined);
   const [guilds, setGuilds] = useState<GuildSummary[]>([]);
-  const [selectedGuildId, setSelectedGuildId] = useState<string | null>(null);
+  const [selectedGuildId, setSelectedGuildId] = useState<string | null>(
+    initialRoute.kind === 'server' ? initialRoute.guildId : null,
+  );
   const [guildDetail, setGuildDetail] = useState<GuildDetail | null>(null);
   const [rolesData, setRolesData] = useState<GuildRolesResponse | null>(null);
+  const [discordAuditData, setDiscordAuditData] = useState<DiscordNativeAuditResponse | null>(null);
+  const [notificationsData, setNotificationsData] = useState<NotificationsWorkspaceResponse | null>(null);
+  const [membersData, setMembersData] = useState<GuildMembersResponse | null>(null);
+  const [appearanceData, setAppearanceData] = useState<GuildAppearanceResponse | null>(null);
 
   const [loadingSession, setLoadingSession] = useState(true);
   const [loadingGuilds, setLoadingGuilds] = useState(false);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [loadingRoles, setLoadingRoles] = useState(false);
+  const [loadingDiscordAudit, setLoadingDiscordAudit] = useState(false);
+  const [loadingNotifications, setLoadingNotifications] = useState(false);
+  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [loadingMoreMembers, setLoadingMoreMembers] = useState(false);
+  const [loadingAppearance, setLoadingAppearance] = useState(false);
+
   const [refreshingServers, setRefreshingServers] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [toggling, setToggling] = useState(false);
+  const [mutatingIssueId, setMutatingIssueId] = useState<string | null>(null);
+  const [savingNotificationPrefs, setSavingNotificationPrefs] = useState(false);
+  const [sendingNotificationCat, setSendingNotificationCat] = useState<'test' | 'digest' | null>(null);
+  const [savingAppearance, setSavingAppearance] = useState(false);
 
   const [viewError, setViewError] = useState<AdapterError | null>(null);
   const [rolesError, setRolesError] = useState<string | null>(null);
+  const [discordAuditError, setDiscordAuditError] = useState<string | null>(null);
+  const [notificationsError, setNotificationsError] = useState<string | null>(null);
+  const [membersError, setMembersError] = useState<string | null>(null);
+  const [appearanceError, setAppearanceError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
   const [selectedAudit, setSelectedAudit] = useState<AuditRecord | null>(null);
+  const [quickSwitcherOpen, setQuickSwitcherOpen] = useState(false);
 
   const [installDialogOpen, setInstallDialogOpen] = useState(false);
   const [installTargetGuild, setInstallTargetGuild] = useState<{
@@ -120,14 +195,16 @@ export default function App({
   const [loadingInstallUrls, setLoadingInstallUrls] = useState(false);
   const [installUrlsError, setInstallUrlsError] = useState<string | null>(null);
   const [awaitingInviteReturn, setAwaitingInviteReturn] = useState(false);
-  const [installReturnNotice, setInstallReturnNotice] = useState<string | null>(
-    null,
-  );
+  const [installReturnNotice, setInstallReturnNotice] = useState<string | null>(null);
 
   // Monotonically increasing request counters to drop stale responses during rapid server switches
   const guildsRequestSeqRef = useRef(0);
   const detailRequestSeqRef = useRef(0);
   const rolesRequestSeqRef = useRef(0);
+  const discordAuditSeqRef = useRef(0);
+  const notificationsSeqRef = useRef(0);
+  const membersSeqRef = useRef(0);
+  const appearanceSeqRef = useRef(0);
   const installRequestSeqRef = useRef(0);
   const pendingInviteRef = useRef<{
     mode: InstallPermissionMode;
@@ -148,6 +225,125 @@ export default function App({
       // Ignore storage errors
     }
   }, [theme]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setQuickSwitcherOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  const writeBrowserUrl = (path: string, replace = false) => {
+    try {
+      if (window.location.pathname + window.location.search === path) return;
+      if (replace) {
+        window.history.replaceState(null, '', path);
+      } else {
+        window.history.pushState(null, '', path);
+      }
+    } catch {
+      // Ignore history restrictions
+    }
+  };
+
+  const routeStateRef = useRef({
+    guildId: initialRoute.kind === 'server' ? initialRoute.guildId : null,
+    tab: initialRoute.tab,
+    issueId: initialRoute.issueId,
+    auditId: initialRoute.auditId,
+    memberId: initialRoute.memberId,
+    query: initialRoute.query,
+  });
+
+  const navigateToRoute = (
+    next: {
+      guildId: string;
+      tab: NavTab;
+      issueId?: string | null;
+      auditId?: string | null;
+      memberId?: string | null;
+      query?: RouteQueryState;
+    },
+    options?: { replace?: boolean },
+  ) => {
+    const cleanQuery = next.query ?? {};
+    routeStateRef.current = {
+      guildId: next.guildId,
+      tab: next.tab,
+      issueId: next.issueId ?? null,
+      auditId: next.auditId ?? null,
+      memberId: next.memberId ?? null,
+      query: cleanQuery,
+    };
+    setNotFoundRoute(false);
+    setSelectedGuildId(next.guildId);
+    setActiveTab(next.tab);
+    setSelectedIssueId(next.issueId ?? null);
+    setDeepLinkedAuditId(next.auditId ?? null);
+    setSelectedMemberId(next.memberId ?? null);
+    setRouteQuery(cleanQuery);
+
+    const path = buildDashboardPath({
+      guildId: next.guildId,
+      tab: next.tab,
+      issueId: next.issueId ?? null,
+      auditId: next.auditId ?? null,
+      memberId: next.memberId ?? null,
+      query: cleanQuery,
+    });
+    writeBrowserUrl(path, Boolean(options?.replace));
+  };
+
+  const updateRouteQuery = (patch: Partial<RouteQueryState>) => {
+    const current = routeStateRef.current;
+    const gId = current.guildId ?? selectedGuildId;
+    if (!gId) return;
+    const merged: RouteQueryState = { ...current.query, ...patch };
+    for (const key of Object.keys(merged) as Array<keyof RouteQueryState>) {
+      if (merged[key] === undefined) {
+        delete merged[key];
+      }
+    }
+    navigateToRoute(
+      {
+        guildId: gId,
+        tab: current.tab,
+        issueId: current.issueId,
+        auditId: current.auditId,
+        memberId: current.memberId,
+        query: merged,
+      },
+      { replace: true },
+    );
+  };
+
+  const copyDashboardLink = async (relativePath?: string) => {
+    const targetPath =
+      relativePath ??
+      (selectedGuildId
+        ? buildDashboardPath({
+            guildId: selectedGuildId,
+            tab: activeTab,
+            issueId: selectedIssueId,
+            auditId: deepLinkedAuditId,
+            memberId: selectedMemberId,
+            query: routeQuery,
+          })
+        : window.location.pathname + window.location.search);
+    const fullUrl = `${window.location.origin}${targetPath}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(fullUrl);
+      }
+      toast.success('Link copied to clipboard');
+    } catch {
+      toast.info(fullUrl);
+    }
+  };
 
   const loadInstallUrls = async (guildId: string | null) => {
     const reqId = ++installRequestSeqRef.current;
@@ -181,32 +377,38 @@ export default function App({
     void loadInstallUrls(targetGuild?.id ?? null);
   };
 
+  const handleGuildAuthError = (err: unknown): boolean => {
+    if (
+      err instanceof AdapterError &&
+      (err.code === 'GUILD_ACCESS_DENIED' ||
+        err.code === 'DISCORD_SESSION_REVOKED' ||
+        err.code === 'UNAUTHENTICATED')
+    ) {
+      setViewError(err);
+      setGuildDetail(null);
+      setRolesData(null);
+      setNotificationsData(null);
+      setMembersData(null);
+      setAppearanceData(null);
+      setDiscordAuditData(null);
+      return true;
+    }
+    return false;
+  };
+
   const loadGuildRoles = async (guildId: string) => {
     const reqId = ++rolesRequestSeqRef.current;
     setLoadingRoles(true);
     setRolesError(null);
-
     try {
       const data = await adapter.getGuildRoles(guildId);
-      if (reqId !== rolesRequestSeqRef.current) return;
-      if (data.guild.id !== guildId) return;
+      if (reqId !== rolesRequestSeqRef.current || data.guild.id !== guildId) return;
       setRolesData(data);
     } catch (err) {
       if (reqId !== rolesRequestSeqRef.current) return;
-      if (
-        err instanceof AdapterError &&
-        (err.code === 'GUILD_ACCESS_DENIED' ||
-          err.code === 'DISCORD_SESSION_REVOKED' ||
-          err.code === 'UNAUTHENTICATED')
-      ) {
-        setViewError(err);
-        setGuildDetail(null);
-        setRolesData(null);
-      } else {
+      if (!handleGuildAuthError(err)) {
         setRolesError(
-          err instanceof Error
-            ? err.message
-            : 'Could not load roles from Discord.',
+          err instanceof Error ? err.message : 'Could not load roles from Discord.',
         );
       }
     } finally {
@@ -216,24 +418,187 @@ export default function App({
     }
   };
 
-  const loadGuildDetail = async (guildId: string) => {
-    const reqId = ++detailRequestSeqRef.current;
+  const loadDiscordAudit = async (guildId: string) => {
+    const reqId = ++discordAuditSeqRef.current;
+    setLoadingDiscordAudit(true);
+    setDiscordAuditError(null);
+    try {
+      const data = await adapter.getDiscordAuditLog(guildId);
+      if (reqId !== discordAuditSeqRef.current || data.guildId !== guildId) return;
+      setDiscordAuditData(data);
+    } catch (err) {
+      if (reqId !== discordAuditSeqRef.current) return;
+      if (!handleGuildAuthError(err)) {
+        setDiscordAuditError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load Discord audit log.',
+        );
+      }
+    } finally {
+      if (reqId === discordAuditSeqRef.current) {
+        setLoadingDiscordAudit(false);
+      }
+    }
+  };
+
+  const loadNotificationsWorkspace = async (guildId: string) => {
+    const reqId = ++notificationsSeqRef.current;
+    setLoadingNotifications(true);
+    setNotificationsError(null);
+    try {
+      const data = await adapter.getNotificationsWorkspace(guildId);
+      if (reqId !== notificationsSeqRef.current || data.guild.id !== guildId) return;
+      setNotificationsData(data);
+    } catch (err) {
+      if (reqId !== notificationsSeqRef.current) return;
+      if (!handleGuildAuthError(err)) {
+        setNotificationsError(
+          err instanceof Error ? err.message : 'Could not load notifications.',
+        );
+      }
+    } finally {
+      if (reqId === notificationsSeqRef.current) {
+        setLoadingNotifications(false);
+      }
+    }
+  };
+
+  const loadMembersDirectory = async (
+    guildId: string,
+    options?: { after?: string | null; append?: boolean },
+  ) => {
+    const reqId = ++membersSeqRef.current;
+    if (options?.append) {
+      setLoadingMoreMembers(true);
+    } else {
+      setLoadingMembers(true);
+    }
+    setMembersError(null);
+    try {
+      const data = await adapter.getGuildMembers(guildId, {
+        limit: 25,
+        after: options?.after ?? null,
+      });
+      if (reqId !== membersSeqRef.current || data.guild.id !== guildId) return;
+      if (options?.append) {
+        setMembersData((prev) =>
+          prev && prev.guild.id === guildId
+            ? {
+                ...data,
+                members: [
+                  ...prev.members,
+                  ...data.members.filter(
+                    (m) => !prev.members.some((existing) => existing.userId === m.userId),
+                  ),
+                ],
+              }
+            : data,
+        );
+      } else {
+        setMembersData(data);
+      }
+    } catch (err) {
+      if (reqId !== membersSeqRef.current) return;
+      if (!handleGuildAuthError(err)) {
+        setMembersError(
+          err instanceof Error ? err.message : 'Could not load server members.',
+        );
+      }
+    } finally {
+      if (reqId === membersSeqRef.current) {
+        setLoadingMembers(false);
+        setLoadingMoreMembers(false);
+      }
+    }
+  };
+
+  const loadAppearanceWorkspace = async (guildId: string) => {
+    const reqId = ++appearanceSeqRef.current;
+    setLoadingAppearance(true);
+    setAppearanceError(null);
+    try {
+      const data = await adapter.getGuildAppearance(guildId);
+      if (reqId !== appearanceSeqRef.current || data.guild.id !== guildId) return;
+      setAppearanceData(data);
+    } catch (err) {
+      if (reqId !== appearanceSeqRef.current) return;
+      if (!handleGuildAuthError(err)) {
+        setAppearanceError(
+          err instanceof Error ? err.message : 'Could not load server appearance.',
+        );
+      }
+    } finally {
+      if (reqId === appearanceSeqRef.current) {
+        setLoadingAppearance(false);
+      }
+    }
+  };
+
+  const ensureTabDataLoaded = (
+    guildId: string,
+    tab: NavTab,
+    query: RouteQueryState,
+  ) => {
+    if (tab === 'roles') {
+      void loadGuildRoles(guildId);
+    } else if (tab === 'activity' && query.source === 'discord') {
+      void loadDiscordAudit(guildId);
+    } else if (tab === 'notifications') {
+      void loadNotificationsWorkspace(guildId);
+      if (rolesData?.guild.id !== guildId) {
+        void loadGuildRoles(guildId);
+      }
+    } else if (tab === 'members') {
+      void loadMembersDirectory(guildId);
+    } else if (tab === 'appearance') {
+      void loadAppearanceWorkspace(guildId);
+    }
+  };
+
+  const resetGuildScopedBuffers = () => {
     rolesRequestSeqRef.current += 1;
-    setLoadingDetail(true);
-    setGuildDetail(null);
+    discordAuditSeqRef.current += 1;
+    notificationsSeqRef.current += 1;
+    membersSeqRef.current += 1;
+    appearanceSeqRef.current += 1;
     setRolesData(null);
     setRolesError(null);
     setLoadingRoles(false);
+    setDiscordAuditData(null);
+    setDiscordAuditError(null);
+    setLoadingDiscordAudit(false);
+    setNotificationsData(null);
+    setNotificationsError(null);
+    setLoadingNotifications(false);
+    setMembersData(null);
+    setMembersError(null);
+    setLoadingMembers(false);
+    setLoadingMoreMembers(false);
+    setAppearanceData(null);
+    setAppearanceError(null);
+    setLoadingAppearance(false);
+    setSelectedAudit(null);
+  };
+
+  const loadGuildDetail = async (
+    guildId: string,
+    options?: { preserveScopedBuffers?: boolean },
+  ) => {
+    const reqId = ++detailRequestSeqRef.current;
+    if (!options?.preserveScopedBuffers) {
+      resetGuildScopedBuffers();
+      setLoadingDetail(true);
+      setGuildDetail(null);
+    }
     setViewError(null);
     setActionError(null);
     setRefreshFeedback(null);
     setActionFeedback(null);
-    setSelectedAudit(null);
 
     try {
       const detail = await adapter.getGuildDetail(guildId);
-      if (reqId !== detailRequestSeqRef.current) return;
-      if (detail.guild.id !== guildId) return;
+      if (reqId !== detailRequestSeqRef.current || detail.guild.id !== guildId) return;
       setGuildDetail(detail);
       setGuilds((prev) =>
         prev.map((g) => (g.id === detail.guild.id ? detail.guild : g)),
@@ -273,25 +638,35 @@ export default function App({
 
     try {
       const requestedId = options?.lookupServerId ?? recoveredServer.current;
-      const list = requestedId ? await adapter.listGuilds(requestedId) : await adapter.listGuilds();
+      const list = requestedId
+        ? await adapter.listGuilds(requestedId)
+        : await adapter.listGuilds();
       if (reqId !== guildsRequestSeqRef.current) return;
       setGuilds(list);
       if (options?.lookupServerId) {
         if (!list.some((guild) => guild.id === options.lookupServerId)) {
-          setServerLookupError('Discord could not verify that you manage this server or that Intendant is installed there. Double-check the server ID and your Discord account.');
+          setServerLookupError(
+            'Discord could not verify that you manage this server or that Intendant is installed there. Double-check the server ID and your Discord account.',
+          );
           return;
         }
         recoveredServer.current = options.lookupServerId;
         if (session?.user?.id) {
-          try { sessionStorage.setItem('intendant:server:' + session.user.id, options.lookupServerId); }
-          catch { /* Recovery still works for this page if storage is disabled. */ }
+          try {
+            sessionStorage.setItem(
+              'intendant:server:' + session.user.id,
+              options.lookupServerId,
+            );
+          } catch {
+            // Ignore storage errors
+          }
         }
       }
 
       if (list.length === 0) {
         setSelectedGuildId(null);
         setGuildDetail(null);
-        setRolesData(null);
+        resetGuildScopedBuffers();
         if (options?.fromInviteReturn) {
           setRefreshFeedback(null);
           setInstallReturnNotice(
@@ -303,36 +678,45 @@ export default function App({
 
       const preferred = options?.preferredGuildId ?? selectedGuildId;
       const nextId =
-        preferred && list.some((g) => g.id === preferred)
-          ? preferred
-          : list[0].id;
+        preferred && list.some((g) => g.id === preferred) ? preferred : list[0].id;
 
       setSelectedGuildId(nextId);
       const detailReqId = ++detailRequestSeqRef.current;
       const detail = await adapter.getGuildDetail(nextId);
-      if (
-        detailReqId !== detailRequestSeqRef.current ||
-        detail.guild.id !== nextId
-      ) {
+      if (detailReqId !== detailRequestSeqRef.current || detail.guild.id !== nextId) {
         return;
       }
       setGuildDetail(detail);
       setGuilds((prev) =>
         prev.map((g) => (g.id === detail.guild.id ? detail.guild : g)),
       );
+      writeBrowserUrl(
+        buildDashboardPath({ guildId: nextId, tab: activeTab, query: routeQuery }),
+        true,
+      );
+      ensureTabDataLoaded(nextId, activeTab, routeQuery);
 
-      if (activeTab === 'roles') {
-        void loadGuildRoles(nextId);
-      }
-
-      if (options?.fromInviteReturn && !options.preferredGuildId && list.length > 1) {
+      if (
+        options?.fromInviteReturn &&
+        !options.preferredGuildId &&
+        list.length > 1
+      ) {
         setRefreshFeedback(null);
-        setInstallReturnNotice('Servers refreshed. Select the server you used in Discord to verify installation.');
+        setInstallReturnNotice(
+          'Servers refreshed. Select the server you used in Discord to verify installation.',
+        );
         setInstallDialogOpen(false);
       } else if (options?.fromInviteReturn) {
-        if (detail.botAccess.installationStatus === 'installed' && detail.botAccess.hasAdministratorGrant === false) {
+        if (
+          detail.botAccess.installationStatus === 'installed' &&
+          detail.botAccess.hasAdministratorGrant === false
+        ) {
           setRefreshFeedback('Administrator required');
-          setInstallReturnNotice('Intendant is installed on ' + detail.guild.name + ', but Discord has not granted Administrator.');
+          setInstallReturnNotice(
+            'Intendant is installed on ' +
+              detail.guild.name +
+              ', but Discord has not granted Administrator.',
+          );
           setInstallDialogOpen(false);
         } else if (detail.botAccess.installationStatus === 'installed') {
           setRefreshFeedback('Verified');
@@ -355,8 +739,15 @@ export default function App({
     } catch (err) {
       if (reqId !== guildsRequestSeqRef.current) return;
       setRefreshFeedback(null);
-      if (options?.lookupServerId && !(err instanceof AdapterError && err.status === 401)) {
-        setServerLookupError(err instanceof Error ? err.message : 'Could not check this server with Discord.');
+      if (
+        options?.lookupServerId &&
+        !(err instanceof AdapterError && err.status === 401)
+      ) {
+        setServerLookupError(
+          err instanceof Error
+            ? err.message
+            : 'Could not check this server with Discord.',
+        );
       } else if (err instanceof AdapterError) {
         setViewError(err);
       } else {
@@ -380,7 +771,13 @@ export default function App({
       const pending = pendingInviteRef.current;
       const roleSetupGuildId = pendingRoleSetupGuildRef.current;
       pendingRoleSetupGuildRef.current = null;
-      if (!pending && roleSetupGuildId && roleSetupGuildId === selectedGuildId && session?.authenticated && !isFixture) {
+      if (
+        !pending &&
+        roleSetupGuildId &&
+        roleSetupGuildId === selectedGuildId &&
+        session?.authenticated &&
+        !isFixture
+      ) {
         void loadGuildDetail(roleSetupGuildId);
       }
       if (!pending) return;
@@ -419,10 +816,59 @@ export default function App({
     };
   }, []);
 
+  // Browser Back / Forward support
+  const popstateHandlerRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    popstateHandlerRef.current = () => {
+      if (!session?.authenticated) return;
+      const parsed = parseDashboardUrl(
+        window.location.pathname,
+        window.location.search,
+      );
+      if (parsed.kind === 'not_found') {
+        setNotFoundRoute(true);
+        return;
+      }
+
+      const fallbackGuildId = guilds[0]?.id ?? null;
+      const targetGuildId =
+        parsed.kind === 'server' && parsed.guildId
+          ? parsed.guildId
+          : fallbackGuildId;
+
+      if (!targetGuildId) return;
+
+      const guildChanged = targetGuildId !== selectedGuildId;
+      setNotFoundRoute(false);
+      setSelectedGuildId(targetGuildId);
+      setActiveTab(parsed.tab);
+      setRouteQuery(parsed.query);
+      setSelectedIssueId(parsed.issueId);
+      setDeepLinkedAuditId(parsed.auditId);
+      setSelectedMemberId(parsed.memberId);
+
+      if (guildChanged || guildDetail?.guild.id !== targetGuildId) {
+        void loadGuildDetail(targetGuildId);
+      }
+      ensureTabDataLoaded(targetGuildId, parsed.tab, parsed.query);
+    };
+  });
+
+  useEffect(() => {
+    const onPopState = () => popstateHandlerRef.current();
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  // Initial boot: session -> guilds -> detail (+ deep-linked tab data)
   useEffect(() => {
     let cancelled = false;
     const reqId = ++detailRequestSeqRef.current;
     rolesRequestSeqRef.current += 1;
+    const bootRoute = parseDashboardUrl(
+      window.location.pathname,
+      window.location.search,
+    );
 
     (async () => {
       try {
@@ -434,14 +880,15 @@ export default function App({
           setGuilds([]);
           setSelectedGuildId(null);
           setGuildDetail(null);
-          setRolesData(null);
-          setRolesError(null);
+          resetGuildScopedBuffers();
           setLoadingSession(false);
           return;
         }
 
         setLoadingGuilds(true);
-        recoveredServer.current = isFixture ? undefined : getRecoveredServer(nextSession.user?.id);
+        recoveredServer.current = isFixture
+          ? undefined
+          : getRecoveredServer(nextSession.user?.id);
         const list = recoveredServer.current
           ? await adapter.listGuilds(recoveredServer.current)
           : await adapter.listGuilds();
@@ -450,15 +897,32 @@ export default function App({
         setLoadingGuilds(false);
         setLoadingSession(false);
 
-        if (list.length === 0) {
-          setSelectedGuildId(null);
-          setGuildDetail(null);
-          setRolesData(null);
+        if (bootRoute.kind === 'not_found') {
+          setNotFoundRoute(true);
           return;
         }
 
-        const nextId = list.find((guild) => guild.id === recoveredServer.current)?.id ?? list[0].id;
+        if (list.length === 0) {
+          setSelectedGuildId(null);
+          setGuildDetail(null);
+          resetGuildScopedBuffers();
+          return;
+        }
+
+        const nextId =
+          bootRoute.kind === 'server' && bootRoute.guildId
+            ? bootRoute.guildId
+            : list.find((guild) => guild.id === recoveredServer.current)?.id ??
+              list[0].id;
+
         setSelectedGuildId(nextId);
+        if (bootRoute.kind === 'root') {
+          writeBrowserUrl(
+            buildDashboardPath({ guildId: nextId, tab: 'overview' }),
+            true,
+          );
+        }
+
         setLoadingDetail(true);
         const detail = await adapter.getGuildDetail(nextId);
         if (cancelled || reqId !== detailRequestSeqRef.current) return;
@@ -467,10 +931,14 @@ export default function App({
           prev.map((g) => (g.id === detail.guild.id ? detail.guild : g)),
         );
         setLoadingDetail(false);
+
+        if (bootRoute.kind === 'server') {
+          ensureTabDataLoaded(nextId, bootRoute.tab, bootRoute.query);
+        }
       } catch (err) {
         if (cancelled || reqId !== detailRequestSeqRef.current) return;
         setGuildDetail(null);
-        setRolesData(null);
+        resetGuildScopedBuffers();
         setLoadingSession(false);
         setLoadingGuilds(false);
         setLoadingDetail(false);
@@ -493,26 +961,59 @@ export default function App({
     };
   }, [adapter, isFixture]);
 
+  // Track active audit dialog record (either clicked directly or deep-linked in URL)
+  const resolvedSelectedAudit =
+    selectedAudit ??
+    (deepLinkedAuditId && guildDetail?.guild.id === selectedGuildId
+      ? (guildDetail.auditEvents.find((evt) => evt.id === deepLinkedAuditId) ?? null)
+      : null);
+
   const handleSelectGuild = (guildId: string) => {
-    setSelectedGuildId(guildId);
     setInstallReturnNotice(null);
+    // Switching servers always clears guild-specific filters and detail selections
+    navigateToRoute({
+      guildId,
+      tab: activeTab,
+      issueId: null,
+      auditId: null,
+      memberId: null,
+      query: {},
+    });
     void loadGuildDetail(guildId);
-    if (activeTab === 'roles') {
-      void loadGuildRoles(guildId);
-    }
+    ensureTabDataLoaded(guildId, activeTab, {});
   };
 
   const handleSelectTab = (tab: NavTab) => {
-    setActiveTab(tab);
+    if (!selectedGuildId) {
+      setActiveTab(tab);
+      return;
+    }
+    const nextQuery = tab === activeTab ? routeQuery : {};
+    navigateToRoute({
+      guildId: selectedGuildId,
+      tab,
+      issueId: null,
+      auditId: null,
+      memberId: null,
+      query: nextQuery,
+    });
     if (
-      tab === 'roles' &&
-      selectedGuildId &&
       !loadingSession &&
       !loadingGuilds &&
-      !viewError &&
-      rolesData?.guild.id !== selectedGuildId
+      !viewError
     ) {
-      void loadGuildRoles(selectedGuildId);
+      if (tab === 'roles' && rolesData?.guild.id !== selectedGuildId) {
+        void loadGuildRoles(selectedGuildId);
+      } else if (tab === 'notifications' && notificationsData?.guild.id !== selectedGuildId) {
+        void loadNotificationsWorkspace(selectedGuildId);
+        if (rolesData?.guild.id !== selectedGuildId) {
+          void loadGuildRoles(selectedGuildId);
+        }
+      } else if (tab === 'members' && membersData?.guild.id !== selectedGuildId) {
+        void loadMembersDirectory(selectedGuildId);
+      } else if (tab === 'appearance' && appearanceData?.guild.id !== selectedGuildId) {
+        void loadAppearanceWorkspace(selectedGuildId);
+      }
     }
   };
 
@@ -558,23 +1059,15 @@ export default function App({
       if (rolesData?.guild.id === targetGuildId) {
         void loadGuildRoles(targetGuildId);
       }
+      if (notificationsData?.guild.id === targetGuildId) {
+        void loadNotificationsWorkspace(targetGuildId);
+      }
     } catch (err) {
       if (reqId !== detailRequestSeqRef.current) return;
       setRefreshFeedback(null);
-      if (
-        err instanceof AdapterError &&
-        (err.code === 'GUILD_ACCESS_DENIED' ||
-          err.code === 'DISCORD_SESSION_REVOKED' ||
-          err.code === 'UNAUTHENTICATED')
-      ) {
-        setViewError(err);
-        setGuildDetail(null);
-        setRolesData(null);
-      } else {
+      if (!handleGuildAuthError(err)) {
         setActionError(
-          err instanceof Error
-            ? err.message
-            : 'Could not run check right now.',
+          err instanceof Error ? err.message : 'Could not run check right now.',
         );
       }
     } finally {
@@ -592,10 +1085,7 @@ export default function App({
     setActionError(null);
     setActionFeedback('Saving...');
     try {
-      const updated = await adapter.setDiagnosticsEnabled(
-        targetGuildId,
-        nextEnabled,
-      );
+      const updated = await adapter.setDiagnosticsEnabled(targetGuildId, nextEnabled);
       if (reqId !== detailRequestSeqRef.current || updated.guild.id !== targetGuildId) {
         return;
       }
@@ -604,19 +1094,11 @@ export default function App({
         prev.map((g) => (g.id === updated.guild.id ? updated.guild : g)),
       );
       setActionFeedback(nextEnabled ? 'Saved (enabled)' : 'Saved (disabled)');
+      toast.success(nextEnabled ? 'Diagnostics enabled' : 'Diagnostics disabled');
     } catch (err) {
       if (reqId !== detailRequestSeqRef.current) return;
       setActionFeedback(null);
-      if (
-        err instanceof AdapterError &&
-        (err.code === 'GUILD_ACCESS_DENIED' ||
-          err.code === 'DISCORD_SESSION_REVOKED' ||
-          err.code === 'UNAUTHENTICATED')
-      ) {
-        setViewError(err);
-        setGuildDetail(null);
-        setRolesData(null);
-      } else {
+      if (!handleGuildAuthError(err)) {
         setActionError(
           err instanceof Error
             ? err.message
@@ -630,12 +1112,211 @@ export default function App({
     }
   };
 
+  const handleIssueTransition = async (
+    issueId: string,
+    mode: 'acknowledge' | 'reopen',
+  ) => {
+    if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    setMutatingIssueId(issueId);
+    setActionError(null);
+    try {
+      const result =
+        mode === 'acknowledge'
+          ? await adapter.acknowledgeIssue(targetGuildId, issueId)
+          : await adapter.reopenIssue(targetGuildId, issueId);
+      if (targetGuildId !== selectedGuildId) return;
+      setGuildDetail((prev) =>
+        prev && prev.guild.id === targetGuildId
+          ? {
+              ...prev,
+              issues: result.issues,
+              auditEvents: result.auditEvents,
+            }
+          : prev,
+      );
+      toast.success(
+        mode === 'acknowledge' ? 'Issue acknowledged' : 'Issue reopened',
+      );
+    } catch (err) {
+      if (!handleGuildAuthError(err)) {
+        setActionError(
+          err instanceof Error ? err.message : 'Could not update issue status.',
+        );
+      }
+    } finally {
+      setMutatingIssueId(null);
+    }
+  };
+
+  const handleMarkNotificationRead = async (notificationId: string) => {
+    if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    try {
+      const result = await adapter.markNotificationRead(targetGuildId, notificationId);
+      if (targetGuildId !== selectedGuildId) return;
+      const nowIso = new Date().toISOString();
+      setNotificationsData((prev) =>
+        prev && prev.guild.id === targetGuildId
+          ? {
+              ...prev,
+              unreadCount: result.unreadCount,
+              inbox: prev.inbox.map((item) =>
+                notificationId === 'all' || item.id === notificationId
+                  ? { ...item, readAt: item.readAt ?? nowIso }
+                  : item,
+              ),
+            }
+          : prev,
+      );
+      setGuildDetail((prev) =>
+        prev && prev.guild.id === targetGuildId
+          ? { ...prev, unreadNotificationCount: result.unreadCount }
+          : prev,
+      );
+    } catch (err) {
+      if (!handleGuildAuthError(err)) {
+        setActionError(
+          err instanceof Error ? err.message : 'Could not mark notification read.',
+        );
+      }
+    }
+  };
+
+  const handleUpdateNotificationPreferences = async (
+    patch: Partial<NotificationPreferences>,
+  ) => {
+    if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    setSavingNotificationPrefs(true);
+    setActionError(null);
+    try {
+      const res = await adapter.updateNotificationPreferences(targetGuildId, patch);
+      if (targetGuildId !== selectedGuildId) return;
+      setNotificationsData((prev) =>
+        prev && prev.guild.id === targetGuildId
+          ? { ...prev, preferences: res.preferences }
+          : prev,
+      );
+      toast.success('Notification preferences saved');
+      void loadNotificationsWorkspace(targetGuildId);
+    } catch (err) {
+      if (!handleGuildAuthError(err)) {
+        setActionError(
+          err instanceof Error ? err.message : 'Could not save preferences.',
+        );
+      }
+    } finally {
+      setSavingNotificationPrefs(false);
+    }
+  };
+
+  const handleSendStaffNotification = async (
+    category: 'test' | 'digest',
+    payload?: {
+      channelId?: string;
+      reconcileAction?: 'mark_confirmed' | 'retry_after_reconcile';
+      reconcileDeliveryId?: string;
+    },
+  ) => {
+    if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    setSendingNotificationCat(category);
+    setActionError(null);
+    try {
+      const res = await adapter.sendStaffNotification(
+        targetGuildId,
+        category,
+        payload,
+      );
+      if (targetGuildId !== selectedGuildId) return;
+      setNotificationsData((prev) =>
+        prev && prev.guild.id === targetGuildId
+          ? { ...prev, deliveries: res.deliveries }
+          : prev,
+      );
+      if (res.ok) {
+        toast.success(
+          payload?.reconcileAction
+            ? 'Delivery reconciliation updated'
+            : category === 'test'
+              ? 'Test notification sent'
+              : 'Digest sent to staff channel',
+        );
+      } else {
+        toast.error(res.error ?? 'Discord delivery could not be completed');
+      }
+    } catch (err) {
+      if (!handleGuildAuthError(err)) {
+        const msg =
+          err instanceof Error ? err.message : 'Could not send notification.';
+        setActionError(msg);
+        toast.error(msg);
+      }
+    } finally {
+      setSendingNotificationCat(null);
+    }
+  };
+
+  const handleSaveAppearance = async (
+    patch: Partial<GuildAppearanceSettings> & { botNickname?: string | null },
+  ) => {
+    if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    setSavingAppearance(true);
+    setActionError(null);
+    try {
+      const updated = await adapter.updateGuildAppearance(targetGuildId, patch);
+      if (targetGuildId !== selectedGuildId) return;
+      setAppearanceData(updated);
+      toast.success(
+        patch.botNickname !== undefined
+          ? 'Bot nickname updated in Discord'
+          : 'Workspace appearance saved',
+      );
+      void loadGuildDetail(targetGuildId, { preserveScopedBuffers: true });
+    } catch (err) {
+      if (!handleGuildAuthError(err)) {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Could not update appearance settings.';
+        setActionError(msg);
+        toast.error(msg);
+      }
+    } finally {
+      setSavingAppearance(false);
+    }
+  };
+
+  const handleResetAppearance = async () => {
+    if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    setSavingAppearance(true);
+    setActionError(null);
+    try {
+      const updated = await adapter.resetGuildAppearance(targetGuildId);
+      if (targetGuildId !== selectedGuildId) return;
+      setAppearanceData(updated);
+      toast.success('Workspace appearance reset to defaults');
+    } catch (err) {
+      if (!handleGuildAuthError(err)) {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : 'Could not reset appearance settings.',
+        );
+      }
+    } finally {
+      setSavingAppearance(false);
+    }
+  };
+
   const handleSignOut = async () => {
     guildsRequestSeqRef.current += 1;
     detailRequestSeqRef.current += 1;
-    rolesRequestSeqRef.current += 1;
-    pendingInviteRef.current = null;
     recoveredServer.current = undefined;
+    pendingInviteRef.current = null;
     setServerLookupError(null);
     await adapter.signOut();
     setSession({
@@ -647,22 +1328,36 @@ export default function App({
     setGuilds([]);
     setSelectedGuildId(null);
     setGuildDetail(null);
-    setRolesData(null);
-    setRolesError(null);
+    resetGuildScopedBuffers();
     setViewError(null);
     setActionError(null);
     setRefreshFeedback(null);
     setActionFeedback(null);
-    setSelectedAudit(null);
     setInstallReturnNotice(null);
     setAwaitingInviteReturn(false);
+    writeBrowserUrl('/', true);
   };
 
   const selectedGuildSummary =
     guilds.find((g) => g.id === selectedGuildId) ?? null;
-  const currentIssueCount = !viewError && guildDetail?.guild.id === selectedGuildId
-    ? guildDetail?.attention.length ?? 0
-    : 0;
+  const currentIssueCount =
+    !viewError && guildDetail?.guild.id === selectedGuildId
+      ? guildDetail?.attention.length ?? 0
+      : 0;
+  const currentUnreadNotifCount =
+    !viewError && notificationsData?.guild.id === selectedGuildId
+      ? notificationsData.unreadCount
+      : !viewError && guildDetail?.guild.id === selectedGuildId
+        ? guildDetail?.unreadNotificationCount ?? 0
+        : 0;
+
+  // Bind deep link as safe OAuth returnTo when unauthenticated on a /app/servers/... route
+  const currentRelativeUrl = `${window.location.pathname}${window.location.search}`;
+  const sanitizedReturn = sanitizeAppReturnPath(currentRelativeUrl);
+  const effectiveSignInUrl =
+    sanitizedReturn !== '/'
+      ? (adapter.buildSignInUrl(sanitizedReturn) ?? adapter.signInUrl)
+      : adapter.signInUrl;
 
   const themeToggleButton = (
     <Tooltip>
@@ -728,8 +1423,25 @@ export default function App({
       return (
         <LiveSignInScreen
           configured={session?.configured ?? true}
-          signInUrl={adapter.signInUrl}
+          signInUrl={effectiveSignInUrl}
           onOpenAddToDiscord={() => openAddToDiscord(null)}
+        />
+      );
+    }
+
+    if (notFoundRoute) {
+      return (
+        <NotFoundRouteState
+          onBackToOverview={() => {
+            const fallbackId = selectedGuildId ?? guilds[0]?.id;
+            if (fallbackId) {
+              navigateToRoute({ guildId: fallbackId, tab: 'overview' });
+              void loadGuildDetail(fallbackId);
+            } else {
+              setNotFoundRoute(false);
+              writeBrowserUrl('/', true);
+            }
+          }}
         />
       );
     }
@@ -774,19 +1486,22 @@ export default function App({
           onOpenAddToDiscord={() => openAddToDiscord(null)}
           account={session?.user?.username}
           lookupError={serverLookupError}
-          onLookup={(serverId) => void refreshServersAndSelection({ lookupServerId: serverId, preferredGuildId: serverId })}
+          onLookup={(serverId) =>
+            void refreshServersAndSelection({
+              lookupServerId: serverId,
+              preferredGuildId: serverId,
+            })
+          }
         />
       );
     }
 
     if (activeTab === 'roles') {
       const activeRolesData =
-        rolesData && rolesData.guild.id === selectedGuildSummary?.id
-          ? rolesData
-          : null;
+        rolesData && rolesData.guild.id === selectedGuildId ? rolesData : null;
       return (
         <RolesPermissionsView
-          key={selectedGuildSummary?.id ?? 'none'}
+          key={selectedGuildId ?? 'none'}
           guildName={
             guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Server'
           }
@@ -795,6 +1510,12 @@ export default function App({
           isRefreshing={loadingRoles}
           error={rolesError}
           isFixture={isFixture}
+          filter={routeQuery.filter ?? 'all'}
+          searchQuery={routeQuery.q ?? ''}
+          onFilterChange={(filter) =>
+            updateRouteQuery({ filter: filter === 'all' ? undefined : filter })
+          }
+          onSearchChange={(q) => updateRouteQuery({ q: q || undefined })}
           onRefresh={() => {
             if (selectedGuildId) {
               void loadGuildRoles(selectedGuildId);
@@ -805,8 +1526,172 @@ export default function App({
       );
     }
 
+    if (activeTab === 'notifications') {
+      const activeWorkspace =
+        notificationsData && notificationsData.guild.id === selectedGuildId
+          ? notificationsData
+          : null;
+      const activeRoles =
+        rolesData && rolesData.guild.id === selectedGuildId ? rolesData.roles : undefined;
+      return (
+        <NotificationsView
+          key={selectedGuildId ?? 'none'}
+          workspace={activeWorkspace}
+          loading={loadingNotifications}
+          error={notificationsError}
+          roles={activeRoles}
+          subTab={routeQuery.tab ?? 'inbox'}
+          unreadOnly={Boolean(routeQuery.unread)}
+          isFixture={isFixture}
+          savingPrefs={savingNotificationPrefs}
+          sendingCategory={sendingNotificationCat}
+          actionError={actionError}
+          onSubTabChange={(tab) =>
+            updateRouteQuery({ tab: tab === 'inbox' ? undefined : tab })
+          }
+          onUnreadOnlyChange={(unread) =>
+            updateRouteQuery({ unread: unread ? true : undefined })
+          }
+          onRefresh={() => {
+            if (selectedGuildId) void loadNotificationsWorkspace(selectedGuildId);
+          }}
+          onMarkRead={(id) => void handleMarkNotificationRead(id)}
+          onUpdatePreferences={handleUpdateNotificationPreferences}
+          onSendNotification={handleSendStaffNotification}
+          onOpenIssue={(issueId) => {
+            if (selectedGuildId) {
+              navigateToRoute({
+                guildId: selectedGuildId,
+                tab: 'issues',
+                issueId,
+              });
+            }
+          }}
+          onOpenAudit={(auditId) => {
+            if (!selectedGuildId) return;
+            const match = guildDetail?.auditEvents.find((e) => e.id === auditId);
+            if (match) setSelectedAudit(match);
+            navigateToRoute({
+              guildId: selectedGuildId,
+              tab: 'activity',
+              auditId,
+            });
+          }}
+        />
+      );
+    }
+
+    if (activeTab === 'members' && selectedGuildId) {
+      const activeMembers =
+        membersData && membersData.guild.id === selectedGuildId
+          ? membersData
+          : null;
+      return (
+        <MembersView
+          key={selectedGuildId}
+          guildId={selectedGuildId}
+          guildName={
+            guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Server'
+          }
+          membersData={activeMembers}
+          loading={loadingMembers}
+          loadingMore={loadingMoreMembers}
+          error={membersError}
+          isFixture={isFixture}
+          searchQuery={routeQuery.q ?? ''}
+          typeFilter={routeQuery.type ?? 'all'}
+          roleFilter={routeQuery.role ?? ''}
+          page={routeQuery.page ?? 1}
+          selectedMemberId={selectedMemberId}
+          auditEvents={guildDetail?.guild.id === selectedGuildId ? guildDetail.auditEvents : []}
+          onSearchChange={(q) => updateRouteQuery({ q: q || undefined, page: undefined })}
+          onTypeFilterChange={(type) =>
+            updateRouteQuery({ type: type === 'all' ? undefined : type, page: undefined })
+          }
+          onRoleFilterChange={(role) =>
+            updateRouteQuery({ role: role || undefined, page: undefined })
+          }
+          onPageChange={(page) =>
+            updateRouteQuery({ page: page > 1 ? page : undefined })
+          }
+          onSelectMember={(memberId) =>
+            navigateToRoute({
+              guildId: selectedGuildId,
+              tab: 'members',
+              memberId,
+              query: routeQuery,
+            })
+          }
+          onRefresh={() => void loadMembersDirectory(selectedGuildId)}
+          onLoadMore={
+            activeMembers?.nextAfter
+              ? () =>
+                  void loadMembersDirectory(selectedGuildId, {
+                    after: activeMembers.nextAfter,
+                    append: true,
+                  })
+              : undefined
+          }
+          onExplainChannelAccess={(memberId, channelId) =>
+            adapter.getMemberChannelAccess(selectedGuildId, memberId, channelId)
+          }
+          onSelectAudit={(record) => setSelectedAudit(record)}
+          onCopyMemberLink={(memberId) =>
+            void copyDashboardLink(
+              buildDashboardPath({
+                guildId: selectedGuildId,
+                tab: 'members',
+                memberId,
+              }),
+            )
+          }
+        />
+      );
+    }
+
+    if (activeTab === 'appearance' && selectedGuildId) {
+      const activeAppearance =
+        appearanceData && appearanceData.guild.id === selectedGuildId
+          ? appearanceData
+          : null;
+      return (
+        <AppearanceView
+          key={selectedGuildId}
+          appearance={activeAppearance}
+          loading={loadingAppearance}
+          saving={savingAppearance}
+          error={appearanceError}
+          actionError={actionError}
+          isFixture={isFixture}
+          previewMode={routeQuery.preview ?? 'desktop'}
+          onPreviewModeChange={(preview) =>
+            updateRouteQuery({ preview: preview === 'mobile' ? 'mobile' : undefined })
+          }
+          onRefresh={() => void loadAppearanceWorkspace(selectedGuildId)}
+          onSave={handleSaveAppearance}
+          onReset={handleResetAppearance}
+        />
+      );
+    }
+
     if (loadingDetail || !guildDetail || guildDetail.guild.id !== selectedGuildId) {
       return <DashboardLoadingSkeleton />;
+    }
+
+    if (
+      activeTab === 'activity' &&
+      deepLinkedAuditId &&
+      !guildDetail.auditEvents.some((evt) => evt.id === deepLinkedAuditId)
+    ) {
+      return (
+        <NotFoundRouteState
+          title="Audit record not found"
+          description={`Audit record ${deepLinkedAuditId} does not exist for ${guildDetail.guild.name}.`}
+          onBackToOverview={() =>
+            navigateToRoute({ guildId: guildDetail.guild.id, tab: 'activity' })
+          }
+        />
+      );
     }
 
     if (activeTab === 'overview') {
@@ -819,12 +1704,24 @@ export default function App({
           actionError={actionError}
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
           onNavigate={handleSelectTab}
+          onOpenIssue={(issueId) =>
+            navigateToRoute({
+              guildId: guildDetail.guild.id,
+              tab: 'issues',
+              issueId,
+            })
+          }
           onSelectAudit={setSelectedAudit}
           onInviteBot={() =>
             openAddToDiscord({
               id: guildDetail.guild.id,
               name: guildDetail.guild.name,
             })
+          }
+          onCopyLink={() =>
+            void copyDashboardLink(
+              buildDashboardPath({ guildId: guildDetail.guild.id, tab: 'overview' }),
+            )
           }
         />
       );
@@ -844,7 +1741,9 @@ export default function App({
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
           onToggleDiagnostics={(next) => void handleToggleDiagnostics(next)}
           onInviteOpened={(mode, guildId) => handleInviteOpened(mode, guildId)}
-          onRoleSetupOpened={() => { pendingRoleSetupGuildRef.current = guildDetail.guild.id; }}
+          onRoleSetupOpened={() => {
+            pendingRoleSetupGuildRef.current = guildDetail.guild.id;
+          }}
         />
       );
     }
@@ -857,6 +1756,44 @@ export default function App({
             isFixture={isFixture}
             isRefreshing={refreshing}
             actionError={actionError}
+            searchQuery={routeQuery.q ?? ''}
+            statusFilter={routeQuery.status ?? 'all'}
+            severityFilter={routeQuery.severity ?? 'all'}
+            selectedIssueId={selectedIssueId}
+            mutatingIssueId={mutatingIssueId}
+            onSearchChange={(q) => updateRouteQuery({ q: q || undefined })}
+            onStatusFilterChange={(status) =>
+              updateRouteQuery({ status: status === 'all' ? undefined : status })
+            }
+            onSeverityFilterChange={(severity) =>
+              updateRouteQuery({
+                severity: severity === 'all' ? undefined : severity,
+              })
+            }
+            onSelectIssue={(issueId) =>
+              navigateToRoute({
+                guildId: guildDetail.guild.id,
+                tab: 'issues',
+                issueId,
+                query: routeQuery,
+              })
+            }
+            onAcknowledgeIssue={(issueId) =>
+              void handleIssueTransition(issueId, 'acknowledge')
+            }
+            onReopenIssue={(issueId) =>
+              void handleIssueTransition(issueId, 'reopen')
+            }
+            onCopyIssueLink={(issueId) =>
+              void copyDashboardLink(
+                buildDashboardPath({
+                  guildId: guildDetail.guild.id,
+                  tab: 'issues',
+                  issueId,
+                }),
+              )
+            }
+            onSelectAudit={(record) => setSelectedAudit(record)}
             onRefresh={() => void handleRefreshDiagnostics()}
             onOpenSetup={() => handleSelectTab('setup')}
             onOpenActivity={() => handleSelectTab('activity')}
@@ -870,7 +1807,51 @@ export default function App({
         key={guildDetail.guild.id}
         detail={guildDetail}
         isFixture={isFixture}
-        onSelectAudit={setSelectedAudit}
+        source={routeQuery.source ?? 'intendant'}
+        outcomeFilter={routeQuery.outcome ?? 'all'}
+        searchQuery={routeQuery.q ?? ''}
+        page={routeQuery.page ?? 1}
+        discordAudit={
+          discordAuditData?.guildId === guildDetail.guild.id
+            ? discordAuditData
+            : null
+        }
+        loadingDiscordAudit={loadingDiscordAudit}
+        discordAuditError={discordAuditError}
+        onSourceChange={(source) => {
+          updateRouteQuery({
+            source: source === 'intendant' ? undefined : source,
+            page: undefined,
+          });
+          if (
+            source === 'discord' &&
+            discordAuditData?.guildId !== guildDetail.guild.id
+          ) {
+            void loadDiscordAudit(guildDetail.guild.id);
+          }
+        }}
+        onOutcomeFilterChange={(outcome) =>
+          updateRouteQuery({
+            outcome: outcome === 'all' ? undefined : outcome,
+            page: undefined,
+          })
+        }
+        onSearchChange={(q) =>
+          updateRouteQuery({ q: q || undefined, page: undefined })
+        }
+        onPageChange={(page) =>
+          updateRouteQuery({ page: page > 1 ? page : undefined })
+        }
+        onRefreshDiscordAudit={() => void loadDiscordAudit(guildDetail.guild.id)}
+        onSelectAudit={(record) => {
+          setSelectedAudit(record);
+          navigateToRoute({
+            guildId: guildDetail.guild.id,
+            tab: 'activity',
+            auditId: record.id,
+            query: routeQuery,
+          });
+        }}
       />
     );
   };
@@ -889,7 +1870,10 @@ export default function App({
               {themeToggleButton}
             </div>
           </header>
-          <main id="main-content" className="mx-auto w-full max-w-5xl flex-1 px-4 sm:px-6">
+          <main
+            id="main-content"
+            className="mx-auto w-full max-w-5xl flex-1 px-4 sm:px-6"
+          >
             {installReturnNotice ? (
               <Alert className="mt-6 bg-card">
                 <AlertTitle className="text-sm font-medium">
@@ -902,15 +1886,19 @@ export default function App({
             ) : null}
             <LiveSignInScreen
               configured={session.configured}
-              signInUrl={adapter.signInUrl}
+              signInUrl={effectiveSignInUrl}
               onOpenAddToDiscord={() => openAddToDiscord(null)}
             />
           </main>
           {installDialog}
+          <Toaster theme={theme} />
         </div>
       </TooltipProvider>
     );
   }
+
+  const activeAppearanceSettings =
+    appearanceData?.guild.id === selectedGuildId ? appearanceData.settings : null;
 
   return (
     <TooltipProvider>
@@ -931,10 +1919,13 @@ export default function App({
             activeTab={activeTab}
             isFixture={isFixture}
             isRefreshingServers={refreshingServers}
+            issueCount={currentIssueCount}
+            unreadNotificationCount={currentUnreadNotifCount}
             onSelectGuild={handleSelectGuild}
             onSelectTab={handleSelectTab}
             onRefreshServers={() => void refreshServersAndSelection()}
             onOpenAddToDiscord={() => openAddToDiscord(null)}
+            onOpenQuickSwitcher={() => setQuickSwitcherOpen(true)}
             onInviteGuild={(guild) =>
               openAddToDiscord({ id: guild.id, name: guild.name })
             }
@@ -952,12 +1943,16 @@ export default function App({
                       guildId={selectedGuildSummary.id}
                       iconHash={selectedGuildSummary.iconHash}
                       size="sm"
+                      frame={activeAppearanceSettings?.avatarFrame ?? 'rounded'}
                       className="md:hidden"
                     />
                     <span className="truncate text-sm font-medium text-foreground">
                       {selectedGuildSummary.name}
                     </span>
-                    <span className="hidden sm:inline text-muted-foreground" aria-hidden="true">
+                    <span
+                      className="hidden sm:inline text-muted-foreground"
+                      aria-hidden="true"
+                    >
                       /
                     </span>
                     <span className="hidden sm:inline text-sm text-muted-foreground whitespace-nowrap">
@@ -972,6 +1967,23 @@ export default function App({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
+                {selectedGuildId && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8"
+                        aria-label="Copy link"
+                        onClick={() => void copyDashboardLink()}
+                      >
+                        <Link2 className="size-4" aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Copy shareable link</TooltipContent>
+                  </Tooltip>
+                )}
+
                 {selectedGuildSummary && (
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -979,9 +1991,11 @@ export default function App({
                         variant="ghost"
                         size="icon"
                         className="relative"
-                        aria-label={currentIssueCount
-                          ? `Server issues (${currentIssueCount})`
-                          : 'Server issues'}
+                        aria-label={
+                          currentIssueCount
+                            ? `Server issues (${currentIssueCount})`
+                            : 'Server issues'
+                        }
                         onClick={() => handleSelectTab('issues')}
                       >
                         <Bell className="size-4" aria-hidden="true" />
@@ -1043,7 +2057,11 @@ export default function App({
 
             {fixtureToolbar}
 
-            <main id="main-content" className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 space-y-4">
+            <main
+              id="main-content"
+              data-appearance-preset={activeAppearanceSettings?.presetId ?? 'neutral_graphite'}
+              className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 space-y-4"
+            >
               {installReturnNotice ? (
                 <Alert className="bg-card pr-10 relative">
                   <AlertTitle className="text-sm font-medium">
@@ -1072,18 +2090,88 @@ export default function App({
 
         {installDialog}
 
+        <CommandDialog open={quickSwitcherOpen} onOpenChange={setQuickSwitcherOpen}>
+          <CommandInput placeholder="Switch server or jump to workspace..." />
+          <CommandList>
+            <CommandEmpty>No matching server or section.</CommandEmpty>
+            {guilds.length > 0 ? (
+              <CommandGroup heading="Servers">
+                {guilds.map((guild) => (
+                  <CommandItem
+                    key={guild.id}
+                    value={`server ${guild.name} ${guild.id}`}
+                    onSelect={() => {
+                      setQuickSwitcherOpen(false);
+                      handleSelectGuild(guild.id);
+                    }}
+                  >
+                    <GuildAvatar
+                      name={guild.name}
+                      guildId={guild.id}
+                      iconHash={guild.iconHash}
+                      size="sm"
+                    />
+                    <span className="truncate">{guild.name}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : null}
+            {selectedGuildId ? (
+              <CommandGroup heading="Sections">
+                {QUICK_NAV_ITEMS.map((item) => (
+                  <CommandItem
+                    key={item.id}
+                    value={`section ${item.label}`}
+                    onSelect={() => {
+                      setQuickSwitcherOpen(false);
+                      handleSelectTab(item.id);
+                    }}
+                  >
+                    <span>{item.label}</span>
+                  </CommandItem>
+                ))}
+              </CommandGroup>
+            ) : null}
+          </CommandList>
+        </CommandDialog>
+
         <AuditDetailDialog
-          record={selectedAudit}
+          record={resolvedSelectedAudit}
           guildName={
             guildDetail?.guild.name ??
             selectedGuildSummary?.name ??
             'Unknown server'
           }
           isFixture={isFixture}
+          onCopyLink={(record) => {
+            const gId = record.guildId || selectedGuildId;
+            if (!gId) return;
+            void copyDashboardLink(
+              buildDashboardPath({
+                guildId: gId,
+                tab: 'activity',
+                auditId: record.id,
+              }),
+            );
+          }}
           onOpenChange={(open) => {
-            if (!open) setSelectedAudit(null);
+            if (!open) {
+              setSelectedAudit(null);
+              if (deepLinkedAuditId && selectedGuildId) {
+                navigateToRoute(
+                  {
+                    guildId: selectedGuildId,
+                    tab: activeTab,
+                    query: routeQuery,
+                  },
+                  { replace: true },
+                );
+              }
+            }
           }}
         />
+
+        <Toaster theme={theme} />
       </div>
     </TooltipProvider>
   );

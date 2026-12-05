@@ -33,6 +33,16 @@ export type UserAuthorityReason =
   | 'revoked_or_missing'
   | 'unavailable';
 
+export type NavTab =
+  | 'overview'
+  | 'setup'
+  | 'roles'
+  | 'issues'
+  | 'activity'
+  | 'notifications'
+  | 'members'
+  | 'appearance';
+
 export interface PermissionDiagnosticItem {
   key: string;
   label: string;
@@ -51,6 +61,35 @@ export interface AttentionNotice {
   nextStep: string;
 }
 
+export type IssueSeverity = 'error' | 'warning' | 'unknown';
+export type IssueLifecycleStatus = 'open' | 'acknowledged' | 'resolved' | 'reopened';
+
+export interface GuildIssue {
+  id: string;
+  guildId: string;
+  issueKey: string;
+  ruleKey: string;
+  targetId: string;
+  severity: IssueSeverity;
+  status: IssueLifecycleStatus;
+  title: string;
+  affectedTarget: string | null;
+  reason: string;
+  expectedResult: string;
+  observedResult: string;
+  suggestedFix: string;
+  evidence: Record<string, unknown> | null;
+  stale: boolean;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  lastVerifiedAt: string | null;
+  acknowledgedAt: string | null;
+  acknowledgedByUserId: string | null;
+  resolvedAt: string | null;
+  reopenedAt: string | null;
+  lastAuditEventId: string | null;
+}
+
 export interface AuditRecord {
   id: string;
   guildId: string;
@@ -65,10 +104,32 @@ export interface AuditRecord {
   createdAt: string;
 }
 
+export interface DiscordNativeAuditEntry {
+  id: string;
+  source: 'discord_native';
+  actionType: number;
+  actionLabel: string;
+  actorUserId: string | null;
+  actorLabel: string;
+  targetId: string | null;
+  reason: string | null;
+  createdAt: string;
+}
+
+export interface DiscordNativeAuditResponse {
+  guildId: string;
+  status: 'available' | 'missing_permissions' | 'unavailable' | 'not_installed';
+  retentionNote: string;
+  message: string;
+  entries: DiscordNativeAuditEntry[];
+}
+
 export interface GuildSummary {
   id: string;
   name: string;
   iconHash: string | null;
+  bannerHash?: string | null;
+  splashHash?: string | null;
   authorityReason: UserAuthorityReason;
   installationStatus: InstallationStatus;
   diagnosticStatus: DiagnosticOverallStatus;
@@ -130,6 +191,8 @@ export interface GuildDetail {
     description: string;
   };
   attention: AttentionNotice[];
+  issues?: GuildIssue[];
+  unreadNotificationCount?: number;
   auditEvents: AuditRecord[];
 }
 
@@ -237,6 +300,203 @@ export interface GuildRolesResponse {
     unverifiedScopes: string[];
   };
   roles: GuildRoleItem[];
+}
+
+export type NotificationCadence = 'realtime' | 'daily' | 'weekly' | 'disabled';
+
+export interface NotificationPreferences {
+  guildId: string;
+  enabledSeverities: IssueSeverity[];
+  mutedRules: string[];
+  cadence: NotificationCadence;
+  quietHoursStart: string | null;
+  quietHoursEnd: string | null;
+  timezone: string;
+  staffChannelId: string | null;
+  staffChannelName: string | null;
+  staffChannelEnabled: boolean;
+  urgentAlertsEnabled: boolean;
+  allowRoleMentions: string[];
+  dmOptIn: boolean;
+  updatedAt: string;
+}
+
+export interface ManagerNotificationItem {
+  id: string;
+  guildId: string;
+  issueId: string | null;
+  auditEventId: string | null;
+  category: 'urgent_change' | 'issue_finding' | 'digest' | 'system';
+  severity: IssueSeverity;
+  title: string;
+  summary: string;
+  readAt: string | null;
+  createdAt: string;
+}
+
+export type DeliveryStatus =
+  | 'pending'
+  | 'sent'
+  | 'failed'
+  | 'ambiguous'
+  | 'blocked_disabled'
+  | 'blocked_permissions'
+  | 'rate_limited';
+
+export interface NotificationDeliveryRecord {
+  id: string;
+  guildId: string;
+  destinationType: 'staff_channel' | 'discord_dm';
+  destinationId: string;
+  destinationLabel: string;
+  category: 'test' | 'digest' | 'urgent_alert';
+  payloadSummary: string;
+  allowedRoleIds: string[];
+  status: DeliveryStatus;
+  providerMessageId: string | null;
+  errorMessage: string | null;
+  attemptCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StaffChannelOption {
+  id: string;
+  name: string;
+  botCanSend: boolean;
+}
+
+export interface NotificationsWorkspaceResponse {
+  guild: GuildSummary;
+  inbox: ManagerNotificationItem[];
+  unreadCount: number;
+  preferences: NotificationPreferences;
+  deliveries: NotificationDeliveryRecord[];
+  availableChannels: StaffChannelOption[];
+  channelsStatus: 'available' | 'unavailable' | 'not_installed';
+  channelsNote: string;
+  digestPreview: {
+    headline: string;
+    bodyLines: string[];
+    linkUrl: string;
+  };
+  dmSupportNote: string;
+}
+
+export interface GuildMemberRoleBadge {
+  id: string;
+  name: string;
+  colorHex: string | null;
+  position: number;
+}
+
+export interface GuildMemberSummary {
+  userId: string;
+  username: string;
+  globalName: string | null;
+  nick: string | null;
+  displayName: string;
+  isBot: boolean;
+  joinedAt: string | null;
+  pending: boolean;
+  communicationDisabledUntil: string | null;
+  userAvatarHash: string | null;
+  guildAvatarHash: string | null;
+  userBannerHash: string | null;
+  avatarDecorationData: { asset: string; skuId?: string } | null;
+  roleIds: string[];
+  roles: GuildMemberRoleBadge[];
+  highestRoleName: string | null;
+}
+
+export interface GuildMembersResponse {
+  guild: {
+    id: string;
+    name: string;
+    iconHash: string | null;
+  };
+  status: 'available' | 'missing_intent_or_permissions' | 'not_installed' | 'unavailable';
+  coverageNote: string;
+  intentRequirementNote: string;
+  checkedAt: string;
+  members: GuildMemberSummary[];
+  hasMore: boolean;
+  nextAfter: string | null;
+  visibleChannels: Array<{ id: string; name: string; type: number }>;
+  roles: GuildMemberRoleBadge[];
+}
+
+export interface MemberChannelAccessFactor {
+  sourceType:
+    | 'owner'
+    | 'administrator'
+    | 'everyone_base'
+    | 'role_base'
+    | 'everyone_overwrite'
+    | 'role_overwrite'
+    | 'member_overwrite'
+    | 'timeout';
+  label: string;
+  effect: string;
+}
+
+export interface MemberChannelAccessResponse {
+  guildId: string;
+  memberId: string;
+  memberDisplayName: string;
+  channelId: string;
+  channelName: string;
+  effectiveViewChannel: boolean | 'unknown';
+  effectiveSendMessages: boolean | 'unknown';
+  isServerOwner: boolean;
+  hasAdministratorBypass: boolean;
+  isTimedOut: boolean;
+  contributingFactors: MemberChannelAccessFactor[];
+  missingInputs: string[];
+  recommendedReview: string;
+}
+
+export type AppearancePresetId =
+  | 'neutral_graphite'
+  | 'charcoal_contrast'
+  | 'obsidian_border'
+  | 'warm_ash';
+
+export type AppearanceSurfaceStyle = 'solid' | 'subtle_grid' | 'framed';
+export type AppearanceBackgroundPattern = 'none' | 'dot_matrix' | 'hairline_grid';
+export type AppearanceAvatarFrame = 'rounded' | 'square_bordered' | 'ring_subtle';
+export type AppearanceProfileEffect = 'none' | 'subtle_sheen' | 'status_pulse';
+
+export interface GuildAppearanceSettings {
+  guildId: string;
+  version: number;
+  presetId: AppearancePresetId;
+  surfaceStyle: AppearanceSurfaceStyle;
+  backgroundPattern: AppearanceBackgroundPattern;
+  customBackgroundUrl: string | null;
+  avatarFrame: AppearanceAvatarFrame;
+  profileEffect: AppearanceProfileEffect;
+  reducedMotionFallback: boolean;
+  updatedByUserId: string | null;
+  updatedAt: string;
+}
+
+export interface GuildAppearanceResponse {
+  guild: GuildSummary;
+  settings: GuildAppearanceSettings;
+  discordAssets: {
+    iconUrl: string | null;
+    bannerUrl: string | null;
+    splashUrl: string | null;
+    iconAnimated: boolean;
+    bannerAnimated: boolean;
+  };
+  botNickname: {
+    current: string | null;
+    editable: boolean;
+    reason: string;
+  };
+  discordFieldNotice: string;
 }
 
 export interface SessionUser {

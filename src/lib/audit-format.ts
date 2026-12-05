@@ -46,6 +46,22 @@ export function formatActionLabel(action: string): string {
       return 'Dashboard permission check';
     case 'module.toggle':
       return 'Diagnostics setting updated';
+    case 'issue.acknowledge':
+      return 'Issue acknowledged';
+    case 'issue.reopen':
+      return 'Issue reopened';
+    case 'notifications.preferences':
+      return 'Notification preferences updated';
+    case 'notifications.test_send':
+      return 'Staff-channel test notification';
+    case 'notifications.digest_send':
+      return 'Staff-channel digest delivery';
+    case 'appearance.update':
+      return 'Workspace appearance updated';
+    case 'appearance.reset':
+      return 'Workspace appearance reset';
+    case 'appearance.discord_nickname':
+      return 'Discord bot nickname updated';
     default:
       return action;
   }

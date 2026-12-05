@@ -1,10 +1,12 @@
 import type {
   AttentionNotice,
   GuildDetail,
+  GuildIssue,
   GuildSummary,
   UserAuthorityReason,
 } from '../../shared/types';
 import {
+  getAuditEventById,
   getAuthorizedGuildRecord,
   getGuildSummariesForAuthorizedIds,
   insertAuditEventIdempotent,
@@ -18,20 +20,39 @@ import {
   buildInstallUrlsResponse,
   DiscordApiError,
   evaluateUserGuildAuthority,
+  fetchDiscordGuildLiveContext,
+  fetchDiscordNativeAuditLog,
   fetchGuildRolesInspection,
-  fetchUserGuildsLive,
   fetchManageableGuildViaBot,
+  fetchUserGuildsLive,
   inspectBotInstallation,
+  postDiscordChannelMessage,
   type BotInspectionResult,
   type FetchLike,
 } from '../lib/discord-api';
 import {
   errorResponse,
+  isConfiguredValue,
   isValidSnowflake,
   jsonResponse,
   verifyCsrfHeader,
   verifySameOrigin,
 } from '../lib/http';
+import {
+  acknowledgeGuildIssue,
+  getGuildIssueById,
+  listGuildIssues,
+  reopenGuildIssue,
+  syncGuildIssuesFromCheck,
+  type IssueTransition,
+} from '../lib/issues';
+import {
+  getNotificationPreferences,
+  isWithinQuietHours,
+  listManagerNotifications,
+  recordInAppTransitions,
+} from '../lib/notifications';
+import { canViewerSeeChannel, parseRawBits } from '../lib/roles';
 import type { DiscordPartialGuild, Env } from '../types';
 import { resolveAuthenticatedSession, type AuthenticatedContext } from './auth';
 
@@ -123,7 +144,7 @@ function buildAttentionNotices(params: {
   return notices;
 }
 
-async function authorizeGuildLive(
+export async function authorizeGuildLive(
   auth: AuthenticatedContext,
   env: Env,
   guildId: string,
@@ -277,6 +298,8 @@ export async function handleListGuilds(
       id: guild.id,
       name: guild.name,
       iconHash: guild.icon,
+      bannerHash: guild.banner ?? stored?.banner_hash ?? null,
+      splashHash: guild.splash ?? stored?.splash_hash ?? null,
       authorityReason: reason,
       installationStatus,
       diagnosticStatus,
@@ -310,7 +333,10 @@ export async function handleGetGuildDetail(
   }
 
   const checkedAt = new Date().toISOString();
-  const botAccess = await inspectBotInstallation(env, guildId, fetcher);
+  const [botAccess, diagnosticsEnabled] = await Promise.all([
+    inspectBotInstallation(env, guildId, fetcher),
+    isGuildDiagnosticsEnabled(env.DB, guildId),
+  ]);
   const isSuccessfulCheck =
     botAccess.installationStatus === 'installed' ||
     botAccess.installationStatus === 'not_installed';
@@ -319,6 +345,8 @@ export async function handleGetGuildDetail(
     guildId,
     name: botAccess.guildNameFromBot ?? authz.guild.name,
     iconHash: botAccess.guildIconFromBot ?? authz.guild.icon,
+    bannerHash: botAccess.guildBannerFromBot ?? authz.guild.banner ?? null,
+    splashHash: botAccess.guildSplashFromBot ?? authz.guild.splash ?? null,
     installed: botAccess.installationStatus === 'installed',
     isSuccessfulCheck,
     diagnosticStatus: botAccess.diagnosticStatus,
@@ -327,7 +355,18 @@ export async function handleGetGuildDetail(
     checkedAt,
   });
 
-  return guildDetailResponse(env, guildId, authz, botAccess, checkedAt);
+  // Sync issue state cleanly without dispatching external notifications on GET
+  const { issues } = await syncGuildIssuesFromCheck(env.DB, {
+    guildId,
+    botAccess,
+    diagnosticsEnabled,
+    checkedAt,
+  });
+
+  return guildDetailResponse(env, guildId, authz, botAccess, checkedAt, {
+    userId: auth.session.user_id,
+    issues,
+  });
 }
 
 async function guildDetailResponse(
@@ -336,10 +375,13 @@ async function guildDetailResponse(
   authz: { guild: DiscordPartialGuild; reason: UserAuthorityReason },
   botAccess: BotInspectionResult,
   checkedAt: string,
+  options: { userId: string; issues?: GuildIssue[] },
 ): Promise<Response> {
-  const [stored, auditEvents] = await Promise.all([
+  const [stored, auditEvents, issues, notifInfo] = await Promise.all([
     getAuthorizedGuildRecord(env.DB, guildId),
-    listGuildAuditEvents(env.DB, guildId, 25),
+    listGuildAuditEvents(env.DB, guildId, 50),
+    options.issues ? Promise.resolve(options.issues) : listGuildIssues(env.DB, guildId),
+    listManagerNotifications(env.DB, options.userId, guildId, 1),
   ]);
 
   const diagnosticsEnabled = stored?.diagnostics_enabled !== 0;
@@ -351,6 +393,8 @@ async function guildDetailResponse(
       id: guildId,
       name: botAccess.guildNameFromBot ?? authz.guild.name,
       iconHash: botAccess.guildIconFromBot ?? authz.guild.icon,
+      bannerHash: botAccess.guildBannerFromBot ?? stored?.banner_hash ?? authz.guild.banner ?? null,
+      splashHash: botAccess.guildSplashFromBot ?? stored?.splash_hash ?? authz.guild.splash ?? null,
       authorityReason: authz.reason,
       installationStatus: botAccess.installationStatus,
       diagnosticStatus: botAccess.diagnosticStatus,
@@ -387,6 +431,8 @@ async function guildDetailResponse(
       diagnosticsEnabled,
       checkedAt,
     }),
+    issues,
+    unreadNotificationCount: notifInfo.unreadCount,
     auditEvents,
   };
 
@@ -432,6 +478,8 @@ export async function handleRefreshDiagnostics(
     guildId,
     name: botAccess.guildNameFromBot ?? authz.guild.name,
     iconHash: botAccess.guildIconFromBot ?? authz.guild.icon,
+    bannerHash: botAccess.guildBannerFromBot ?? authz.guild.banner ?? null,
+    splashHash: botAccess.guildSplashFromBot ?? authz.guild.splash ?? null,
     installed: botAccess.installationStatus === 'installed',
     isSuccessfulCheck,
     diagnosticStatus: botAccess.diagnosticStatus,
@@ -454,7 +502,7 @@ export async function handleRefreshDiagnostics(
               : 'unknown';
 
   const actorLabel = auth.session.global_name ?? auth.session.username;
-  await insertAuditEventIdempotent(env.DB, {
+  const auditInsert = await insertAuditEventIdempotent(env.DB, {
     id: crypto.randomUUID(),
     guildId,
     interactionId: null,
@@ -473,7 +521,170 @@ export async function handleRefreshDiagnostics(
     createdAt: checkedAt,
   });
 
-  return guildDetailResponse(env, guildId, authz, botAccess, checkedAt);
+  const { issues, transitions } = await syncGuildIssuesFromCheck(env.DB, {
+    guildId,
+    botAccess,
+    diagnosticsEnabled,
+    checkedAt,
+    auditEventId: auditInsert.record.id,
+  });
+
+  if (transitions.length > 0) {
+    await recordInAppTransitions(env.DB, {
+      userId: auth.session.user_id,
+      guildId,
+      transitions,
+      auditEventId: auditInsert.record.id,
+      nowIso: checkedAt,
+    });
+
+    await maybeSendRealtimeUrgentAlert({
+      request,
+      env,
+      auth,
+      guild: authz.guild,
+      guildId,
+      botAccess,
+      transitions,
+      nowIso: checkedAt,
+      fetcher,
+    });
+  }
+
+  return guildDetailResponse(env, guildId, authz, botAccess, checkedAt, {
+    userId: auth.session.user_id,
+    issues,
+  });
+}
+
+async function maybeSendRealtimeUrgentAlert(params: {
+  request: Request;
+  env: Env;
+  auth: AuthenticatedContext;
+  guild: DiscordPartialGuild;
+  guildId: string;
+  botAccess: BotInspectionResult;
+  transitions: IssueTransition[];
+  nowIso: string;
+  fetcher: FetchLike;
+}): Promise<void> {
+  const { request, env, auth, guild, guildId, botAccess, transitions, nowIso, fetcher } = params;
+  const urgentTransition = transitions.find(
+    (t) =>
+      (t.transition === 'opened' || t.transition === 'reopened') &&
+      (t.issue.ruleKey === 'missing-administrator' ||
+        t.issue.ruleKey === 'bot-not-installed' ||
+        t.issue.ruleKey === 'bot-role-not-first'),
+  );
+  if (!urgentTransition) return;
+  if (botAccess.installationStatus !== 'installed' || botAccess.hasAdministratorGrant !== true) return;
+
+  const prefs = await getNotificationPreferences(env.DB, auth.session.user_id, guildId);
+  if (
+    !prefs.staffChannelEnabled ||
+    !prefs.urgentAlertsEnabled ||
+    prefs.cadence !== 'realtime' ||
+    !prefs.staffChannelId ||
+    isWithinQuietHours(prefs.quietHoursStart, prefs.quietHoursEnd) ||
+    prefs.mutedRules.includes(urgentTransition.issue.ruleKey)
+  ) {
+    return;
+  }
+
+  const dedupeKey = `${urgentTransition.issue.issueKey}:${urgentTransition.transition}:${urgentTransition.issue.lastSeenAt}`;
+  const existing = await env.DB.prepare(
+    `SELECT id FROM notification_deliveries
+     WHERE guild_id = ? AND destination_id = ? AND transition_dedupe_key = ?`,
+  )
+    .bind(guildId, prefs.staffChannelId, dedupeKey)
+    .first<{ id: string }>();
+  if (existing) return;
+
+  const context = await fetchDiscordGuildLiveContext(env, guildId, auth.session.user_id, guild, fetcher);
+  if (context.status !== 'ok' || !context.guild || !context.channels) return;
+
+  const targetChannel = context.channels.find((ch) => ch.id === prefs.staffChannelId);
+  if (!targetChannel) return;
+
+  const viewerVisible = canViewerSeeChannel({
+    channel: targetChannel,
+    guild: context.guild,
+    viewerUserId: auth.session.user_id,
+    viewerMember: context.viewerMember,
+    viewerIsOwnerFromOAuth: guild.owner,
+    viewerGuildPermsFromOAuth: parseRawBits(guild.permissions),
+  });
+  if (!viewerVisible) return;
+
+  const appOrigin = isConfiguredValue(env.APP_ORIGIN)
+    ? new URL(env.APP_ORIGIN).origin
+    : new URL(request.url).origin;
+  const issueUrl = `${appOrigin}/app/servers/${guildId}/issues/${urgentTransition.issue.id}`;
+  const allowedRoleIds = prefs.allowRoleMentions.filter((id) =>
+    context.guild!.roles.some((r) => r.id === id && r.id !== guildId),
+  );
+  const rolePrefix = allowedRoleIds.length > 0 ? `${allowedRoleIds.map((id) => `<@&${id}>`).join(' ')}\n` : '';
+  const content = `${rolePrefix}**Urgent Intendant alert — ${context.guild.name}**\n${urgentTransition.issue.title}\n${urgentTransition.issue.reason}\nReview issue: ${issueUrl}`;
+
+  const deliveryId = `del_${crypto.randomUUID()}`;
+  const channelLabel = `#${targetChannel.name ?? targetChannel.id}`;
+
+  await env.DB.prepare(
+    `INSERT OR IGNORE INTO notification_deliveries (
+       id, guild_id, initiated_by_user_id, destination_type, destination_id,
+       destination_label, category, transition_dedupe_key, payload_summary,
+       allowed_role_ids_json, status, provider_message_id, error_message,
+       attempt_count, created_at, updated_at
+     ) VALUES (?, ?, ?, 'staff_channel', ?, ?, 'urgent_alert', ?, ?, ?, 'pending', NULL, NULL, 1, ?, ?)`,
+  )
+    .bind(
+      deliveryId,
+      guildId,
+      auth.session.user_id,
+      targetChannel.id,
+      channelLabel,
+      dedupeKey,
+      urgentTransition.issue.title,
+      JSON.stringify(allowedRoleIds),
+      nowIso,
+      nowIso,
+    )
+    .run();
+
+  const sendResult = await postDiscordChannelMessage(
+    env,
+    {
+      channelId: targetChannel.id,
+      content,
+      allowedRoleIds,
+    },
+    fetcher,
+  );
+
+  const finalStatus = sendResult.ok
+    ? 'sent'
+    : sendResult.kind === 'ambiguous'
+      ? 'ambiguous'
+      : sendResult.kind === 'rate_limited'
+        ? 'rate_limited'
+        : sendResult.kind === 'blocked_permissions'
+          ? 'blocked_permissions'
+          : 'failed';
+
+  await env.DB.prepare(
+    `UPDATE notification_deliveries
+     SET status = ?, provider_message_id = ?, error_message = ?, updated_at = ?
+     WHERE id = ? AND guild_id = ?`,
+  )
+    .bind(
+      finalStatus,
+      sendResult.ok ? sendResult.messageId : null,
+      sendResult.ok ? null : sendResult.error,
+      new Date().toISOString(),
+      deliveryId,
+      guildId,
+    )
+    .run();
 }
 
 export async function handleUpdateGuildSettings(
@@ -632,4 +843,189 @@ export async function handleGetInstallUrl(
     });
   }
   return jsonResponse(payload);
+}
+
+export async function handleListGuildIssues(
+  request: Request,
+  env: Env,
+  guildId: string,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) {
+    return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
+  }
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) {
+    return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  }
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  const issues = await listGuildIssues(env.DB, guildId);
+  return jsonResponse({ issues });
+}
+
+export async function handleAcknowledgeGuildIssue(
+  request: Request,
+  env: Env,
+  guildId: string,
+  issueId: string,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) {
+    return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
+  }
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) {
+    return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  }
+  if (!verifySameOrigin(request, env)) {
+    return errorResponse(403, 'Cross-origin mutation rejected.', 'ORIGIN_MISMATCH');
+  }
+  if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
+    return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
+  }
+
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  const existing = await getGuildIssueById(env.DB, guildId, issueId);
+  if (!existing) {
+    return errorResponse(404, 'Issue not found for this server.', 'ISSUE_NOT_FOUND');
+  }
+
+  const nowIso = new Date().toISOString();
+  const actorLabel = auth.session.global_name ?? auth.session.username;
+  const auditInsert = await insertAuditEventIdempotent(env.DB, {
+    id: crypto.randomUUID(),
+    guildId,
+    interactionId: null,
+    source: 'dashboard',
+    action: 'issue.acknowledge',
+    actorUserId: auth.session.user_id,
+    actorLabel,
+    outcome: 'ok',
+    summary: `Acknowledged issue: ${existing.title}.`,
+    detail: { issueId: existing.id, ruleKey: existing.ruleKey },
+    createdAt: nowIso,
+  });
+
+  const updated = await acknowledgeGuildIssue(env.DB, {
+    guildId,
+    issueId,
+    actorUserId: auth.session.user_id,
+    auditEventId: auditInsert.record.id,
+    nowIso,
+  });
+
+  const [issues, auditEvents] = await Promise.all([
+    listGuildIssues(env.DB, guildId),
+    listGuildAuditEvents(env.DB, guildId, 50),
+  ]);
+
+  return jsonResponse({ issue: updated ?? existing, issues, auditEvents });
+}
+
+export async function handleReopenGuildIssue(
+  request: Request,
+  env: Env,
+  guildId: string,
+  issueId: string,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) {
+    return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
+  }
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) {
+    return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  }
+  if (!verifySameOrigin(request, env)) {
+    return errorResponse(403, 'Cross-origin mutation rejected.', 'ORIGIN_MISMATCH');
+  }
+  if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
+    return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
+  }
+
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  const existing = await getGuildIssueById(env.DB, guildId, issueId);
+  if (!existing) {
+    return errorResponse(404, 'Issue not found for this server.', 'ISSUE_NOT_FOUND');
+  }
+
+  const nowIso = new Date().toISOString();
+  const actorLabel = auth.session.global_name ?? auth.session.username;
+  const auditInsert = await insertAuditEventIdempotent(env.DB, {
+    id: crypto.randomUUID(),
+    guildId,
+    interactionId: null,
+    source: 'dashboard',
+    action: 'issue.reopen',
+    actorUserId: auth.session.user_id,
+    actorLabel,
+    outcome: 'ok',
+    summary: `Reopened issue for tracking: ${existing.title}.`,
+    detail: { issueId: existing.id, ruleKey: existing.ruleKey },
+    createdAt: nowIso,
+  });
+
+  const updated = await reopenGuildIssue(env.DB, {
+    guildId,
+    issueId,
+    auditEventId: auditInsert.record.id,
+    nowIso,
+  });
+
+  const [issues, auditEvents] = await Promise.all([
+    listGuildIssues(env.DB, guildId),
+    listGuildAuditEvents(env.DB, guildId, 50),
+  ]);
+
+  return jsonResponse({ issue: updated ?? existing, issues, auditEvents });
+}
+
+export async function handleGetDiscordNativeAuditLog(
+  request: Request,
+  env: Env,
+  guildId: string,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) {
+    return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
+  }
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) {
+    return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  }
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  const nativeAudit = await fetchDiscordNativeAuditLog(env, guildId, fetcher);
+  return jsonResponse(nativeAudit);
+}
+
+export async function handleGetAuditEventDetail(
+  request: Request,
+  env: Env,
+  guildId: string,
+  auditId: string,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) {
+    return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
+  }
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) {
+    return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  }
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  const event = await getAuditEventById(env.DB, guildId, auditId);
+  if (!event) {
+    return errorResponse(404, 'Audit event not found for this server.', 'AUDIT_NOT_FOUND');
+  }
+  return jsonResponse({ event });
 }

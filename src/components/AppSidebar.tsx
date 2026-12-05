@@ -1,13 +1,17 @@
 import {
   Activity,
   Bell,
+  Inbox,
   LayoutDashboard,
+  Palette,
   Plus,
   RefreshCw,
+  Search,
   Shield,
   SlidersHorizontal,
+  Users,
 } from 'lucide-react';
-import type { GuildSummary } from '../../shared/types';
+import type { GuildSummary, NavTab } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { Button } from '@/components/ui/button';
 import {
@@ -26,13 +30,14 @@ import {
   SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarRail,
   useSidebar,
 } from '@/components/ui/sidebar';
 
-export type NavTab = 'overview' | 'setup' | 'roles' | 'issues' | 'activity';
+export type { NavTab };
 
 interface AppSidebarProps {
   guilds: GuildSummary[];
@@ -40,10 +45,13 @@ interface AppSidebarProps {
   activeTab: NavTab;
   isFixture: boolean;
   isRefreshingServers: boolean;
+  issueCount?: number;
+  unreadNotificationCount?: number;
   onSelectGuild: (guildId: string) => void;
   onSelectTab: (tab: NavTab) => void;
   onRefreshServers: () => void;
   onOpenAddToDiscord: () => void;
+  onOpenQuickSwitcher?: () => void;
   onInviteGuild: (guild: GuildSummary) => void;
 }
 
@@ -57,6 +65,9 @@ const NAV_ITEMS: Array<{
   { id: 'roles', label: 'Roles & Permissions', icon: Shield },
   { id: 'issues', label: 'Issues', icon: Bell },
   { id: 'activity', label: 'Activity', icon: Activity },
+  { id: 'notifications', label: 'Notifications', icon: Inbox },
+  { id: 'members', label: 'Members', icon: Users },
+  { id: 'appearance', label: 'Appearance', icon: Palette },
 ];
 
 function shortInstallHint(status: GuildSummary['installationStatus']): string | null {
@@ -79,10 +90,13 @@ export function AppSidebar({
   activeTab,
   isFixture,
   isRefreshingServers,
+  issueCount = 0,
+  unreadNotificationCount = 0,
   onSelectGuild,
   onSelectTab,
   onRefreshServers,
   onOpenAddToDiscord,
+  onOpenQuickSwitcher,
   onInviteGuild,
 }: AppSidebarProps) {
   const { setOpenMobile } = useSidebar();
@@ -173,6 +187,27 @@ export function AppSidebar({
             </p>
           )}
 
+          {onOpenQuickSwitcher ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="w-full justify-between px-2 text-[13px] font-normal text-muted-foreground hover:text-foreground"
+              onClick={() => {
+                onOpenQuickSwitcher();
+                setOpenMobile(false);
+              }}
+            >
+              <span className="flex items-center gap-2">
+                <Search className="size-3.5" aria-hidden="true" />
+                <span>Quick switch</span>
+              </span>
+              <kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                ⌘K
+              </kbd>
+            </Button>
+          ) : null}
+
           {selectedGuild && selectedGuild.installationStatus === 'not_installed' ? (
             <Button
               type="button"
@@ -214,6 +249,12 @@ export function AppSidebar({
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
+                const badgeCount =
+                  item.id === 'issues'
+                    ? issueCount
+                    : item.id === 'notifications'
+                      ? unreadNotificationCount
+                      : 0;
                 return (
                   <SidebarMenuItem key={item.id}>
                     <SidebarMenuButton
@@ -227,6 +268,11 @@ export function AppSidebar({
                       <Icon aria-hidden="true" />
                       <span>{item.label}</span>
                     </SidebarMenuButton>
+                    {badgeCount > 0 ? (
+                      <SidebarMenuBadge className="tabular-nums">
+                        {badgeCount}
+                      </SidebarMenuBadge>
+                    ) : null}
                   </SidebarMenuItem>
                 );
               })}

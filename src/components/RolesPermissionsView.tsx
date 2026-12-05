@@ -48,6 +48,10 @@ interface RolesPermissionsViewProps {
   isRefreshing: boolean;
   error: string | null;
   isFixture: boolean;
+  filter?: RoleFilter;
+  searchQuery?: string;
+  onFilterChange?: (filter: RoleFilter) => void;
+  onSearchChange?: (q: string) => void;
   onRefresh: () => void;
   onNavigateSetup: () => void;
 }
@@ -372,14 +376,29 @@ export function RolesPermissionsView({
   isRefreshing,
   error,
   isFixture,
+  filter: controlledFilter,
+  searchQuery: controlledSearch,
+  onFilterChange,
+  onSearchChange,
   onRefresh,
   onNavigateSetup,
 }: RolesPermissionsViewProps) {
   const isDesktop = useIsDesktopLayout();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [filter, setFilter] = useState<RoleFilter>('all');
+  const [localSearchQuery, setLocalSearchQuery] = useState('');
+  const [localFilter, setLocalFilter] = useState<RoleFilter>('all');
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
+
+  const searchQuery = controlledSearch ?? localSearchQuery;
+  const filter = controlledFilter ?? localFilter;
+  const setSearchQuery = (next: string) => {
+    if (onSearchChange) onSearchChange(next);
+    else setLocalSearchQuery(next);
+  };
+  const setFilter = (next: RoleFilter) => {
+    if (onFilterChange) onFilterChange(next);
+    else setLocalFilter(next);
+  };
 
   const roles = useMemo(() => rolesData?.roles ?? [], [rolesData?.roles]);
 

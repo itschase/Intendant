@@ -22,6 +22,7 @@ import {
   verifyCsrfHeader,
   verifySameOrigin,
 } from '../lib/http';
+import { sanitizeAppReturnPath } from '../../src/lib/routing';
 import type { Env, SessionRow } from '../types';
 
 export const SESSION_COOKIE_NAME = 'intendant_session';
@@ -109,16 +110,19 @@ export async function handleAuthLogin(request: Request, env: Env): Promise<Respo
     encryptString(codeVerifier, env.TOKEN_ENCRYPTION_KEY),
   ]);
 
+  const reqUrl = new URL(request.url);
+  const safeReturnTo = sanitizeAppReturnPath(reqUrl.searchParams.get('returnTo'));
+
   const now = Date.now();
   const expiresAt = now + OAUTH_STATE_TTL_MS;
 
   await env.DB.prepare(
     `INSERT INTO oauth_states (
-       state_hash, code_verifier_encrypted, browser_nonce_hash, expires_at, consumed_at, created_at
+       state_hash, code_verifier_encrypted, browser_nonce_hash, return_to, expires_at, consumed_at, created_at
      )
-     VALUES (?, ?, ?, ?, NULL, ?)`,
+     VALUES (?, ?, ?, ?, ?, NULL, ?)`,
   )
-    .bind(stateHash, encryptedVerifier, browserNonceHash, expiresAt, now)
+    .bind(stateHash, encryptedVerifier, browserNonceHash, safeReturnTo, expiresAt, now)
     .run();
 
   const authorizeUrl = new URL('https://discord.com/oauth2/authorize');
@@ -179,7 +183,7 @@ export async function handleAuthCallback(
 
   const now = Date.now();
   const stateRow = await env.DB.prepare(
-    `SELECT state_hash, code_verifier_encrypted, browser_nonce_hash, expires_at, consumed_at
+    `SELECT state_hash, code_verifier_encrypted, browser_nonce_hash, return_to, expires_at, consumed_at
      FROM oauth_states
      WHERE state_hash = ?`,
   )
@@ -188,6 +192,7 @@ export async function handleAuthCallback(
       state_hash: string;
       code_verifier_encrypted: string;
       browser_nonce_hash: string;
+      return_to: string | null;
       expires_at: number;
       consumed_at: number | null;
     }>();
@@ -278,11 +283,12 @@ export async function handleAuthCallback(
 
   const secure = isHttpsRequest(request, env);
   const redirectTarget = env.APP_ORIGIN && !env.APP_ORIGIN.startsWith('REPLACE_WITH_')
-    ? env.APP_ORIGIN
+    ? env.APP_ORIGIN.replace(/\/+$/, '')
     : url.origin;
+  const safeReturnTo = sanitizeAppReturnPath(stateRow.return_to);
 
   const headers = new Headers();
-  headers.set('Location', `${redirectTarget}/`);
+  headers.set('Location', `${redirectTarget}${safeReturnTo}`);
   headers.set('Cache-Control', 'no-store');
   headers.append(
     'Set-Cookie',

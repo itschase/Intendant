@@ -1,5 +1,5 @@
 import { Input } from '@/components/ui/input';
-import { Lock, LogIn, Plus, RefreshCw, ServerOff, WifiOff } from 'lucide-react';
+import { Compass, Lock, LogIn, Plus, RefreshCw, ServerOff, WifiOff } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
@@ -258,5 +258,32 @@ export function LiveSignInScreen({
         </CardContent>
       </Card>
     </div>
+  );
+}
+
+export function NotFoundRouteState({
+  title = 'Page not found',
+  description = 'That dashboard path or record does not exist, or does not belong to the selected server.',
+  onBackToOverview,
+}: {
+  title?: string;
+  description?: string;
+  onBackToOverview: () => void;
+}) {
+  return (
+    <Empty className="border bg-card py-12">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Compass aria-hidden="true" />
+        </EmptyMedia>
+        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyDescription>{description}</EmptyDescription>
+      </EmptyHeader>
+      <EmptyContent>
+        <Button size="sm" onClick={onBackToOverview}>
+          Return to server overview
+        </Button>
+      </EmptyContent>
+    </Empty>
   );
 }

@@ -16,12 +16,20 @@ export interface DiscordUser {
   username: string;
   global_name?: string | null;
   avatar?: string | null;
+  banner?: string | null;
+  bot?: boolean;
+  avatar_decoration_data?: {
+    asset?: string;
+    sku_id?: string;
+  } | null;
 }
 
 export interface DiscordPartialGuild {
   id: string;
   name: string;
   icon: string | null;
+  banner?: string | null;
+  splash?: string | null;
   owner: boolean;
   permissions: string;
 }
@@ -30,6 +38,8 @@ export interface DiscordGuild {
   id: string;
   name: string;
   icon: string | null;
+  banner?: string | null;
+  splash?: string | null;
   owner_id: string;
   roles: DiscordRole[];
 }
@@ -73,8 +83,26 @@ export interface DiscordChannel {
 
 export interface DiscordMember {
   user?: DiscordUser;
+  nick?: string | null;
+  avatar?: string | null;
   roles: string[];
+  joined_at?: string | null;
+  pending?: boolean;
+  communication_disabled_until?: string | null;
   permissions?: string;
+}
+
+export interface DiscordAuditLogEntry {
+  id: string;
+  action_type: number;
+  user_id?: string | null;
+  target_id?: string | null;
+  reason?: string;
+}
+
+export interface DiscordAuditLogPayload {
+  audit_log_entries?: DiscordAuditLogEntry[];
+  users?: DiscordUser[];
 }
 
 export interface SessionRow {

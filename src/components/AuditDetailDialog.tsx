@@ -1,4 +1,6 @@
+import { Link2 } from 'lucide-react';
 import type { AuditRecord } from '../../shared/types';
+import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
@@ -20,6 +22,7 @@ interface AuditDetailDialogProps {
   guildName: string;
   isFixture: boolean;
   onOpenChange: (open: boolean) => void;
+  onCopyLink?: (record: AuditRecord) => void;
 }
 
 export function AuditDetailDialog({
@@ -27,19 +30,35 @@ export function AuditDetailDialog({
   guildName,
   isFixture,
   onOpenChange,
+  onCopyLink,
 }: AuditDetailDialogProps) {
   return (
     <Dialog open={record !== null} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>
-            {isFixture ? 'Example audit record' : 'Activity details'}
-          </DialogTitle>
-          <DialogDescription>
-            {isFixture
-              ? 'Simulated diagnostic record for previewing this server.'
-              : `Recorded for ${guildName} only.`}
-          </DialogDescription>
+          <div className="flex flex-wrap items-start justify-between gap-2 pr-6">
+            <div>
+              <DialogTitle>
+                {isFixture ? 'Example audit record' : 'Activity details'}
+              </DialogTitle>
+              <DialogDescription>
+                {isFixture
+                  ? 'Simulated diagnostic record for previewing this server.'
+                  : `Recorded for ${guildName} only.`}
+              </DialogDescription>
+            </div>
+            {record && onCopyLink ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onCopyLink(record)}
+              >
+                <Link2 className="size-3.5" aria-hidden="true" />
+                <span>Copy link</span>
+              </Button>
+            ) : null}
+          </div>
         </DialogHeader>
 
         {record ? (
@@ -80,7 +99,7 @@ export function AuditDetailDialog({
                 <dd className="mt-0.5 text-sm font-normal text-foreground">
                   {record.source === 'interaction'
                     ? 'Discord slash command'
-                    : 'Dashboard check'}
+                    : 'Dashboard action'}
                 </dd>
               </div>
             </dl>
@@ -104,6 +123,10 @@ export function AuditDetailDialog({
                 <div>
                   <dt className="font-sans text-[13px]">Server ID</dt>
                   <dd className="font-mono text-foreground tabular-nums">{record.guildId}</dd>
+                </div>
+                <div>
+                  <dt className="font-sans text-[13px]">Record ID</dt>
+                  <dd className="font-mono text-foreground tabular-nums break-all">{record.id}</dd>
                 </div>
                 <div>
                   <dt className="font-sans text-[13px]">Event key</dt>

@@ -1,0 +1,367 @@
+import type { AuditOutcome, IssueLifecycleStatus, IssueSeverity, NavTab } from '../../shared/types';
+
+export const VALID_NAV_TABS: readonly NavTab[] = [
+  'overview',
+  'setup',
+  'roles',
+  'issues',
+  'activity',
+  'notifications',
+  'members',
+  'appearance',
+] as const;
+
+export type IssueStatusFilter = 'all' | IssueLifecycleStatus;
+export type IssueSeverityFilter = 'all' | IssueSeverity;
+export type ActivitySourceFilter = 'intendant' | 'discord';
+export type ActivityOutcomeFilter = 'all' | AuditOutcome;
+export type RoleFilter = 'all' | 'manageable' | 'above_bot' | 'managed' | 'elevated';
+export type NotificationsSubTab = 'inbox' | 'delivery' | 'preferences';
+export type MemberTypeFilter = 'all' | 'human' | 'bot';
+
+export interface RouteQueryState {
+  q?: string;
+  status?: IssueStatusFilter;
+  severity?: IssueSeverityFilter;
+  source?: ActivitySourceFilter;
+  outcome?: ActivityOutcomeFilter;
+  filter?: RoleFilter;
+  tab?: NotificationsSubTab;
+  unread?: boolean;
+  type?: MemberTypeFilter;
+  role?: string;
+  page?: number;
+  preview?: 'desktop' | 'mobile';
+}
+
+export interface ParsedDashboardRoute {
+  kind: 'root' | 'server' | 'not_found';
+  guildId: string | null;
+  tab: NavTab;
+  issueId: string | null;
+  auditId: string | null;
+  memberId: string | null;
+  query: RouteQueryState;
+}
+
+const VALID_ISSUE_STATUSES = new Set<string>(['all', 'open', 'acknowledged', 'resolved', 'reopened']);
+const VALID_ISSUE_SEVERITIES = new Set<string>(['all', 'error', 'warning', 'unknown']);
+const VALID_ACTIVITY_SOURCES = new Set<string>(['intendant', 'discord']);
+const VALID_ACTIVITY_OUTCOMES = new Set<string>([
+  'all',
+  'ok',
+  'missing_permissions',
+  'disabled',
+  'denied',
+  'not_installed',
+  'unavailable',
+  'unknown',
+]);
+const VALID_ROLE_FILTERS = new Set<string>(['all', 'manageable', 'above_bot', 'managed', 'elevated']);
+const VALID_NOTIF_TABS = new Set<string>(['inbox', 'delivery', 'preferences']);
+const VALID_MEMBER_TYPES = new Set<string>(['all', 'human', 'bot']);
+
+function isSnowflake(val: string | undefined | null): val is string {
+  return typeof val === 'string' && /^\d{17,20}$/.test(val);
+}
+
+function isSafeRecordId(val: string | undefined | null): val is string {
+  return typeof val === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(val);
+}
+
+function sanitizeSearchQuery(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw.trim().slice(0, 64);
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
+function parsePositivePage(raw: string | null): number | undefined {
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const num = Number.parseInt(raw, 10);
+  if (!Number.isFinite(num) || num < 1 || num > 999) return undefined;
+  return num > 1 ? num : undefined;
+}
+
+function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
+  const params = new URLSearchParams(search);
+  const query: RouteQueryState = {};
+
+  if (tab === 'issues') {
+    const q = sanitizeSearchQuery(params.get('q'));
+    const status = params.get('status');
+    const severity = params.get('severity');
+    if (q) query.q = q;
+    if (status && VALID_ISSUE_STATUSES.has(status) && status !== 'all') {
+      query.status = status as IssueStatusFilter;
+    }
+    if (severity && VALID_ISSUE_SEVERITIES.has(severity) && severity !== 'all') {
+      query.severity = severity as IssueSeverityFilter;
+    }
+  } else if (tab === 'activity') {
+    const q = sanitizeSearchQuery(params.get('q'));
+    const source = params.get('source');
+    const outcome = params.get('outcome');
+    const page = parsePositivePage(params.get('page'));
+    if (q) query.q = q;
+    if (source && VALID_ACTIVITY_SOURCES.has(source) && source !== 'intendant') {
+      query.source = source as ActivitySourceFilter;
+    }
+    if (outcome && VALID_ACTIVITY_OUTCOMES.has(outcome) && outcome !== 'all') {
+      query.outcome = outcome as ActivityOutcomeFilter;
+    }
+    if (page) query.page = page;
+  } else if (tab === 'roles') {
+    const q = sanitizeSearchQuery(params.get('q'));
+    const filter = params.get('filter');
+    if (q) query.q = q;
+    if (filter && VALID_ROLE_FILTERS.has(filter) && filter !== 'all') {
+      query.filter = filter as RoleFilter;
+    }
+  } else if (tab === 'notifications') {
+    const subTab = params.get('tab');
+    const unread = params.get('unread');
+    if (subTab && VALID_NOTIF_TABS.has(subTab) && subTab !== 'inbox') {
+      query.tab = subTab as NotificationsSubTab;
+    }
+    if (unread === '1' || unread === 'true') {
+      query.unread = true;
+    }
+  } else if (tab === 'members') {
+    const q = sanitizeSearchQuery(params.get('q'));
+    const type = params.get('type');
+    const role = params.get('role');
+    const page = parsePositivePage(params.get('page'));
+    if (q) query.q = q;
+    if (type && VALID_MEMBER_TYPES.has(type) && type !== 'all') {
+      query.type = type as MemberTypeFilter;
+    }
+    if (isSnowflake(role)) {
+      query.role = role;
+    }
+    if (page) query.page = page;
+  } else if (tab === 'appearance') {
+    const preview = params.get('preview');
+    if (preview === 'mobile') {
+      query.preview = 'mobile';
+    }
+  }
+
+  return query;
+}
+
+export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboardRoute {
+  const normalized = pathname.replace(/\/+$/, '') || '/';
+
+  if (normalized === '/' || normalized === '/app') {
+    return {
+      kind: 'root',
+      guildId: null,
+      tab: 'overview',
+      issueId: null,
+      auditId: null,
+      memberId: null,
+      query: {},
+    };
+  }
+
+  const segments = normalized.split('/').filter(Boolean);
+  if (segments[0] === 'app' && segments[1] === 'servers' && segments.length >= 3) {
+    const guildId = segments[2];
+    if (!isSnowflake(guildId)) {
+      return {
+        kind: 'not_found',
+        guildId: null,
+        tab: 'overview',
+        issueId: null,
+        auditId: null,
+        memberId: null,
+        query: {},
+      };
+    }
+
+    if (segments.length === 3) {
+      return {
+        kind: 'server',
+        guildId,
+        tab: 'overview',
+        issueId: null,
+        auditId: null,
+        memberId: null,
+        query: {},
+      };
+    }
+
+    const rawTab = segments[3] as NavTab;
+    if (!VALID_NAV_TABS.includes(rawTab)) {
+      return {
+        kind: 'not_found',
+        guildId,
+        tab: 'overview',
+        issueId: null,
+        auditId: null,
+        memberId: null,
+        query: {},
+      };
+    }
+
+    if (segments.length === 4) {
+      return {
+        kind: 'server',
+        guildId,
+        tab: rawTab,
+        issueId: null,
+        auditId: null,
+        memberId: null,
+        query: parseValidatedQuery(rawTab, search),
+      };
+    }
+
+    if (segments.length === 5) {
+      let rawDetailId: string;
+      try {
+        rawDetailId = decodeURIComponent(segments[4]);
+      } catch {
+        return {
+          kind: 'not_found',
+          guildId,
+          tab: rawTab,
+          issueId: null,
+          auditId: null,
+          memberId: null,
+          query: {},
+        };
+      }
+
+      if (rawTab === 'issues' && isSafeRecordId(rawDetailId)) {
+        return {
+          kind: 'server',
+          guildId,
+          tab: 'issues',
+          issueId: rawDetailId,
+          auditId: null,
+          memberId: null,
+          query: parseValidatedQuery('issues', search),
+        };
+      }
+
+      if (rawTab === 'activity' && isSafeRecordId(rawDetailId)) {
+        return {
+          kind: 'server',
+          guildId,
+          tab: 'activity',
+          issueId: null,
+          auditId: rawDetailId,
+          memberId: null,
+          query: parseValidatedQuery('activity', search),
+        };
+      }
+
+      if (rawTab === 'members' && isSnowflake(rawDetailId)) {
+        return {
+          kind: 'server',
+          guildId,
+          tab: 'members',
+          issueId: null,
+          auditId: null,
+          memberId: rawDetailId,
+          query: parseValidatedQuery('members', search),
+        };
+      }
+    }
+  }
+
+  return {
+    kind: 'not_found',
+    guildId: null,
+    tab: 'overview',
+    issueId: null,
+    auditId: null,
+    memberId: null,
+    query: {},
+  };
+}
+
+export function buildDashboardPath(input: {
+  guildId: string;
+  tab: NavTab;
+  issueId?: string | null;
+  auditId?: string | null;
+  memberId?: string | null;
+  query?: RouteQueryState;
+}): string {
+  let base = `/app/servers/${encodeURIComponent(input.guildId)}/${input.tab}`;
+
+  if (input.tab === 'issues' && input.issueId && isSafeRecordId(input.issueId)) {
+    base += `/${encodeURIComponent(input.issueId)}`;
+  } else if (input.tab === 'activity' && input.auditId && isSafeRecordId(input.auditId)) {
+    base += `/${encodeURIComponent(input.auditId)}`;
+  } else if (input.tab === 'members' && input.memberId && isSnowflake(input.memberId)) {
+    base += `/${encodeURIComponent(input.memberId)}`;
+  }
+
+  const params = new URLSearchParams();
+  const q = input.query;
+  if (q) {
+    if (q.q && q.q.trim()) params.set('q', q.q.trim().slice(0, 64));
+    if (input.tab === 'issues') {
+      if (q.status && q.status !== 'all') params.set('status', q.status);
+      if (q.severity && q.severity !== 'all') params.set('severity', q.severity);
+    } else if (input.tab === 'activity') {
+      if (q.source && q.source !== 'intendant') params.set('source', q.source);
+      if (q.outcome && q.outcome !== 'all') params.set('outcome', q.outcome);
+      if (q.page && q.page > 1) params.set('page', String(q.page));
+    } else if (input.tab === 'roles') {
+      if (q.filter && q.filter !== 'all') params.set('filter', q.filter);
+    } else if (input.tab === 'notifications') {
+      if (q.tab && q.tab !== 'inbox') params.set('tab', q.tab);
+      if (q.unread) params.set('unread', '1');
+    } else if (input.tab === 'members') {
+      if (q.type && q.type !== 'all') params.set('type', q.type);
+      if (q.role && isSnowflake(q.role)) params.set('role', q.role);
+      if (q.page && q.page > 1) params.set('page', String(q.page));
+    } else if (input.tab === 'appearance') {
+      if (q.preview === 'mobile') params.set('preview', 'mobile');
+    }
+  }
+
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+
+/**
+ * Strictly validates an application return path for post-OAuth redirection.
+ * Rejects external URLs, protocol-relative URLs, backslashes, and unrecognized paths.
+ */
+export function sanitizeAppReturnPath(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== 'string') return '/';
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('/')) return '/';
+  if (trimmed.startsWith('//') || trimmed.includes('\\')) return '/';
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const code = trimmed.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return '/';
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(trimmed, 'https://intendant.local');
+  } catch {
+    return '/';
+  }
+  if (parsedUrl.origin !== 'https://intendant.local') {
+    return '/';
+  }
+
+  const route = parseDashboardUrl(parsedUrl.pathname, parsedUrl.search);
+  if (route.kind === 'server' && route.guildId) {
+    return buildDashboardPath({
+      guildId: route.guildId,
+      tab: route.tab,
+      issueId: route.issueId,
+      auditId: route.auditId,
+      memberId: route.memberId,
+      query: route.query,
+    });
+  }
+  return '/';
+}

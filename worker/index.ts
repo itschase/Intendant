@@ -7,14 +7,34 @@ import {
   handleAuthSession,
 } from './routes/auth';
 import {
+  handleGetGuildAppearance,
+  handleResetGuildAppearance,
+  handleUpdateGuildAppearance,
+} from './routes/appearance';
+import {
+  handleAcknowledgeGuildIssue,
+  handleGetAuditEventDetail,
+  handleGetDiscordNativeAuditLog,
   handleGetGuildDetail,
   handleGetGuildRoles,
   handleGetInstallUrl,
+  handleListGuildIssues,
   handleListGuilds,
   handleRefreshDiagnostics,
+  handleReopenGuildIssue,
   handleUpdateGuildSettings,
 } from './routes/guilds';
 import { handleDiscordInteraction } from './routes/interactions';
+import {
+  handleGetGuildMembers,
+  handleGetMemberChannelAccess,
+} from './routes/members';
+import {
+  handleGetNotifications,
+  handleMarkNotificationRead,
+  handleSendStaffNotification,
+  handleUpdateNotificationPreferences,
+} from './routes/notifications';
 import type { Env } from './types';
 
 export interface WorkerHandlerDeps {
@@ -82,6 +102,79 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const settingsMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/settings$/);
       if (settingsMatch && request.method === 'PATCH') {
         return handleUpdateGuildSettings(request, env, settingsMatch[1], fetcher);
+      }
+
+      const issuesListMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/issues$/);
+      if (issuesListMatch && request.method === 'GET') {
+        return handleListGuildIssues(request, env, issuesListMatch[1], fetcher);
+      }
+
+      const issueAckMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/issues\/([^/]+)\/acknowledge$/);
+      if (issueAckMatch && request.method === 'POST') {
+        return handleAcknowledgeGuildIssue(request, env, issueAckMatch[1], decodeURIComponent(issueAckMatch[2]), fetcher);
+      }
+
+      const issueReopenMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/issues\/([^/]+)\/reopen$/);
+      if (issueReopenMatch && request.method === 'POST') {
+        return handleReopenGuildIssue(request, env, issueReopenMatch[1], decodeURIComponent(issueReopenMatch[2]), fetcher);
+      }
+
+      const discordAuditMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/discord-audit-log$/);
+      if (discordAuditMatch && request.method === 'GET') {
+        return handleGetDiscordNativeAuditLog(request, env, discordAuditMatch[1], fetcher);
+      }
+
+      const auditDetailMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/audit\/([^/]+)$/);
+      if (auditDetailMatch && request.method === 'GET') {
+        return handleGetAuditEventDetail(request, env, auditDetailMatch[1], decodeURIComponent(auditDetailMatch[2]), fetcher);
+      }
+
+      const notifGetMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/notifications$/);
+      if (notifGetMatch && request.method === 'GET') {
+        return handleGetNotifications(request, env, notifGetMatch[1], fetcher);
+      }
+
+      const notifPrefsMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/notifications\/preferences$/);
+      if (notifPrefsMatch && request.method === 'PATCH') {
+        return handleUpdateNotificationPreferences(request, env, notifPrefsMatch[1], fetcher);
+      }
+
+      const notifReadMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/notifications\/([^/]+)\/read$/);
+      if (notifReadMatch && request.method === 'POST') {
+        return handleMarkNotificationRead(request, env, notifReadMatch[1], decodeURIComponent(notifReadMatch[2]), fetcher);
+      }
+
+      const notifTestMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/notifications\/test$/);
+      if (notifTestMatch && request.method === 'POST') {
+        return handleSendStaffNotification(request, env, notifTestMatch[1], 'test', fetcher);
+      }
+
+      const notifDeliverMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/notifications\/deliver$/);
+      if (notifDeliverMatch && request.method === 'POST') {
+        return handleSendStaffNotification(request, env, notifDeliverMatch[1], 'digest', fetcher);
+      }
+
+      const membersMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/members$/);
+      if (membersMatch && request.method === 'GET') {
+        return handleGetGuildMembers(request, env, membersMatch[1], fetcher);
+      }
+
+      const memberAccessMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/members\/([^/]+)\/access$/);
+      if (memberAccessMatch && request.method === 'GET') {
+        return handleGetMemberChannelAccess(request, env, memberAccessMatch[1], decodeURIComponent(memberAccessMatch[2]), fetcher);
+      }
+
+      const appearanceMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/appearance$/);
+      if (appearanceMatch && request.method === 'GET') {
+        return handleGetGuildAppearance(request, env, appearanceMatch[1], fetcher);
+      }
+      if (appearanceMatch && request.method === 'PATCH') {
+        return handleUpdateGuildAppearance(request, env, appearanceMatch[1], fetcher);
+      }
+
+      const appearanceResetMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/appearance\/reset$/);
+      if (appearanceResetMatch && request.method === 'POST') {
+        return handleResetGuildAppearance(request, env, appearanceResetMatch[1], fetcher);
       }
 
       // Never allow /api/* routes to fall through to the SPA asset handler

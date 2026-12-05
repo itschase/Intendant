@@ -17,6 +17,7 @@ import {
   isValidSnowflake,
   jsonResponse,
 } from '../lib/http';
+import { syncGuildIssuesFromCheck } from '../lib/issues';
 import type { Env } from '../types';
 
 const INTERACTION_RESPONSE_PONG = 1;
@@ -238,6 +239,8 @@ export async function handleDiscordInteraction(
       guildId,
       name: botAccess.guildNameFromBot ?? `Guild ${guildId}`,
       iconHash: botAccess.guildIconFromBot,
+      bannerHash: botAccess.guildBannerFromBot,
+      splashHash: botAccess.guildSplashFromBot,
       installed: botAccess.installationStatus === 'installed',
       isSuccessfulCheck,
       diagnosticStatus: botAccess.diagnosticStatus,
@@ -246,7 +249,7 @@ export async function handleDiscordInteraction(
       checkedAt: nowIso,
     });
 
-    await insertAuditEventIdempotent(env.DB, {
+    const auditInsert = await insertAuditEventIdempotent(env.DB, {
       id: crypto.randomUUID(),
       guildId,
       interactionId,
@@ -261,6 +264,14 @@ export async function handleDiscordInteraction(
         hasAdministratorGrant: botAccess.hasAdministratorGrant,
       },
       createdAt: nowIso,
+    });
+
+    await syncGuildIssuesFromCheck(env.DB, {
+      guildId,
+      botAccess,
+      diagnosticsEnabled,
+      checkedAt: nowIso,
+      auditEventId: auditInsert.record.id,
     });
   } catch {
     return ephemeralMessage(

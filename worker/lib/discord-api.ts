@@ -1,5 +1,7 @@
 import type {
   DiagnosticOverallStatus,
+  DiscordNativeAuditEntry,
+  DiscordNativeAuditResponse,
   GuildDetail,
   GuildInstallSupport,
   GuildRolesResponse,
@@ -9,6 +11,7 @@ import type {
   UserAuthorityReason,
 } from '../../shared/types';
 import type {
+  DiscordAuditLogPayload,
   DiscordChannel,
   DiscordGuild,
   DiscordMember,
@@ -16,14 +19,16 @@ import type {
   DiscordUser,
   Env,
 } from '../types';
-import { isConfiguredValue } from './http';
+import { isConfiguredValue, isValidSnowflake } from './http';
 import { buildGuildRolesInspection, compareRolesHighestFirst, parseRawBits } from './roles';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
+const DISCORD_EPOCH_MS = 1420070400000n;
 
 export const DISCORD_PERMISSIONS = {
   ADMINISTRATOR: 1n << 3n,
   MANAGE_GUILD: 1n << 5n,
+  VIEW_AUDIT_LOG: 1n << 7n,
   VIEW_CHANNEL: 1n << 10n,
   SEND_MESSAGES: 1n << 11n,
   EMBED_LINKS: 1n << 14n,
@@ -97,6 +102,34 @@ export function buildGuildInstallSupport(
     requestedPermissionLabels: ['Administrator'],
     note: urls.note,
   };
+}
+
+export function isValidCdnHash(hash: string | null | undefined): hash is string {
+  return typeof hash === 'string' && /^(?:a_)?[a-f0-9]{16,64}$/i.test(hash);
+}
+
+export function buildGuildBannerCdnUrl(guildId: string, bannerHash: string | null | undefined): string | null {
+  if (!isValidSnowflake(guildId) || !isValidCdnHash(bannerHash)) return null;
+  const ext = bannerHash.startsWith('a_') ? 'gif' : 'webp';
+  return `https://cdn.discordapp.com/banners/${guildId}/${bannerHash}.${ext}?size=600`;
+}
+
+export function buildGuildSplashCdnUrl(guildId: string, splashHash: string | null | undefined): string | null {
+  if (!isValidSnowflake(guildId) || !isValidCdnHash(splashHash)) return null;
+  return `https://cdn.discordapp.com/splashes/${guildId}/${splashHash}.webp?size=600`;
+}
+
+export function buildGuildIconCdnUrl(guildId: string, iconHash: string | null | undefined): string | null {
+  if (!isValidSnowflake(guildId) || !isValidCdnHash(iconHash)) return null;
+  const ext = iconHash.startsWith('a_') ? 'gif' : 'webp';
+  return `https://cdn.discordapp.com/icons/${guildId}/${iconHash}.${ext}?size=128`;
+}
+
+export function snowflakeToIsoString(snowflake: string): string {
+  if (!isValidSnowflake(snowflake)) return new Date(0).toISOString();
+  const id = BigInt(snowflake);
+  const timestampMs = Number((id >> 22n) + DISCORD_EPOCH_MS);
+  return new Date(timestampMs).toISOString();
 }
 
 export function parseRetryAfterSeconds(headers: Headers): number | null {
@@ -181,7 +214,7 @@ export function evaluatePermissionBitsForPhase0(
       requiredForPhase0: false,
       status: hasViewChannel ? 'granted' : 'missing',
       explanation: hasViewChannel
-        ? 'Granted at the server role level. Per-channel overwrites are not evaluated yet.'
+        ? 'Granted at the server role level. Visible channel overwrites are checked on Roles & Permissions.'
         : 'Missing from server-level roles. Channel visibility checks will report unavailable until granted.',
     },
     {
@@ -217,7 +250,7 @@ export function evaluatePermissionBitsForPhase0(
       requiredForPhase0: false,
       status: 'unknown',
       explanation:
-        'Channel-specific overwrites and private threads are not checked yet and remain marked unknown.',
+        'Visible channel overwrites are inspected on Roles & Permissions; private threads remain marked unknown.',
     },
   ];
 
@@ -321,8 +354,6 @@ export async function fetchUserGuildsLive(
   return guilds as DiscordPartialGuild[];
 }
 
-// A manually specified server can be recovered if the OAuth list did not include
-// it. Use the signed-in user's Discord ID, not a client-supplied member ID.
 export async function fetchManageableGuildViaBot(
   env: Env,
   guildId: string,
@@ -353,9 +384,14 @@ export async function fetchManageableGuildViaBot(
   for (const role of guild.roles) {
     if (roleIds.has(role.id)) permissions |= parsePermissionBits(role.permissions);
   }
-  const partial = {
-    id: guild.id, name: guild.name, icon: guild.icon,
-    owner: guild.owner_id === userId, permissions: permissions.toString(),
+  const partial: DiscordPartialGuild = {
+    id: guild.id,
+    name: guild.name,
+    icon: guild.icon,
+    banner: guild.banner ?? null,
+    splash: guild.splash ?? null,
+    owner: guild.owner_id === userId,
+    permissions: permissions.toString(),
   };
   return evaluateUserGuildAuthority(partial).authorized ? partial : null;
 }
@@ -369,6 +405,8 @@ export interface BotInspectionResult {
   roleHierarchy?: GuildDetail['botAccess']['roleHierarchy'];
   guildNameFromBot: string | null;
   guildIconFromBot: string | null;
+  guildBannerFromBot: string | null;
+  guildSplashFromBot: string | null;
 }
 
 export async function inspectBotInstallation(
@@ -386,6 +424,8 @@ export async function inspectBotInstallation(
       permissions: [],
       guildNameFromBot: null,
       guildIconFromBot: null,
+      guildBannerFromBot: null,
+      guildSplashFromBot: null,
     };
   }
 
@@ -404,6 +444,8 @@ export async function inspectBotInstallation(
         permissions: [],
         guildNameFromBot: null,
         guildIconFromBot: null,
+        guildBannerFromBot: null,
+        guildSplashFromBot: null,
       };
     }
 
@@ -419,6 +461,8 @@ export async function inspectBotInstallation(
         permissions: [],
         guildNameFromBot: null,
         guildIconFromBot: null,
+        guildBannerFromBot: null,
+        guildSplashFromBot: null,
       };
     }
 
@@ -431,6 +475,8 @@ export async function inspectBotInstallation(
         permissions: [],
         guildNameFromBot: null,
         guildIconFromBot: null,
+        guildBannerFromBot: null,
+        guildSplashFromBot: null,
       };
     }
 
@@ -453,6 +499,8 @@ export async function inspectBotInstallation(
         permissions: [],
         guildNameFromBot: guild.name,
         guildIconFromBot: guild.icon,
+        guildBannerFromBot: guild.banner ?? null,
+        guildSplashFromBot: guild.splash ?? null,
       };
     }
 
@@ -498,6 +546,8 @@ export async function inspectBotInstallation(
       roleHierarchy,
       guildNameFromBot: guild.name,
       guildIconFromBot: guild.icon,
+      guildBannerFromBot: guild.banner ?? null,
+      guildSplashFromBot: guild.splash ?? null,
     };
   } catch {
     return {
@@ -508,6 +558,8 @@ export async function inspectBotInstallation(
       permissions: [],
       guildNameFromBot: null,
       guildIconFromBot: null,
+      guildBannerFromBot: null,
+      guildSplashFromBot: null,
     };
   }
 }
@@ -654,7 +706,6 @@ export async function fetchGuildRolesInspection(
 
     const botMember = (await memberResp.json()) as DiscordMember;
 
-    // Fetch channels & viewer membership in parallel to evaluate visible channel overwrites safely
     const viewerPermsFromOAuth = parseRawBits(partialGuild.permissions);
     const needsViewerMemberLookup =
       !partialGuild.owner &&
@@ -724,5 +775,433 @@ export async function fetchGuildRolesInspection(
         'Timed out or failed reaching Discord while reading server roles.',
       coverageMessage: 'Discord request failed; channel coverage unknown.',
     });
+  }
+}
+
+const DISCORD_AUDIT_ACTION_LABELS: Record<number, string> = {
+  1: 'Server settings updated',
+  10: 'Channel created',
+  11: 'Channel updated',
+  12: 'Channel deleted',
+  13: 'Channel overwrite added',
+  14: 'Channel overwrite updated',
+  15: 'Channel overwrite removed',
+  20: 'Member kicked',
+  22: 'Member banned',
+  23: 'Member unbanned',
+  24: 'Member updated',
+  25: 'Member roles updated',
+  28: 'Bot added to server',
+  30: 'Role created',
+  31: 'Role updated',
+  32: 'Role deleted',
+  50: 'Webhook created',
+};
+
+export async function fetchDiscordNativeAuditLog(
+  env: Env,
+  guildId: string,
+  fetcher: FetchLike = fetch,
+): Promise<DiscordNativeAuditResponse> {
+  const retentionNote =
+    'Discord retains native server audit logs for up to 45 days and requires View Audit Log or Administrator.';
+
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return {
+      guildId,
+      status: 'unavailable',
+      retentionNote,
+      message: 'Bot token is unconfigured; Discord native audit log cannot be requested.',
+      entries: [],
+    };
+  }
+
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/audit-logs?limit=25`, {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+      signal: AbortSignal.timeout(4000),
+    });
+
+    if (resp.status === 404) {
+      return {
+        guildId,
+        status: 'not_installed',
+        retentionNote,
+        message: 'Intendant is not installed on this server.',
+        entries: [],
+      };
+    }
+
+    if (resp.status === 403) {
+      return {
+        guildId,
+        status: 'missing_permissions',
+        retentionNote,
+        message: 'Discord denied native audit-log access. Restore Administrator (or View Audit Log) on the bot role.',
+        entries: [],
+      };
+    }
+
+    if (!resp.ok) {
+      return {
+        guildId,
+        status: 'unavailable',
+        retentionNote,
+        message: `Discord returned HTTP ${resp.status} while loading native audit log.`,
+        entries: [],
+      };
+    }
+
+    const payload = (await resp.json()) as DiscordAuditLogPayload;
+    const usersById = new Map<string, DiscordUser>();
+    for (const u of payload.users ?? []) {
+      usersById.set(u.id, u);
+    }
+
+    const entries: DiscordNativeAuditEntry[] = (payload.audit_log_entries ?? []).map((e) => {
+      const actor = e.user_id ? usersById.get(e.user_id) : undefined;
+      const actorLabel = actor
+        ? actor.global_name ?? actor.username
+        : e.user_id
+          ? `User ${e.user_id}`
+          : 'Discord System';
+      return {
+        id: e.id,
+        source: 'discord_native',
+        actionType: e.action_type,
+        actionLabel: DISCORD_AUDIT_ACTION_LABELS[e.action_type] ?? `Discord action #${e.action_type}`,
+        actorUserId: e.user_id ?? null,
+        actorLabel,
+        targetId: e.target_id ?? null,
+        reason: e.reason ?? null,
+        createdAt: snowflakeToIsoString(e.id),
+      };
+    });
+
+    return {
+      guildId,
+      status: 'available',
+      retentionNote,
+      message: `Loaded ${entries.length} native Discord audit log ${entries.length === 1 ? 'entry' : 'entries'}.`,
+      entries,
+    };
+  } catch {
+    return {
+      guildId,
+      status: 'unavailable',
+      retentionNote,
+      message: 'Discord native audit log request timed out or failed.',
+      entries: [],
+    };
+  }
+}
+
+export async function fetchDiscordGuildLiveContext(
+  env: Env,
+  guildId: string,
+  viewerUserId: string,
+  viewerGuild: DiscordPartialGuild,
+  fetcher: FetchLike = fetch,
+): Promise<{
+  status: 'ok' | 'not_installed' | 'unavailable';
+  guild: DiscordGuild | null;
+  botMember: DiscordMember | null;
+  channels: DiscordChannel[] | null;
+  viewerMember: DiscordMember | null;
+  statusMessage: string;
+}> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN) || !isConfiguredValue(env.DISCORD_CLIENT_ID)) {
+    return {
+      status: 'unavailable',
+      guild: null,
+      botMember: null,
+      channels: null,
+      viewerMember: null,
+      statusMessage: 'Bot token is not configured in this Worker environment.',
+    };
+  }
+
+  try {
+    const guildResp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}`, {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (guildResp.status === 403 || guildResp.status === 404) {
+      return {
+        status: 'not_installed',
+        guild: null,
+        botMember: null,
+        channels: null,
+        viewerMember: null,
+        statusMessage: 'Intendant is not installed on this server.',
+      };
+    }
+    if (!guildResp.ok) {
+      return {
+        status: 'unavailable',
+        guild: null,
+        botMember: null,
+        channels: null,
+        viewerMember: null,
+        statusMessage: `Discord returned HTTP ${guildResp.status}.`,
+      };
+    }
+
+    const discordGuild = (await guildResp.json()) as DiscordGuild;
+    const viewerBits = parseRawBits(viewerGuild.permissions);
+    const needsViewerLookup =
+      !viewerGuild.owner &&
+      discordGuild.owner_id !== viewerUserId &&
+      (viewerBits & DISCORD_PERMISSIONS.ADMINISTRATOR) === 0n;
+
+    const [botResp, channelsResp, viewerResp] = await Promise.all([
+      fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/members/${env.DISCORD_CLIENT_ID}`, {
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+        signal: AbortSignal.timeout(4000),
+      }).catch(() => null),
+      fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/channels`, {
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+        signal: AbortSignal.timeout(4000),
+      }).catch(() => null),
+      needsViewerLookup
+        ? fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/members/${viewerUserId}`, {
+            headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+            signal: AbortSignal.timeout(4000),
+          }).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    const botMember = botResp && botResp.ok ? ((await botResp.json()) as DiscordMember) : null;
+    const channels = channelsResp && channelsResp.ok ? ((await channelsResp.json()) as DiscordChannel[]) : null;
+    const viewerMember = viewerResp && viewerResp.ok ? ((await viewerResp.json()) as DiscordMember) : null;
+
+    return {
+      status: 'ok',
+      guild: discordGuild,
+      botMember,
+      channels,
+      viewerMember,
+      statusMessage: 'Loaded live Discord guild context.',
+    };
+  } catch {
+    return {
+      status: 'unavailable',
+      guild: null,
+      botMember: null,
+      channels: null,
+      viewerMember: null,
+      statusMessage: 'Timed out contacting Discord REST API.',
+    };
+  }
+}
+
+export async function postDiscordChannelMessage(
+  env: Env,
+  params: {
+    channelId: string;
+    content: string;
+    allowedRoleIds: string[];
+  },
+  fetcher: FetchLike = fetch,
+): Promise<
+  | { ok: true; messageId: string }
+  | { ok: false; kind: 'ambiguous' | 'rate_limited' | 'blocked_permissions' | 'failed'; error: string }
+> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return {
+      ok: false,
+      kind: 'blocked_permissions',
+      error: 'Bot token is unconfigured.',
+    };
+  }
+
+  // Strictly prohibit @everyone, @here, or user pings by keeping parse empty
+  // and allowing only explicitly configured role IDs.
+  const body = {
+    content: params.content,
+    allowed_mentions: {
+      parse: [] as string[],
+      roles: params.allowedRoleIds.filter(isValidSnowflake).slice(0, 5),
+    },
+  };
+
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/channels/${params.channelId}/messages`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(4500),
+    });
+
+    if (resp.status === 429) {
+      const retry = parseRetryAfterSeconds(resp.headers);
+      return {
+        ok: false,
+        kind: 'rate_limited',
+        error: retry
+          ? `Discord rate-limited message delivery (retry in ~${retry}s).`
+          : 'Discord rate-limited message delivery.',
+      };
+    }
+
+    if (resp.status === 403 || resp.status === 404) {
+      return {
+        ok: false,
+        kind: 'blocked_permissions',
+        error: `Discord refused delivery to channel ${params.channelId} (HTTP ${resp.status}). Verify channel existence and bot permissions.`,
+      };
+    }
+
+    if (resp.status >= 500) {
+      return {
+        ok: false,
+        kind: 'ambiguous',
+        error: `Discord returned HTTP ${resp.status} while posting staff notification. Outcome is ambiguous; reconcile before retrying.`,
+      };
+    }
+
+    if (!resp.ok) {
+      return {
+        ok: false,
+        kind: 'failed',
+        error: `Discord returned HTTP ${resp.status} while posting staff notification.`,
+      };
+    }
+
+    const msg = (await resp.json()) as { id?: string };
+    return {
+      ok: true,
+      messageId: msg.id ?? `msg_${Date.now()}`,
+    };
+  } catch {
+    return {
+      ok: false,
+      kind: 'ambiguous',
+      error: 'Network timeout or transport error before Discord confirmed message receipt. Reconcile before retrying.',
+    };
+  }
+}
+
+export async function fetchDiscordGuildMembersPage(
+  env: Env,
+  guildId: string,
+  options: { limit?: number; after?: string | null },
+  fetcher: FetchLike = fetch,
+): Promise<
+  | { ok: true; members: DiscordMember[] }
+  | { ok: false; kind: 'not_installed' | 'missing_intent_or_permissions' | 'unavailable'; message: string }
+> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return {
+      ok: false,
+      kind: 'unavailable',
+      message: 'Bot token is unconfigured.',
+    };
+  }
+
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+  const url = new URL(`${DISCORD_API_BASE}/guilds/${guildId}/members`);
+  url.searchParams.set('limit', String(limit));
+  if (options.after && isValidSnowflake(options.after)) {
+    url.searchParams.set('after', options.after);
+  }
+
+  try {
+    const resp = await fetcher(url.toString(), {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+      signal: AbortSignal.timeout(4500),
+    });
+
+    if (resp.status === 404) {
+      return {
+        ok: false,
+        kind: 'not_installed',
+        message: 'Intendant is not installed on this server.',
+      };
+    }
+
+    if (resp.status === 403) {
+      return {
+        ok: false,
+        kind: 'missing_intent_or_permissions',
+        message:
+          'Discord refused guild member listing (HTTP 403). Enable the privileged Server Members Intent (GUILD_MEMBERS) in Discord Developer Portal -> Bot -> Privileged Gateway Intents.',
+      };
+    }
+
+    if (!resp.ok) {
+      return {
+        ok: false,
+        kind: 'unavailable',
+        message: `Discord returned HTTP ${resp.status} while reading guild members.`,
+      };
+    }
+
+    const data = (await resp.json()) as DiscordMember[];
+    return { ok: true, members: Array.isArray(data) ? data : [] };
+  } catch {
+    return {
+      ok: false,
+      kind: 'unavailable',
+      message: 'Discord guild member listing timed out or failed.',
+    };
+  }
+}
+
+export async function fetchDiscordGuildMemberById(
+  env: Env,
+  guildId: string,
+  memberId: string,
+  fetcher: FetchLike = fetch,
+): Promise<DiscordMember | null> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN) || !isValidSnowflake(memberId)) {
+    return null;
+  }
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/members/${memberId}`, {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!resp.ok) return null;
+    return (await resp.json()) as DiscordMember;
+  } catch {
+    return null;
+  }
+}
+
+export async function patchBotMemberNickname(
+  env: Env,
+  guildId: string,
+  nick: string | null,
+  fetcher: FetchLike = fetch,
+): Promise<{ ok: true; nick: string | null } | { ok: false; status: number; message: string }> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return { ok: false, status: 503, message: 'Bot token is unconfigured.' };
+  }
+
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/members/@me`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ nick }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!resp.ok) {
+      return {
+        ok: false,
+        status: resp.status,
+        message: `Discord returned HTTP ${resp.status} while updating bot nickname.`,
+      };
+    }
+    const updated = (await resp.json()) as DiscordMember;
+    return { ok: true, nick: updated.nick ?? null };
+  } catch {
+    return { ok: false, status: 503, message: 'Timed out updating Discord bot nickname.' };
   }
 }

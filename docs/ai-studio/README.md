@@ -8,9 +8,9 @@ Use the existing Intendant source from the `codex/admin-setup-readiness` review 
 | --- | --- | --- |
 | Administrator installation and role placement | Implemented | Setup identifies the higher role and rechecks on return from Discord. |
 | Current issues, audit navigation, and server icons | Implemented | Issues shows server-scoped setup findings with suggested fixes. The bell counts current findings. Server icons use the Discord CDN with an initials fallback. |
-| URL routing and workspace polish | Ready for AI Studio | Work order 1. |
-| Persistent issues, audit connections, and notification delivery | Ready for AI Studio | Work orders 2 and 3. |
-| Member exploration and appearance | Ready for AI Studio | Work orders 4 and 5. |
+| URL routing and workspace polish | Implemented (verified in fixture UI + Worker SPA routing) | Durable `/app/servers/:guildId/{overview,setup,roles,issues,activity,notifications,members,appearance}` routes + `/issues/:issueId`, `/activity/:auditId`, `/members/:memberId` detail paths; validated query filters; `popstate` Back/Forward; `NotFoundRouteState`; `⌘K` quick switcher; OAuth `returnTo` binding (`oauth_states.return_to`); Worker SPA nested asset fallback. Verified in `tests/ui-flows.test.tsx` & `tests/worker-runtime.test.ts`; live browser deployment pending Cloudflare deploy. |
+| Persistent issues, audit connections, and notification delivery | Implemented (verified in fixture UI + Worker/D1 w/ mocked Discord) | D1 `guild_issues` lifecycle (`open`/`acknowledged`/`resolved`/`reopened` + `stale` preservation), Sheet detail, `/issues/:id/{acknowledge,reopen}`, Discord native audit log (`GET /api/guilds/:id/discord-audit-log`), per-manager `manager_notifications` & `notification_preferences`, opt-in staff-channel test/digest/urgent sends (`notification_deliveries`, `allowed_mentions: { parse: [], roles }`, ambiguous reconciliation & deduplication). Live Discord channel delivery & OAuth smoke test require deployed Worker secrets. |
+| Member exploration and appearance | Implemented (verified in fixture UI + Worker/D1 w/ mocked Discord) | Paginated Member Directory, profile Sheet, read-only Channel Access Explainer enforcing `canViewerSeeChannel` (hidden channels withheld), Discord server icon/banner/splash CDN previews + fallbacks, versioned `guild_appearance_settings` presets/surfaces/patterns/frames + reduced-motion toggle, safe HTTPS non-SVG URL validation, and Administrator-gated audited bot nickname PATCH. Live member listing requires enabling Discord `GUILD_MEMBERS` privileged intent. |
 
 Update this table after each work session. Record the exact branch and commit, files and migrations changed, tests actually run, gaps, and the next independent task. Keep an entry pending until its acceptance checks have evidence. Keep acceptance evidence separate for fixture, local Worker, and live Discord behavior.
 
@@ -75,6 +75,28 @@ Start each update with the date and source revision. Append an entry with the re
 ### Initial work package
 
 The starting source includes the role placement check and read-only Issues view. This work order asks AI Studio to extend those surfaces and turn the results into independently reviewable feature changes. Browser URL routing, persisted issue history, external delivery, live member exploration, and appearance editing remain part of this build assignment.
+
+### 2026-12-05 — Source baseline: `codex/admin-setup-readiness` @ `6b208b9` (AI Studio Build workspace, no `.git`)
+
+- **Completed work orders (1–5)**:
+  - **WO 1 (Workspace & Durable Routing)**: Added `src/lib/routing.ts`, `NotFoundRouteState.tsx`, `src/components/ui/command.tsx` (`⌘K` quick switcher), `src/components/ui/sonner.tsx`, durable server-scoped URLs and validated URL query params across Overview, Setup, Roles & Permissions, Issues, Activity, Notifications, Members, and Appearance; `popstate` Back/Forward handling; OAuth `returnTo` sanitization and DB binding (`oauth_states.return_to` verified in `worker/routes/auth.ts`). Fixed `loadGuildDetail` in `src/App.tsx` with `preserveScopedBuffers` so in-place mutations (such as saving Appearance) do not wipe active tab data.
+  - **WO 2 (Persistent Issues & Audit Activity)**: Added D1 `guild_issues` lifecycle persistence (`worker/lib/issues-store.ts`), idempotent check syncing preserving `stale` issues on Discord 429/outages, `/api/guilds/:id/issues/:issueId/{acknowledge,reopen}`, `GET /api/guilds/:id/discord-audit-log` (`/guilds/:id/audit-logs?limit=25`), and `IssuesView` detail `Sheet` with linked audit events and deep-linked `AuditDetailDialog`.
+  - **WO 3 (Notification Inbox & Staff-Channel Delivery)**: Added `worker/routes/notifications.ts`, `worker/lib/notifications-store.ts`, `src/components/NotificationsView.tsx` (`Inbox`, `Delivery & Channel`, `Preferences`), per-manager unread tracking, rule muting/quiet hours, safe `allowed_mentions: { parse: [], roles }` enforcement rejecting `@everyone` (`400 UNSAFE_MENTIONS_BLOCKED`), `POST /api/guilds/:id/notifications/{test,deliver}` returning `ambiguous` on Discord 5xx/network failure with deduplicated retry blocking (`409`) until reconciled.
+  - **WO 4 (Members Directory & Channel Access Explainer)**: Added `worker/routes/members.ts`, `src/components/MembersView.tsx`, paginated `GET /api/guilds/:id/members` with honest `403` `GUILD_MEMBERS` intent degradation, profile `Sheet`, and `GET /api/guilds/:id/members/:memberId/access` enforcing `canViewerSeeChannel` so hidden channels are never leaked via the bot's Administrator grant.
+  - **WO 5 (Server Appearance & Discord Bot Nickname)**: Added `worker/routes/appearance.ts`, `src/components/AppearanceView.tsx`, `src/components/ui/aspect-ratio.tsx`, `src/components/ui/radio-group.tsx`, animated `.gif`/static `.webp` guild icon/banner/splash helpers, neutral graphite presets/surfaces/patterns/frames with reduced-motion toggle, HTTPS non-SVG validation, versioned D1 save/reset, desktop/mobile live preview, and Administrator-gated audited Discord bot nickname update (`PATCH /guilds/:id/members/@me`).
+- **Database migrations (apply in order before deploying)**:
+  1. `migrations/0001_initial.sql`
+  2. `migrations/0002_last_successful_check.sql`
+  3. `migrations/0003_manager_experience.sql` (adds `oauth_states.return_to`, `guilds.banner_hash`/`splash_hash`, `guild_issues`, `notification_preferences`, `manager_notifications`, `notification_deliveries`, `guild_appearance_settings`).
+- **Verification actually run**:
+  - `npm run typecheck` (`tsc -b --noEmit`): passed (0 errors).
+  - `npm run lint` (`eslint .`): passed (0 errors; 2 pre-existing `react-refresh/only-export-components` warnings in `GuildAvatar.tsx`).
+  - `npm test` (`vitest run`): **4 test files / 36 tests passed** (`tests/ui-flows.test.tsx`, `tests/worker-runtime.test.ts` on Miniflare D1 w/ mocked Discord fetch, `tests/permissions-eval.test.ts`, `tests/ops-notifier.test.ts`).
+  - `npm run build` (`vite build`): passed (`dist/intendant/` + `dist/client/`); `grep` confirmed zero fixture symbols/data in `dist/`, zero `blue-/sky-/indigo-/navy` classes in `src/`, and zero `.uppercase` classes in `src/`.
+- **Live Discord / deployment gaps remaining**:
+  - Requires applying `migrations/0003_manager_experience.sql` to remote D1 and verifying live OAuth `returnTo` round-trip, live channel delivery (`POST /channels/:id/messages`), live bot nickname update (`PATCH /guilds/:id/members/@me`), and Discord Developer Portal **Server Members Intent (`GUILD_MEMBERS`)** toggle for live Member Directory enumeration.
+- **Next task for Codex**:
+  - Review the diff, apply `migrations/0003_manager_experience.sql` to D1, deploy to Cloudflare Workers, and execute a live two-server smoke test covering OAuth `returnTo`, `GuildAudit` + `GuildMembers` (`GUILD_MEMBERS` intent), opt-in staff channel test notification, and mobile Safari/Chrome responsive checks.
 
 ## Official references
 

@@ -1,8 +1,13 @@
 import type {
+  DiscordNativeAuditResponse,
+  GuildAppearanceResponse,
   GuildDetail,
+  GuildMembersResponse,
   GuildRoleItem,
   GuildRolesResponse,
   GuildSummary,
+  MemberChannelAccessResponse,
+  NotificationsWorkspaceResponse,
   SessionUser,
 } from '../../shared/types';
 
@@ -163,6 +168,34 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
         nextStep: 'Ask the server owner to move Intendant above Community Admin in Server Settings → Roles.',
       },
     ],
+    issues: [
+      {
+        id: 'iss_alder_role_order',
+        guildId: '100000000000000001',
+        issueKey: 'bot-role-not-first:100000000000000001',
+        ruleKey: 'bot-role-not-first',
+        targetId: '100000000000000001',
+        severity: 'warning',
+        status: 'open',
+        title: 'Move Intendant to the top of the role list',
+        affectedTarget: 'Role hierarchy',
+        reason: '1 server role ranks above Intendant (Community Admin). Discord limits role and member management at or above Intendant’s highest role.',
+        expectedResult: '0 server roles above Intendant.',
+        observedResult: '1 role sits above Intendant (top role: Community Admin) (simulated).',
+        suggestedFix: 'In Discord, open Server Settings -> Roles, move Intendant above Community Admin, and save.',
+        evidence: { highestBotRoleName: 'Intendant', highestServerRoleName: 'Community Admin', rolesAboveBot: 1 },
+        stale: false,
+        firstSeenAt: '2026-12-02T14:10:00Z',
+        lastSeenAt: '2026-12-04T19:42:00Z',
+        lastVerifiedAt: '2026-12-04T19:42:00Z',
+        acknowledgedAt: null,
+        acknowledgedByUserId: null,
+        resolvedAt: null,
+        reopenedAt: null,
+        lastAuditEventId: 'fixture-alder-1',
+      },
+    ],
+    unreadNotificationCount: 1,
     auditEvents: [
       {
         id: 'fixture-alder-1',
@@ -272,6 +305,59 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
           'Restore Administrator for Intendant in Birch Workshop, then run a check.',
       },
     ],
+    issues: [
+      {
+        id: 'iss_birch_channel_access',
+        guildId: '200000000000000002',
+        issueKey: 'birch-channel-access:200000000000000002',
+        ruleKey: 'birch-channel-access',
+        targetId: '200000000000000002',
+        severity: 'warning',
+        status: 'open',
+        title: 'Bot channel access could not be verified',
+        affectedTarget: '#workshop-ops (Birch Workshop fixture)',
+        reason: 'The bot role lacks View Channel at the server baseline, so channel visibility cannot be inspected.',
+        expectedResult: 'Bot holds View Channel or Administrator.',
+        observedResult: 'Intendant (Limited) lacks View Channel (simulated).',
+        suggestedFix: 'Restore Administrator for Intendant in Birch Workshop, then run a check.',
+        evidence: { installationStatus: 'installed', viewChannel: false },
+        stale: false,
+        firstSeenAt: '2026-12-03T11:20:00Z',
+        lastSeenAt: '2026-12-04T19:38:00Z',
+        lastVerifiedAt: '2026-12-04T19:38:00Z',
+        acknowledgedAt: null,
+        acknowledgedByUserId: null,
+        resolvedAt: null,
+        reopenedAt: null,
+        lastAuditEventId: 'fixture-birch-1',
+      },
+      {
+        id: 'iss_birch_missing_admin',
+        guildId: '200000000000000002',
+        issueKey: 'missing-administrator:200000000000000002',
+        ruleKey: 'missing-administrator',
+        targetId: '200000000000000002',
+        severity: 'warning',
+        status: 'open',
+        title: 'Administrator permission required',
+        affectedTarget: 'Server role permissions',
+        reason: 'Bot installed, but Administrator is missing (simulated).',
+        expectedResult: 'Effective bot role bitfield includes Administrator (8).',
+        observedResult: 'Intendant (Limited) does not hold Administrator (simulated).',
+        suggestedFix: 'Restore Administrator for the Intendant role in Discord Server Settings -> Roles, then recheck.',
+        evidence: { installationStatus: 'installed', hasAdministratorGrant: false },
+        stale: false,
+        firstSeenAt: '2026-12-03T11:20:00Z',
+        lastSeenAt: '2026-12-04T19:38:00Z',
+        lastVerifiedAt: '2026-12-04T19:38:00Z',
+        acknowledgedAt: null,
+        acknowledgedByUserId: null,
+        resolvedAt: null,
+        reopenedAt: null,
+        lastAuditEventId: 'fixture-birch-1',
+      },
+    ],
+    unreadNotificationCount: 1,
     auditEvents: [
       {
         id: 'fixture-birch-1',
@@ -784,3 +870,445 @@ export function generateLargeFixtureRoles(guildId: string, guildName: string): G
     roles: syntheticRoles,
   };
 }
+
+export const FIXTURE_DISCORD_AUDIT_LOGS: Record<string, DiscordNativeAuditResponse> = {
+  '100000000000000001': {
+    guildId: '100000000000000001',
+    status: 'available',
+    retentionNote: 'Discord retains native server audit logs for up to 45 days and requires View Audit Log or Administrator (simulated).',
+    message: 'Loaded 2 simulated Discord native audit log entries.',
+    entries: [
+      {
+        id: '950000000000000001',
+        source: 'discord_native',
+        actionType: 31,
+        actionLabel: 'Role updated',
+        actorUserId: '900000000000000002',
+        actorLabel: 'Alder Owner (Fixture)',
+        targetId: '100000000000000102',
+        reason: 'Adjusted Moderator thread permissions (simulated)',
+        createdAt: '2026-12-04T17:10:00Z',
+      },
+      {
+        id: '950000000000000002',
+        source: 'discord_native',
+        actionType: 28,
+        actionLabel: 'Bot added to server',
+        actorUserId: '900000000000000002',
+        actorLabel: 'Alder Owner (Fixture)',
+        targetId: '999000000000000001',
+        reason: null,
+        createdAt: '2026-12-02T14:05:00Z',
+      },
+    ],
+  },
+  '200000000000000002': {
+    guildId: '200000000000000002',
+    status: 'missing_permissions',
+    retentionNote: 'Discord retains native server audit logs for up to 45 days and requires View Audit Log or Administrator (simulated).',
+    message: 'Discord denied native audit-log access because Intendant lacks Administrator / View Audit Log in Birch Workshop (simulated).',
+    entries: [],
+  },
+};
+
+export const FIXTURE_NOTIFICATIONS: Record<string, NotificationsWorkspaceResponse> = {
+  '100000000000000001': {
+    guild: FIXTURE_GUILDS[0],
+    inbox: [
+      {
+        id: 'notif_alder_1',
+        guildId: '100000000000000001',
+        issueId: 'iss_alder_role_order',
+        auditEventId: 'fixture-alder-1',
+        category: 'urgent_change',
+        severity: 'warning',
+        title: 'Move Intendant to the top of the role list',
+        summary: 'Community Admin ranks above Intendant in Alder Community (simulated).',
+        readAt: null,
+        createdAt: '2026-12-04T19:42:00Z',
+      },
+    ],
+    unreadCount: 1,
+    preferences: {
+      guildId: '100000000000000001',
+      enabledSeverities: ['error', 'warning'],
+      mutedRules: [],
+      cadence: 'realtime',
+      quietHoursStart: '23:00',
+      quietHoursEnd: '07:00',
+      timezone: 'UTC',
+      staffChannelId: '100000000000000902',
+      staffChannelName: 'event-stage-prep',
+      staffChannelEnabled: true,
+      urgentAlertsEnabled: true,
+      allowRoleMentions: ['100000000000000102'],
+      dmOptIn: false,
+      updatedAt: '2026-12-04T19:00:00Z',
+    },
+    deliveries: [
+      {
+        id: 'del_alder_1',
+        guildId: '100000000000000001',
+        destinationType: 'staff_channel',
+        destinationId: '100000000000000902',
+        destinationLabel: '#event-stage-prep',
+        category: 'test',
+        payloadSummary: 'Simulated staff-channel verification post',
+        allowedRoleIds: ['100000000000000102'],
+        status: 'sent',
+        providerMessageId: 'sim_msg_1001',
+        errorMessage: null,
+        attemptCount: 1,
+        createdAt: '2026-12-04T19:05:00Z',
+        updatedAt: '2026-12-04T19:05:00Z',
+      },
+    ],
+    availableChannels: [
+      { id: '100000000000000901', name: 'announcements', botCanSend: true },
+      { id: '100000000000000902', name: 'event-stage-prep', botCanSend: true },
+    ],
+    channelsStatus: 'available',
+    channelsNote: 'Showing 2 simulated text channels your account can view in Alder Community.',
+    digestPreview: {
+      headline: 'Intendant digest — Alder Community (1 active issue)',
+      bodyLines: [
+        '- [warning] Move Intendant to the top of the role list',
+        'Open Issues workspace (authority rechecked on load): /app/servers/100000000000000001/issues',
+      ],
+      linkUrl: '/app/servers/100000000000000001/issues',
+    },
+    dmSupportNote:
+      'Direct-message personal delivery shares the same subscription schema and requires confirmed DM channel capability from Discord before enabling live sends (simulated).',
+  },
+  '200000000000000002': {
+    guild: FIXTURE_GUILDS[1],
+    inbox: [
+      {
+        id: 'notif_birch_1',
+        guildId: '200000000000000002',
+        issueId: 'iss_birch_missing_admin',
+        auditEventId: 'fixture-birch-1',
+        category: 'urgent_change',
+        severity: 'warning',
+        title: 'Administrator permission required',
+        summary: 'Birch Administrator permission was removed or not yet granted (simulated).',
+        readAt: null,
+        createdAt: '2026-12-04T19:38:00Z',
+      },
+    ],
+    unreadCount: 1,
+    preferences: {
+      guildId: '200000000000000002',
+      enabledSeverities: ['error', 'warning'],
+      mutedRules: [],
+      cadence: 'daily',
+      quietHoursStart: null,
+      quietHoursEnd: null,
+      timezone: 'UTC',
+      staffChannelId: null,
+      staffChannelName: null,
+      staffChannelEnabled: false,
+      urgentAlertsEnabled: true,
+      allowRoleMentions: [],
+      dmOptIn: false,
+      updatedAt: '2026-12-04T18:00:00Z',
+    },
+    deliveries: [],
+    availableChannels: [
+      { id: '200000000000000901', name: 'workshop-ops', botCanSend: false },
+    ],
+    channelsStatus: 'available',
+    channelsNote: 'Showing 1 simulated channel. Restore Administrator before sending staff notifications.',
+    digestPreview: {
+      headline: 'Intendant digest — Birch Workshop (1 active issue)',
+      bodyLines: [
+        '- [warning] Administrator permission required',
+        'Open Issues workspace (authority rechecked on load): /app/servers/200000000000000002/issues',
+      ],
+      linkUrl: '/app/servers/200000000000000002/issues',
+    },
+    dmSupportNote:
+      'Direct-message personal delivery shares the same subscription schema and requires confirmed DM channel capability from Discord before enabling live sends (simulated).',
+  },
+};
+
+export const FIXTURE_MEMBERS: Record<string, GuildMembersResponse> = {
+  '100000000000000001': {
+    guild: { id: '100000000000000001', name: 'Alder Community', iconHash: null },
+    status: 'available',
+    coverageNote: 'Loaded 3 simulated members for Alder Community (total member count is not fabricated).',
+    intentRequirementNote: 'Live member enumeration requires the privileged Server Members Intent (GUILD_MEMBERS). User presence and biographies remain omitted unless a verified source provides them.',
+    checkedAt: '2026-12-04T19:42:00Z (simulated)',
+    members: [
+      {
+        userId: '900000000000000002',
+        username: 'alder_owner',
+        globalName: 'Alder Owner (Fixture)',
+        nick: null,
+        displayName: 'Alder Owner (Fixture)',
+        isBot: false,
+        joinedAt: '2024-01-15T10:00:00Z',
+        pending: false,
+        communicationDisabledUntil: null,
+        userAvatarHash: null,
+        guildAvatarHash: null,
+        userBannerHash: null,
+        avatarDecorationData: null,
+        roleIds: ['100000000000000105'],
+        roles: [{ id: '100000000000000105', name: 'Community Admin', colorHex: '#d97706', position: 5 }],
+        highestRoleName: 'Community Admin',
+      },
+      {
+        userId: '900000000000000001',
+        username: 'operator_example',
+        globalName: 'Example Operator',
+        nick: 'Ops Lead',
+        displayName: 'Ops Lead',
+        isBot: false,
+        joinedAt: '2024-04-02T12:30:00Z',
+        pending: false,
+        communicationDisabledUntil: null,
+        userAvatarHash: null,
+        guildAvatarHash: null,
+        userBannerHash: null,
+        avatarDecorationData: { asset: 'sim_frame_01', skuId: 'sim_sku_01' },
+        roleIds: ['100000000000000102'],
+        roles: [{ id: '100000000000000102', name: 'Moderator', colorHex: '#059669', position: 2 }],
+        highestRoleName: 'Moderator',
+      },
+      {
+        userId: '999000000000000001',
+        username: 'intendant',
+        globalName: 'Intendant',
+        nick: null,
+        displayName: 'Intendant',
+        isBot: true,
+        joinedAt: '2026-11-20T09:00:00Z',
+        pending: false,
+        communicationDisabledUntil: null,
+        userAvatarHash: null,
+        guildAvatarHash: null,
+        userBannerHash: null,
+        avatarDecorationData: null,
+        roleIds: ['100000000000000104'],
+        roles: [{ id: '100000000000000104', name: 'Intendant', colorHex: null, position: 4 }],
+        highestRoleName: 'Intendant',
+      },
+    ],
+    hasMore: false,
+    nextAfter: null,
+    visibleChannels: [
+      { id: '100000000000000901', name: 'announcements', type: 5 },
+      { id: '100000000000000902', name: 'event-stage-prep', type: 0 },
+    ],
+    roles: [
+      { id: '100000000000000105', name: 'Community Admin', colorHex: '#d97706', position: 5 },
+      { id: '100000000000000104', name: 'Intendant', colorHex: null, position: 4 },
+      { id: '100000000000000102', name: 'Moderator', colorHex: '#059669', position: 2 },
+    ],
+  },
+  '200000000000000002': {
+    guild: { id: '200000000000000002', name: 'Birch Workshop', iconHash: null },
+    status: 'available',
+    coverageNote: 'Loaded 2 simulated members for Birch Workshop.',
+    intentRequirementNote: 'Live member enumeration requires the privileged Server Members Intent (GUILD_MEMBERS).',
+    checkedAt: '2026-12-04T19:38:00Z (simulated)',
+    members: [
+      {
+        userId: '900000000000000003',
+        username: 'birch_delegate',
+        globalName: 'Birch Manager (Fixture)',
+        nick: null,
+        displayName: 'Birch Manager (Fixture)',
+        isBot: false,
+        joinedAt: '2024-06-11T15:00:00Z',
+        pending: false,
+        communicationDisabledUntil: null,
+        userAvatarHash: null,
+        guildAvatarHash: null,
+        userBannerHash: null,
+        avatarDecorationData: null,
+        roleIds: ['200000000000000203'],
+        roles: [{ id: '200000000000000203', name: 'Workshop Lead', colorHex: '#ca8a04', position: 3 }],
+        highestRoleName: 'Workshop Lead',
+      },
+      {
+        userId: '900000000000000004',
+        username: 'apprentice_member',
+        globalName: 'Workshop Apprentice',
+        nick: null,
+        displayName: 'Workshop Apprentice',
+        isBot: false,
+        joinedAt: '2025-02-01T11:20:00Z',
+        pending: false,
+        communicationDisabledUntil: '2027-01-01T00:00:00Z',
+        userAvatarHash: null,
+        guildAvatarHash: null,
+        userBannerHash: null,
+        avatarDecorationData: null,
+        roleIds: ['200000000000000201'],
+        roles: [{ id: '200000000000000201', name: 'Helper', colorHex: null, position: 1 }],
+        highestRoleName: 'Helper',
+      },
+    ],
+    hasMore: false,
+    nextAfter: null,
+    visibleChannels: [
+      { id: '200000000000000901', name: 'workshop-ops', type: 0 },
+    ],
+    roles: [
+      { id: '200000000000000203', name: 'Workshop Lead', colorHex: '#ca8a04', position: 3 },
+      { id: '200000000000000201', name: 'Helper', colorHex: null, position: 1 },
+    ],
+  },
+};
+
+export function evaluateFixtureMemberAccess(
+  guildId: string,
+  memberId: string,
+  channelId: string,
+): MemberChannelAccessResponse | null {
+  const membersData = FIXTURE_MEMBERS[guildId];
+  if (!membersData) return null;
+  const member = membersData.members.find((m) => m.userId === memberId);
+  const channel = membersData.visibleChannels.find((c) => c.id === channelId);
+  if (!member || !channel) return null;
+
+  const isTimedOut = Boolean(member.communicationDisabledUntil && Date.parse(member.communicationDisabledUntil) > Date.now());
+  const hasAdmin = member.roles.some((r) => r.name === 'Community Admin');
+
+  if (hasAdmin) {
+    return {
+      guildId,
+      memberId,
+      memberDisplayName: member.displayName,
+      channelId,
+      channelName: channel.name,
+      effectiveViewChannel: true,
+      effectiveSendMessages: true,
+      isServerOwner: false,
+      hasAdministratorBypass: true,
+      isTimedOut: false,
+      contributingFactors: [
+        {
+          sourceType: 'administrator',
+          label: 'Administrator bypass (Community Admin)',
+          effect: 'Administrator grants full access to all channels and bypasses channel denies.',
+        },
+      ],
+      missingInputs: ['Active private threads are not included in channel permission evaluation.'],
+      recommendedReview: 'Review Community Admin role in Server Settings -> Roles if restricting access.',
+    };
+  }
+
+  return {
+    guildId,
+    memberId,
+    memberDisplayName: member.displayName,
+    channelId,
+    channelName: channel.name,
+    effectiveViewChannel: true,
+    effectiveSendMessages: !isTimedOut && channel.name !== 'announcements',
+    isServerOwner: false,
+    hasAdministratorBypass: false,
+    isTimedOut,
+    contributingFactors: [
+      {
+        sourceType: 'everyone_base',
+        label: '@everyone baseline',
+        effect: 'Grants View Channel · Grants Send Messages',
+      },
+      ...(channel.name === 'announcements'
+        ? [
+            {
+              sourceType: 'everyone_overwrite' as const,
+              label: '@everyone overwrite on #announcements',
+              effect: 'Denies Send Messages',
+            },
+            {
+              sourceType: 'role_overwrite' as const,
+              label: 'Role overwrite (Moderator)',
+              effect: 'Allows Send Messages',
+            },
+          ]
+        : []),
+      ...(isTimedOut
+        ? [
+            {
+              sourceType: 'timeout' as const,
+              label: 'Active member timeout',
+              effect: `Timed out until ${member.communicationDisabledUntil}; blocks sending messages.`,
+            },
+          ]
+        : []),
+    ],
+    missingInputs: ['Active private threads are not included in channel permission evaluation.'],
+    recommendedReview: isTimedOut
+      ? `Clear the active timeout on ${member.displayName} in Discord to restore message sending.`
+      : `Review channel overwrites on #${channel.name} or assigned roles to adjust access.`,
+  };
+}
+
+export const FIXTURE_APPEARANCE: Record<string, GuildAppearanceResponse> = {
+  '100000000000000001': {
+    guild: FIXTURE_GUILDS[0],
+    settings: {
+      guildId: '100000000000000001',
+      version: 1,
+      presetId: 'neutral_graphite',
+      surfaceStyle: 'solid',
+      backgroundPattern: 'none',
+      customBackgroundUrl: null,
+      avatarFrame: 'rounded',
+      profileEffect: 'none',
+      reducedMotionFallback: true,
+      updatedByUserId: '900000000000000001',
+      updatedAt: '2026-12-04T19:00:00Z',
+    },
+    discordAssets: {
+      iconUrl: null,
+      bannerUrl: null,
+      splashUrl: null,
+      iconAnimated: false,
+      bannerAnimated: false,
+    },
+    botNickname: {
+      current: null,
+      editable: true,
+      reason: 'Verified Administrator lets authorized managers update Intendant’s Discord server nickname (simulated).',
+    },
+    discordFieldNotice:
+      'Intendant workspace presets, avatar frames, and background effects style only the Intendant dashboard. They never alter Discord user profiles, member avatars, or Discord server icons/banners.',
+  },
+  '200000000000000002': {
+    guild: FIXTURE_GUILDS[1],
+    settings: {
+      guildId: '200000000000000002',
+      version: 1,
+      presetId: 'charcoal_contrast',
+      surfaceStyle: 'framed',
+      backgroundPattern: 'hairline_grid',
+      customBackgroundUrl: null,
+      avatarFrame: 'square_bordered',
+      profileEffect: 'none',
+      reducedMotionFallback: true,
+      updatedByUserId: '900000000000000003',
+      updatedAt: '2026-12-04T18:30:00Z',
+    },
+    discordAssets: {
+      iconUrl: null,
+      bannerUrl: null,
+      splashUrl: null,
+      iconAnimated: false,
+      bannerAnimated: false,
+    },
+    botNickname: {
+      current: 'Intendant (Limited)',
+      editable: false,
+      reason: 'Bot must hold verified Administrator before updating Intendant’s Discord server nickname (simulated).',
+    },
+    discordFieldNotice:
+      'Intendant workspace presets, avatar frames, and background effects style only the Intendant dashboard. They never alter Discord user profiles, member avatars, or Discord server icons/banners.',
+  },
+};
+

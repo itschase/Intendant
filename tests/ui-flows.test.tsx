@@ -48,6 +48,13 @@ beforeAll(() => {
   if (!HTMLElement.prototype.releasePointerCapture) {
     HTMLElement.prototype.releasePointerCapture = () => {};
   }
+  if (!globalThis.ResizeObserver) {
+    globalThis.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
 });
 
 afterEach(() => {
@@ -58,6 +65,60 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
   document.documentElement.classList.remove('dark');
 });
+
+function makeBaseAdapterStubs(): Pick<
+  IntendantAdapter,
+  | 'buildSignInUrl'
+  | 'acknowledgeIssue'
+  | 'reopenIssue'
+  | 'getDiscordAuditLog'
+  | 'getNotificationsWorkspace'
+  | 'updateNotificationPreferences'
+  | 'markNotificationRead'
+  | 'sendStaffNotification'
+  | 'getGuildMembers'
+  | 'getMemberChannelAccess'
+  | 'getGuildAppearance'
+  | 'updateGuildAppearance'
+  | 'resetGuildAppearance'
+> {
+  return {
+    buildSignInUrl: (returnTo?: string) =>
+      returnTo ? `/api/auth/login?returnTo=${encodeURIComponent(returnTo)}` : '/api/auth/login',
+    acknowledgeIssue: async () => {
+      throw new Error('unused');
+    },
+    reopenIssue: async () => {
+      throw new Error('unused');
+    },
+    getDiscordAuditLog: async () => {
+      throw new Error('unused');
+    },
+    getNotificationsWorkspace: async () => {
+      throw new Error('unused');
+    },
+    updateNotificationPreferences: async () => {
+      throw new Error('unused');
+    },
+    markNotificationRead: async () => ({ ok: true, unreadCount: 0 }),
+    sendStaffNotification: async () => ({ ok: true, deliveries: [] }),
+    getGuildMembers: async () => {
+      throw new Error('unused');
+    },
+    getMemberChannelAccess: async () => {
+      throw new Error('unused');
+    },
+    getGuildAppearance: async () => {
+      throw new Error('unused');
+    },
+    updateGuildAppearance: async () => {
+      throw new Error('unused');
+    },
+    resetGuildAppearance: async () => {
+      throw new Error('unused');
+    },
+  };
+}
 
 function makeInstallUrls(guildId?: string): InstallUrlsResponse {
   const guildQuery = guildId ? `&guild_id=${guildId}&disable_guild_select=true` : '';
@@ -362,6 +423,7 @@ describe('Intendant UI flows and state isolation', () => {
     });
 
     const adapter: IntendantAdapter = {
+      ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
       getSession: async (): Promise<SessionResponse> => ({
@@ -425,6 +487,7 @@ describe('Intendant UI flows and state isolation', () => {
   it('provides Add to Discord on signed-out landing page while keeping sign-in scopes separate', async () => {
     const getInstallUrlsSpy = vi.fn(async (id?: string) => makeInstallUrls(id));
     const unauthAdapter: IntendantAdapter = {
+      ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
       getSession: async () => ({
@@ -483,6 +546,7 @@ describe('Intendant UI flows and state isolation', () => {
     };
 
     const adapter: IntendantAdapter = {
+      ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
       getSession: async () => ({
@@ -644,6 +708,7 @@ describe('Intendant UI flows and state isolation', () => {
     const getDetailSpy = vi.fn(async () => makeCedarDetail());
 
     const adapter: IntendantAdapter = {
+      ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
       getSession: async () => ({
@@ -866,6 +931,7 @@ describe('Intendant UI flows and state isolation', () => {
 
     let callCount = 0;
     const adapter: IntendantAdapter = {
+      ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
       getSession: async (): Promise<SessionResponse> => ({
@@ -958,6 +1024,7 @@ describe('Intendant UI flows and state isolation', () => {
 
   it('wires sign-in routing, diagnostics toggle feedback, and inline refresh error handling in live mode', async () => {
     const unauthAdapter: IntendantAdapter = {
+      ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
       getSession: async () => ({
@@ -1042,6 +1109,7 @@ describe('Intendant UI flows and state isolation', () => {
     });
 
     const liveAdapter: IntendantAdapter = {
+      ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
       getSession: async () => ({
@@ -1077,5 +1145,121 @@ describe('Intendant UI flows and state isolation', () => {
       expect(toggleSpy).toHaveBeenCalledWith('100000000000000001', false);
     });
     expect(await screen.findByText(/Saved \(disabled\)/i)).toBeInTheDocument();
+  });
+
+  it('supports durable deep links, popstate Back/Forward, NotFoundRouteState, and safe unauthenticated returnTo', async () => {
+    // 1. Unauthenticated deep link preserves sanitized returnTo on Continue with Discord
+    window.history.replaceState(
+      {},
+      '',
+      '/app/servers/200000000000000002/issues?severity=error&ignored=evil',
+    );
+    const unauthAdapter: IntendantAdapter = {
+      ...makeBaseAdapterStubs(),
+      mode: 'live',
+      signInUrl: '/api/auth/login',
+      getSession: async () => ({
+        authenticated: false,
+        configured: true,
+        user: null,
+        csrfToken: null,
+      }),
+      getInstallUrls: async (id) => makeInstallUrls(id),
+      listGuilds: async () => [],
+      getGuildDetail: async () => {
+        throw new Error('unused');
+      },
+      getGuildRoles: async () => {
+        throw new Error('unused');
+      },
+      refreshDiagnostics: async () => {
+        throw new Error('unused');
+      },
+      setDiagnosticsEnabled: async () => {
+        throw new Error('unused');
+      },
+      signOut: async () => {},
+    };
+    const { unmount } = render(<App adapter={unauthAdapter} />);
+    const signIn = await screen.findByRole('link', { name: /Continue with Discord/i });
+    expect(signIn).toHaveAttribute(
+      'href',
+      '/api/auth/login?returnTo=%2Fapp%2Fservers%2F200000000000000002%2Fissues%3Fseverity%3Derror',
+    );
+    unmount();
+
+    // 2. Authenticated deep link boots directly into Birch Workshop Issues and supports popstate
+    window.history.replaceState(
+      {},
+      '',
+      '/app/servers/200000000000000002/issues?severity=error',
+    );
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    expect(screen.getAllByText(/Birch Workshop/).length).toBeGreaterThan(0);
+    expect(window.location.pathname).toBe('/app/servers/200000000000000002/issues');
+
+    // Navigate to Overview on Birch, then trigger browser Back -> returns to Issues
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Overview$/i }));
+    expect(await screen.findByRole('heading', { name: 'Birch Workshop' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/app/servers/200000000000000002/overview');
+
+    window.history.replaceState({}, '', '/app/servers/200000000000000002/issues');
+    fireEvent(window, new PopStateEvent('popstate'));
+    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+
+    // 3. Unknown route shows NotFoundRouteState and recovers cleanly
+    window.history.replaceState({}, '', '/app/servers/nonexistent/route');
+    fireEvent(window, new PopStateEvent('popstate'));
+    expect(await screen.findByText('Page not found')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Return to server overview/i }));
+    expect(await screen.findByRole('heading', { name: 'Birch Workshop' })).toBeInTheDocument();
+  });
+
+  it('supports Issues acknowledge/reopen, Notifications delivery & inbox, Members channel explainer, and Appearance mobile preview', async () => {
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+
+    // Issues acknowledge & reopen
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Issues$/i }));
+    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Acknowledge$/i }));
+    expect(await screen.findByRole('button', { name: /^Reopen$/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Reopen$/i }));
+    expect(await screen.findByRole('button', { name: /^Acknowledge$/i })).toBeInTheDocument();
+
+    // Notifications: Inbox -> Delivery & Channel -> Send test notification
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Notifications$/i }));
+    expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
+    const deliveryTab = screen.getByRole('tab', { name: /Delivery & Channel/i });
+    fireEvent.mouseDown(deliveryTab, { button: 0 });
+    fireEvent.click(deliveryTab);
+    expect(await screen.findByText(/Digest preview & manual sends/i)).toBeInTheDocument();
+    const sendTestBtn = screen.getByRole('button', { name: /Send test notification/i });
+    fireEvent.click(sendTestBtn);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Test notification/i).length).toBeGreaterThan(0);
+    });
+
+    // Members: open member Sheet & run Channel Access Explainer
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Members$/i }));
+    expect(await screen.findByRole('heading', { name: 'Members' })).toBeInTheDocument();
+    const memberRows = await screen.findAllByText('Ops Lead');
+    fireEvent.click(memberRows[0]);
+    const sheet = await screen.findByRole('dialog');
+    const checkAccessBtn = within(sheet).getByRole('button', { name: /Check channel access/i });
+    fireEvent.click(checkAccessBtn);
+    expect(await within(sheet).findByText(/Precedence factors/i)).toBeInTheDocument();
+    fireEvent.keyDown(sheet, { key: 'Escape' });
+
+    // Appearance: toggle Mobile preview & save workspace styling
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Appearance$/i }));
+    expect(await screen.findByRole('heading', { name: 'Appearance' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Mobile$/i }));
+    expect(window.location.search).toContain('preview=mobile');
+    fireEvent.click(screen.getByRole('button', { name: /Save workspace appearance/i }));
+    expect(await screen.findByText(/version v2/i)).toBeInTheDocument();
   });
 });

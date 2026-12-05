@@ -1,6 +1,11 @@
-import { ArrowRight, Plus, RefreshCw } from 'lucide-react';
-import type { AuditRecord, GuildDetail } from '../../shared/types';
+import { ArrowRight, Inbox, Link2, Palette, Plus, RefreshCw, Users } from 'lucide-react';
+import type { AuditRecord, GuildDetail, NavTab } from '../../shared/types';
+import {
+  buildDiscordGuildBannerUrl,
+  GuildAvatar,
+} from '@/components/GuildAvatar';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { AspectRatio } from '@/components/ui/aspect-ratio';
 import { Button } from '@/components/ui/button';
 import {
   Empty,
@@ -10,7 +15,6 @@ import {
 } from '@/components/ui/empty';
 import { Separator } from '@/components/ui/separator';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
-import type { NavTab } from '@/components/AppSidebar';
 import {
   formatActionLabel,
   formatLocalTime,
@@ -25,8 +29,10 @@ interface OverviewViewProps {
   actionError: string | null;
   onRefreshDiagnostics: () => void;
   onNavigate: (tab: NavTab) => void;
+  onOpenIssue?: (issueId: string) => void;
   onSelectAudit: (record: AuditRecord) => void;
   onInviteBot?: () => void;
+  onCopyLink?: () => void;
 }
 
 function installationBadge(
@@ -82,35 +88,72 @@ export function OverviewView({
   actionError,
   onRefreshDiagnostics,
   onNavigate,
+  onOpenIssue,
   onSelectAudit,
   onInviteBot,
+  onCopyLink,
 }: OverviewViewProps) {
   const installInfo = installationBadge(detail.botAccess.installationStatus);
   const recentAudit = detail.auditEvents.slice(0, 4);
+  const activePersistedIssue =
+    detail.issues?.find((i) => i.status === 'open' || i.status === 'reopened') ?? null;
   const primaryAttention = detail.attention[0] ?? null;
   const isUnavailable = detail.botAccess.installationStatus === 'unavailable';
   const lastVerifiedTimestamp =
     detail.botAccess.lastSuccessfulCheckAt ?? detail.botAccess.checkedAt;
+  const bannerUrl = buildDiscordGuildBannerUrl(detail.guild.id, detail.guild.bannerHash);
 
   return (
     <div className="space-y-6">
+      {bannerUrl ? (
+        <div className="overflow-hidden rounded-lg border border-border bg-card">
+          <AspectRatio ratio={24 / 5}>
+            <img
+              src={bannerUrl}
+              alt={`${detail.guild.name} Discord banner`}
+              className="size-full object-cover"
+              referrerPolicy="no-referrer"
+            />
+          </AspectRatio>
+        </div>
+      ) : null}
+
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 space-y-1.5">
-          <h1 className="truncate text-[28px] sm:text-[30px] leading-[1.2] font-semibold text-foreground">
-            {detail.guild.name}
-          </h1>
-          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-            {isUnavailable ? 'Last successful check ' : 'Last checked '}
-            <span className="tabular-nums text-foreground">
-              {detail.botAccess.lastSuccessfulCheckAt
-                ? formatLocalTime(lastVerifiedTimestamp, isFixture)
-                : 'Not verified yet'}
-            </span>
-            {isUnavailable ? ' (latest attempt unavailable)' : null}
-          </p>
+        <div className="flex min-w-0 items-center gap-3.5">
+          <GuildAvatar
+            name={detail.guild.name}
+            guildId={detail.guild.id}
+            iconHash={detail.guild.iconHash}
+            size="lg"
+          />
+          <div className="min-w-0 space-y-1">
+            <h1 className="truncate text-[28px] sm:text-[30px] leading-[1.2] font-semibold text-foreground">
+              {detail.guild.name}
+            </h1>
+            <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+              {isUnavailable ? 'Last successful check ' : 'Last checked '}
+              <span className="tabular-nums text-foreground">
+                {detail.botAccess.lastSuccessfulCheckAt
+                  ? formatLocalTime(lastVerifiedTimestamp, isFixture)
+                  : 'Not verified yet'}
+              </span>
+              {isUnavailable ? ' (latest attempt unavailable)' : null}
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onCopyLink ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onCopyLink}
+            >
+              <Link2 className="size-3.5" aria-hidden="true" />
+              <span>Copy link</span>
+            </Button>
+          ) : null}
           {isFixture ? (
             <Button
               size="sm"
@@ -170,29 +213,27 @@ export function OverviewView({
                 Target: <span className="font-mono">{primaryAttention.affectedTarget}</span>
               </p>
             ) : null}
-            {detail.botAccess.installationStatus === 'not_installed' && onInviteBot ? (
-              <div className="pt-1.5 flex flex-wrap items-center gap-2">
+            <div className="pt-1.5 flex flex-wrap items-center gap-2">
+              {detail.botAccess.installationStatus === 'not_installed' && onInviteBot ? (
                 <Button size="sm" onClick={onInviteBot}>
                   <Plus className="size-3.5" aria-hidden="true" />
                   <span>Invite bot</span>
                 </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => onNavigate('setup')}
-                >
-                  <span>Open Setup</span>
+              ) : null}
+              {primaryAttention.id === 'bot-role-not-first' || detail.botAccess.installationStatus === 'not_installed' ? (
+                <Button variant="outline" size="sm" onClick={() => onNavigate('setup')}>
+                  Open Setup
                 </Button>
-              </div>
-            ) : null}
-            {primaryAttention.id === 'bot-role-not-first' ? (
-              <Button variant="outline" size="sm" onClick={() => onNavigate('setup')}>
-                Open Setup
+              ) : null}
+              {activePersistedIssue && onOpenIssue ? (
+                <Button variant="outline" size="sm" onClick={() => onOpenIssue(activePersistedIssue.id)}>
+                  Inspect issue
+                </Button>
+              ) : null}
+              <Button variant="ghost" size="sm" onClick={() => onNavigate('issues')}>
+                View all server issues
               </Button>
-            ) : null}
-            <Button variant="ghost" size="sm" onClick={() => onNavigate('issues')}>
-              View all server issues
-            </Button>
+            </div>
           </AlertDescription>
         </Alert>
       ) : (
@@ -276,6 +317,57 @@ export function OverviewView({
             </Button>
           </div>
         </div>
+      </section>
+
+      <section aria-label="Manager workspaces" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <button
+          type="button"
+          onClick={() => onNavigate('notifications')}
+          className="flex flex-col items-start gap-1 rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+              <Inbox className="size-4 text-muted-foreground" aria-hidden="true" />
+              Notifications
+            </span>
+            {detail.unreadNotificationCount && detail.unreadNotificationCount > 0 ? (
+              <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[12px] tabular-nums text-foreground">
+                {detail.unreadNotificationCount} unread
+              </span>
+            ) : null}
+          </div>
+          <p className="text-[13px] text-muted-foreground">
+            Manage alert rules, quiet hours, and staff-channel digests.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('members')}
+          className="flex flex-col items-start gap-1 rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+            <Users className="size-4 text-muted-foreground" aria-hidden="true" />
+            Members
+          </span>
+          <p className="text-[13px] text-muted-foreground">
+            Browse roles, timeouts, avatars, and channel access explanations.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('appearance')}
+          className="flex flex-col items-start gap-1 rounded-lg border border-border bg-card p-4 text-left transition-colors hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+            <Palette className="size-4 text-muted-foreground" aria-hidden="true" />
+            Appearance
+          </span>
+          <p className="text-[13px] text-muted-foreground">
+            View server assets and style this workspace without altering Discord.
+          </p>
+        </button>
       </section>
 
       <section aria-labelledby="recent-activity-heading" className="rounded-lg border border-border bg-card">

@@ -16,6 +16,24 @@ export function FixtureAppRoot() {
     [personaId, reviewState],
   );
 
+  const handleChangePersona = (nextPersona: FixturePersonaId) => {
+    try {
+      window.history.replaceState(null, '', '/');
+    } catch {
+      // Ignore
+    }
+    setPersonaId(nextPersona);
+  };
+
+  const handleChangeState = (nextState: FixtureReviewState) => {
+    try {
+      window.history.replaceState(null, '', '/');
+    } catch {
+      // Ignore
+    }
+    setReviewState(nextState);
+  };
+
   return (
     <App
       key={`${personaId}:${reviewState}`}
@@ -25,8 +43,8 @@ export function FixtureAppRoot() {
         <FixturePreviewToolbar
           personaId={personaId}
           reviewState={reviewState}
-          onChangePersona={setPersonaId}
-          onChangeState={setReviewState}
+          onChangePersona={handleChangePersona}
+          onChangeState={handleChangeState}
         />
       }
     />
