@@ -1,6 +1,8 @@
 # Intendant AI Studio working README
 
-Use the existing Intendant source from the review branch named in the latest handoff. Import that source into Build mode and follow the current priorities below. The [manager experience plan](../intendant-manager-experience.md) provides product context.
+Start from the existing GitHub source on the `codex/embed-studio-handoff` review branch. The active build is [Embed Studio and social alerts](EMBED-STUDIO.md). Read that work order and the rules below before changing code.
+
+The [manager experience plan](../intendant-manager-experience.md) is background for the existing dashboard. Start with the new work order and reuse the components and backend that already work.
 
 ## Current interface rules
 
@@ -18,62 +20,26 @@ Use the existing Intendant source from the review branch named in the latest han
 | URL routing and workspace polish | Implemented, with interface cleanup on the review branch | Durable server and detail routes, validated filters, Back/Forward, and OAuth `returnTo`. The regular navigation is the supported path through the dashboard. |
 | Persistent issues, audit connections, and notification delivery | Implemented (verified in fixture UI + Worker/D1 w/ mocked Discord) | D1 `guild_issues` lifecycle (`open`/`acknowledged`/`resolved`/`reopened` + `stale` preservation), Sheet detail, `/issues/:id/{acknowledge,reopen}`, Discord native audit log (`GET /api/guilds/:id/discord-audit-log`), per-manager `manager_notifications` & `notification_preferences`, opt-in staff-channel test/digest/urgent sends (`notification_deliveries`, `allowed_mentions: { parse: [], roles }`, ambiguous reconciliation & deduplication). Live Discord channel delivery & OAuth smoke test require deployed Worker secrets. |
 | Member exploration and appearance | Implemented (verified in fixture UI + Worker/D1 w/ mocked Discord) | Paginated Member Directory, profile Sheet, read-only Channel Access Explainer enforcing `canViewerSeeChannel` (hidden channels withheld), Discord server icon/banner/splash CDN previews + fallbacks, versioned `guild_appearance_settings` presets/surfaces/patterns/frames + reduced-motion toggle, safe HTTPS non-SVG URL validation, and Administrator-gated audited bot nickname PATCH. Live member listing requires enabling Discord `GUILD_MEMBERS` privileged intent. |
+| Embed Studio and channel publishing | Ready for AI Studio | Template library, draft/preview, bot and webhook delivery, publication history, and revision-aware message editing. |
+| Bot and sender branding | Ready for AI Studio | Guild bot profile fields, webhook avatar/name, reusable artwork and media. |
+| Social alerts | Ready for AI Studio | Twitch and YouTube first with shared templates, then RSS/Atom and verified provider adapters. |
 
 Update this table after each work session. Record the exact branch and commit, files and migrations changed, tests actually run, gaps, and the next independent task. Keep an entry pending until its acceptance checks have evidence. Keep acceptance evidence separate for fixture, local Worker, and live Discord behavior.
 
-## Work order
+## Active work order
 
-## Prompt
+Build the [Embed Studio and social alerts work order](EMBED-STUDIO.md). Deliver working changes in the following order.
 
-```text
-Continue building Intendant, the existing Discord server management app. Inspect the supplied repository and start from its current source. The Issues view, audit Activity view, Administrator install, role placement check, and shadcn Avatar must be present in the starting version. If they are missing, stop and identify the branch mismatch before editing. Build the work below in order and keep each part reviewable. Deliver working source, migrations, tests, and a polished dashboard.
+1. Build the message library and editor with template revisions, validation, preview, variables and reusable media.
+2. Let managers choose a Discord channel and publish using Intendant, a new managed webhook, or a verified existing webhook. Add sender branding, publication history, and safe editing and retries.
+3. Expand Intendant Appearance with supported guild bot profile images and keep Discord profile, webhook identity, message artwork, and workspace background controls distinct.
+4. Deliver Twitch and YouTube activity through the same templates and delivery system. Add RSS/Atom and fully verified additional providers without putting the core workflow on hold.
 
-1. Manager workspace and visual system
+The existing Notifications workspace concerns manager and audit delivery. Social Alerts are configurable source-to-channel publishing rules. Both can reuse transport and audit primitives while keeping their settings clear.
 
-Make Overview useful when an owner signs in. Show their selected server, icon, server banner when available, recent audit activity, and the highest-priority issue with a direct action. Create a coherent desktop and mobile shell with clear server switching, responsive navigation, readable typography, and consistent status labels. Give owners a way to find Issues, Audit, Notifications, Members, and Appearance without digging through Setup. Reveal secondary detail in a Sheet or details region. Keep existing working routes and setup behavior.
+Use separate reviewable changes for the editor, publisher, appearance, and provider adapters. Implement what can be verified and record exact external setup or access blockers while continuing independent work. Keep changes off main so Cloudflare does not deploy unfinished work.
 
-Follow the current interface rules and use the installed editable shadcn/ui registry and components.json. Use Avatar and Avatar Group for identity, Sidebar and the server picker for navigation, Data Table and Pagination for browsing, Sheet and Tabs for detail, Alert/Badge/Empty/Skeleton for states, and Dialog/Alert Dialog/Switch/Checkbox/Radio Group/Calendar/Field where the workflow calls for them. Use Aspect Ratio and accessible asset previews for imagery, and Sonner in addition to persistent feedback. Add official editable primitives as a workflow needs them. Make layout, typography, focus, contrast, and information density consistent in light and dark.
-
-Maintain durable dashboard addresses for server pages and issue, audit-event, and member details. Refresh, browser Back and Forward, server switching, and opening a direct URL must restore the same authorized view. Preserve existing public, OAuth, API, and Discord interaction URLs. Give unknown screens a useful not-found view and preserve authorized navigation when switching servers.
-
-Keep safe view options such as page, sort, filter, and selected tab in validated URL parameters. Use allowlisted keys and values, sensible defaults, and stable canonical paths. Never put credentials, private audit text, or sensitive member filters in a URL. A notification link is only a pointer and must never grant access. Recheck the current user's guild and record authority on the server, including for direct URLs. Clear guild-specific detail and filters when they do not apply to the destination server. Give forged and unauthorized resources the same non-disclosing response where appropriate.
-
-For deep-link sign-in, bind an allowlisted same-origin application path to the OAuth flow and revalidate it before redirecting. Reject external or protocol-relative targets and invalid paths. Keep the Worker and Discord interaction routes outside the SPA fallback, and test a fresh browser load of a nested path through Cloudflare's SPA asset routing.
-
-2. Persist issues and connect them to audit activity
-
-Extend the existing diagnostic engine and Issues view. Save stable server-scoped findings with rule and target identifiers, severity, first seen, last verified, evidence, and a suggested fix. Track open, acknowledged, resolved, and reopened states. Link a finding to its supporting checks and later actions. Retain existing audit history. Support clear filters, search, and a detail sheet with affected scope, expected result, and a direct next step.
-
-Use stable keys and idempotent updates. Only authenticated, authorized operations can acknowledge issues or write audit entries. Failed, incomplete, or rate-limited checks leave last verified evidence intact and visible as stale or unknown. Distinguish confirmed installation loss, no bot access, and unknown results when the source permits it. A page visit must never create an external notification. Separate Intendant's records from Discord-native audit data. If native audit entries are added, label their source and enforce live permission and data retention.
-
-3. Manager notification center and delivery
-
-Build a per-manager in-app inbox with unread state and access scoped to authorized servers. Link each notification to an issue or audit entry the user can still access. Let an authorized manager choose issues and severity, mute individual rules, select a delivery schedule or quiet hours, and see delivery status.
-
-Add opt-in delivery to a verified staff channel with a test action, digest preview, and a delivery log. Implement confirmed high-priority state changes as a separately configurable alert category. Design the subscription model to support opt-in personal delivery such as Discord DMs. Confirm current Discord API behavior before enabling a channel or DM delivery method. Never infer delivery from scheduling. Confirm staff channel audience, permission, and subscription at delivery time. Use allowed_mentions with no broad mentions by default. Do not put member details or private audit evidence in external messages. Respect provider rate limits, deduplicate per issue transition and destination, and reconcile ambiguous outcomes before retrying. Build and test the Workers job/queue path locally or in isolated staging-compatible fixtures. Provide rollback and disable controls.
-
-4. Server members and profiles
-
-Build a guild-scoped, paginated member directory with search, filters for roles and member type, and a profile sheet. Display supported names, global and server-specific avatars, verified banners and decorations, role badges, and authorized activity. Explain partial coverage, permissions and data freshness. Use Discord's documented member endpoints and current privileged intent requirements. Use a typed fixture set for states that cannot be reached in a preview. Do not make up member counts, full enumeration, effective permissions, or profiles.
-
-Include a read-only explanation for one selected member and channel where supported. Show which roles or overwrites account for a permission result, what inputs are missing, and which settings the manager should review. Require the operator to have access to the channel. For future role edits, require a specific preview and confirmation under Discord role hierarchy, then verify and audit the result. Never expose hidden channels via the bot's Administrator grant.
-
-5. Appearance, avatars and effects
-
-Show live Discord server icons, banners, and splashes when available. Use the documented static CDN formats and graceful fallbacks. Build an Intendant Appearance workspace with server-specific brand presets, asset previews, backgrounds, avatar frames, and accessible animation or profile effects that Intendant owns. Show desktop and mobile previews, provide save/reset, and honor reduced motion. Persist settings with server scope, versions, and authorization. Guard uploads with size, type, and storage controls.
-
-Clearly separate what Discord displays from what Intendant styles. Render native avatar decorations only from supported Discord data and assets. Verify which server-owned fields and which current bot-member avatar, banner, bio, or nickname fields the official API can modify before adding a Discord settings action. Show a preview and audit supported writes. Preserve an honest unavailable or Intendant-only alternative when an API does not expose the exact feature. Never imply that an Intendant overlay changes someone's Discord account.
-
-Implementation and review
-
-Keep React, TypeScript, Vite, Tailwind, editable shadcn/ui, Cloudflare Workers, and D1. Extend the existing live adapter and Worker authorization rather than replacing them. Keep OAuth, interaction signing, Discord Administrator requirement, role hierarchy checks, and guild data isolation. Add migrations and runtime checks for schema changes. Keep test fixtures and simulated auth outside the production bundle. Use npm run dev for the fixture UI and npm run dev:worker for the real Worker development path. Do not connect to real services from fixtures.
-
-Implement as much of the requested work as the sources and environment support. For any blocked integration, record the exact missing input, endpoint behavior, or dependency and continue with independent work. Avoid dead buttons and fabricated success. Retain the current GitHub repository and prepare your changes on a review branch. Do not merge or deploy to production, change live role assignments, or put credentials in the prompt or repository.
-
-Run npm ci, npm run lint, npm run typecheck, npm test, and npm run build. Test two servers for data isolation, missing and revoked access, stale issue checks, open-to-resolved transitions, duplicate alerts, disabled delivery, unsafe mentions, avatar/banner fallbacks, and keyboard/mobile responsiveness. Add route tests for initial deep links, reload, Back and Forward, sign-in return, invalid filters, unauthorized links, and server switches with stale detail. Return the working diff, migration and deployment instructions, before/after screenshots when available, and the checks actually run. Label fixture, local Worker, and live validation separately.
-
-Before handing back to Codex, update the status table and Session handoff section in docs/ai-studio/README.md. State what shipped on the review branch, what is partial, and what remains. Provide the exact branch, final commit or ZIP, tests and screenshots, the order for applying migrations, and the next task that can proceed independently. Keep existing history and product plans. Reviewable increments are preferred over one unverified rewrite.
-```
+Update the status table and Session handoff after each milestone. Include source commit, final branch or export, checks actually performed, migration and binding requirements, and the remaining risks or work.
 
 ## Session handoff
 
