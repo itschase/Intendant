@@ -57,7 +57,7 @@ const EXPIRES = Date.parse('2026-12-06T00:00:00Z');
 const ACTION = 'social.youtube_thumbnail_backfill.dec05';
 
 export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) {
-  if (Date.now() >= EXPIRES) return;
+  if (Date.now() >= EXPIRES) return { outcomes: [], deferred: false };
   const { results } = await env.DB.prepare(
     "SELECT DISTINCT p.id,p.discord_message_id,p.webhook_id,p.payload_snapshot_json,e.external_event_id AS event_id " +
     "FROM embed_publications p JOIN social_alert_deliveries d ON d.publication_id=p.id AND d.guild_id=p.guild_id " +
@@ -67,9 +67,12 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
     "p.status IN ('sent','edited') AND p.discord_message_id IS NOT NULL AND p.webhook_id IS NOT NULL AND e.provider='youtube' AND " +
     "NOT EXISTS(SELECT 1 FROM guild_audit_events a WHERE a.id=?||p.id) ORDER BY p.id LIMIT 5",
   ).bind(GUILD, CHANNEL, AUTHORIZED_BEFORE, ACTION + ':').all<Candidate>();
+  const outcomes: string[] = [];
+  let deferred = false;
   for (const row of results) {
-    const result = await repair(row).catch(() => 'retry');
-    if (result === 'retry') break;
+    const result = await repair(row).catch(() => 'retry unexpected repair failure');
+    if (result.startsWith('retry')) { outcomes.push(result); deferred = true; break; }
+    outcomes.push(result);
     await insertAuditEventIdempotent(env.DB, {
       id: ACTION + ':' + row.id, guildId: GUILD, interactionId: null, source: 'dashboard',
       action: ACTION, actorUserId: 'system_social', actorLabel: 'Intendant',
@@ -78,6 +81,8 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
       detail: { publicationId: row.id, result }, createdAt: new Date().toISOString(),
     });
   }
+
+  return { outcomes, deferred };
 
   async function repair(row: Candidate): Promise<string> {
     if (!/^\d{17,20}$/.test(row.discord_message_id)) return 'invalid message';
@@ -92,7 +97,7 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
     const webhookId = webhook.record.discordWebhookId;
     const url = 'https://discord.com/api/v10/webhooks/' + webhookId + '/' + encodeURIComponent(webhook.decryptedToken) + '/messages/' + row.discord_message_id;
     const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(4000) });
-    if (response.status === 429 || response.status >= 500) return 'retry';
+    if (response.status === 429 || response.status >= 500) return 'retry Discord read ' + response.status;
     if (!response.ok) {
       const errorBody = await response.json<{ code?: number }>().catch(() => null);
       return response.status === 404 && errorBody?.code === 10008 ? 'deleted' : 'Discord read failed ' + response.status;
@@ -109,7 +114,7 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ components: updated, allowed_mentions: { parse: [], roles: [], users: [], replied_user: false } }),
       });
-      if (edit.status === 429 || edit.status >= 500) return 'retry';
+      if (edit.status === 429 || edit.status >= 500) return 'retry Discord edit ' + edit.status;
       if (!edit.ok) {
         const errorBody = await edit.json<{ code?: number }>().catch(() => null);
         return edit.status === 404 && errorBody?.code === 10008 ? 'deleted' : 'Discord edit failed ' + edit.status;
