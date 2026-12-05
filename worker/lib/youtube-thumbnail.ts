@@ -11,6 +11,30 @@ export function youtubeThumbnailUrl(videoId: string, size: 'mqdefault' | 'maxres
   return /^[A-Za-z0-9_-]{11}$/.test(videoId) ? `https://i.ytimg.com/vi/${videoId}/${size}.jpg` : '';
 }
 
+export function findSavedYouTubeMaxres(components: unknown, videoId: string): string | undefined {
+  if (!Array.isArray(components)) return;
+  for (const block of components) {
+    if (block?.type === 17 && Array.isArray(block.components)) {
+      for (const child of block.components) {
+        if (child?.type !== 12 || !Array.isArray(child.items)) continue;
+        const url = findMaxresItem(child.items, videoId);
+        if (url) return url;
+      }
+    } else if (block?.type === 12 && Array.isArray(block.items)) {
+      const url = findMaxresItem(block.items, videoId);
+      if (url) return url;
+    }
+  }
+}
+function findMaxresItem(items: unknown[], videoId: string): string | undefined {
+  for (const item of items) {
+    const url = (item as { media?: { url?: unknown } } | null)?.media?.url;
+    if (typeof url === 'string' && url.endsWith('/maxresdefault.jpg') && youtubeVideoIdFromThumbnail(url) === videoId) {
+      return youtubeThumbnailUrl(videoId, 'maxresdefault');
+    }
+  }
+}
+
 // Only probe YouTube's fixed CDN path; its 404 placeholder is itself a JPEG.
 export async function resolveYouTubeThumbnail(videoId: string, fetcher: FetchLike): Promise<string> {
   const max = youtubeThumbnailUrl(videoId, 'maxresdefault');

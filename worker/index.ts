@@ -1,8 +1,6 @@
 import type { FetchLike } from './lib/discord-api';
-import { errorResponse, jsonResponse } from './lib/http';
-import { constantTimeEqual } from './lib/crypto';
+import { errorResponse } from './lib/http';
 import { runScheduledTasks } from './lib/social-providers';
-import { runYouTubeThumbnailBackfill, THUMBNAIL_BACKFILL_CRON } from './lib/youtube-thumbnail-backfill';
 import {
   handleAuthCallback,
   handleAuthLogin,
@@ -83,27 +81,12 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
 
   return {
     async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
-      if (_event.cron === THUMBNAIL_BACKFILL_CRON) return; // Superseded by the direct repair run.
       await runScheduledTasks(env, fetcher);
     },
 
     async fetch(request: Request, env: Env): Promise<Response> {
       const url = new URL(request.url);
       const { pathname } = url;
-
-      // Short-lived, capability-scoped command for the already authorized repair.
-      // The secret is never in the repo or URL; no client can choose the target.
-      if (pathname === '/api/ops/youtube-cover-repair') {
-        const key = request.headers.get('X-Intendant-Repair-Key') ?? '';
-        if (request.method === 'POST' && Date.now() < Date.parse('2026-12-05T23:15:00Z') && /^[a-f0-9]{64}$/.test(key)) {
-          const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
-          const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-          if (constantTimeEqual(hex, 'ad5a7427a63726e986d50633aed7c0bcee949af3bc74c4de52a451518adfa796')) {
-            return jsonResponse(await runYouTubeThumbnailBackfill(env, fetcher), { headers: { 'Cache-Control': 'no-store' } });
-          }
-        }
-        return errorResponse(404, 'Not found.', 'NOT_FOUND');
-      }
 
       if (pathname === '/interactions') {
         if (request.method !== 'POST') {

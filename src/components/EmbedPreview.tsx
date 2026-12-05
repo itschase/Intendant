@@ -122,7 +122,7 @@ function V2BlockPreview({
               {src ? (
                 <img
                   src={src}
-                  alt={item.description || 'Gallery media'}
+                  alt={item.description || (item.id === 'social-video-cover-image' ? '' : 'Gallery media')}
                   className={socialComposer ? "aspect-video w-full object-contain" : "h-32 w-full object-cover"}
                   referrerPolicy="no-referrer"
                 />

@@ -5,7 +5,7 @@ import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verify
 import { editPublishedDiscordMessage, resolveWorkerAppOrigin } from '../lib/publisher';
 import { canViewerSeeChannel, parseRawBits } from '../lib/roles';
 import { buildSocialEventVariables, type NormalizedSocialEvent } from '../lib/social-providers';
-import { resolveYouTubeThumbnail } from '../lib/youtube-thumbnail';
+import { findSavedYouTubeMaxres, resolveYouTubeThumbnail } from '../lib/youtube-thumbnail';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
@@ -98,7 +98,8 @@ export async function handleSocialDeliveryMessageEdit(
   if (!row) return errorResponse(404, 'This sent alert is not available to edit.', 'NOT_FOUND');
 
   const historicalEvent = readHistoricalEvent(row);
-  const message = readSocialAlertMessage(parseObject(row.payload_snapshot_json)?.socialMessage)
+  const snapshot = parseObject(row.payload_snapshot_json);
+  const message = readSocialAlertMessage(snapshot?.socialMessage)
     ?? readSocialAlertMessage(parseObject(row.revision_payload_json)?.socialMessage);
   if (!message || !historicalEvent) {
     return errorResponse(409, 'This older alert does not have a saved message layout to edit.', 'MESSAGE_NOT_EDITABLE');
@@ -127,7 +128,9 @@ export async function handleSocialDeliveryMessageEdit(
   }
 
   if (historicalEvent.provider === 'youtube' && historicalEvent.thumbnailUrl) {
-    historicalEvent.thumbnailUrl = await resolveYouTubeThumbnail(historicalEvent.externalEventId, fetcher);
+    const payload = snapshot?.discordPayload as { components?: unknown } | undefined;
+    historicalEvent.thumbnailUrl = findSavedYouTubeMaxres(payload?.components, historicalEvent.externalEventId)
+      ?? await resolveYouTubeThumbnail(historicalEvent.externalEventId, fetcher);
   }
   const variables = { 'server.id': guildId, 'server.name': authz.guild.name, ...buildSocialEventVariables(historicalEvent) };
   const response: SocialDeliveryMessageDetails = {

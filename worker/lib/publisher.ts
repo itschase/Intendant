@@ -273,7 +273,7 @@ export async function publishTemplateRevisionToDiscord(
   const renderedResult = validateAndRenderEmbedDraft({
     messageMode: revision.messageMode,
     draft: revision.messageMode === 'components_v2' && params.youtubeThumbnailUrl
-      ? withYouTubeAlertThumbnail(revision.payload, params.youtubeThumbnailUrl, mergedVariables['event.title'])
+      ? withYouTubeAlertThumbnail(revision.payload, params.youtubeThumbnailUrl)
       : revision.payload,
     variables: mergedVariables,
     senderMode: params.senderMode,
@@ -767,7 +767,7 @@ export async function editPublishedDiscordMessage(params: {
   const nowIso = new Date().toISOString();
   const socialDraft = socialOverride && buildSocialAlertDraft(socialOverride.message);
   const draft = socialDraft && socialOverride?.youtubeThumbnailUrl
-    ? withYouTubeAlertThumbnail(socialDraft, socialOverride.youtubeThumbnailUrl, params.variables?.['event.title'])
+    ? withYouTubeAlertThumbnail(socialDraft, socialOverride.youtubeThumbnailUrl)
     : socialDraft || revision.payload;
   const rendered = validateAndRenderEmbedDraft({
     messageMode: revision.messageMode,

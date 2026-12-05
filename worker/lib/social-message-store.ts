@@ -6,7 +6,7 @@ export function prepareSocialAlertMessage(message: SocialAlertMessage, provider:
   const draft = buildSocialAlertDraft(message);
   const vars = socialAlertPreviewVars(provider);
   const previewDraft = provider === 'youtube' && vars['media.thumbnail_url']
-    ? withYouTubeAlertThumbnail(draft, vars['media.thumbnail_url'], vars['event.title']) : draft;
+    ? withYouTubeAlertThumbnail(draft, vars['media.thumbnail_url']) : draft;
   const validation = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: previewDraft, variables: vars });
   return { draft, vars, error: validation.valid ? null : validation.errors.map((e) => e.message).join(' ') };
 }

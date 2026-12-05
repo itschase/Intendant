@@ -91,7 +91,7 @@ export function SocialAlertComposer({
   const draft = buildSocialAlertDraft(value);
   const validation = validateAndRenderEmbedDraft({
     messageMode: 'components_v2',
-    draft: provider === 'youtube' ? withYouTubeAlertThumbnail(draft, variables['media.thumbnail_url'], variables['event.title']) : draft,
+    draft: provider === 'youtube' ? withYouTubeAlertThumbnail(draft, variables['media.thumbnail_url']) : draft,
     variables,
   });
   const set = (patch: Partial<SocialAlertMessage>) => onChange({ ...value, ...patch });

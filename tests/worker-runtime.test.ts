@@ -2628,11 +2628,12 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(firstTest.status).toBe(200);
     const testDelivery = (await firstTest.json() as YouTubeUploadSendResult).deliveries.find((item) => item.isTest && item.eventTitle === 'Recorded channel upload')!;
     expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('Recorded channel upload');
-    expect(lastPostedChannelMessageBody).toMatchObject({ components: [{ type: 17, components: expect.arrayContaining([{ type: 12, items: [{ media: { url: 'https://i.ytimg.com/vi/pastClip001/maxresdefault.jpg' }, description: 'YouTube thumbnail: Recorded channel upload', spoiler: false }] }]) }] });
+    expect(lastPostedChannelMessageBody).toMatchObject({ components: [{ type: 17, components: expect.arrayContaining([{ type: 12, items: [{ media: { url: 'https://i.ytimg.com/vi/pastClip001/maxresdefault.jpg' }, spoiler: false }] }]) }] });
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [] } });
     const firstPast = await sendPast('post', 'pastClip001', movedChannel, { pingRoles: true });
     expect(firstPast.status, await firstPast.clone().text()).toBe(200);
     expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('https://i.ytimg.com/vi/pastClip001/maxresdefault.jpg');
+    expect(JSON.stringify(lastPostedChannelMessageBody)).not.toContain('YouTube thumbnail:');
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [ALDER_ID.slice(0, 15) + '101'] } });
     const repeatPast = await sendPast('post');
     expect(await repeatPast.json()).toMatchObject({ ok: true, alreadyPosted: true });

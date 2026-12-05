@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { resolveYouTubeThumbnail } from '../worker/lib/youtube-thumbnail';
-import { matchesAuthoredComponents, upgradeVideoGallery } from '../worker/lib/youtube-thumbnail-backfill';
+import { findSavedYouTubeMaxres, resolveYouTubeThumbnail } from '../worker/lib/youtube-thumbnail';
 const id = 'hLUJo_DYSQg';
 const initial = 'https://i.ytimg.com/vi/' + id + '/hqdefault.jpg';
 const max = 'https://i.ytimg.com/vi/' + id + '/maxresdefault.jpg';
@@ -14,17 +13,11 @@ describe('YouTube thumbnail delivery and backfill', () => {
     expect(await resolveYouTubeThumbnail('../bad', missing)).toBe('');
     expect(missing).toHaveBeenCalledTimes(1);
   });
-  it('changes only the matching gallery and refuses divergent or ambiguous payloads', () => {
-    const original = [{ type: 10, content: '<@&123>' }, { type: 17, accent_color: 123, components: [
-      { type: 10, content: 'User-edited text' },
-      { type: 12, items: [{ media: { url: initial }, description: 'Alt text' }] },
-      { type: 1, components: [{ type: 2, label: 'Watch', url: 'https://www.youtube.com/watch?v=' + id }] },
-    ] }];
-    const upgraded = JSON.parse(JSON.stringify(original).replace(initial, max));
-    expect(upgradeVideoGallery(original, id, max)).toEqual(upgraded);
-    expect(upgradeVideoGallery(upgraded, id, max)).toBeUndefined();
-    expect(upgradeVideoGallery([...original, ...original], id, max)).toBeUndefined();
-    expect(matchesAuthoredComponents([{ id: 2, ...original[0] }, original[1]], original)).toBe(true);
-    expect(matchesAuthoredComponents(upgraded, original)).toBe(false);
+  it('keeps a saved full-resolution cover during a refresh without adopting other media', () => {
+    const card = (url: string) => [{ type: 17, components: [{ type: 12, items: [{ media: { url } }] }] }];
+    expect(findSavedYouTubeMaxres(card(max), id)).toBe(max);
+    expect(findSavedYouTubeMaxres(card(initial), id)).toBeUndefined();
+    expect(findSavedYouTubeMaxres(card(max.replace(id, 'jNQXAC9IVRw')), id)).toBeUndefined();
+    expect(findSavedYouTubeMaxres(card(max.replace('i.ytimg.com', 'example.com')), id)).toBeUndefined();
   });
 });

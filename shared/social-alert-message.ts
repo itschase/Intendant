@@ -51,13 +51,13 @@ export function buildSocialAlertDraft(message: SocialAlertMessage): EmbedMessage
 
 // Older YouTube card snapshots did not carry a media block. Add the event's
 // artwork at render time so no saved rule has to be recreated or migrated.
-export function withYouTubeAlertThumbnail(draft: EmbedMessageDraft, url: string, title?: string): EmbedMessageDraft {
+export function withYouTubeAlertThumbnail(draft: EmbedMessageDraft, url: string): EmbedMessageDraft {
   const message = readSocialAlertMessage((draft as EmbedMessageDraft & { socialMessage?: unknown }).socialMessage);
   if (!message || !(message.showThumbnail ?? message.layout === 'card')) return draft;
   if (!/^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/.test(url)) return draft;
   const gallery: EmbedMessageDraft['componentsV2'][number] = {
     id: 'social-video-cover', type: 'media_gallery',
-    items: [{ id: 'social-video-cover-image', url, description: title ? ('YouTube thumbnail: ' + title).slice(0, 160) : 'YouTube video thumbnail' }],
+    items: [{ id: 'social-video-cover-image', url }],
   };
   const insert = (blocks: EmbedMessageDraft['componentsV2']) => {
     if (blocks.some((block) => block.type === 'media_gallery')) return blocks;

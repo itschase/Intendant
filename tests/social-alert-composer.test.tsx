@@ -27,7 +27,7 @@ describe('Social Alert Composer', () => {
     render(<StrictMode><Editor /></StrictMode>);
     const preview = screen.getByTestId('discord-message-preview');
     expect(await within(preview).findByRole('heading', { name: 'New video from Actual Channel' })).toBeInTheDocument();
-    expect(within(preview).getByRole('img', { name: 'YouTube thumbnail: Actual latest upload' })).toHaveAttribute('src', video.thumbnailUrl);
+    expect(preview.querySelector('img[src="' + video.thumbnailUrl + '"]')).toHaveAttribute('alt', '');
     const body = screen.getByRole('textbox', { name: 'Message text' });
     fireEvent.change(body, { target: { value: '**{{event.title}}** {{source.handle}} {{event.summary}} {{event.type}} {{event.category}} <script>text</script>' } });
     expect(within(preview).getByText('Actual latest upload').tagName).toBe('STRONG');
