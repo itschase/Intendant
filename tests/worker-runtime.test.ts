@@ -538,6 +538,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       return new Response(null, { status: 204 });
     }
 
+    if (url === 'https://i.ytimg.com/vi/pastClip001/maxresdefault.jpg' && init?.method === 'HEAD') {
+      return new Response(null, { headers: { 'Content-Type': 'image/jpeg' } });
+    }
     if (url === 'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890abcdefghijkl') {
       return new Response('<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015"><entry><yt:videoId>pastClip001</yt:videoId><yt:channelId>UC1234567890abcdefghijkl</yt:channelId><title>Recorded channel upload</title><author><name>Alder Creator</name></author><published>2026-11-01T00:00:00Z</published></entry></feed>', { headers: { 'Content-Type': 'application/atom+xml' } });
     }
@@ -2625,11 +2628,11 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(firstTest.status).toBe(200);
     const testDelivery = (await firstTest.json() as YouTubeUploadSendResult).deliveries.find((item) => item.isTest && item.eventTitle === 'Recorded channel upload')!;
     expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('Recorded channel upload');
-    expect(lastPostedChannelMessageBody).toMatchObject({ components: [{ type: 17, components: expect.arrayContaining([{ type: 12, items: [{ media: { url: 'https://i.ytimg.com/vi/pastClip001/hqdefault.jpg' }, description: 'YouTube thumbnail: Recorded channel upload', spoiler: false }] }]) }] });
+    expect(lastPostedChannelMessageBody).toMatchObject({ components: [{ type: 17, components: expect.arrayContaining([{ type: 12, items: [{ media: { url: 'https://i.ytimg.com/vi/pastClip001/maxresdefault.jpg' }, description: 'YouTube thumbnail: Recorded channel upload', spoiler: false }] }]) }] });
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [] } });
     const firstPast = await sendPast('post', 'pastClip001', movedChannel, { pingRoles: true });
     expect(firstPast.status, await firstPast.clone().text()).toBe(200);
-    expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('https://i.ytimg.com/vi/pastClip001/hqdefault.jpg');
+    expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('https://i.ytimg.com/vi/pastClip001/maxresdefault.jpg');
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [ALDER_ID.slice(0, 15) + '101'] } });
     const repeatPast = await sendPast('post');
     expect(await repeatPast.json()).toMatchObject({ ok: true, alreadyPosted: true });
@@ -2647,7 +2650,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     };
     expect(originalAlert.previewVariables).toMatchObject({
       'event.title': 'Recorded channel upload',
-      'media.thumbnail_url': 'https://i.ytimg.com/vi/pastClip001/hqdefault.jpg',
+      'media.thumbnail_url': 'https://i.ytimg.com/vi/pastClip001/maxresdefault.jpg',
     });
     const proposed = { ...originalAlert.message, title: '', body: 'Updated once: {{event.title}}', introText: 'A correction' };
     const patchOldAlert = (csrf?: string) => handler.fetch(new Request(editPath, {

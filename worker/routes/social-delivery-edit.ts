@@ -5,6 +5,7 @@ import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verify
 import { editPublishedDiscordMessage, resolveWorkerAppOrigin } from '../lib/publisher';
 import { canViewerSeeChannel, parseRawBits } from '../lib/roles';
 import { buildSocialEventVariables, type NormalizedSocialEvent } from '../lib/social-providers';
+import { resolveYouTubeThumbnail } from '../lib/youtube-thumbnail';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
@@ -96,6 +97,9 @@ export async function handleSocialDeliveryMessageEdit(
   if (!row) return errorResponse(404, 'This sent alert is not available to edit.', 'NOT_FOUND');
 
   const historicalEvent = readHistoricalEvent(row);
+  if (historicalEvent?.provider === 'youtube' && historicalEvent.thumbnailUrl) {
+    historicalEvent.thumbnailUrl = await resolveYouTubeThumbnail(historicalEvent.externalEventId, fetcher);
+  }
   const message = readSocialAlertMessage(parseObject(row.payload_snapshot_json)?.socialMessage)
     ?? readSocialAlertMessage(parseObject(row.revision_payload_json)?.socialMessage);
   if (!message || !historicalEvent) {

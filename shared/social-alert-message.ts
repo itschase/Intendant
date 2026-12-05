@@ -91,5 +91,5 @@ export function socialAlertPreviewVars(provider: SocialProviderId): TemplateSamp
     'source.handle': '@example', 'event.summary': 'The latest update from ' + name,
     'event.category': provider === 'youtube' ? 'YouTube Upload' : 'Creator Activity',
     'event.type': provider === 'youtube' ? 'upload' : 'post', 'timestamp.iso': '2026-01-01T00:00:00Z',
-    ...(provider === 'youtube' ? { 'media.thumbnail_url': 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg' } : {}) };
+    ...(provider === 'youtube' ? { 'media.thumbnail_url': 'https://i.ytimg.com/vi/jNQXAC9IVRw/mqdefault.jpg' } : {}) };
 }

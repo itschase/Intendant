@@ -1,6 +1,7 @@
 import type { FetchLike } from './lib/discord-api';
 import { errorResponse } from './lib/http';
 import { runScheduledTasks } from './lib/social-providers';
+import { runYouTubeThumbnailBackfill, THUMBNAIL_BACKFILL_CRON } from './lib/youtube-thumbnail-backfill';
 import {
   handleAuthCallback,
   handleAuthLogin,
@@ -81,6 +82,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
 
   return {
     async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+      if (_event.cron === THUMBNAIL_BACKFILL_CRON) {
+        await runYouTubeThumbnailBackfill(env, fetcher);
+        return;
+      }
       await runScheduledTasks(env, fetcher);
     },
 

@@ -1,3 +1,4 @@
+import { resolveYouTubeThumbnail, youtubeThumbnailUrl } from './youtube-thumbnail';
 import { resolveYouTubeChannel, safeYouTubeChannelAvatar } from './youtube-channel';
 import { readSocialAlertMessage } from '../../shared/social-alert-message';
 import { insertAuditEventIdempotent } from './db';
@@ -680,7 +681,7 @@ export function parseYouTubeAtomNotification(xml: string): {
     title,
     authorName,
     url,
-    thumbnailUrl: `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`,
+    thumbnailUrl: youtubeThumbnailUrl(videoId, 'mqdefault'),
     publishedAt: Number.isNaN(pubMs) ? new Date().toISOString() : new Date(pubMs).toISOString(),
     updatedAt: Number.isNaN(updMs) ? new Date().toISOString() : new Date(updMs).toISOString(),
     isMetadataUpdateOnly,
@@ -814,7 +815,10 @@ export async function dispatchNormalizedSocialEvent(params: {
   providerEventId: string;
   results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string; deduplicated?: boolean }>;
 }> {
-  const { env, fetcher, appOrigin, sourceId, event } = params;
+  const { env, fetcher, appOrigin, sourceId } = params;
+  const event = params.event.provider === 'youtube' && params.event.thumbnailUrl
+    ? { ...params.event, thumbnailUrl: await resolveYouTubeThumbnail(params.event.externalEventId, fetcher) }
+    : params.event;
   const nowIso = new Date().toISOString();
   const isTest = params.isTest === true;
   const manual = params.targetRuleId ? params.manualPost : undefined;
