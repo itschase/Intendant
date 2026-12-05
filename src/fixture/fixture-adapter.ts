@@ -1666,19 +1666,41 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     return { videos, channelId: rule.channelId, channelName: rule.channelName, roleCount: rule.allowRoleMentions.length };
   }
 
+  async deleteSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const social = this.socialByGuild[guildId];
+    const delivery = social?.deliveries.find((item) => item.id === deliveryId && item.discordMessageId);
+    if (!delivery) throw new AdapterError(404, 'UNKNOWN', 'Social alert message not found.');
+    delivery.messageRemoved = true;
+    return { ok: true, deliveries: deepClone(social.deliveries) };
+  }
+
+  private readonly fixtureResendAttempts = new Set<string>();
+
   async sendYouTubeUpload(guildId: string, ruleId: string, input: YouTubeUploadSendInput): Promise<YouTubeUploadSendResult> {
     const list = await this.getYouTubeUploads(guildId, ruleId);
     const video = list.videos.find((option) => option.id === input.videoId);
     if (!video || input.expectedChannelId !== list.channelId) throw new AdapterError(409, 'UNKNOWN', 'Video or channel changed.');
-    if (input.mode === 'post' && video.alreadyPosted) {
+    const attemptKey = [guildId, ruleId, video.id, input.resendId].join(':');
+    if (input.mode === 'post' && video.alreadyPosted && (!input.resendId || this.fixtureResendAttempts.has(attemptKey))) {
       const social = this.socialByGuild[guildId];
       return { ok: true, alreadyPosted: true, rules: deepClone(social.rules), deliveries: deepClone(social.deliveries) };
     }
-    const result = await this.testSocialRule(guildId, ruleId);
     const social = this.socialByGuild[guildId];
-    if (social.deliveries[0]) social.deliveries[0].eventTitle = video.title;
-    if (input.mode === 'post') this.postedFixtureUploads.add(ruleId + ':' + video.id);
-    return { ...result, deliveries: deepClone(social.deliveries) };
+    const previous = input.replacePrevious ? social.deliveries.find((item) =>
+      item.ruleId === ruleId && item.eventTitle === video.title && item.isTest === (input.mode === 'test') &&
+      item.discordMessageId && !item.messageRemoved) : undefined;
+    const result = await this.testSocialRule(guildId, ruleId);
+    if (social.deliveries[0]) {
+      social.deliveries[0].eventTitle = video.title;
+      social.deliveries[0].isTest = input.mode === 'test';
+    }
+    if (result.ok && input.mode === 'post') {
+      this.postedFixtureUploads.add(ruleId + ':' + video.id);
+      if (input.resendId) this.fixtureResendAttempts.add(attemptKey);
+    }
+    if (result.ok && previous) previous.messageRemoved = true;
+    return { ...result, cleanupNotice: result.ok && previous ? 'Previous message removed.' : undefined, deliveries: deepClone(social.deliveries) };
   }
 
   async testSocialRule(
@@ -1699,6 +1721,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       provider: rule.provider,
       providerEventId: `sim_test_${Date.now()}`,
       eventTitle: `Test alert for ${rule.source.displayName}`,
+      isTest: true,
       publicationId: null,
       status: rule.enabled ? 'sent' : 'paused',
       discordMessageId: rule.enabled ? `88900${Date.now()}` : null,

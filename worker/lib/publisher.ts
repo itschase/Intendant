@@ -205,7 +205,8 @@ export async function publishTemplateRevisionToDiscord(
 
     if (existingRow) {
       const mapped = mapPublicationRow(existingRow);
-      if (mapped.status === 'sent' || mapped.status === 'edited') {
+      if (mapped.status === 'sent' || mapped.status === 'edited' ||
+          (mapped.status === 'deleted' && params.idempotencyKey.startsWith('social:'))) {
         return { ok: true, deduplicated: true, publication: mapped };
       }
       if (mapped.status === 'pending') {
@@ -516,6 +517,7 @@ export async function publishTemplateRevisionToDiscord(
        status = 'pending',
        updated_at = excluded.updated_at
      WHERE embed_publications.status NOT IN ('pending', 'sent', 'edited')
+       AND (embed_publications.status <> 'deleted' OR embed_publications.idempotency_key NOT LIKE 'social:%')
        AND (embed_publications.status <> 'ambiguous' OR ? = 1)`,
   )
     .bind(

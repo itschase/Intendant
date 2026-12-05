@@ -876,6 +876,8 @@ export interface SocialAlertDeliveryRecord {
   provider: SocialProviderId;
   providerEventId: string;
   eventTitle: string;
+  isTest?: boolean;
+  messageRemoved?: boolean;
   publicationId: string | null;
   status:
     | 'pending'
@@ -914,6 +916,7 @@ export interface YouTubeUploadList {
 export interface YouTubeUploadSendResult {
   ok: boolean;
   alreadyPosted?: boolean;
+  cleanupNotice?: string;
   rules: SocialAlertRuleRecord[];
   deliveries: SocialAlertDeliveryRecord[];
 }
@@ -923,6 +926,8 @@ export interface YouTubeUploadSendInput {
   mode: 'test' | 'post';
   expectedChannelId: string;
   pingRoles?: boolean;
+  resendId?: string;
+  replacePrevious?: boolean;
 }
 
 export interface SocialWorkspaceResponse {

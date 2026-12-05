@@ -1,6 +1,6 @@
 import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { AdapterError } from '@/lib/data-adapter';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
   IconBroadcast as BroadcastIcon,
@@ -113,6 +113,7 @@ interface SocialAlertsViewProps {
   onDeleteRule: (ruleId: string) => Promise<void>;
   onTestRule: (ruleId: string) => Promise<void>;
   onLoadUploads?: (ruleId: string) => Promise<YouTubeUploadList>;
+  onRemoveDeliveryMessage?: (deliveryId: string) => Promise<void>;
   onSendUpload?: (ruleId: string, input: YouTubeUploadSendInput) => Promise<YouTubeUploadSendResult>;
   onCheckRuleNow: (ruleId: string) => Promise<{ ok: boolean; message: string } | null>;
 }
@@ -191,6 +192,7 @@ function SocialAlertsBody({
   onDeleteRule,
   onTestRule,
   onLoadUploads,
+  onRemoveDeliveryMessage,
   onSendUpload,
   onCheckRuleNow,
 }: SocialAlertsViewProps & { workspace: SocialWorkspaceResponse }) {
@@ -200,6 +202,9 @@ function SocialAlertsBody({
   const providers = [...workspace.capabilities].sort((a, b) => Number(b.ready) - Number(a.ready));
   const initialProvider = providers.find((item) => item.ready)?.provider ?? ('youtube' as const);
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<SocialAlertRuleRecord | null>(null);
+  const [removeDelivery, setRemoveDelivery] = useState<SocialAlertDeliveryRecord | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [deliveryRule, setDeliveryRule] = useState<SocialAlertRuleRecord | null>(null);
@@ -507,10 +512,11 @@ function SocialAlertsBody({
             <Table className="table-fixed">
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-32">Status</TableHead>
-                  <TableHead>Rule</TableHead>
+                  <TableHead className="w-24 sm:w-32">Status</TableHead>
+                  <TableHead className="hidden sm:table-cell">Rule</TableHead>
                   <TableHead>Event</TableHead>
-                  <TableHead className="w-36">Time</TableHead>
+                  <TableHead className="hidden w-36 sm:table-cell">Time</TableHead>
+                  <TableHead className="w-12 text-right"><span className="sr-only">Actions</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -518,22 +524,32 @@ function SocialAlertsBody({
                   <TableRow key={del.id}>
                     <TableCell>
                       <StatusBadge
-                        tone={deliveryStatusTone(del.status)}
-                        label={del.status.replace('_', ' ')}
+                        tone={del.messageRemoved ? 'unknown' : deliveryStatusTone(del.status)}
+                        label={del.messageRemoved ? 'Removed' : del.status.replaceAll('_', ' ')}
                       />
+                      {del.isTest ? <p className="mt-1 text-xs text-muted-foreground">Test</p> : null}
                     </TableCell>
-                    <TableCell className="whitespace-normal break-words text-sm">
+                    <TableCell className="hidden whitespace-normal break-words text-sm sm:table-cell">
                       <span className="font-medium">{del.ruleName}</span>{' '}
                       <span className="break-words text-xs text-muted-foreground">({del.provider})</span>
                     </TableCell>
                     <TableCell className="whitespace-normal break-words text-sm">
                       <p>{del.eventTitle}</p>
+                      <p className="text-xs text-muted-foreground sm:hidden">{del.ruleName} · {formatLocalTime(del.createdAt)}</p>
                       {del.errorMessage ? (
                         <p className="break-words text-xs text-muted-foreground">{del.errorMessage}</p>
                       ) : null}
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground tabular-nums">
+                    <TableCell className="hidden text-xs text-muted-foreground tabular-nums sm:table-cell">
                       {formatLocalTime(del.createdAt)}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      {onRemoveDeliveryMessage && del.discordMessageId && !del.messageRemoved && (del.status === 'sent' || del.status === 'edited') ? (
+                        <Button size="icon-sm" variant="ghost" aria-label={'Remove Discord message: ' + del.eventTitle}
+                          onClick={() => { setRemoveError(null); setRemoveDelivery(del); }}>
+                          <Trash2 aria-hidden="true" />
+                        </Button>
+                      ) : null}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -563,6 +579,36 @@ function SocialAlertsBody({
           </div>
         </CardContent>
       </Card>
+
+      <AlertDialog open={Boolean(removeDelivery)} onOpenChange={(open) => { if (!open && !removing) setRemoveDelivery(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove this Discord message?</AlertDialogTitle>
+            <AlertDialogDescription>
+              “{removeDelivery?.eventTitle}” will be removed from Discord. The delivery record stays in Intendant.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {removeError ? <p role="alert" className="text-sm text-destructive">{removeError}</p> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={removing}>Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" disabled={removing} onClick={async (event) => {
+              event.preventDefault();
+              if (!removeDelivery || !onRemoveDeliveryMessage || removing) return;
+              setRemoving(true);
+              setRemoveError(null);
+              try {
+                await onRemoveDeliveryMessage(removeDelivery.id);
+                setRemoveDelivery(null);
+                setStatusNotice('Discord message removed.');
+              } catch (err) {
+                setRemoveError(err instanceof Error ? err.message : 'Could not remove the Discord message.');
+              } finally {
+                setRemoving(false);
+              }
+            }}>{removing ? 'Removing…' : 'Remove message'}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {guide ? <ProviderHelp provider={guide} cap={providers.find((cap) => cap.provider === guide)} onClose={() => setGuide(null)} /> : null}
       {uploadsRule && onLoadUploads && onSendUpload ? (
@@ -832,6 +878,7 @@ function AlertMessageEditor({ provider, value, onChange }: {
   value: SocialAlertMessage;
   onChange: (next: SocialAlertMessage) => void;
 }) {
+  const editorId = useId();
   const [width, setWidth] = useState<'desktop' | 'mobile'>('desktop');
   const variables = socialAlertPreviewVars(provider);
   const draft = buildSocialAlertDraft(value);
@@ -845,43 +892,43 @@ function AlertMessageEditor({ provider, value, onChange }: {
   return (
     <fieldset className="min-w-0 space-y-3 rounded-md border border-border p-3">
       <legend className="px-1 text-sm font-medium">Alert message</legend>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="min-w-0 space-y-1 text-sm">
-          <span>Layout preset</span>
-          <select className="block h-8 w-full rounded-md bg-input/50 px-2" value={value.layout}
-            onChange={(e) => {
-              const layout = e.target.value === 'compact' ? 'compact' : 'card';
-              set({ layout });
-            }}>
-            <option value="card">Alert card</option>
-            <option value="compact">Compact update</option>
-          </select>
-        </label>
-        <Button className="self-end sm:justify-self-end" type="button" variant="outline" size="sm"
+      <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="min-w-0 space-y-1.5">
+          <Label htmlFor={editorId + '-layout'}>Layout preset</Label>
+          <Select value={value.layout} onValueChange={(layout) => set({ layout: layout === 'compact' ? 'compact' : 'card' })}>
+            <SelectTrigger id={editorId + '-layout'} className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent position="popper" align="start">
+              <SelectItem value="card">Alert card</SelectItem>
+              <SelectItem value="compact">Compact update</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <Button className="justify-self-start" type="button" variant="outline"
           onClick={() => onChange(socialMessagePreset(provider, value.layout))}>Reset to provider preset</Button>
       </div>
-      <label className="block min-w-0 space-y-1 text-sm">
-        <span>Heading</span>
-        <Input value={value.title} maxLength={250} onChange={(e) => set({ title: e.target.value })} />
-      </label>
-      <label className="block min-w-0 space-y-1 text-sm">
-        <span>Message text</span>
-        <Textarea value={value.body} maxLength={3000} rows={3} onChange={(e) => set({ body: e.target.value })} />
-      </label>
-      <p className="break-words text-xs text-muted-foreground">
-        {'Use {{author.name}}, {{source.name}}, or {{event.title}} to fill in each alert automatically.'}
-      </p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="min-w-0 space-y-1 text-sm">
-          <span>Link button label (optional)</span>
-          <Input maxLength={80} value={value.linkLabel} onChange={(e) => set({ linkLabel: e.target.value })} />
-        </label>
+      <div className="min-w-0 space-y-1.5">
+        <Label htmlFor={editorId + '-heading'}>Heading</Label>
+        <Input id={editorId + '-heading'} value={value.title} maxLength={250} onChange={(e) => set({ title: e.target.value })} />
+      </div>
+      <div className="min-w-0 space-y-1.5">
+        <Label htmlFor={editorId + '-body'}>Message text</Label>
+        <Textarea id={editorId + '-body'} aria-describedby={editorId + '-variables'} value={value.body} maxLength={3000} rows={3}
+          onChange={(e) => set({ body: e.target.value })} />
+        <p id={editorId + '-variables'} className="break-words text-xs text-muted-foreground">
+          {'Use {{author.name}}, {{source.name}}, or {{event.title}} to fill in each alert automatically.'}
+        </p>
+      </div>
+      <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
+        <div className="min-w-0 space-y-1.5">
+          <Label htmlFor={editorId + '-link'}>Link button label (optional)</Label>
+          <Input id={editorId + '-link'} maxLength={80} value={value.linkLabel} onChange={(e) => set({ linkLabel: e.target.value })} />
+        </div>
         {value.layout === 'card' ? (
-          <label className="min-w-0 space-y-1 text-sm">
-            <span>Card accent</span>
-            <Input type="color" className="w-16 cursor-pointer p-1" value={value.accentColor}
+          <div className="min-w-0 space-y-1.5">
+            <Label htmlFor={editorId + '-accent'}>Card accent</Label>
+            <Input id={editorId + '-accent'} type="color" className="block w-full cursor-pointer px-2 py-1" value={value.accentColor}
               onChange={(e) => set({ accentColor: e.target.value })} />
-          </label>
+          </div>
         ) : null}
       </div>
       {provider === 'youtube' ? (
@@ -1063,6 +1110,8 @@ function RecentYouTubeUploads({ rule, onClose, onLoad, onSend }: {
   const [notice, setNotice] = useState('');
   const [confirmPost, setConfirmPost] = useState(false);
   const [ping, setPing] = useState(false);
+  const [replacePrevious, setReplacePrevious] = useState(false);
+  const resendAttempt = useRef<string | undefined>(undefined);
   const [generation, setGeneration] = useState(0);
   // Keep callbacks stable across delivery-history refreshes.
   const loader = useRef(onLoad);
@@ -1081,14 +1130,26 @@ function RecentYouTubeUploads({ rule, onClose, onLoad, onSend }: {
   }, [rule.id, generation]);
   const video = list?.videos.find((item) => item.id === selected);
   async function send(mode: YouTubeUploadSendInput['mode']) {
-    if (!video || !list || busy || (mode === 'post' && video.alreadyPosted)) return;
+    if (!video || !list || busy) return;
+    if (mode === 'post' && video.alreadyPosted) resendAttempt.current ??= crypto.randomUUID();
     setBusy(true);
     setError('');
     setNotice('');
     try {
-      const result = await onSend(rule.id, { videoId: video.id, mode, expectedChannelId: list.channelId, pingRoles: mode === 'post' && ping });
+      const result = await onSend(rule.id, {
+        videoId: video.id, mode, expectedChannelId: list.channelId, pingRoles: mode === 'post' && ping,
+        resendId: mode === 'post' && video.alreadyPosted ? resendAttempt.current : undefined,
+        replacePrevious,
+      });
       if (!result.ok) throw new Error('The alert was not sent. Check delivery history.');
-      setNotice(mode === 'test' ? 'Test sent without role pings.' : result.alreadyPosted ? 'This upload had already been posted.' : 'Video posted to #' + list.channelName + '.');
+      const sentNotice = mode === 'test' ? 'Test sent without role pings.'
+        : result.alreadyPosted ? 'This send was already recorded.'
+        : (video.alreadyPosted ? 'Video resent to #' : 'Video posted to #') + list.channelName + '.';
+      setNotice([sentNotice, result.cleanupNotice].filter(Boolean).join(' '));
+      resendAttempt.current = undefined;
+      setConfirmPost(false);
+      setPing(false);
+      setReplacePrevious(false);
       if (mode === 'post') {
         setList((previous) => previous ? { ...previous, videos: previous.videos.map((item) => item.id === video.id ? { ...item, alreadyPosted: true } : item) } : previous);
       }
@@ -1096,8 +1157,6 @@ function RecentYouTubeUploads({ rule, onClose, onLoad, onSend }: {
       setError(err instanceof Error ? err.message : 'Could not send this video.');
     } finally {
       setBusy(false);
-      setConfirmPost(false);
-      setPing(false);
     }
   }
   return (
@@ -1115,7 +1174,7 @@ function RecentYouTubeUploads({ rule, onClose, onLoad, onSend }: {
         {list && list.videos.length > 0 ? (
           <div className="min-w-0 space-y-3">
             <Label htmlFor="recent-youtube-video">Video</Label>
-            <Select value={selected} onValueChange={(id) => { setSelected(id); setConfirmPost(false); setPing(false); setNotice(''); setError(''); }}>
+            <Select value={selected} disabled={busy || confirmPost} onValueChange={(id) => { setSelected(id); setPing(false); setReplacePrevious(false); resendAttempt.current = undefined; setNotice(''); setError(''); }}>
               <SelectTrigger id="recent-youtube-video" className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent className="max-w-[min(30rem,calc(100vw-2rem))]">
                 {list.videos.map((item) => <SelectItem key={item.id} value={item.id}>{item.title}{item.alreadyPosted ? ' (posted)' : ''}</SelectItem>)}
@@ -1132,18 +1191,27 @@ function RecentYouTubeUploads({ rule, onClose, onLoad, onSend }: {
             ) : null}
             {confirmPost ? (
               <div className="space-y-2 rounded-md border border-border p-3 text-sm">
-                <p>Post this video in <strong>#{list.channelName}</strong> now?</p>
-                {list.roleCount > 0 ? <label className="flex items-center gap-2"><Checkbox checked={ping} onCheckedChange={(checked) => setPing(checked === true)} />Ping the roles configured on this alert</label> : null}
+                <p>{video?.alreadyPosted ? 'Resend' : 'Post'} this video in <strong>#{list.channelName}</strong> now?</p>
+                {list.roleCount > 0 ? <label className="flex items-center gap-2"><Checkbox disabled={busy} checked={ping} onCheckedChange={(checked) => setPing(checked === true)} />Ping the roles configured on this alert</label> : null}
+                {video?.alreadyPosted ? <label className="flex items-center gap-2"><Checkbox disabled={busy} checked={replacePrevious} onCheckedChange={(checked) => setReplacePrevious(checked === true)} />Remove the previous post in this channel after sending</label> : null}
               </div>
-            ) : <p className="text-xs text-muted-foreground">Send test posts a sample using this video without pinging roles. Manual posting also defaults to no pings.</p>}
+            ) : (
+              <div className="space-y-2 text-sm">
+                <label className="flex items-center gap-2"><Checkbox disabled={busy} checked={replacePrevious} onCheckedChange={(checked) => setReplacePrevious(checked === true)} />Remove the previous test for this video in this channel</label>
+                <p className="text-xs text-muted-foreground">Tests never ping roles. Manual posts don’t ping unless you choose to.</p>
+              </div>
+            )}
           </div>
         ) : null}
         <DialogFooter>
-          <Button variant="outline" disabled={busy} onClick={() => confirmPost ? setConfirmPost(false) : onClose()}>{confirmPost ? 'Back' : 'Close'}</Button>
-          {confirmPost ? <Button disabled={!video || busy} onClick={() => void send('post')}>Confirm post</Button> : (
+          <Button variant="outline" disabled={busy} onClick={() => {
+            if (!confirmPost) return onClose();
+            setConfirmPost(false); setPing(false); setReplacePrevious(false); setError('');
+          }}>{confirmPost ? 'Back' : 'Close'}</Button>
+          {confirmPost ? <Button disabled={!video || busy} onClick={() => void send('post')}>{busy ? 'Sending…' : video?.alreadyPosted ? 'Confirm resend' : 'Confirm post'}</Button> : (
             <>
               <Button variant="outline" disabled={!video || busy} onClick={() => void send('test')}>Send test with video</Button>
-              <Button disabled={!video || video.alreadyPosted || busy} onClick={() => setConfirmPost(true)}>Post video</Button>
+              <Button disabled={!video || busy} onClick={() => { setReplacePrevious(false); setConfirmPost(true); }}>{video?.alreadyPosted ? 'Resend video' : 'Post video'}</Button>
             </>
           )}
         </DialogFooter>

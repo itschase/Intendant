@@ -1,3 +1,4 @@
+import type { YouTubeUploadSendResult } from '../shared/types';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Miniflare } from 'miniflare';
@@ -100,6 +101,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
   let membersListStatusOverride: number | null;
   let channelMessageStatusOverride: number | null;
   let channelMessagePostCount: number;
+  let deletedChannelMessages: string[];
   let channelMessageEditCount: number;
   let webhookPostCount: number;
   let webhookEditCount: number;
@@ -523,6 +525,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       );
     }
     if (editOrDeleteMsgMatch && init?.method === 'DELETE') {
+      deletedChannelMessages.push(editOrDeleteMsgMatch[2]);
       return new Response(null, { status: 204 });
     }
 
@@ -669,6 +672,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     membersListStatusOverride = null;
     channelMessageStatusOverride = null;
     channelMessagePostCount = 0;
+    deletedChannelMessages = [];
     channelMessageEditCount = 0;
     webhookPostCount = 0;
     webhookEditCount = 0;
@@ -2597,15 +2601,18 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const uploadsPath = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/rules/' + ytCreated.rule.id + '/uploads';
     const listing = await handler.fetch(new Request(uploadsPath, { headers: { Cookie: alice.sessionCookie } }), env);
     expect(await listing.json()).toMatchObject({ channelId: movedChannel, videos: [{ id: 'pastClip001', title: 'Recorded channel upload', alreadyPosted: false }] });
-    const sendPast = (mode: 'test' | 'post', videoId = 'pastClip001', expectedChannelId = movedChannel) => handler.fetch(new Request(uploadsPath, {
+    const sendPast = (mode: 'test' | 'post', videoId = 'pastClip001', expectedChannelId = movedChannel, extra: { resendId?: string; replacePrevious?: boolean } = {}) => handler.fetch(new Request(uploadsPath, {
       method: 'POST', headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
         'X-CSRF-Token': alice.csrfToken, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode, videoId, expectedChannelId, pingRoles: mode === 'test' }),
+      body: JSON.stringify({ mode, videoId, expectedChannelId, pingRoles: mode === 'test', ...extra }),
     }), env);
     expect((await sendPast('test', 'otherClip01')).status).toBe(404);
     expect((await sendPast('post', 'pastClip001', alderChannel)).status).toBe(409);
     const beforePast = channelMessagePostCount;
-    expect((await sendPast('test')).status).toBe(200);
+    expect((await sendPast('post', 'pastClip001', movedChannel, { resendId: crypto.randomUUID() })).status).toBe(409);
+    const firstTest = await sendPast('test');
+    expect(firstTest.status).toBe(200);
+    const testDelivery = (await firstTest.json() as YouTubeUploadSendResult).deliveries.find((item) => item.isTest && item.eventTitle === 'Recorded channel upload')!;
     expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('Recorded channel upload');
     expect(lastPostedChannelMessageBody).toMatchObject({ components: [{ type: 17, components: expect.arrayContaining([{ type: 12, items: [{ media: { url: 'https://i.ytimg.com/vi/pastClip001/hqdefault.jpg' }, description: 'YouTube thumbnail: Recorded channel upload', spoiler: false }] }]) }] });
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [] } });
@@ -2616,5 +2623,50 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const repeatPast = await sendPast('post');
     expect(await repeatPast.json()).toMatchObject({ ok: true, alreadyPosted: true });
     expect(channelMessagePostCount).toBe(beforePast + 2);
-  }, 35000);
+
+    const firstPostDelivery = (await firstPast.json() as YouTubeUploadSendResult).deliveries.find((item) => !item.isTest && item.eventTitle === 'Recorded channel upload')!;
+    const resendId = crypto.randomUUID();
+    const resendOptions = { resendId, replacePrevious: true };
+    channelMessageStatusOverride = 400;
+    expect((await sendPast('post', 'pastClip001', movedChannel, resendOptions)).status).toBe(409);
+    expect(deletedChannelMessages).toEqual([]); // Keep the old post if the new one fails.
+    channelMessageStatusOverride = null;
+    const resendResponse = await sendPast('post', 'pastClip001', movedChannel, resendOptions);
+    expect(resendResponse.status, await resendResponse.clone().text()).toBe(200);
+    const resend = await resendResponse.json() as YouTubeUploadSendResult;
+    expect(resend).toMatchObject({ ok: true, alreadyPosted: false, cleanupNotice: 'Previous message removed.' });
+    expect(resend.deliveries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: firstPostDelivery.id, messageRemoved: true }),
+      expect.objectContaining({ id: testDelivery.id, isTest: true, messageRemoved: false }),
+    ]));
+    expect(deletedChannelMessages).toEqual([firstPostDelivery.discordMessageId]);
+    const afterResend = channelMessagePostCount;
+    expect(await (await sendPast('post', 'pastClip001', movedChannel, resendOptions)).json()).toMatchObject({ alreadyPosted: true });
+    expect(await (await sendPast('post')).json()).toMatchObject({ alreadyPosted: true });
+    expect(channelMessagePostCount).toBe(afterResend);
+    expect(deletedChannelMessages).toEqual([firstPostDelivery.discordMessageId]);
+    expect(await (await handler.fetch(new Request(uploadsPath, { headers: { Cookie: alice.sessionCookie } }), env)).json())
+      .toMatchObject({ videos: [{ alreadyPosted: true }] });
+
+    const replaceTest = await sendPast('test', 'pastClip001', movedChannel, { replacePrevious: true });
+    expect(replaceTest.status).toBe(200);
+    const newTest = await replaceTest.json() as YouTubeUploadSendResult;
+    expect(newTest).toMatchObject({ cleanupNotice: 'Previous message removed.' });
+    expect(deletedChannelMessages).toEqual([firstPostDelivery.discordMessageId, testDelivery.discordMessageId]);
+    const newTestDelivery = newTest.deliveries.find((item) =>
+      item.isTest && item.eventTitle === 'Recorded channel upload' && !item.messageRemoved)!;
+    const deletePath = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/deliveries/' + newTestDelivery.id + '/message';
+    const deleteTest = (csrf?: string) => handler.fetch(new Request(deletePath, {
+      method: 'DELETE', headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
+        ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+    }), env);
+    expect((await deleteTest()).status).toBe(403);
+    const removed = await deleteTest(alice.csrfToken);
+    expect(removed.status).toBe(200);
+    expect((await removed.json() as Pick<YouTubeUploadSendResult, 'deliveries'>).deliveries).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: newTestDelivery.id, messageRemoved: true }),
+    ]));
+    expect((await deleteTest(alice.csrfToken)).status).toBe(200);
+    expect(deletedChannelMessages).toEqual([firstPostDelivery.discordMessageId, testDelivery.discordMessageId, newTestDelivery.discordMessageId]);
+  }, 55000);
 });

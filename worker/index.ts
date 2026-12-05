@@ -51,6 +51,7 @@ import {
 } from './routes/notifications';
 import {
   handleCreateSocialRule,
+  handleDeleteSocialDeliveryMessage,
   handleGetSocialWorkspace,
   handleYouTubeUploads,
   handleTestOrCheckSocialRule,
@@ -339,6 +340,11 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const socialWorkspaceMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social$/);
       if (socialWorkspaceMatch && request.method === 'GET') {
         return handleGetSocialWorkspace(request, env, socialWorkspaceMatch[1], fetcher);
+      }
+
+      const socialDeliveryMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/deliveries\/([^/]+)\/message$/);
+      if (socialDeliveryMatch && request.method === 'DELETE') {
+        return handleDeleteSocialDeliveryMessage(request, env, socialDeliveryMatch[1], decodeURIComponent(socialDeliveryMatch[2]), fetcher);
       }
 
       const socialCreateMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules$/);

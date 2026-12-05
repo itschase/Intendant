@@ -344,6 +344,7 @@ export interface IntendantAdapter {
     ruleId: string,
   ): Promise<{ ok: boolean; rules: SocialAlertRuleRecord[] }>;
   getYouTubeUploads?(guildId: string, ruleId: string): Promise<YouTubeUploadList>;
+  deleteSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }>;
   sendYouTubeUpload?(guildId: string, ruleId: string, input: YouTubeUploadSendInput): Promise<YouTubeUploadSendResult>;
   testSocialRule(
     guildId: string,

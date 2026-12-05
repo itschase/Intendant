@@ -989,6 +989,13 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     return await resp.json() as YouTubeUploadList;
   }
 
+  async deleteSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }> {
+    const path = '/api/guilds/' + encodeURIComponent(guildId) + '/social/deliveries/' + encodeURIComponent(deliveryId) + '/message';
+    const resp = await fetch(path, { method: 'DELETE', credentials: 'same-origin', headers: this.jsonHeaders() });
+    if (!resp.ok) throw await parseError(resp);
+    return await resp.json() as { ok: boolean; deliveries: SocialAlertDeliveryRecord[] };
+  }
+
   async sendYouTubeUpload(guildId: string, ruleId: string, input: YouTubeUploadSendInput): Promise<YouTubeUploadSendResult> {
     const resp = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/social/rules/' + encodeURIComponent(ruleId) + '/uploads', {
       method: 'POST', credentials: 'same-origin', headers: this.jsonHeaders(true), body: JSON.stringify(input),

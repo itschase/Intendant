@@ -428,8 +428,9 @@ export async function listGuildSocialDeliveries(
               d.provider_event_id,
               COALESCE(json_extract(evt.normalized_payload_json, '$.title'), evt.external_event_id, 'Event') AS event_title,
               d.publication_id, d.status, d.discord_message_id, d.error_message,
-              d.created_at, d.updated_at
+              d.created_at, d.updated_at, p.status AS publication_status, p.is_test
        FROM social_alert_deliveries d
+       LEFT JOIN embed_publications p ON p.id = d.publication_id AND p.guild_id = d.guild_id
        LEFT JOIN social_alert_rules r ON r.id = d.rule_id
        LEFT JOIN social_provider_events evt ON evt.id = d.provider_event_id
        WHERE d.guild_id = ?
@@ -447,6 +448,8 @@ export async function listGuildSocialDeliveries(
       event_title: string;
       publication_id: string | null;
       status: SocialAlertDeliveryRecord['status'];
+      publication_status: string | null;
+      is_test: number | null;
       discord_message_id: string | null;
       error_message: string | null;
       created_at: string;
@@ -463,6 +466,8 @@ export async function listGuildSocialDeliveries(
     eventTitle: r.event_title,
     publicationId: r.publication_id,
     status: r.status,
+    isTest: r.is_test === 1,
+    messageRemoved: r.publication_status === 'deleted',
     discordMessageId: r.discord_message_id,
     errorMessage: r.error_message,
     createdAt: r.created_at,
@@ -753,7 +758,7 @@ export async function dispatchNormalizedSocialEvent(params: {
   event: NormalizedSocialEvent;
   isTest?: boolean;
   targetRuleId?: string;
-  manualPost?: { pingRoles: boolean; actorLabel: string };
+  manualPost?: { pingRoles: boolean; actorLabel: string; resendId?: string };
 }): Promise<{
   providerEventId: string;
   results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string; deduplicated?: boolean }>;
@@ -763,6 +768,7 @@ export async function dispatchNormalizedSocialEvent(params: {
   const isTest = params.isTest === true;
   const manual = params.targetRuleId ? params.manualPost : undefined;
   const automated = !isTest && !manual;
+  const eventDeliveryKey = manual?.resendId ? event.dedupeKey + ':resend:' + manual.resendId : event.dedupeKey;
 
   // Store normalized provider event (or deduplicate live event globally per source event)
   let providerEventId = `sevt_${crypto.randomUUID()}`;
@@ -877,7 +883,7 @@ export async function dispatchNormalizedSocialEvent(params: {
   for (const rule of rulesRes.results) {
     const ruleDedupeKey = isTest
       ? `test:${rule.id}:${providerEventId}`
-      : `${rule.id}:${event.dedupeKey}`;
+      : `${rule.id}:${eventDeliveryKey}`;
 
     if (!isTest) {
       const existingDelivery = await env.DB.prepare(
@@ -1032,7 +1038,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       variables: buildSocialEventVariables(event),
       youtubeThumbnailUrl: event.provider === 'youtube' ? event.thumbnailUrl : undefined,
       isTest,
-      idempotencyKey: isTest ? null : `social:${rule.id}:${event.dedupeKey}`,
+      idempotencyKey: isTest ? null : `social:${rule.id}:${eventDeliveryKey}`,
       auditAction: isTest ? 'social.test_send' : 'social.deliver',
     });
 

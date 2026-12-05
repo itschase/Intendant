@@ -2239,6 +2239,11 @@ export default function App({
             if (!adapter.getYouTubeUploads) throw new Error('Recent uploads are unavailable.');
             return adapter.getYouTubeUploads(selectedGuildId, ruleId);
           }}
+          onRemoveDeliveryMessage={adapter.deleteSocialDeliveryMessage ? async (deliveryId) => {
+            const res = await adapter.deleteSocialDeliveryMessage!(selectedGuildId, deliveryId);
+            if (!res.ok) throw new Error('Could not remove the Discord message.');
+            setSocialData((prev) => prev && prev.guild.id === selectedGuildId ? { ...prev, deliveries: res.deliveries } : prev);
+          } : undefined}
           onSendUpload={async (ruleId, input) => {
             if (!adapter.sendYouTubeUpload) throw new Error('Upload delivery is unavailable.');
             const res = await adapter.sendYouTubeUpload(selectedGuildId, ruleId, input);
