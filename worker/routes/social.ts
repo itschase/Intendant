@@ -227,8 +227,8 @@ export async function handleCreateSocialRule(
   if (!provider) return errorResponse(400, 'Unsupported social provider.', 'INVALID_PROVIDER');
 
   const sourceInput = typeof body.sourceInput === 'string' ? body.sourceInput : '';
-  const resolved = resolveSocialSourceInput(provider, sourceInput);
-  if (!resolved.ok) return errorResponse(400, resolved.error, 'INVALID_SOCIAL_SOURCE');
+  const resolved = await resolveSocialSourceInput(provider, sourceInput, fetcher);
+  if (!resolved.ok) return errorResponse(resolved.retryable ? 503 : 400, resolved.error, resolved.retryable ? 'SOCIAL_LOOKUP_UNAVAILABLE' : 'INVALID_SOCIAL_SOURCE');
 
   const channelId = typeof body.channelId === 'string' ? body.channelId.trim() : '';
   const channelName = typeof body.channelName === 'string' ? body.channelName.trim().slice(0, 64) : channelId;
@@ -278,6 +278,8 @@ export async function handleCreateSocialRule(
        subscription_status, created_at, updated_at
      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(provider, external_id) DO UPDATE SET
+       handle = CASE WHEN excluded.provider = 'youtube' AND excluded.handle <> excluded.external_id THEN excluded.handle ELSE social_sources.handle END,
+       display_name = CASE WHEN excluded.provider = 'youtube' AND excluded.display_name <> excluded.external_id THEN excluded.display_name ELSE social_sources.display_name END,
        updated_at = excluded.updated_at`,
   )
     .bind(

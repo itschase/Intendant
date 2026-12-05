@@ -1,3 +1,4 @@
+import { AdapterError } from '@/lib/data-adapter';
 import { useState } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
@@ -206,6 +207,7 @@ function SocialAlertsBody({
   const [offlineEditEnabled, setOfflineEditEnabled] = useState(true);
   const [allowRoleMentions, setAllowRoleMentions] = useState<string[]>([]);
   const [wizardError, setWizardError] = useState<string | null>(null);
+  const [sourceError, setSourceError] = useState<string | null>(null);
 
   const selectedCapability = workspace.capabilities.find((c) => c.provider === provider);
 
@@ -219,8 +221,10 @@ function SocialAlertsBody({
 
   const handleCreateSubmit = async () => {
     setWizardError(null);
+    setSourceError(null);
     if (!sourceInput.trim()) {
-      setWizardError('Enter a creator handle, channel ID, or feed URL.');
+      setSourceError(provider === 'youtube' ? 'Paste a YouTube channel link or @handle.' : 'Enter a creator handle, channel ID, or feed URL.');
+      document.getElementById('rule-source')?.focus();
       return;
     }
     if (!channelId) {
@@ -258,7 +262,13 @@ function SocialAlertsBody({
       setRuleName('');
       if (created) onSelectRule(created.id);
     } catch (err) {
-      setWizardError(err instanceof Error ? err.message : 'Could not create alert rule.');
+      const error = err instanceof Error ? err.message : 'Could not create alert rule.';
+      if (err instanceof AdapterError && ['INVALID_SOCIAL_SOURCE', 'SOCIAL_LOOKUP_UNAVAILABLE'].includes(err.code)) {
+        setSourceError(error);
+        document.getElementById('rule-source')?.focus();
+      } else {
+        setWizardError(error);
+      }
     }
   };
 
@@ -407,11 +417,19 @@ function SocialAlertsBody({
                         ) : null}
                       </div>
                       <p className="break-words text-xs text-muted-foreground">
-                        Source: <span className="break-all font-mono">{rule.source.handle}</span> · Channel:{' '}
+                        Source: {rule.provider === 'youtube' && rule.source.canonicalUrl ? (
+                          <a className="break-words font-medium text-foreground underline underline-offset-2"
+                            href={rule.source.canonicalUrl} target="_blank" rel="noreferrer">{rule.source.displayName}</a>
+                        ) : <span className="break-all font-mono">{rule.source.handle}</span>} · Channel:{' '}
                         <span className="font-medium text-foreground">#{rule.channelName}</span> ·
                         Message: {rule.message ? (rule.message.layout === 'card' ? 'Alert card' : 'Compact') : 'Existing layout'} · Sender:{' '}
                         {rule.senderMode.replace('_', ' ')}
                       </p>
+                      {rule.provider === 'youtube' && rule.source.subscriptionStatus === 'pending' ? (
+                        <a className="break-words text-xs text-muted-foreground underline underline-offset-2"
+                          href={'https://www.youtube.com/xml/feeds/videos.xml?channel_id=' + encodeURIComponent(rule.source.externalId)}
+                          target="_blank" rel="noreferrer">Open resolved YouTube feed URL</a>
+                      ) : null}
                       <p className="text-xs text-muted-foreground tabular-nums">
                         Last received:{' '}
                         {rule.lastReceivedAt ? formatLocalTime(rule.lastReceivedAt) : 'None yet'} ·
@@ -579,6 +597,7 @@ function SocialAlertsBody({
                     const next = v as SocialProviderId;
                     setProvider(next);
                     setMessage(socialMessagePreset(next));
+                    setSourceError(null);
                   }}
                 >
                   <SelectTrigger className="w-full" id="rule-provider">
@@ -594,13 +613,17 @@ function SocialAlertsBody({
                 </Select>
               </div>
               <div className="min-w-0 space-y-1">
-                <Label htmlFor="rule-source">Creator handle / ID / URL</Label>
+                <Label htmlFor="rule-source">{provider === 'youtube' ? 'YouTube channel link or @handle' : 'Creator handle / ID / URL'}</Label>
                 <Input
                   id="rule-source"
                   placeholder={selectedCapability?.sampleHandlePlaceholder}
                   value={sourceInput}
-                  onChange={(e) => setSourceInput(e.target.value)}
+                  aria-invalid={Boolean(sourceError)}
+                  aria-describedby={sourceError ? 'rule-source-error' : provider === 'youtube' ? 'rule-source-help' : undefined}
+                  onChange={(e) => { setSourceInput(e.target.value); setSourceError(null); }}
                 />
+                {sourceError ? <p id="rule-source-error" role="alert" className="text-sm text-destructive">{sourceError}</p>
+                  : provider === 'youtube' ? <p id="rule-source-help" className="text-xs text-muted-foreground">Intendant finds the channel ID for you.</p> : null}
               </div>
             </div>
 
@@ -760,7 +783,7 @@ function SocialAlertsBody({
               Cancel
             </Button>
             <Button disabled={mutating} onClick={() => void handleCreateSubmit()}>
-              Save alert rule
+              {mutating && provider === 'youtube' ? 'Finding channel…' : 'Save alert rule'}
             </Button>
           </DialogFooter>
         </DialogContent>

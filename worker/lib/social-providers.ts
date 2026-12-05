@@ -1,3 +1,4 @@
+import { resolveYouTubeChannel } from './youtube-channel';
 import { readSocialAlertMessage } from '../../shared/social-alert-message';
 import { insertAuditEventIdempotent } from './db';
 import { constantTimeEqual } from './crypto';
@@ -135,9 +136,9 @@ export function getSocialProviderCapabilities(env: Env): SocialProviderCapabilit
         ? 'Register the channel feed with the YouTube hub using /api/webhooks/youtube as the callback and the configured signing secret.'
         : 'Set YOUTUBE_PUBSUB_SECRET on the Worker to receive signed YouTube updates.',
       eventTypes: [{ id: 'upload', label: 'New video upload (ignores title/description edits)' }],
-      accountRequirement: 'YouTube channel ID (UC...) or channel/UC... URL',
+      accountRequirement: 'YouTube @handle or channel URL',
       freshnessNote: 'Push notifications begin after the channel feed is subscribed at the hub.',
-      sampleHandlePlaceholder: 'UCxxxxxxxxxxxxxxxxxxxxxx or https://youtube.com/channel/UC...',
+      sampleHandlePlaceholder: '@creator or youtube.com/@creator',
     },
     {
       provider: 'rss',
@@ -186,10 +187,11 @@ export function getSocialProviderCapabilities(env: Env): SocialProviderCapabilit
   ];
 }
 
-export function resolveSocialSourceInput(
+export async function resolveSocialSourceInput(
   provider: SocialProviderId,
   rawInput: string,
-):
+  fetcher: FetchLike = fetch,
+): Promise<
   | {
       ok: true;
       externalId: string;
@@ -197,7 +199,7 @@ export function resolveSocialSourceInput(
       displayName: string;
       canonicalUrl: string;
     }
-  | { ok: false; error: string } {
+  | { ok: false; error: string; retryable?: boolean }> {
   const trimmed = rawInput.trim();
   if (!trimmed || trimmed.length > 500) {
     return { ok: false, error: 'Enter a creator handle, channel ID, or feed URL.' };
@@ -226,37 +228,7 @@ export function resolveSocialSourceInput(
     };
   }
 
-  if (provider === 'youtube') {
-    let channelId = trimmed;
-    if (/^https?:\/\//i.test(trimmed)) {
-      const check = validateOutboundUrl(trimmed, { allowHttp: false });
-      if (!check.ok) return { ok: false, error: check.error };
-      if (!/^(?:www\.)?(?:youtube\.com|youtu\.be)$/i.test(check.url.hostname)) {
-        return { ok: false, error: 'Enter a youtube.com channel URL or YouTube UC channel ID.' };
-      }
-      const match = check.url.pathname.match(/\/channel\/(UC[A-Za-z0-9_-]{18,30})/);
-      if (!match) {
-        return {
-          ok: false,
-          error: 'Use a YouTube channel ID (UC...) or https://youtube.com/channel/UC... URL.',
-        };
-      }
-      channelId = match[1];
-    }
-    if (!/^UC[A-Za-z0-9_-]{18,30}$/.test(channelId)) {
-      return {
-        ok: false,
-        error: 'YouTube channel ID must start with UC followed by 18-30 channel characters.',
-      };
-    }
-    return {
-      ok: true,
-      externalId: channelId,
-      handle: channelId,
-      displayName: channelId,
-      canonicalUrl: `https://www.youtube.com/channel/${channelId}`,
-    };
-  }
+  if (provider === 'youtube') return resolveYouTubeChannel(trimmed, fetcher);
 
   if (provider === 'rss') {
     const check = validateOutboundUrl(trimmed, { allowHttp: true, blockSvg: true });

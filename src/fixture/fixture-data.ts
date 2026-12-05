@@ -1818,9 +1818,9 @@ export const FIXTURE_SOCIAL_CAPABILITIES: SocialProviderCapability[] = [
     ready: true,
     setupNote: 'PubSubHubbub Atom webhook parses new uploads and ignores metadata edits > 15m old.',
     eventTypes: [{ id: 'upload', label: 'New video upload (ignores title/description edits)' }],
-    accountRequirement: 'YouTube channel ID (UC...) or channel/UC... URL',
+    accountRequirement: 'YouTube @handle or channel URL',
     freshnessNote: 'Push notifications via YouTube PubSubHubbub with automatic lease tracking.',
-    sampleHandlePlaceholder: 'UCxxxxxxxxxxxxxxxxxxxxxx or https://youtube.com/channel/UC...',
+    sampleHandlePlaceholder: '@creator or youtube.com/@creator',
   },
   {
     provider: 'rss',

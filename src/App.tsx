@@ -2177,7 +2177,7 @@ export default function App({
               toast.success(`Created alert rule "${res.rule.name}"`);
               return res.rule;
             } catch (err) {
-              if (!handleGuildAuthError(err)) {
+              if (!handleGuildAuthError(err) && !(err instanceof AdapterError && ['INVALID_SOCIAL_SOURCE', 'SOCIAL_LOOKUP_UNAVAILABLE'].includes(err.code))) {
                 const msg = err instanceof Error ? err.message : 'Could not create alert rule.';
                 setActionError(msg);
                 toast.error(msg);

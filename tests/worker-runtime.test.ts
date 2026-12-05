@@ -526,6 +526,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       return new Response(null, { status: 204 });
     }
 
+    if (url === 'https://www.youtube.com/@AlderCreator') {
+      return new Response('<head><link rel="canonical" href="https://www.youtube.com/channel/UC1234567890abcdefghijkl"><meta property="og:title" content="Alder Creator"></head>', { headers: { 'Content-Type': 'text/html' } });
+    }
     if (url === 'https://feeds.example.org/alder.xml') {
       return new Response(
         `<?xml version="1.0" encoding="UTF-8"?>
@@ -2468,7 +2471,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(channelMessagePostCount).toBe(2);
 
     // YouTube Hub verification + upload vs >15m metadata edit ignore
-    await handler.fetch(
+    const ytRuleResp = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/social/rules`, {
         method: 'POST',
         headers: {
@@ -2479,16 +2482,18 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
         },
         body: JSON.stringify({
           provider: 'youtube',
-          sourceInput: 'UC1234567890abcdefghij',
+          sourceInput: 'youtube.com/@AlderCreator/videos',
           channelId: alderChannel,
           senderMode: 'bot',
         }),
       }),
       env,
     );
+    expect(ytRuleResp.status).toBe(201);
+    expect(await ytRuleResp.json()).toMatchObject({ rule: { source: { externalId: 'UC1234567890abcdefghijkl', displayName: 'Alder Creator' } } });
     const ytChallengeResp = await handler.fetch(
       new Request(
-        'https://staging.example.workers.dev/api/webhooks/youtube?hub.mode=subscribe&hub.topic=https%3A%2F%2Fwww.youtube.com%2Fxml%2Ffeeds%2Fvideos.xml%3Fchannel_id%3DUC1234567890abcdefghij&hub.challenge=yt_ok_challenge',
+        'https://staging.example.workers.dev/api/webhooks/youtube?hub.mode=subscribe&hub.topic=https%3A%2F%2Fwww.youtube.com%2Fxml%2Ffeeds%2Fvideos.xml%3Fchannel_id%3DUC1234567890abcdefghijkl&hub.challenge=yt_ok_challenge',
       ),
       env,
     );
@@ -2513,7 +2518,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
         <entry>
           <yt:videoId>vid_old_edit</yt:videoId>
-          <yt:channelId>UC1234567890abcdefghij</yt:channelId>
+          <yt:channelId>UC1234567890abcdefghijkl</yt:channelId>
           <title>Old Video Metadata Tweak</title>
           <link rel="alternate" href="https://www.youtube.com/watch?v=vid_old_edit"/>
           <author><name>Alder Creator</name></author>
@@ -2535,7 +2540,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
         <entry>
           <yt:videoId>vid_fresh_1</yt:videoId>
-          <yt:channelId>UC1234567890abcdefghij</yt:channelId>
+          <yt:channelId>UC1234567890abcdefghijkl</yt:channelId>
           <title>Brand New Upload</title>
           <link rel="alternate" href="https://www.youtube.com/watch?v=vid_fresh_1"/>
           <author><name>Alder Creator</name></author>
