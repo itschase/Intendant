@@ -96,6 +96,20 @@ function buildAttentionNotices(params: {
     });
   }
 
+  const hierarchy = params.botAccess.roleHierarchy;
+  if (params.botAccess.hasAdministratorGrant === true && hierarchy && hierarchy.rolesAboveBot > 0) {
+    const count = hierarchy.rolesAboveBot;
+    notices.push({
+      id: 'bot-role-not-first',
+      severity: 'warning',
+      title: 'Move Intendant to the top of the role list',
+      affectedTarget: 'Role hierarchy',
+      checkedAt: params.checkedAt,
+      reason: `${count} server ${count === 1 ? 'role ranks' : 'roles rank'} above ${hierarchy.highestBotRoleName}. Discord limits role and member management at or above Intendant’s highest role.`,
+      nextStep: 'In Discord, open Server Settings → Roles, move Intendant above the other roles, and save.',
+    });
+  }
+
   return notices;
 }
 
@@ -303,6 +317,16 @@ export async function handleGetGuildDetail(
     checkedAt,
   });
 
+  return guildDetailResponse(env, guildId, authz, botAccess, checkedAt);
+}
+
+async function guildDetailResponse(
+  env: Env,
+  guildId: string,
+  authz: { guild: DiscordPartialGuild; reason: UserAuthorityReason },
+  botAccess: BotInspectionResult,
+  checkedAt: string,
+): Promise<Response> {
   const [stored, auditEvents] = await Promise.all([
     getAuthorizedGuildRecord(env.DB, guildId),
     listGuildAuditEvents(env.DB, guildId, 25),
@@ -310,7 +334,7 @@ export async function handleGetGuildDetail(
 
   const diagnosticsEnabled = stored?.diagnostics_enabled !== 0;
   const lastSuccessfulCheckAt =
-    stored?.last_successful_diagnostic_at ?? (isSuccessfulCheck ? checkedAt : null);
+    stored?.last_successful_diagnostic_at ?? null;
 
   const detail: GuildDetail = {
     guild: {
@@ -336,6 +360,7 @@ export async function handleGetGuildDetail(
       lastSuccessfulCheckAt,
       summary: botAccess.summary,
       permissions: botAccess.permissions,
+      roleHierarchy: botAccess.roleHierarchy,
       channelScopeNote:
         'Server-level bot roles are verified below. Per-channel overwrites are inspected on Roles & Permissions only for channels you can access.',
     },
@@ -438,7 +463,7 @@ export async function handleRefreshDiagnostics(
     createdAt: checkedAt,
   });
 
-  return handleGetGuildDetail(request, env, guildId, fetcher);
+  return guildDetailResponse(env, guildId, authz, botAccess, checkedAt);
 }
 
 export async function handleUpdateGuildSettings(

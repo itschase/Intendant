@@ -185,12 +185,19 @@ export function OverviewView({
                 </Button>
               </div>
             ) : null}
+            {primaryAttention.id === 'bot-role-not-first' ? (
+              <Button variant="outline" size="sm" onClick={() => onNavigate('setup')}>
+                Open Setup
+              </Button>
+            ) : null}
           </AlertDescription>
         </Alert>
       ) : (
         <div className="rounded-lg border border-border bg-card px-4 py-3 text-sm font-normal leading-relaxed text-muted-foreground">
           <span className="font-medium text-foreground">No server issues flagged.</span>{' '}
-          Installation and Administrator are verified. Per-channel overwrites are not checked yet.
+          Installation and Administrator are verified. {detail.botAccess.roleHierarchy?.rolesAboveBot === 0
+            ? 'Intendant’s role is at the top.'
+            : 'Check Setup for role placement.'}
         </div>
       )}
 

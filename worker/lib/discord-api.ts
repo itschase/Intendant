@@ -1,5 +1,6 @@
 import type {
   DiagnosticOverallStatus,
+  GuildDetail,
   GuildInstallSupport,
   GuildRolesResponse,
   InstallationStatus,
@@ -16,7 +17,7 @@ import type {
   Env,
 } from '../types';
 import { isConfiguredValue } from './http';
-import { buildGuildRolesInspection, parseRawBits } from './roles';
+import { buildGuildRolesInspection, compareRolesHighestFirst, parseRawBits } from './roles';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 
@@ -365,6 +366,7 @@ export interface BotInspectionResult {
   hasAdministratorGrant: boolean | null;
   summary: string;
   permissions: PermissionDiagnosticItem[];
+  roleHierarchy?: GuildDetail['botAccess']['roleHierarchy'];
   guildNameFromBot: string | null;
   guildIconFromBot: string | null;
 }
@@ -472,12 +474,28 @@ export async function inspectBotInstallation(
     }
 
     const evaluated = evaluatePermissionBitsForPhase0(effectiveBits);
+    const rankedRoles = guild.roles
+      .filter((role) => role.id !== guild.id)
+      .sort(compareRolesHighestFirst);
+    const botRoleIds = new Set(member.roles);
+    const highestBotRoleIndex = rankedRoles.findIndex((role) => botRoleIds.has(role.id));
+    const highestBotRole = rankedRoles[highestBotRoleIndex] ?? everyoneRole;
+    const highestServerRole = rankedRoles[0] ?? everyoneRole;
+    const hasCompleteRoleList = member.roles.every((id) => roleMap.has(id));
+    const roleHierarchy = hasCompleteRoleList && highestBotRole && highestServerRole
+      ? {
+          highestBotRoleName: highestBotRole.name,
+          highestServerRoleName: highestServerRole.name,
+          rolesAboveBot: highestBotRoleIndex < 0 ? rankedRoles.length : highestBotRoleIndex,
+        }
+      : undefined;
     return {
       installationStatus: 'installed',
       diagnosticStatus: evaluated.diagnosticStatus,
       hasAdministratorGrant: evaluated.hasAdministrator,
       summary: evaluated.summary,
       permissions: evaluated.permissions,
+      roleHierarchy,
       guildNameFromBot: guild.name,
       guildIconFromBot: guild.icon,
     };

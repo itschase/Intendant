@@ -262,7 +262,8 @@ describe('Intendant UI flows and state isolation', () => {
     expect(screen.getByText(/1\. Account can manage this server/i)).toBeInTheDocument();
     expect(screen.getByText(/2\. Intendant bot installed/i)).toBeInTheDocument();
     expect(screen.getByText(/3\. Administrator verified/i)).toBeInTheDocument();
-    expect(screen.getByText(/4\. Enable Diagnostics/i)).toBeInTheDocument();
+    expect(screen.getByText(/Intendant role at the top/i)).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: /Enable Diagnostics/i })).toBeInTheDocument();
 
     // Switch to Birch Workshop (missing View Channel)
     fireEvent.click(screen.getByLabelText('Server'));
@@ -285,6 +286,7 @@ describe('Intendant UI flows and state isolation', () => {
 
   it('supports server-specific Administrator invites and explicit installation recheck in live Setup mode', async () => {
     let installed = false;
+    let movedToTop = false;
     const guild: GuildSummary = {
       id: '300000000000000003',
       name: 'Cedar Guild',
@@ -311,6 +313,11 @@ describe('Intendant UI flows and state isolation', () => {
         checkedAt: '2026-12-04T20:05:00Z',
         lastSuccessfulCheckAt: installed ? '2026-12-04T20:05:00Z' : null,
         summary: installed ? 'Bot installed with Administrator.' : 'Bot not installed.',
+        roleHierarchy: installed ? {
+          highestBotRoleName: 'Intendant',
+          highestServerRoleName: movedToTop ? 'Intendant' : 'Community Admin',
+          rolesAboveBot: movedToTop ? 0 : 1,
+        } : undefined,
         permissions: [],
         channelScopeNote: 'Server-level scope.',
       },
@@ -387,6 +394,14 @@ describe('Intendant UI flows and state isolation', () => {
       expect(screen.queryByRole('link', { name: /Install with limited permissions/i })).not.toBeInTheDocument();
     });
     expect(screen.getByText(/Confirmed in Cedar Guild/i)).toBeInTheDocument();
+    expect(screen.getByText(/move Intendant above Community Admin/i)).toBeInTheDocument();
+
+    const roleSetupLink = screen.getByRole('link', { name: /Open server in Discord/i });
+    expect(roleSetupLink).toHaveAttribute('href', 'https://discord.com/channels/300000000000000003');
+    fireEvent.click(roleSetupLink);
+    movedToTop = true;
+    fireEvent.focus(window);
+    expect(await screen.findByText('Intendant is the highest server role.')).toBeInTheDocument();
   });
 
   it('provides Add to Discord on signed-out landing page while keeping sign-in scopes separate', async () => {

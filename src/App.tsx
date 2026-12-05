@@ -131,6 +131,7 @@ export default function App({
     mode: InstallPermissionMode;
     guildId: string | null;
   } | null>(null);
+  const pendingRoleSetupGuildRef = useRef<string | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -375,6 +376,11 @@ export default function App({
   useEffect(() => {
     onWindowReturnRef.current = () => {
       const pending = pendingInviteRef.current;
+      const roleSetupGuildId = pendingRoleSetupGuildRef.current;
+      pendingRoleSetupGuildRef.current = null;
+      if (!pending && roleSetupGuildId && roleSetupGuildId === selectedGuildId && session?.authenticated && !isFixture) {
+        void loadGuildDetail(roleSetupGuildId);
+      }
       if (!pending) return;
       pendingInviteRef.current = null;
 
@@ -539,9 +545,13 @@ export default function App({
       } else if (updated.botAccess.installationStatus === 'not_installed') {
         setRefreshFeedback('Not installed');
       } else if (updated.guild.diagnosticStatus === 'missing_permissions') {
-        setRefreshFeedback('Missing permissions');
+        setRefreshFeedback('Administrator required');
+      } else if (updated.botAccess.hasAdministratorGrant !== true) {
+        setRefreshFeedback('Could not verify Administrator');
+      } else if (updated.botAccess.roleHierarchy?.rolesAboveBot) {
+        setRefreshFeedback('Role placement needs attention');
       } else {
-        setRefreshFeedback('Verified');
+        setRefreshFeedback('Administrator verified');
       }
       if (rolesData?.guild.id === targetGuildId) {
         void loadGuildRoles(targetGuildId);
@@ -829,6 +839,7 @@ export default function App({
           onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
           onToggleDiagnostics={(next) => void handleToggleDiagnostics(next)}
           onInviteOpened={(mode, guildId) => handleInviteOpened(mode, guildId)}
+          onRoleSetupOpened={() => { pendingRoleSetupGuildRef.current = guildDetail.guild.id; }}
         />
       );
     }

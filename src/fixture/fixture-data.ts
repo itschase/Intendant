@@ -89,6 +89,11 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
     botAccess: {
       installationStatus: 'installed',
       hasAdministratorGrant: true,
+      roleHierarchy: {
+        highestBotRoleName: 'Intendant',
+        highestServerRoleName: 'Community Admin',
+        rolesAboveBot: 1,
+      },
       checkedAt: '2026-12-04T19:42:00Z (simulated)',
       lastSuccessfulCheckAt: '2026-12-04T19:42:00Z (simulated)',
       summary:
@@ -189,6 +194,11 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
     botAccess: {
       installationStatus: 'installed',
       hasAdministratorGrant: false,
+      roleHierarchy: {
+        highestBotRoleName: 'Intendant (Limited)',
+        highestServerRoleName: 'Workshop Lead',
+        rolesAboveBot: 1,
+      },
       checkedAt: '2026-12-04T19:38:00Z (simulated)',
       lastSuccessfulCheckAt: '2026-12-04T19:38:00Z (simulated)',
       summary:
