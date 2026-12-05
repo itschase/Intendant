@@ -16,7 +16,7 @@ export async function resolveYouTubeThumbnail(videoId: string, fetcher: FetchLik
   const max = youtubeThumbnailUrl(videoId, 'maxresdefault');
   if (!max) return '';
   try {
-    const response = await fetcher(max, { method: 'HEAD', redirect: 'error', signal: AbortSignal.timeout(1750) });
+    const response = await fetcher(max, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(1750) });
     if (response.ok && /^image\/jpeg(?:;|$)/i.test(response.headers.get('content-type') ?? '')) return max;
   } catch {
     // A failed thumbnail probe must not block the Discord alert.

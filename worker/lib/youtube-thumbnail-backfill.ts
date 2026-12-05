@@ -1,7 +1,7 @@
 import type { FetchLike } from './discord-api';
 import { insertAuditEventIdempotent } from './db';
 import { getGuildWebhookWithToken } from './embeds-store';
-import { resolveYouTubeThumbnail, youtubeVideoIdFromThumbnail } from './youtube-thumbnail';
+import { resolveYouTubeThumbnail, youtubeThumbnailUrl, youtubeVideoIdFromThumbnail } from './youtube-thumbnail';
 import type { Env } from '../types';
 
 type ObjectValue = Record<string, unknown>;
@@ -54,7 +54,10 @@ const GUILD = '1532823859856670871';
 const CHANNEL = '1532828729640882408';
 const AUTHORIZED_BEFORE = '2026-12-05T22:29:00.000Z';
 const EXPIRES = Date.parse('2026-12-06T00:00:00Z');
-const ACTION = 'social.youtube_thumbnail_backfill.dec05';
+const ACTION = 'social.youtube_thumbnail_backfill.dec05.maxres';
+// These specific source images were independently verified on YouTube before the repair.
+const VERIFIED_MAXRES = new Set(['hLUJo_DYSQg', 'LPw_hEP3A64', 'rGnxMikcHY8', 'a_IH3qFvi68', 'i7rN_2Om8sY',
+  'CGR4Uf89vRA', 'xI8_07rX5GU', '5F8sN4PaDJA', 'xMOZd-rSTl4', 'KGy4R6P2j4I']);
 
 export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) {
   if (Date.now() >= EXPIRES) return { outcomes: [], deferred: false };
@@ -92,7 +95,8 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
     const payload = object(snapshot?.discordPayload);
     if (!snapshot || !payload || !Array.isArray(payload.components)) return 'no saved components';
     step('finding artwork');
-    const newUrl = await resolveYouTubeThumbnail(row.event_id, fetcher);
+    const newUrl = VERIFIED_MAXRES.has(row.event_id) ? youtubeThumbnailUrl(row.event_id, 'maxresdefault')
+      : await resolveYouTubeThumbnail(row.event_id, fetcher);
     const updated = upgradeVideoGallery(payload.components, row.event_id, newUrl);
     if (!updated) return 'no matching older thumbnail';
     step('opening original webhook');

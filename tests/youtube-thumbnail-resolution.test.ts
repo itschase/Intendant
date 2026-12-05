@@ -8,7 +8,7 @@ describe('YouTube thumbnail delivery and backfill', () => {
   it('uses real max-resolution JPEGs and rejects YouTube missing-image placeholders', async () => {
     const ok = vi.fn().mockResolvedValue(new Response(null, { headers: { 'Content-Type': 'image/jpeg' } }));
     expect(await resolveYouTubeThumbnail(id, ok)).toBe(max);
-    expect(ok).toHaveBeenCalledWith(max, expect.objectContaining({ method: 'HEAD', redirect: 'error' }));
+    expect(ok).toHaveBeenCalledWith(max, expect.objectContaining({ method: 'HEAD', redirect: 'manual' }));
     const missing = vi.fn().mockResolvedValue(new Response(null, { status: 404, headers: { 'Content-Type': 'image/jpeg' } }));
     expect(await resolveYouTubeThumbnail(id, missing)).toBe('https://i.ytimg.com/vi/' + id + '/mqdefault.jpg');
     expect(await resolveYouTubeThumbnail('../bad', missing)).toBe('');
