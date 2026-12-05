@@ -310,7 +310,7 @@ export async function handleCreateSocialRule(
     return errorResponse(400, 'That message revision is not available.', 'REVISION_NOT_FOUND');
   }
   const message = body.message === undefined ? socialMessagePreset(provider) : readSocialAlertMessage(body.message);
-  if (!message) return errorResponse(400, 'Enter an alert title and a valid accent color.', 'INVALID_ALERT_MESSAGE');
+  if (!message) return errorResponse(400, 'Check the alert message settings and accent color.', 'INVALID_ALERT_MESSAGE');
   const prepared = prepareSocialAlertMessage(message, provider);
   if (!legacy && prepared.error) return errorResponse(400, prepared.error, 'INVALID_ALERT_MESSAGE');
 
@@ -537,7 +537,7 @@ export async function handleUpdateOrDeleteSocialRule(
   let nextRevisionId = existing.revision_id;
   if (body.message !== undefined) {
     const message = readSocialAlertMessage(body.message);
-    if (!message) return errorResponse(400, 'Enter an alert title and a valid accent color.', 'INVALID_ALERT_MESSAGE');
+    if (!message) return errorResponse(400, 'Check the alert message settings and accent color.', 'INVALID_ALERT_MESSAGE');
     const prepared = prepareSocialAlertMessage(message, existing.provider);
     if (prepared.error) return errorResponse(400, prepared.error, 'INVALID_ALERT_MESSAGE');
     const snapshot = await saveSocialMessageSnapshot(env.DB, {

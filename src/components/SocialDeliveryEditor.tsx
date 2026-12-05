@@ -103,7 +103,7 @@ export function SocialDeliveryEditor({ deliveryId, eventTitle, onLoad, onSave, o
                 previewVariables={details.previewVariables} senderName={details.senderName} senderAvatarUrl={details.senderAvatarUrl} />
             </fieldset>
           ) : null}
-          {draft && !normalized ? <p role="alert" className="text-sm text-destructive">Enter a heading and valid message settings.</p> : null}
+          {draft && !normalized ? <p role="alert" className="text-sm text-destructive">Check the alert message settings and accent color.</p> : null}
           {saveError ? <p role="alert" className="text-sm text-destructive">{saveError}</p> : null}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={saving} onClick={onClose}>Cancel</Button>

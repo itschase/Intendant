@@ -2646,7 +2646,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       'event.title': 'Recorded channel upload',
       'media.thumbnail_url': 'https://i.ytimg.com/vi/pastClip001/hqdefault.jpg',
     });
-    const proposed = { ...originalAlert.message, title: 'Updated once: {{event.title}}', introText: 'A correction' };
+    const proposed = { ...originalAlert.message, title: '', body: 'Updated once: {{event.title}}', introText: 'A correction' };
     const patchOldAlert = (csrf?: string) => handler.fetch(new Request(editPath, {
       method: 'PATCH', headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
         'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
@@ -2668,7 +2668,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
           { type: 10, content: 'A correction' },
           { type: 10, content: '<@&' + ALDER_ID.slice(0, 15) + '101>' },
           expect.objectContaining({ type: 17, components: expect.arrayContaining([
-            expect.objectContaining({ type: 10, content: expect.stringContaining('Updated once: Recorded channel upload') }),
+            expect.objectContaining({ type: 10, content: 'Updated once: Recorded channel upload' }),
             expect.objectContaining({ type: 12 }),
           ]) }),
         ],

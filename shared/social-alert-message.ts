@@ -17,7 +17,7 @@ export function readSocialAlertMessage(value: unknown): SocialAlertMessage | nul
   if (!value || typeof value !== 'object') return null;
   const v = value as Record<string, unknown>;
   if ((v.layout !== 'card' && v.layout !== 'compact') ||
-      typeof v.title !== 'string' || !v.title.trim() || v.title.length > 250 ||
+      typeof v.title !== 'string' || v.title.length > 250 ||
       typeof v.body !== 'string' || v.body.length > 3000 ||
       typeof v.linkLabel !== 'string' || v.linkLabel.length > 80 ||
       typeof v.accentColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(v.accentColor)) return null;
@@ -29,10 +29,11 @@ export function readSocialAlertMessage(value: unknown): SocialAlertMessage | nul
 }
 
 export function buildSocialAlertDraft(message: SocialAlertMessage): EmbedMessageDraft & { socialMessage: SocialAlertMessage } {
-  const text = message.layout === 'card' ? '## ' + message.title : '**' + message.title + '**';
-  const components: EmbedMessageDraft['componentsV2'] = [
-    { id: 'social-text', type: 'text_display', content: [text, message.body].filter(Boolean).join('\n') },
-  ];
+  const title = message.title.trim();
+  const heading = title ? (message.layout === 'card' ? '## ' + title : '**' + title + '**') : '';
+  const content = [heading, message.body.trim()].filter(Boolean).join('\n');
+  const components: EmbedMessageDraft['componentsV2'] = [];
+  if (content) components.push({ id: 'social-text', type: 'text_display', content });
   if (message.linkLabel) components.push({
     id: 'social-link', type: 'action_row',
     buttons: [{ id: 'social-cta', label: message.linkLabel, url: '{{event.url}}' }],
@@ -41,7 +42,7 @@ export function buildSocialAlertDraft(message: SocialAlertMessage): EmbedMessage
     socialMessage: message, content: '', embeds: [], linkButtons: [], attachments: [],
     componentsV2: [
       ...(message.introText?.trim() ? [{ id: 'social-intro', type: 'text_display' as const, content: message.introText.trim() }] : []),
-      ...(message.layout === 'card'
+      ...(message.layout === 'card' && components.length > 0
         ? [{ id: 'social-card', type: 'container' as const, accentColorHex: message.accentColor, blocks: components }]
         : components),
     ],
@@ -65,8 +66,12 @@ export function withYouTubeAlertThumbnail(draft: EmbedMessageDraft, url: string,
     return [...blocks.slice(0, pos), gallery, ...blocks.slice(pos)];
   };
   if (message.layout === 'card') {
-    return { ...draft, componentsV2: draft.componentsV2.map((block) =>
-      block.type === 'container' && block.id === 'social-card' ? { ...block, blocks: insert(block.blocks) } : block) };
+    const componentsV2 = draft.componentsV2.map((block) =>
+      block.type === 'container' && block.id === 'social-card' ? { ...block, blocks: insert(block.blocks) } : block);
+    if (!componentsV2.some((block) => block.type === 'container' && block.id === 'social-card')) {
+      componentsV2.push({ id: 'social-card', type: 'container', accentColorHex: message.accentColor, blocks: [gallery] });
+    }
+    return { ...draft, componentsV2 };
   }
   return { ...draft, componentsV2: insert(draft.componentsV2) };
 }

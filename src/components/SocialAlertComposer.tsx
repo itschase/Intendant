@@ -149,7 +149,7 @@ export function SocialAlertComposer({
             <p id={id + '-intro-hint'} className="text-xs text-muted-foreground text-pretty">This note appears before any role mentions and the alert itself.</p>
           </div>
           <div className="min-w-0 space-y-1.5">
-            <Label htmlFor={id + '-heading'}>Heading</Label>
+            <Label htmlFor={id + '-heading'}>Heading <span className="text-xs font-normal text-muted-foreground">(optional)</span></Label>
             <Input ref={heading} id={id + '-heading'} value={value.title} maxLength={250} onFocus={() => { insertTarget.current = 'title'; }}
               onChange={(event) => set({ title: event.target.value })} />
           </div>

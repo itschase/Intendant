@@ -1,11 +1,13 @@
-import { buildSocialAlertDraft, socialAlertPreviewVars } from '../../shared/social-alert-message';
+import { buildSocialAlertDraft, socialAlertPreviewVars, withYouTubeAlertThumbnail } from '../../shared/social-alert-message';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { EmbedMessageDraft, EmbedMessageMode, SocialAlertMessage, SocialProviderId, TemplateSampleVariables } from '../../shared/types';
 
 export function prepareSocialAlertMessage(message: SocialAlertMessage, provider: SocialProviderId) {
   const draft = buildSocialAlertDraft(message);
   const vars = socialAlertPreviewVars(provider);
-  const validation = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft, variables: vars });
+  const previewDraft = provider === 'youtube' && vars['media.thumbnail_url']
+    ? withYouTubeAlertThumbnail(draft, vars['media.thumbnail_url'], vars['event.title']) : draft;
+  const validation = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: previewDraft, variables: vars });
   return { draft, vars, error: validation.valid ? null : validation.errors.map((e) => e.message).join(' ') };
 }
 

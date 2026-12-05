@@ -136,7 +136,7 @@ export async function handleSocialDeliveryMessageEdit(
   try { input = await request.json(); }
   catch { return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON'); }
   const proposed = readSocialAlertMessage(input && typeof input === 'object' && 'message' in input ? input.message : null);
-  if (!proposed) return errorResponse(400, 'Enter an alert title and a valid accent color.', 'INVALID_ALERT_MESSAGE');
+  if (!proposed) return errorResponse(400, 'Check the alert message settings and accent color.', 'INVALID_ALERT_MESSAGE');
 
   const result = await editPublishedDiscordMessage({
     env, fetcher, guildId, guildName: authz.guild.name, publicationId: row.publication_id,
