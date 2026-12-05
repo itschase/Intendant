@@ -1,19 +1,37 @@
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
+  EmbedMessageDraft,
+  EmbedMessageMode,
+  EmbedPublicationRecord,
+  EmbedsWorkspaceResponse,
+  EmbedTemplateCategory,
+  EmbedTemplateRecord,
+  EmbedTemplateRevision,
   GuildAppearanceResponse,
   GuildAppearanceSettings,
   GuildDetail,
   GuildIssue,
+  GuildMediaAsset,
+  GuildMediaAssetKind,
   GuildMembersResponse,
   GuildRolesResponse,
   GuildSummary,
+  GuildWebhookRecord,
   InstallUrlsResponse,
   MemberChannelAccessResponse,
   NotificationDeliveryRecord,
   NotificationPreferences,
   NotificationsWorkspaceResponse,
+  PublishSenderMode,
+  ScheduledPublicationRecord,
+  SenderProfileRecord,
   SessionResponse,
+  SocialAlertDeliveryRecord,
+  SocialAlertRuleRecord,
+  SocialProviderId,
+  SocialWorkspaceResponse,
+  TemplateSampleVariables,
 } from '../../shared/types';
 
 export type ApiErrorCode =
@@ -31,6 +49,11 @@ export type ApiErrorCode =
   | 'CHANNEL_ACCESS_DENIED'
   | 'INVALID_ASSET_URL'
   | 'ISSUE_NOT_FOUND'
+  | 'EMBED_VALIDATION_FAILED'
+  | 'COMPONENTS_V2_MODE_IMMUTABLE'
+  | 'WEBHOOK_GUILD_MISMATCH'
+  | 'WEBHOOK_VERIFICATION_FAILED'
+  | 'INVALID_SOCIAL_SOURCE'
   | 'UNKNOWN';
 
 export class AdapterError extends Error {
@@ -101,8 +124,230 @@ export interface IntendantAdapter {
   getGuildAppearance(guildId: string): Promise<GuildAppearanceResponse>;
   updateGuildAppearance(
     guildId: string,
-    patch: Partial<GuildAppearanceSettings> & { botNickname?: string | null },
+    patch: Partial<GuildAppearanceSettings> & {
+      botNickname?: string | null;
+      botProfile?: {
+        nick?: string | null;
+        bio?: string | null;
+        avatarDataUri?: string | null;
+        bannerDataUri?: string | null;
+        avatarAssetId?: string | null;
+        bannerAssetId?: string | null;
+      };
+    },
   ): Promise<GuildAppearanceResponse>;
   resetGuildAppearance(guildId: string): Promise<GuildAppearanceResponse>;
+
+  // Embed Studio, Webhooks, Sender Profiles & Media
+  getEmbedsWorkspace(guildId: string): Promise<EmbedsWorkspaceResponse>;
+  createEmbedTemplate(
+    guildId: string,
+    input: {
+      name: string;
+      description?: string | null;
+      category?: EmbedTemplateCategory;
+      messageMode?: EmbedMessageMode;
+      payload?: EmbedMessageDraft;
+      sampleVars?: TemplateSampleVariables;
+      publishInitialRevision?: boolean;
+    },
+  ): Promise<{ template: EmbedTemplateRecord; templates: EmbedTemplateRecord[] }>;
+  updateEmbedTemplate(
+    guildId: string,
+    templateId: string,
+    patch: {
+      name?: string;
+      description?: string | null;
+      category?: EmbedTemplateCategory;
+      messageMode?: EmbedMessageMode;
+      draftPayload?: EmbedMessageDraft;
+      draftSampleVars?: TemplateSampleVariables;
+      archived?: boolean;
+    },
+  ): Promise<{ template: EmbedTemplateRecord; templates: EmbedTemplateRecord[] }>;
+  publishTemplateRevision(
+    guildId: string,
+    templateId: string,
+    input?: {
+      changeNote?: string;
+      messageMode?: EmbedMessageMode;
+      draftPayload?: EmbedMessageDraft;
+      draftSampleVars?: TemplateSampleVariables;
+    },
+  ): Promise<{
+    template: EmbedTemplateRecord;
+    revision: EmbedTemplateRevision;
+    templates: EmbedTemplateRecord[];
+  }>;
+  duplicateEmbedTemplate(
+    guildId: string,
+    templateId: string,
+  ): Promise<{ template: EmbedTemplateRecord; templates: EmbedTemplateRecord[] }>;
+  exportEmbedTemplate(guildId: string, templateId: string): Promise<Record<string, unknown>>;
+  publishEmbedToDiscord(
+    guildId: string,
+    input: {
+      templateId: string;
+      revisionId?: string | null;
+      channelId: string;
+      threadId?: string | null;
+      senderMode: PublishSenderMode;
+      webhookId?: string | null;
+      senderProfileId?: string | null;
+      senderNameOverride?: string | null;
+      senderAvatarOverride?: string | null;
+      allowedRoleIds?: string[];
+      variables?: TemplateSampleVariables;
+      isTest?: boolean;
+      idempotencyKey?: string | null;
+      reconcileAction?: 'retry_after_reconcile' | null;
+    },
+  ): Promise<{
+    ok: boolean;
+    deduplicated?: boolean;
+    error?: string;
+    code?: string;
+    publication: EmbedPublicationRecord | null;
+    publications: EmbedPublicationRecord[];
+  }>;
+  editEmbedPublication(
+    guildId: string,
+    publicationId: string,
+    input?: { revisionId?: string; variables?: TemplateSampleVariables },
+  ): Promise<{ ok: boolean; error?: string; code?: string; publication: EmbedPublicationRecord | null; publications: EmbedPublicationRecord[] }>;
+  deleteEmbedPublication(
+    guildId: string,
+    publicationId: string,
+  ): Promise<{ ok: boolean; publication: EmbedPublicationRecord; publications: EmbedPublicationRecord[] }>;
+  reconcileEmbedPublication(
+    guildId: string,
+    publicationId: string,
+  ): Promise<{ ok: boolean; publications: EmbedPublicationRecord[] }>;
+  scheduleEmbedPublication(
+    guildId: string,
+    input: {
+      templateId: string;
+      revisionId?: string | null;
+      channelId: string;
+      channelName: string;
+      threadId?: string | null;
+      senderMode: PublishSenderMode;
+      webhookId?: string | null;
+      senderProfileId?: string | null;
+      allowedRoleIds?: string[];
+      timezone: string;
+      nextRunAt: string;
+      recurrence: 'once' | 'daily' | 'weekly';
+    },
+  ): Promise<{ ok: boolean; scheduledJobs: ScheduledPublicationRecord[] }>;
+  updateScheduledPublication(
+    guildId: string,
+    jobId: string,
+    status: 'paused' | 'scheduled',
+  ): Promise<{ ok: boolean; scheduledJobs: ScheduledPublicationRecord[] }>;
+  deleteScheduledPublication(
+    guildId: string,
+    jobId: string,
+  ): Promise<{ ok: boolean; scheduledJobs: ScheduledPublicationRecord[] }>;
+  createManagedWebhook(
+    guildId: string,
+    input: { channelId: string; name: string; avatarDataUri?: string | null },
+  ): Promise<{ webhook: GuildWebhookRecord; webhooks: GuildWebhookRecord[] }>;
+  verifyExistingWebhook(
+    guildId: string,
+    input: { webhookUrl: string; label?: string },
+  ): Promise<{ webhook: GuildWebhookRecord; webhooks: GuildWebhookRecord[] }>;
+  updateWebhook(
+    guildId: string,
+    webhookId: string,
+    patch: { name?: string; status?: 'active' | 'disabled'; rotateTokenUrl?: string; avatarDataUri?: string },
+  ): Promise<{ webhook: GuildWebhookRecord; webhooks: GuildWebhookRecord[] }>;
+  deleteWebhook(
+    guildId: string,
+    webhookId: string,
+  ): Promise<{ ok: boolean; webhooks: GuildWebhookRecord[] }>;
+  saveSenderProfile(
+    guildId: string,
+    input: { id?: string; name: string; avatarUrl?: string | null; defaultWebhookId?: string | null },
+  ): Promise<{ profile: SenderProfileRecord; senderProfiles: SenderProfileRecord[] }>;
+  deleteSenderProfile(
+    guildId: string,
+    profileId: string,
+  ): Promise<{ ok: boolean; senderProfiles: SenderProfileRecord[] }>;
+  uploadGuildMedia(
+    guildId: string,
+    input: {
+      name: string;
+      kind: GuildMediaAssetKind;
+      sourceType: 'external_url' | 'uploaded' | 'generated_card';
+      externalUrl?: string;
+      dataUri?: string;
+      cardConfig?: Record<string, unknown>;
+    },
+  ): Promise<{ asset: GuildMediaAsset; mediaAssets: GuildMediaAsset[] }>;
+  deleteGuildMedia(
+    guildId: string,
+    assetId: string,
+  ): Promise<{ ok: boolean; mediaAssets: GuildMediaAsset[] }>;
+
+  // Social Alerts
+  getSocialWorkspace(guildId: string): Promise<SocialWorkspaceResponse>;
+  createSocialRule(
+    guildId: string,
+    input: {
+      provider: SocialProviderId;
+      sourceInput: string;
+      name?: string;
+      eventTypes?: string[];
+      channelId: string;
+      channelName?: string;
+      threadId?: string | null;
+      templateId: string;
+      revisionId?: string | null;
+      senderMode: PublishSenderMode;
+      webhookId?: string | null;
+      senderProfileId?: string | null;
+      senderNameOverride?: string | null;
+      senderAvatarOverride?: string | null;
+      allowRoleMentions?: string[];
+      authorFilter?: string | null;
+      keywordFilters?: string[];
+      cooldownSeconds?: number;
+      offlineEditEnabled?: boolean;
+    },
+  ): Promise<{ rule: SocialAlertRuleRecord; rules: SocialAlertRuleRecord[] }>;
+  updateSocialRule(
+    guildId: string,
+    ruleId: string,
+    patch: Partial<{
+      name: string;
+      enabled: boolean;
+      channelId: string;
+      channelName: string;
+      templateId: string;
+      revisionId: string;
+      senderMode: PublishSenderMode;
+      webhookId: string | null;
+      senderProfileId: string | null;
+      cooldownSeconds: number;
+      offlineEditEnabled: boolean;
+      authorFilter: string | null;
+      keywordFilters: string[];
+      allowRoleMentions: string[];
+    }>,
+  ): Promise<{ rule: SocialAlertRuleRecord; rules: SocialAlertRuleRecord[] }>;
+  deleteSocialRule(
+    guildId: string,
+    ruleId: string,
+  ): Promise<{ ok: boolean; rules: SocialAlertRuleRecord[] }>;
+  testSocialRule(
+    guildId: string,
+    ruleId: string,
+  ): Promise<{ ok: boolean; rules: SocialAlertRuleRecord[]; deliveries: SocialAlertDeliveryRecord[] }>;
+  checkSocialRuleNow(
+    guildId: string,
+    ruleId: string,
+  ): Promise<{ ok: boolean; message: string; rules: SocialAlertRuleRecord[]; deliveries: SocialAlertDeliveryRecord[] }>;
+
   signOut(): Promise<void>;
 }

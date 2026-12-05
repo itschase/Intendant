@@ -1,31 +1,56 @@
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
+  EmbedMessageDraft,
+  EmbedMessageMode,
+  EmbedPublicationRecord,
+  EmbedsWorkspaceResponse,
+  EmbedTemplateCategory,
+  EmbedTemplateRecord,
+  EmbedTemplateRevision,
   GuildAppearanceResponse,
   GuildAppearanceSettings,
   GuildDetail,
   GuildIssue,
+  GuildMediaAsset,
+  GuildMediaAssetKind,
   GuildMembersResponse,
   GuildRolesResponse,
   GuildSummary,
+  GuildWebhookRecord,
   InstallUrlsResponse,
   MemberChannelAccessResponse,
   NotificationDeliveryRecord,
   NotificationPreferences,
   NotificationsWorkspaceResponse,
+  PublishSenderMode,
+  ScheduledPublicationRecord,
+  SenderProfileRecord,
   SessionResponse,
+  SocialAlertDeliveryRecord,
+  SocialAlertRuleRecord,
+  SocialProviderId,
+  SocialWorkspaceResponse,
+  TemplateSampleVariables,
 } from '../../shared/types';
+import {
+  exportPortableTemplate,
+  isValidSafeExternalUrl,
+  validateAndRenderEmbedDraft,
+} from '../../shared/embed-validation';
 import { AdapterError, type IntendantAdapter } from '@/lib/data-adapter';
 import {
   evaluateFixtureMemberAccess,
   FIXTURE_APPEARANCE,
   FIXTURE_DISCORD_AUDIT_LOGS,
+  FIXTURE_EMBEDS_WORKSPACES,
   FIXTURE_GUILD_DETAILS,
   FIXTURE_GUILD_ROLES,
   FIXTURE_GUILDS,
   FIXTURE_MEMBERS,
   FIXTURE_NOTIFICATIONS,
   FIXTURE_PERSONAS,
+  FIXTURE_SOCIAL_WORKSPACES,
   generateLargeFixtureRoles,
   type FixturePersonaId,
   type FixtureReviewState,
@@ -33,6 +58,16 @@ import {
 
 function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function emptyDraft(): EmbedMessageDraft {
+  return {
+    content: '',
+    embeds: [],
+    linkButtons: [],
+    attachments: [],
+    componentsV2: [],
+  };
 }
 
 export class FixturePreviewAdapter implements IntendantAdapter {
@@ -43,6 +78,8 @@ export class FixturePreviewAdapter implements IntendantAdapter {
   private detailsByGuild: Record<string, GuildDetail>;
   private notificationsByGuild: Record<string, NotificationsWorkspaceResponse>;
   private appearanceByGuild: Record<string, GuildAppearanceResponse>;
+  private embedsByGuild: Record<string, EmbedsWorkspaceResponse>;
+  private socialByGuild: Record<string, SocialWorkspaceResponse>;
 
   constructor(
     personaId: FixturePersonaId = 'dual_operator',
@@ -53,6 +90,8 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     this.detailsByGuild = deepClone(FIXTURE_GUILD_DETAILS);
     this.notificationsByGuild = deepClone(FIXTURE_NOTIFICATIONS);
     this.appearanceByGuild = deepClone(FIXTURE_APPEARANCE);
+    this.embedsByGuild = deepClone(FIXTURE_EMBEDS_WORKSPACES);
+    this.socialByGuild = deepClone(FIXTURE_SOCIAL_WORKSPACES);
   }
 
   buildSignInUrl(): string | null {
@@ -74,6 +113,21 @@ export class FixturePreviewAdapter implements IntendantAdapter {
         'GUILD_ACCESS_DENIED',
         'This persona does not have authority on the requested fixture server.',
       );
+    }
+  }
+
+  private syncSharedAssetsAcrossWorkspaces(guildId: string) {
+    const app = this.appearanceByGuild[guildId];
+    const embeds = this.embedsByGuild[guildId];
+    const social = this.socialByGuild[guildId];
+    if (embeds && app) {
+      app.mediaAssets = deepClone(embeds.mediaAssets);
+      app.senderProfiles = deepClone(embeds.senderProfiles);
+    }
+    if (embeds && social) {
+      social.templates = deepClone(embeds.templates);
+      social.webhooks = deepClone(embeds.webhooks);
+      social.senderProfiles = deepClone(embeds.senderProfiles);
     }
   }
 
@@ -148,7 +202,9 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     }
 
     const notifWorkspace = this.notificationsByGuild[guildId];
-    const unreadNotificationCount = notifWorkspace ? notifWorkspace.unreadCount : (detail.unreadNotificationCount ?? 0);
+    const unreadNotificationCount = notifWorkspace
+      ? notifWorkspace.unreadCount
+      : (detail.unreadNotificationCount ?? 0);
 
     if (this.reviewState === 'not_installed') {
       return {
@@ -617,7 +673,17 @@ export class FixturePreviewAdapter implements IntendantAdapter {
 
   async updateGuildAppearance(
     guildId: string,
-    patch: Partial<GuildAppearanceSettings> & { botNickname?: string | null },
+    patch: Partial<GuildAppearanceSettings> & {
+      botNickname?: string | null;
+      botProfile?: {
+        nick?: string | null;
+        bio?: string | null;
+        avatarDataUri?: string | null;
+        bannerDataUri?: string | null;
+        avatarAssetId?: string | null;
+        bannerAssetId?: string | null;
+      };
+    },
   ): Promise<GuildAppearanceResponse> {
     this.assertGuildAllowed(guildId);
     const current = this.appearanceByGuild[guildId];
@@ -625,19 +691,66 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
     }
 
-    if (Object.prototype.hasOwnProperty.call(patch, 'botNickname')) {
-      if (!current.botNickname.editable) {
+    const hasNickPatch = Object.prototype.hasOwnProperty.call(patch, 'botNickname');
+    const hasProfilePatch = Boolean(patch.botProfile);
+
+    if (hasNickPatch || hasProfilePatch) {
+      if (!current.botProfile.editable) {
         throw new AdapterError(
           409,
           'BOT_ADMINISTRATOR_REQUIRED',
-          'Discord must verify Administrator before Intendant can change its server nickname.',
+          'Discord must verify Administrator before Intendant can change its server bot profile.',
         );
       }
-      current.botNickname.current = patch.botNickname ? patch.botNickname.trim().slice(0, 32) : null;
+      const outcomes: Record<string, { status: 'updated' | 'unchanged' | 'unsupported_or_restricted' | 'failed'; message: string }> = {
+        ...(current.botProfile.lastFieldOutcomes ?? {}),
+      };
+      const nextNick =
+        patch.botProfile && Object.prototype.hasOwnProperty.call(patch.botProfile, 'nick')
+          ? patch.botProfile.nick
+          : hasNickPatch
+            ? patch.botNickname
+            : current.botProfile.nick;
+      current.botNickname.current = nextNick ? nextNick.trim().slice(0, 32) : null;
+      current.botProfile.nick = current.botNickname.current;
+      if (hasNickPatch || (patch.botProfile && Object.prototype.hasOwnProperty.call(patch.botProfile, 'nick'))) {
+        outcomes.nick = {
+          status: 'updated',
+          message: current.botProfile.nick ? 'Server nickname verified via simulated read-back.' : 'Server nickname cleared (simulated).',
+        };
+      }
+      if (patch.botProfile && Object.prototype.hasOwnProperty.call(patch.botProfile, 'bio')) {
+        current.botProfile.bio = patch.botProfile.bio ? patch.botProfile.bio.trim().slice(0, 190) : null;
+        outcomes.bio = { status: 'updated', message: 'Server bio verified via simulated read-back.' };
+      }
+      if (patch.botProfile?.avatarAssetId) {
+        const asset = current.mediaAssets.find((a) => a.id === patch.botProfile?.avatarAssetId);
+        if (asset) current.botProfile.avatarUrl = asset.previewUrl;
+        outcomes.avatar = { status: 'updated', message: 'Per-server bot avatar verified (simulated).' };
+      } else if (patch.botProfile && Object.prototype.hasOwnProperty.call(patch.botProfile, 'avatarDataUri')) {
+        current.botProfile.avatarUrl = patch.botProfile.avatarDataUri || null;
+        outcomes.avatar = {
+          status: 'updated',
+          message: current.botProfile.avatarUrl ? 'Per-server bot avatar verified (simulated).' : 'Per-server bot avatar cleared (simulated).',
+        };
+      }
+      if (patch.botProfile?.bannerAssetId) {
+        const asset = current.mediaAssets.find((a) => a.id === patch.botProfile?.bannerAssetId);
+        if (asset) current.botProfile.bannerUrl = asset.previewUrl;
+        outcomes.banner = { status: 'updated', message: 'Per-server bot banner verified (simulated).' };
+      } else if (patch.botProfile && Object.prototype.hasOwnProperty.call(patch.botProfile, 'bannerDataUri')) {
+        current.botProfile.bannerUrl = patch.botProfile.bannerDataUri || null;
+        outcomes.banner = {
+          status: 'updated',
+          message: current.botProfile.bannerUrl ? 'Per-server bot banner verified (simulated).' : 'Per-server bot banner cleared (simulated).',
+        };
+      }
+      current.botProfile.verifiedAt = new Date().toISOString();
+      current.botProfile.lastFieldOutcomes = outcomes;
     }
 
     if (patch.customBackgroundUrl) {
-      if (!patch.customBackgroundUrl.startsWith('https://') || /\.svg(?:$|\?)/i.test(patch.customBackgroundUrl)) {
+      if (!isValidSafeExternalUrl(patch.customBackgroundUrl, false) || /\.svg(?:$|\?)/i.test(patch.customBackgroundUrl)) {
         throw new AdapterError(
           400,
           'INVALID_ASSET_URL',
@@ -646,15 +759,19 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       }
     }
 
-    const { botNickname: _ignoredNick, ...stylePatch } = patch;
+    const { botNickname: _ignoredNick, botProfile: _ignoredProfile, ...stylePatch } = patch;
     void _ignoredNick;
-    current.settings = {
-      ...current.settings,
-      ...stylePatch,
-      guildId,
-      version: current.settings.version + 1,
-      updatedAt: new Date().toISOString(),
-    };
+    void _ignoredProfile;
+    const hasStyleUpdates = Object.keys(stylePatch).length > 0;
+    if (hasStyleUpdates) {
+      current.settings = {
+        ...current.settings,
+        ...stylePatch,
+        guildId,
+        version: current.settings.version + 1,
+        updatedAt: new Date().toISOString(),
+      };
+    }
     return deepClone(current);
   }
 
@@ -678,6 +795,911 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       updatedAt: new Date().toISOString(),
     };
     return deepClone(current);
+  }
+
+  // --- Embed Studio, Webhooks, Sender Profiles & Media ---
+
+  async getEmbedsWorkspace(guildId: string): Promise<EmbedsWorkspaceResponse> {
+    if (this.reviewState === 'loading') await new Promise(() => {});
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    if (this.reviewState === 'not_installed') {
+      return {
+        ...deepClone(ws),
+        channelsStatus: 'not_installed',
+        availableChannels: [],
+        channelsNote: 'Intendant is not installed on this server yet.',
+      };
+    }
+    return deepClone(ws);
+  }
+
+  async createEmbedTemplate(
+    guildId: string,
+    input: {
+      name: string;
+      description?: string | null;
+      category?: EmbedTemplateCategory;
+      messageMode?: EmbedMessageMode;
+      payload?: EmbedMessageDraft;
+      sampleVars?: TemplateSampleVariables;
+      publishInitialRevision?: boolean;
+    },
+  ): Promise<{ template: EmbedTemplateRecord; templates: EmbedTemplateRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const cleanName = input.name.trim();
+    if (!cleanName) {
+      throw new AdapterError(400, 'EMBED_VALIDATION_FAILED', 'Template name is required.');
+    }
+    const mode = input.messageMode ?? 'classic';
+    const payload = deepClone(input.payload ?? emptyDraft());
+    const sampleVars = { ...(input.sampleVars ?? {}) };
+    const check = validateAndRenderEmbedDraft({
+      messageMode: mode,
+      draft: payload,
+      variables: sampleVars,
+      mediaAssets: ws.mediaAssets,
+    });
+    if (!check.valid && input.payload) {
+      throw new AdapterError(400, 'EMBED_VALIDATION_FAILED', check.errors[0]?.message ?? 'Invalid template payload.');
+    }
+    const nowIso = new Date().toISOString();
+    const id = `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const user = FIXTURE_PERSONAS[this.personaId].user;
+    const rev: EmbedTemplateRevision | null = input.publishInitialRevision
+      ? {
+          id: `rev_${id}_1`,
+          guildId,
+          templateId: id,
+          version: 1,
+          messageMode: mode,
+          payload,
+          sampleVars,
+          changeNote: 'Initial revision',
+          createdByUserId: user.id,
+          createdAt: nowIso,
+        }
+      : null;
+    const template: EmbedTemplateRecord = {
+      id,
+      guildId,
+      name: cleanName,
+      description: input.description ?? null,
+      category: input.category ?? 'custom',
+      messageMode: mode,
+      draftPayload: payload,
+      draftSampleVars: sampleVars,
+      publishedRevisionId: rev ? rev.id : null,
+      publishedVersion: rev ? 1 : 0,
+      archivedAt: null,
+      createdByUserId: user.id,
+      updatedByUserId: user.id,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      revisions: rev ? [rev] : [],
+    };
+    ws.templates.unshift(template);
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { template: deepClone(template), templates: deepClone(ws.templates) };
+  }
+
+  async updateEmbedTemplate(
+    guildId: string,
+    templateId: string,
+    patch: {
+      name?: string;
+      description?: string | null;
+      category?: EmbedTemplateCategory;
+      messageMode?: EmbedMessageMode;
+      draftPayload?: EmbedMessageDraft;
+      draftSampleVars?: TemplateSampleVariables;
+      archived?: boolean;
+    },
+  ): Promise<{ template: EmbedTemplateRecord; templates: EmbedTemplateRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const target = ws.templates.find((t) => t.id === templateId);
+    if (!target) throw new AdapterError(404, 'UNKNOWN', 'Template not found.');
+
+    if (patch.name !== undefined) target.name = patch.name.trim() || target.name;
+    if (patch.description !== undefined) target.description = patch.description;
+    if (patch.category !== undefined) target.category = patch.category;
+    if (patch.messageMode !== undefined) target.messageMode = patch.messageMode;
+    if (patch.draftPayload !== undefined) target.draftPayload = deepClone(patch.draftPayload);
+    if (patch.draftSampleVars !== undefined) target.draftSampleVars = { ...patch.draftSampleVars };
+    if (patch.archived !== undefined) {
+      target.archivedAt = patch.archived ? new Date().toISOString() : null;
+    }
+    target.updatedAt = new Date().toISOString();
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { template: deepClone(target), templates: deepClone(ws.templates) };
+  }
+
+  async publishTemplateRevision(
+    guildId: string,
+    templateId: string,
+    input?: {
+      changeNote?: string;
+      messageMode?: EmbedMessageMode;
+      draftPayload?: EmbedMessageDraft;
+      draftSampleVars?: TemplateSampleVariables;
+    },
+  ): Promise<{
+    template: EmbedTemplateRecord;
+    revision: EmbedTemplateRevision;
+    templates: EmbedTemplateRecord[];
+  }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const target = ws.templates.find((t) => t.id === templateId);
+    if (!target) throw new AdapterError(404, 'UNKNOWN', 'Template not found.');
+
+    const mode = input?.messageMode ?? target.messageMode;
+    const payload = deepClone(input?.draftPayload ?? target.draftPayload);
+    const sampleVars = { ...(input?.draftSampleVars ?? target.draftSampleVars) };
+
+    const validation = validateAndRenderEmbedDraft({
+      messageMode: mode,
+      draft: payload,
+      variables: sampleVars,
+      mediaAssets: ws.mediaAssets,
+    });
+    if (!validation.valid) {
+      throw new AdapterError(
+        400,
+        'EMBED_VALIDATION_FAILED',
+        validation.errors[0]?.message ?? 'Template has validation errors.',
+      );
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextVersion = target.publishedVersion + 1;
+    const rev: EmbedTemplateRevision = {
+      id: `rev_${target.id}_v${nextVersion}_${Date.now()}`,
+      guildId,
+      templateId: target.id,
+      version: nextVersion,
+      messageMode: mode,
+      payload,
+      sampleVars,
+      changeNote: input?.changeNote?.trim() || null,
+      createdByUserId: FIXTURE_PERSONAS[this.personaId].user.id,
+      createdAt: nowIso,
+    };
+
+    target.messageMode = mode;
+    target.draftPayload = payload;
+    target.draftSampleVars = sampleVars;
+    target.publishedVersion = nextVersion;
+    target.publishedRevisionId = rev.id;
+    target.updatedAt = nowIso;
+    target.revisions.unshift(rev);
+
+    // Update latestPublishedVersion indicator on social rules pinned to earlier revisions
+    const social = this.socialByGuild[guildId];
+    if (social) {
+      for (const r of social.rules) {
+        if (r.templateId === target.id) {
+          r.latestPublishedVersion = nextVersion;
+        }
+      }
+    }
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { template: deepClone(target), revision: deepClone(rev), templates: deepClone(ws.templates) };
+  }
+
+  async duplicateEmbedTemplate(
+    guildId: string,
+    templateId: string,
+  ): Promise<{ template: EmbedTemplateRecord; templates: EmbedTemplateRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const source = ws.templates.find((t) => t.id === templateId);
+    if (!source) throw new AdapterError(404, 'UNKNOWN', 'Template not found.');
+    const nowIso = new Date().toISOString();
+    const copyId = `tpl_copy_${Date.now()}`;
+    const copy: EmbedTemplateRecord = {
+      ...deepClone(source),
+      id: copyId,
+      name: `${source.name} (Copy)`,
+      publishedRevisionId: null,
+      publishedVersion: 0,
+      archivedAt: null,
+      revisions: [],
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    ws.templates.unshift(copy);
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { template: deepClone(copy), templates: deepClone(ws.templates) };
+  }
+
+  async exportEmbedTemplate(guildId: string, templateId: string): Promise<Record<string, unknown>> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const target = ws.templates.find((t) => t.id === templateId);
+    if (!target) throw new AdapterError(404, 'UNKNOWN', 'Template not found.');
+    return exportPortableTemplate({
+      name: target.name,
+      description: target.description,
+      category: target.category,
+      messageMode: target.messageMode,
+      payload: target.draftPayload,
+      sampleVars: target.draftSampleVars,
+    }) as unknown as Record<string, unknown>;
+  }
+
+  async publishEmbedToDiscord(
+    guildId: string,
+    input: {
+      templateId: string;
+      revisionId?: string | null;
+      channelId: string;
+      threadId?: string | null;
+      senderMode: PublishSenderMode;
+      webhookId?: string | null;
+      senderProfileId?: string | null;
+      senderNameOverride?: string | null;
+      senderAvatarOverride?: string | null;
+      allowedRoleIds?: string[];
+      variables?: TemplateSampleVariables;
+      isTest?: boolean;
+      idempotencyKey?: string | null;
+      reconcileAction?: 'retry_after_reconcile' | null;
+    },
+  ): Promise<{
+    ok: boolean;
+    deduplicated?: boolean;
+    error?: string;
+    code?: string;
+    publication: EmbedPublicationRecord | null;
+    publications: EmbedPublicationRecord[];
+  }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const tpl = ws.templates.find((t) => t.id === input.templateId);
+    if (!tpl) throw new AdapterError(404, 'UNKNOWN', 'Template not found.');
+
+    const ch = ws.availableChannels.find((c) => c.id === input.channelId);
+    if (!ch) throw new AdapterError(403, 'CHANNEL_ACCESS_DENIED', 'Selected channel could not be verified.');
+
+    if (input.senderMode === 'bot' && !ch.botCanSend) {
+      throw new AdapterError(
+        409,
+        'BOT_ADMINISTRATOR_REQUIRED',
+        'Discord must verify Administrator before Intendant can post as the bot in this channel.',
+      );
+    }
+
+    const rev =
+      (input.revisionId ? tpl.revisions.find((r) => r.id === input.revisionId) : tpl.revisions[0]) ?? null;
+    const mode = rev?.messageMode ?? tpl.messageMode;
+    const draft = rev?.payload ?? tpl.draftPayload;
+    const vars = { ...(rev?.sampleVars ?? tpl.draftSampleVars), ...(input.variables ?? {}) };
+
+    const validation = validateAndRenderEmbedDraft({
+      messageMode: mode,
+      draft,
+      variables: vars,
+      senderMode: input.senderMode,
+      mediaAssets: ws.mediaAssets,
+    });
+    if (!validation.valid) {
+      throw new AdapterError(400, 'EMBED_VALIDATION_FAILED', validation.errors[0]?.message ?? 'Invalid payload.');
+    }
+
+    const profile = input.senderProfileId
+      ? ws.senderProfiles.find((p) => p.id === input.senderProfileId)
+      : null;
+    const hook = input.webhookId ? ws.webhooks.find((w) => w.id === input.webhookId) : null;
+    if ((input.senderMode === 'managed_webhook' || input.senderMode === 'existing_webhook') && !hook) {
+      throw new AdapterError(400, 'WEBHOOK_VERIFICATION_FAILED', 'Select a verified webhook before publishing.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const msgId = `88000${Date.now()}`;
+    const targetChannel = input.threadId || ch.id;
+    const pub: EmbedPublicationRecord = {
+      id: `pub_${Date.now()}`,
+      guildId,
+      templateId: tpl.id,
+      revisionId: rev?.id ?? tpl.publishedRevisionId ?? 'draft',
+      revisionVersion: rev?.version ?? tpl.publishedVersion,
+      messageMode: mode,
+      isTest: Boolean(input.isTest),
+      channelId: ch.id,
+      channelName: ch.name,
+      threadId: input.threadId ?? null,
+      threadName: input.threadId ? (ws.availableChannels.find((c) => c.id === input.threadId)?.name ?? 'thread') : null,
+      senderMode: input.senderMode,
+      webhookId: hook?.id ?? null,
+      senderProfileId: profile?.id ?? null,
+      senderNameSnapshot: input.senderNameOverride?.trim() || profile?.name || hook?.name || 'Intendant',
+      senderAvatarUrl: input.senderAvatarOverride?.trim() || profile?.avatarUrl || hook?.avatarUrl || null,
+      allowedRoleIds: input.allowedRoleIds ?? [],
+      status: 'sent',
+      discordMessageId: msgId,
+      discordMessageUrl: `https://discord.com/channels/${guildId}/${targetChannel}/${msgId}`,
+      errorCode: null,
+      errorMessage: null,
+      actionableHint: null,
+      renderedSummary: validation.rendered.embeds[0]?.title || validation.rendered.content.slice(0, 80) || tpl.name,
+      actorUserId: FIXTURE_PERSONAS[this.personaId].user.id,
+      actorLabel: FIXTURE_PERSONAS[this.personaId].user.globalName ?? 'Operator',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    ws.publications.unshift(pub);
+    return { ok: true, publication: deepClone(pub), publications: deepClone(ws.publications) };
+  }
+
+  async editEmbedPublication(
+    guildId: string,
+    publicationId: string,
+    input?: { revisionId?: string; variables?: TemplateSampleVariables },
+  ): Promise<{
+    ok: boolean;
+    error?: string;
+    code?: string;
+    publication: EmbedPublicationRecord | null;
+    publications: EmbedPublicationRecord[];
+  }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const target = ws.publications.find((p) => p.id === publicationId);
+    if (!target) throw new AdapterError(404, 'UNKNOWN', 'Publication not found.');
+    const tpl = ws.templates.find((t) => t.id === target.templateId);
+    const nextRev = tpl?.revisions.find((r) => r.id === (input?.revisionId ?? tpl.publishedRevisionId));
+    const nextMode = nextRev?.messageMode ?? tpl?.messageMode ?? target.messageMode;
+    if (nextMode !== target.messageMode) {
+      return {
+        ok: false,
+        code: 'COMPONENTS_V2_MODE_IMMUTABLE',
+        error: 'Discord does not allow switching a posted message between Classic embeds and Components V2 in place. Delete this message or publish a new one.',
+        publication: deepClone(target),
+        publications: deepClone(ws.publications),
+      };
+    }
+    target.status = 'edited';
+    if (nextRev) {
+      target.revisionId = nextRev.id;
+      target.revisionVersion = nextRev.version;
+    }
+    target.updatedAt = new Date().toISOString();
+    return { ok: true, publication: deepClone(target), publications: deepClone(ws.publications) };
+  }
+
+  async deleteEmbedPublication(
+    guildId: string,
+    publicationId: string,
+  ): Promise<{ ok: boolean; publication: EmbedPublicationRecord; publications: EmbedPublicationRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const target = ws.publications.find((p) => p.id === publicationId);
+    if (!target) throw new AdapterError(404, 'UNKNOWN', 'Publication not found.');
+    target.status = 'deleted';
+    target.updatedAt = new Date().toISOString();
+    return { ok: true, publication: deepClone(target), publications: deepClone(ws.publications) };
+  }
+
+  async reconcileEmbedPublication(
+    guildId: string,
+    publicationId: string,
+  ): Promise<{ ok: boolean; publications: EmbedPublicationRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const target = ws.publications.find((p) => p.id === publicationId);
+    if (target) {
+      target.status = 'failed';
+      target.errorCode = 'RECONCILED_MANUAL';
+      target.actionableHint = 'Marked reconciled by manager in fixture mode.';
+      target.updatedAt = new Date().toISOString();
+    }
+    return { ok: true, publications: deepClone(ws.publications) };
+  }
+
+  async scheduleEmbedPublication(
+    guildId: string,
+    input: {
+      templateId: string;
+      revisionId?: string | null;
+      channelId: string;
+      channelName: string;
+      threadId?: string | null;
+      senderMode: PublishSenderMode;
+      webhookId?: string | null;
+      senderProfileId?: string | null;
+      allowedRoleIds?: string[];
+      timezone: string;
+      nextRunAt: string;
+      recurrence: 'once' | 'daily' | 'weekly';
+    },
+  ): Promise<{ ok: boolean; scheduledJobs: ScheduledPublicationRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const tpl = ws.templates.find((t) => t.id === input.templateId);
+    const nowIso = new Date().toISOString();
+    ws.scheduledJobs.unshift({
+      id: `sched_${Date.now()}`,
+      guildId,
+      templateId: input.templateId,
+      revisionId: input.revisionId ?? tpl?.publishedRevisionId ?? 'rev_1',
+      channelId: input.channelId,
+      channelName: input.channelName,
+      threadId: input.threadId ?? null,
+      senderMode: input.senderMode,
+      webhookId: input.webhookId ?? null,
+      senderProfileId: input.senderProfileId ?? null,
+      allowedRoleIds: input.allowedRoleIds ?? [],
+      timezone: input.timezone || 'UTC',
+      nextRunAt: input.nextRunAt,
+      recurrence: input.recurrence,
+      status: 'scheduled',
+      lastRunAt: null,
+      lastPublicationId: null,
+      lastError: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    return { ok: true, scheduledJobs: deepClone(ws.scheduledJobs) };
+  }
+
+  async updateScheduledPublication(
+    guildId: string,
+    jobId: string,
+    status: 'paused' | 'scheduled',
+  ): Promise<{ ok: boolean; scheduledJobs: ScheduledPublicationRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const target = ws.scheduledJobs.find((j) => j.id === jobId);
+    if (target) {
+      target.status = status;
+      target.updatedAt = new Date().toISOString();
+    }
+    return { ok: true, scheduledJobs: deepClone(ws.scheduledJobs) };
+  }
+
+  async deleteScheduledPublication(
+    guildId: string,
+    jobId: string,
+  ): Promise<{ ok: boolean; scheduledJobs: ScheduledPublicationRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    ws.scheduledJobs = ws.scheduledJobs.filter((j) => j.id !== jobId);
+    return { ok: true, scheduledJobs: deepClone(ws.scheduledJobs) };
+  }
+
+  async createManagedWebhook(
+    guildId: string,
+    input: { channelId: string; name: string; avatarDataUri?: string | null },
+  ): Promise<{ webhook: GuildWebhookRecord; webhooks: GuildWebhookRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const ch = ws.availableChannels.find((c) => c.id === input.channelId);
+    if (!ch || !ch.botCanManageWebhooks) {
+      throw new AdapterError(409, 'BOT_ADMINISTRATOR_REQUIRED', 'Manage Webhooks permission is required on this channel.');
+    }
+    const nowIso = new Date().toISOString();
+    const webhook: GuildWebhookRecord = {
+      id: `wh_managed_${Date.now()}`,
+      guildId,
+      channelId: ch.id,
+      channelName: ch.name,
+      discordWebhookId: `7${Date.now().toString().slice(-17)}`,
+      name: input.name.trim() || 'Intendant Webhook',
+      avatarUrl: null,
+      managedByIntendant: true,
+      status: 'active',
+      verifiedAt: nowIso,
+      rotatedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    ws.webhooks.unshift(webhook);
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { webhook: deepClone(webhook), webhooks: deepClone(ws.webhooks) };
+  }
+
+  async verifyExistingWebhook(
+    guildId: string,
+    input: { webhookUrl: string; label?: string },
+  ): Promise<{ webhook: GuildWebhookRecord; webhooks: GuildWebhookRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const match = input.webhookUrl.trim().match(/^https:\/\/discord\.com\/api\/webhooks\/(\d{17,20})\/[A-Za-z0-9_-]{20,}$/);
+    if (!match) {
+      throw new AdapterError(400, 'WEBHOOK_VERIFICATION_FAILED', 'Enter a valid Discord webhook URL (https://discord.com/api/webhooks/{id}/{token}).');
+    }
+    const firstChannel = ws.availableChannels[0];
+    const nowIso = new Date().toISOString();
+    const webhook: GuildWebhookRecord = {
+      id: `wh_existing_${Date.now()}`,
+      guildId,
+      channelId: firstChannel?.id ?? `${guildId.slice(0, 15)}901`,
+      channelName: firstChannel?.name ?? 'general',
+      discordWebhookId: match[1],
+      name: input.label?.trim() || 'Verified Webhook',
+      avatarUrl: null,
+      managedByIntendant: false,
+      status: 'active',
+      verifiedAt: nowIso,
+      rotatedAt: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    ws.webhooks.unshift(webhook);
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { webhook: deepClone(webhook), webhooks: deepClone(ws.webhooks) };
+  }
+
+  async updateWebhook(
+    guildId: string,
+    webhookId: string,
+    patch: { name?: string; status?: 'active' | 'disabled'; rotateTokenUrl?: string; avatarDataUri?: string },
+  ): Promise<{ webhook: GuildWebhookRecord; webhooks: GuildWebhookRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const target = ws.webhooks.find((w) => w.id === webhookId);
+    if (!target) throw new AdapterError(404, 'UNKNOWN', 'Webhook not found.');
+    if (patch.name !== undefined) target.name = patch.name.trim() || target.name;
+    if (patch.status !== undefined) target.status = patch.status;
+    if (patch.rotateTokenUrl) target.rotatedAt = new Date().toISOString();
+    target.updatedAt = new Date().toISOString();
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { webhook: deepClone(target), webhooks: deepClone(ws.webhooks) };
+  }
+
+  async deleteWebhook(
+    guildId: string,
+    webhookId: string,
+  ): Promise<{ ok: boolean; webhooks: GuildWebhookRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    ws.webhooks = ws.webhooks.filter((w) => w.id !== webhookId);
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { ok: true, webhooks: deepClone(ws.webhooks) };
+  }
+
+  async saveSenderProfile(
+    guildId: string,
+    input: { id?: string; name: string; avatarUrl?: string | null; defaultWebhookId?: string | null },
+  ): Promise<{ profile: SenderProfileRecord; senderProfiles: SenderProfileRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    if (input.avatarUrl && !isValidSafeExternalUrl(input.avatarUrl, false)) {
+      throw new AdapterError(400, 'INVALID_ASSET_URL', 'Sender avatar URL must be a valid public HTTPS image URL.');
+    }
+    const nowIso = new Date().toISOString();
+    let profile: SenderProfileRecord;
+    if (input.id) {
+      const existing = ws.senderProfiles.find((p) => p.id === input.id);
+      if (!existing) throw new AdapterError(404, 'UNKNOWN', 'Sender profile not found.');
+      existing.name = input.name.trim() || existing.name;
+      existing.avatarUrl = input.avatarUrl ?? null;
+      existing.defaultWebhookId = input.defaultWebhookId ?? null;
+      existing.updatedAt = nowIso;
+      profile = existing;
+    } else {
+      profile = {
+        id: `sp_${Date.now()}`,
+        guildId,
+        name: input.name.trim() || 'Sender Identity',
+        avatarUrl: input.avatarUrl ?? null,
+        defaultWebhookId: input.defaultWebhookId ?? null,
+        updatedAt: nowIso,
+      };
+      ws.senderProfiles.unshift(profile);
+    }
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { profile: deepClone(profile), senderProfiles: deepClone(ws.senderProfiles) };
+  }
+
+  async deleteSenderProfile(
+    guildId: string,
+    profileId: string,
+  ): Promise<{ ok: boolean; senderProfiles: SenderProfileRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    ws.senderProfiles = ws.senderProfiles.filter((p) => p.id !== profileId);
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { ok: true, senderProfiles: deepClone(ws.senderProfiles) };
+  }
+
+  async uploadGuildMedia(
+    guildId: string,
+    input: {
+      name: string;
+      kind: GuildMediaAssetKind;
+      sourceType: 'external_url' | 'uploaded' | 'generated_card';
+      externalUrl?: string;
+      dataUri?: string;
+      cardConfig?: Record<string, unknown>;
+    },
+  ): Promise<{ asset: GuildMediaAsset; mediaAssets: GuildMediaAsset[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const nowIso = new Date().toISOString();
+    if (input.sourceType === 'external_url') {
+      if (!input.externalUrl || !isValidSafeExternalUrl(input.externalUrl, false)) {
+        throw new AdapterError(400, 'INVALID_ASSET_URL', 'Enter a safe public HTTPS image URL.');
+      }
+    }
+    const id = `media_${Date.now()}`;
+    const previewUrl =
+      input.externalUrl ??
+      input.dataUri ??
+      'https://cdn.example.com/alder/live-card.png';
+    const discordFetchUrl =
+      input.externalUrl ?? `https://cdn.example.com/media/${id}.png`;
+    const asset: GuildMediaAsset = {
+      id,
+      guildId,
+      name: input.name.trim() || 'Guild Media Asset',
+      kind: input.kind,
+      sourceType: input.sourceType,
+      previewUrl,
+      discordFetchUrl,
+      contentType: 'image/png',
+      byteSize: input.dataUri ? Math.floor(input.dataUri.length * 0.75) : 32000,
+      width: input.kind === 'branded_card' ? 1200 : 512,
+      height: input.kind === 'branded_card' ? 630 : 512,
+      cardConfig: input.cardConfig ?? null,
+      createdAt: nowIso,
+    };
+    ws.mediaAssets.unshift(asset);
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { asset: deepClone(asset), mediaAssets: deepClone(ws.mediaAssets) };
+  }
+
+  async deleteGuildMedia(
+    guildId: string,
+    assetId: string,
+  ): Promise<{ ok: boolean; mediaAssets: GuildMediaAsset[] }> {
+    this.assertGuildAllowed(guildId);
+    const ws = this.embedsByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    ws.mediaAssets = ws.mediaAssets.filter((a) => a.id !== assetId);
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    return { ok: true, mediaAssets: deepClone(ws.mediaAssets) };
+  }
+
+  // --- Social Alerts ---
+
+  async getSocialWorkspace(guildId: string): Promise<SocialWorkspaceResponse> {
+    if (this.reviewState === 'loading') await new Promise(() => {});
+    this.assertGuildAllowed(guildId);
+    const ws = this.socialByGuild[guildId];
+    if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    this.syncSharedAssetsAcrossWorkspaces(guildId);
+    if (this.reviewState === 'not_installed') {
+      return {
+        ...deepClone(ws),
+        channelsStatus: 'not_installed',
+        availableChannels: [],
+        channelsNote: 'Intendant is not installed on this server yet.',
+      };
+    }
+    return deepClone(ws);
+  }
+
+  async createSocialRule(
+    guildId: string,
+    input: {
+      provider: SocialProviderId;
+      sourceInput: string;
+      name?: string;
+      eventTypes?: string[];
+      channelId: string;
+      channelName?: string;
+      threadId?: string | null;
+      templateId: string;
+      revisionId?: string | null;
+      senderMode: PublishSenderMode;
+      webhookId?: string | null;
+      senderProfileId?: string | null;
+      senderNameOverride?: string | null;
+      senderAvatarOverride?: string | null;
+      allowRoleMentions?: string[];
+      authorFilter?: string | null;
+      keywordFilters?: string[];
+      cooldownSeconds?: number;
+      offlineEditEnabled?: boolean;
+    },
+  ): Promise<{ rule: SocialAlertRuleRecord; rules: SocialAlertRuleRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const social = this.socialByGuild[guildId];
+    const embeds = this.embedsByGuild[guildId];
+    if (!social || !embeds) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const rawSource = input.sourceInput.trim();
+    if (!rawSource) {
+      throw new AdapterError(400, 'INVALID_SOCIAL_SOURCE', 'Enter a creator handle, channel ID, or feed URL.');
+    }
+    if (input.provider === 'rss' && !isValidSafeExternalUrl(rawSource, true)) {
+      throw new AdapterError(400, 'INVALID_SOCIAL_SOURCE', 'Blocked unsafe or local feed URL.');
+    }
+    const tpl = embeds.templates.find((t) => t.id === input.templateId);
+    if (!tpl) throw new AdapterError(400, 'EMBED_VALIDATION_FAILED', 'Select a published template.');
+    const rev =
+      (input.revisionId ? tpl.revisions.find((r) => r.id === input.revisionId) : tpl.revisions[0]) ?? null;
+    if (!rev) {
+      throw new AdapterError(400, 'EMBED_VALIDATION_FAILED', 'Publish at least one revision of this template first.');
+    }
+    const ch = embeds.availableChannels.find((c) => c.id === input.channelId);
+    if (!ch) throw new AdapterError(403, 'CHANNEL_ACCESS_DENIED', 'Select a verified visible channel.');
+
+    const cap = social.capabilities.find((c) => c.provider === input.provider);
+    const handleClean = rawSource.replace(/^https?:\/\//i, '').replace(/^@/, '').slice(0, 48);
+    const nowIso = new Date().toISOString();
+    const rule: SocialAlertRuleRecord = {
+      id: `rule_${Date.now()}`,
+      guildId,
+      sourceId: `src_${input.provider}_${Date.now()}`,
+      provider: input.provider,
+      name: input.name?.trim() || `${cap?.label ?? input.provider} · ${handleClean}`,
+      enabled: true,
+      eventTypes: input.eventTypes?.length ? input.eventTypes : [cap?.eventTypes[0]?.id ?? 'post'],
+      channelId: ch.id,
+      channelName: input.channelName ?? ch.name,
+      threadId: input.threadId ?? null,
+      templateId: tpl.id,
+      revisionId: rev.id,
+      pinnedVersion: rev.version,
+      latestPublishedVersion: tpl.publishedVersion,
+      senderMode: input.senderMode,
+      webhookId: input.webhookId ?? null,
+      senderProfileId: input.senderProfileId ?? null,
+      senderNameOverride: input.senderNameOverride ?? null,
+      senderAvatarOverride: input.senderAvatarOverride ?? null,
+      allowRoleMentions: input.allowRoleMentions ?? [],
+      authorFilter: input.authorFilter ?? null,
+      keywordFilters: input.keywordFilters ?? [],
+      cooldownSeconds: input.cooldownSeconds ?? 60,
+      offlineEditEnabled: Boolean(input.offlineEditEnabled),
+      lastReceivedAt: null,
+      lastDeliveredAt: null,
+      lastError: null,
+      updatedAt: nowIso,
+      source: {
+        id: `src_${input.provider}_${Date.now()}`,
+        provider: input.provider,
+        externalId: handleClean,
+        handle: handleClean,
+        displayName: handleClean,
+        canonicalUrl: rawSource.startsWith('http') ? rawSource : `https://example.com/${handleClean}`,
+        subscriptionStatus: cap?.ready ? 'active' : 'setup_required',
+        leaseExpiresAt: null,
+        lastEventAt: null,
+        lastCheckedAt: nowIso,
+        lastError: null,
+      },
+    };
+    social.rules.unshift(rule);
+    return { rule: deepClone(rule), rules: deepClone(social.rules) };
+  }
+
+  async updateSocialRule(
+    guildId: string,
+    ruleId: string,
+    patch: Partial<{
+      name: string;
+      enabled: boolean;
+      channelId: string;
+      channelName: string;
+      templateId: string;
+      revisionId: string;
+      senderMode: PublishSenderMode;
+      webhookId: string | null;
+      senderProfileId: string | null;
+      cooldownSeconds: number;
+      offlineEditEnabled: boolean;
+      authorFilter: string | null;
+      keywordFilters: string[];
+      allowRoleMentions: string[];
+    }>,
+  ): Promise<{ rule: SocialAlertRuleRecord; rules: SocialAlertRuleRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const social = this.socialByGuild[guildId];
+    const embeds = this.embedsByGuild[guildId];
+    if (!social || !embeds) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const target = social.rules.find((r) => r.id === ruleId);
+    if (!target) throw new AdapterError(404, 'UNKNOWN', 'Rule not found.');
+    Object.assign(target, patch);
+    if (patch.revisionId) {
+      const tpl = embeds.templates.find((t) => t.id === target.templateId);
+      const rev = tpl?.revisions.find((r) => r.id === patch.revisionId);
+      if (rev) {
+        target.pinnedVersion = rev.version;
+        target.latestPublishedVersion = tpl?.publishedVersion ?? rev.version;
+      }
+    }
+    target.updatedAt = new Date().toISOString();
+    return { rule: deepClone(target), rules: deepClone(social.rules) };
+  }
+
+  async deleteSocialRule(
+    guildId: string,
+    ruleId: string,
+  ): Promise<{ ok: boolean; rules: SocialAlertRuleRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const social = this.socialByGuild[guildId];
+    if (!social) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    social.rules = social.rules.filter((r) => r.id !== ruleId);
+    return { ok: true, rules: deepClone(social.rules) };
+  }
+
+  async testSocialRule(
+    guildId: string,
+    ruleId: string,
+  ): Promise<{ ok: boolean; rules: SocialAlertRuleRecord[]; deliveries: SocialAlertDeliveryRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const social = this.socialByGuild[guildId];
+    if (!social) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const rule = social.rules.find((r) => r.id === ruleId);
+    if (!rule) throw new AdapterError(404, 'UNKNOWN', 'Rule not found.');
+    const nowIso = new Date().toISOString();
+    const delivery: SocialAlertDeliveryRecord = {
+      id: `sdel_test_${Date.now()}`,
+      guildId,
+      ruleId: rule.id,
+      ruleName: rule.name,
+      provider: rule.provider,
+      providerEventId: `sim_test_${Date.now()}`,
+      eventTitle: `Test alert for ${rule.source.displayName}`,
+      publicationId: null,
+      status: rule.enabled ? 'sent' : 'paused',
+      discordMessageId: rule.enabled ? `88900${Date.now()}` : null,
+      errorMessage: rule.enabled ? null : 'Rule is currently paused; test event recorded as paused.',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    rule.lastReceivedAt = nowIso;
+    if (rule.enabled) rule.lastDeliveredAt = nowIso;
+    social.deliveries.unshift(delivery);
+    return {
+      ok: rule.enabled,
+      rules: deepClone(social.rules),
+      deliveries: deepClone(social.deliveries),
+    };
+  }
+
+  async checkSocialRuleNow(
+    guildId: string,
+    ruleId: string,
+  ): Promise<{ ok: boolean; message: string; rules: SocialAlertRuleRecord[]; deliveries: SocialAlertDeliveryRecord[] }> {
+    this.assertGuildAllowed(guildId);
+    const social = this.socialByGuild[guildId];
+    if (!social) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
+    const rule = social.rules.find((r) => r.id === ruleId);
+    if (!rule) throw new AdapterError(404, 'UNKNOWN', 'Rule not found.');
+    const nowIso = new Date().toISOString();
+    rule.source.lastCheckedAt = nowIso;
+    return {
+      ok: true,
+      message: `Checked ${rule.source.displayName} feed in fixture mode; no unseen items since last check.`,
+      rules: deepClone(social.rules),
+      deliveries: deepClone(social.deliveries),
+    };
   }
 
   async signOut(): Promise<void> {

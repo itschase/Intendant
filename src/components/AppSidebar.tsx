@@ -1,8 +1,10 @@
 import {
   IconActivity as Activity,
   IconBell as Bell,
+  IconBroadcast as Broadcast,
   IconInbox as Inbox,
   IconLayoutDashboard as LayoutDashboard,
+  IconMessageCode as MessageCode,
   IconPalette as Palette,
   IconPlus as Plus,
   IconRefresh as RefreshCw,
@@ -65,6 +67,8 @@ const NAV_ITEMS: Array<{
   { id: 'activity', label: 'Activity', icon: Activity },
   { id: 'notifications', label: 'Notifications', icon: Inbox },
   { id: 'members', label: 'Members', icon: Users },
+  { id: 'embeds', label: 'Embed Studio', icon: MessageCode },
+  { id: 'social', label: 'Social Alerts', icon: Broadcast },
   { id: 'appearance', label: 'Appearance', icon: Palette },
 ];
 

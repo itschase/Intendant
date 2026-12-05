@@ -1,5 +1,6 @@
 import type { FetchLike } from './lib/discord-api';
 import { errorResponse } from './lib/http';
+import { runScheduledTasks } from './lib/social-providers';
 import {
   handleAuthCallback,
   handleAuthLogin,
@@ -11,6 +12,19 @@ import {
   handleResetGuildAppearance,
   handleUpdateGuildAppearance,
 } from './routes/appearance';
+import {
+  handleCreateEmbedTemplate,
+  handleDeleteEmbedPublication,
+  handleDuplicateEmbedTemplate,
+  handleEditEmbedPublication,
+  handleExportEmbedTemplate,
+  handleGetEmbedsWorkspace,
+  handleManageScheduledPublication,
+  handlePublishEmbedToDiscord,
+  handlePublishTemplateRevision,
+  handleReconcileEmbedPublication,
+  handleUpdateEmbedTemplate,
+} from './routes/embeds';
 import {
   handleAcknowledgeGuildIssue,
   handleGetAuditEventDetail,
@@ -35,6 +49,22 @@ import {
   handleSendStaffNotification,
   handleUpdateNotificationPreferences,
 } from './routes/notifications';
+import {
+  handleCreateSocialRule,
+  handleGetSocialWorkspace,
+  handleTestOrCheckSocialRule,
+  handleTwitchEventSubWebhook,
+  handleUpdateOrDeleteSocialRule,
+  handleYouTubePubSubWebhook,
+} from './routes/social';
+import {
+  handleCreateManagedWebhook,
+  handleGuildMediaUploadOrDelete,
+  handleSenderProfiles,
+  handleServeGuildMediaContent,
+  handleUpdateOrDeleteWebhook,
+  handleVerifyExistingWebhook,
+} from './routes/webhooks';
 import type { Env } from './types';
 
 export interface WorkerHandlerDeps {
@@ -46,6 +76,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
   const fetcher = deps.fetcher ?? fetch;
 
   return {
+    async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+      await runScheduledTasks(env, fetcher);
+    },
+
     async fetch(request: Request, env: Env): Promise<Response> {
       const url = new URL(request.url);
       const { pathname } = url;
@@ -58,6 +92,24 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
           fetcher,
           nowMs: deps.nowMs,
         });
+      }
+
+      if (pathname === '/api/webhooks/twitch' && request.method === 'POST') {
+        return handleTwitchEventSubWebhook(request, env, fetcher, deps.nowMs);
+      }
+
+      if (pathname === '/api/webhooks/youtube' && (request.method === 'GET' || request.method === 'POST')) {
+        return handleYouTubePubSubWebhook(request, env, fetcher);
+      }
+
+      const publicMediaMatch = pathname.match(/^\/api\/media\/public\/([^/]+)\/([^/]+)$/);
+      if (publicMediaMatch && request.method === 'GET') {
+        return handleServeGuildMediaContent(
+          request,
+          env,
+          { assetId: decodeURIComponent(publicMediaMatch[1]), publicToken: decodeURIComponent(publicMediaMatch[2]) },
+          fetcher,
+        );
       }
 
       if (pathname === '/api/auth/login' && request.method === 'GET') {
@@ -175,6 +227,137 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const appearanceResetMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/appearance\/reset$/);
       if (appearanceResetMatch && request.method === 'POST') {
         return handleResetGuildAppearance(request, env, appearanceResetMatch[1], fetcher);
+      }
+
+      // --- Embed Studio & Publishing ---
+      const embedsWorkspaceMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds$/);
+      if (embedsWorkspaceMatch && request.method === 'GET') {
+        return handleGetEmbedsWorkspace(request, env, embedsWorkspaceMatch[1], fetcher);
+      }
+
+      const embedTemplatesCreateMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/templates$/);
+      if (embedTemplatesCreateMatch && request.method === 'POST') {
+        return handleCreateEmbedTemplate(request, env, embedTemplatesCreateMatch[1], fetcher);
+      }
+
+      const embedTemplateUpdateMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/templates\/([^/]+)$/);
+      if (embedTemplateUpdateMatch && request.method === 'PATCH') {
+        return handleUpdateEmbedTemplate(request, env, embedTemplateUpdateMatch[1], decodeURIComponent(embedTemplateUpdateMatch[2]), fetcher);
+      }
+
+      const embedTemplatePublishRevMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/templates\/([^/]+)\/publish-revision$/);
+      if (embedTemplatePublishRevMatch && request.method === 'POST') {
+        return handlePublishTemplateRevision(request, env, embedTemplatePublishRevMatch[1], decodeURIComponent(embedTemplatePublishRevMatch[2]), fetcher);
+      }
+
+      const embedTemplateDupMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/templates\/([^/]+)\/duplicate$/);
+      if (embedTemplateDupMatch && request.method === 'POST') {
+        return handleDuplicateEmbedTemplate(request, env, embedTemplateDupMatch[1], decodeURIComponent(embedTemplateDupMatch[2]), fetcher);
+      }
+
+      const embedTemplateExportMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/templates\/([^/]+)\/export$/);
+      if (embedTemplateExportMatch && request.method === 'GET') {
+        return handleExportEmbedTemplate(request, env, embedTemplateExportMatch[1], decodeURIComponent(embedTemplateExportMatch[2]), fetcher);
+      }
+
+      const embedPublishMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/publish$/);
+      if (embedPublishMatch && request.method === 'POST') {
+        return handlePublishEmbedToDiscord(request, env, embedPublishMatch[1], fetcher);
+      }
+
+      const embedPubEditDeleteMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/publications\/([^/]+)$/);
+      if (embedPubEditDeleteMatch && request.method === 'PATCH') {
+        return handleEditEmbedPublication(request, env, embedPubEditDeleteMatch[1], decodeURIComponent(embedPubEditDeleteMatch[2]), fetcher);
+      }
+      if (embedPubEditDeleteMatch && request.method === 'DELETE') {
+        return handleDeleteEmbedPublication(request, env, embedPubEditDeleteMatch[1], decodeURIComponent(embedPubEditDeleteMatch[2]), fetcher);
+      }
+
+      const embedPubReconcileMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/publications\/([^/]+)\/reconcile$/);
+      if (embedPubReconcileMatch && request.method === 'POST') {
+        return handleReconcileEmbedPublication(request, env, embedPubReconcileMatch[1], decodeURIComponent(embedPubReconcileMatch[2]), fetcher);
+      }
+
+      const embedScheduleListMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/schedule$/);
+      if (embedScheduleListMatch && request.method === 'POST') {
+        return handleManageScheduledPublication(request, env, embedScheduleListMatch[1], null, fetcher);
+      }
+
+      const embedScheduleItemMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/schedule\/([^/]+)$/);
+      if (embedScheduleItemMatch && (request.method === 'PATCH' || request.method === 'DELETE')) {
+        return handleManageScheduledPublication(request, env, embedScheduleItemMatch[1], decodeURIComponent(embedScheduleItemMatch[2]), fetcher);
+      }
+
+      // --- Webhooks, Sender Profiles & Media ---
+      const whManagedMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/webhooks\/managed$/);
+      if (whManagedMatch && request.method === 'POST') {
+        return handleCreateManagedWebhook(request, env, whManagedMatch[1], fetcher);
+      }
+
+      const whVerifyMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/webhooks\/verify-existing$/);
+      if (whVerifyMatch && request.method === 'POST') {
+        return handleVerifyExistingWebhook(request, env, whVerifyMatch[1], fetcher);
+      }
+
+      const whItemMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/webhooks\/([^/]+)$/);
+      if (whItemMatch && (request.method === 'PATCH' || request.method === 'DELETE')) {
+        return handleUpdateOrDeleteWebhook(request, env, whItemMatch[1], decodeURIComponent(whItemMatch[2]), fetcher);
+      }
+
+      const senderProfilesMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/sender-profiles$/);
+      if (senderProfilesMatch && request.method === 'POST') {
+        return handleSenderProfiles(request, env, senderProfilesMatch[1], null, fetcher);
+      }
+
+      const senderProfileItemMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/sender-profiles\/([^/]+)$/);
+      if (senderProfileItemMatch && request.method === 'DELETE') {
+        return handleSenderProfiles(request, env, senderProfileItemMatch[1], decodeURIComponent(senderProfileItemMatch[2]), fetcher);
+      }
+
+      const mediaCreateMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/media$/);
+      if (mediaCreateMatch && request.method === 'POST') {
+        return handleGuildMediaUploadOrDelete(request, env, mediaCreateMatch[1], null, fetcher);
+      }
+
+      const mediaDeleteMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/media\/([^/]+)$/);
+      if (mediaDeleteMatch && request.method === 'DELETE') {
+        return handleGuildMediaUploadOrDelete(request, env, mediaDeleteMatch[1], decodeURIComponent(mediaDeleteMatch[2]), fetcher);
+      }
+
+      const mediaContentMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/media\/([^/]+)\/content$/);
+      if (mediaContentMatch && request.method === 'GET') {
+        return handleServeGuildMediaContent(
+          request,
+          env,
+          { guildId: mediaContentMatch[1], assetId: decodeURIComponent(mediaContentMatch[2]) },
+          fetcher,
+        );
+      }
+
+      // --- Social Alerts ---
+      const socialWorkspaceMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social$/);
+      if (socialWorkspaceMatch && request.method === 'GET') {
+        return handleGetSocialWorkspace(request, env, socialWorkspaceMatch[1], fetcher);
+      }
+
+      const socialCreateMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules$/);
+      if (socialCreateMatch && request.method === 'POST') {
+        return handleCreateSocialRule(request, env, socialCreateMatch[1], fetcher);
+      }
+
+      const socialRuleMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)$/);
+      if (socialRuleMatch && (request.method === 'PATCH' || request.method === 'DELETE')) {
+        return handleUpdateOrDeleteSocialRule(request, env, socialRuleMatch[1], decodeURIComponent(socialRuleMatch[2]), fetcher);
+      }
+
+      const socialRuleTestMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)\/test$/);
+      if (socialRuleTestMatch && request.method === 'POST') {
+        return handleTestOrCheckSocialRule(request, env, socialRuleTestMatch[1], decodeURIComponent(socialRuleTestMatch[2]), 'test', fetcher);
+      }
+
+      const socialRuleCheckMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)\/check$/);
+      if (socialRuleCheckMatch && request.method === 'POST') {
+        return handleTestOrCheckSocialRule(request, env, socialRuleCheckMatch[1], decodeURIComponent(socialRuleCheckMatch[2]), 'check', fetcher);
       }
 
       // Never allow /api/* routes to fall through to the SPA asset handler

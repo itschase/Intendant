@@ -1,4 +1,10 @@
-import type { AuditOutcome, IssueLifecycleStatus, IssueSeverity, NavTab } from '../../shared/types';
+import type {
+  AuditOutcome,
+  IssueLifecycleStatus,
+  IssueSeverity,
+  NavTab,
+  SocialProviderId,
+} from '../../shared/types';
 
 export const VALID_NAV_TABS: readonly NavTab[] = [
   'overview',
@@ -9,6 +15,8 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'notifications',
   'members',
   'appearance',
+  'embeds',
+  'social',
 ] as const;
 
 export type IssueStatusFilter = 'all' | IssueLifecycleStatus;
@@ -32,6 +40,8 @@ export interface RouteQueryState {
   role?: string;
   page?: number;
   preview?: 'desktop' | 'mobile';
+  archived?: boolean;
+  provider?: SocialProviderId;
 }
 
 export interface ParsedDashboardRoute {
@@ -41,6 +51,8 @@ export interface ParsedDashboardRoute {
   issueId: string | null;
   auditId: string | null;
   memberId: string | null;
+  templateId: string | null;
+  ruleId: string | null;
   query: RouteQueryState;
 }
 
@@ -60,6 +72,7 @@ const VALID_ACTIVITY_OUTCOMES = new Set<string>([
 const VALID_ROLE_FILTERS = new Set<string>(['all', 'manageable', 'above_bot', 'managed', 'elevated']);
 const VALID_NOTIF_TABS = new Set<string>(['inbox', 'delivery', 'preferences']);
 const VALID_MEMBER_TYPES = new Set<string>(['all', 'human', 'bot']);
+const VALID_SOCIAL_PROVIDERS = new Set<string>(['twitch', 'youtube', 'rss', 'kick', 'github', 'bluesky']);
 
 function isSnowflake(val: string | undefined | null): val is string {
   return typeof val === 'string' && /^\d{17,20}$/.test(val);
@@ -144,6 +157,18 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
     if (preview === 'mobile') {
       query.preview = 'mobile';
     }
+  } else if (tab === 'embeds') {
+    const q = sanitizeSearchQuery(params.get('q'));
+    const archived = params.get('archived');
+    const preview = params.get('preview');
+    if (q) query.q = q;
+    if (archived === '1' || archived === 'true') query.archived = true;
+    if (preview === 'mobile') query.preview = 'mobile';
+  } else if (tab === 'social') {
+    const provider = params.get('provider');
+    if (provider && VALID_SOCIAL_PROVIDERS.has(provider)) {
+      query.provider = provider as SocialProviderId;
+    }
   }
 
   return query;
@@ -160,6 +185,8 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
       issueId: null,
       auditId: null,
       memberId: null,
+      templateId: null,
+      ruleId: null,
       query: {},
     };
   }
@@ -175,6 +202,8 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
         issueId: null,
         auditId: null,
         memberId: null,
+        templateId: null,
+        ruleId: null,
         query: {},
       };
     }
@@ -187,6 +216,8 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
         issueId: null,
         auditId: null,
         memberId: null,
+        templateId: null,
+        ruleId: null,
         query: {},
       };
     }
@@ -200,6 +231,8 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
         issueId: null,
         auditId: null,
         memberId: null,
+        templateId: null,
+        ruleId: null,
         query: {},
       };
     }
@@ -212,6 +245,8 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
         issueId: null,
         auditId: null,
         memberId: null,
+        templateId: null,
+        ruleId: null,
         query: parseValidatedQuery(rawTab, search),
       };
     }
@@ -228,6 +263,8 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
           issueId: null,
           auditId: null,
           memberId: null,
+          templateId: null,
+          ruleId: null,
           query: {},
         };
       }
@@ -240,6 +277,8 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
           issueId: rawDetailId,
           auditId: null,
           memberId: null,
+          templateId: null,
+          ruleId: null,
           query: parseValidatedQuery('issues', search),
         };
       }
@@ -252,6 +291,8 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
           issueId: null,
           auditId: rawDetailId,
           memberId: null,
+          templateId: null,
+          ruleId: null,
           query: parseValidatedQuery('activity', search),
         };
       }
@@ -264,7 +305,37 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
           issueId: null,
           auditId: null,
           memberId: rawDetailId,
+          templateId: null,
+          ruleId: null,
           query: parseValidatedQuery('members', search),
+        };
+      }
+
+      if (rawTab === 'embeds' && isSafeRecordId(rawDetailId)) {
+        return {
+          kind: 'server',
+          guildId,
+          tab: 'embeds',
+          issueId: null,
+          auditId: null,
+          memberId: null,
+          templateId: rawDetailId,
+          ruleId: null,
+          query: parseValidatedQuery('embeds', search),
+        };
+      }
+
+      if (rawTab === 'social' && isSafeRecordId(rawDetailId)) {
+        return {
+          kind: 'server',
+          guildId,
+          tab: 'social',
+          issueId: null,
+          auditId: null,
+          memberId: null,
+          templateId: null,
+          ruleId: rawDetailId,
+          query: parseValidatedQuery('social', search),
         };
       }
     }
@@ -277,6 +348,8 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
     issueId: null,
     auditId: null,
     memberId: null,
+    templateId: null,
+    ruleId: null,
     query: {},
   };
 }
@@ -287,6 +360,8 @@ export function buildDashboardPath(input: {
   issueId?: string | null;
   auditId?: string | null;
   memberId?: string | null;
+  templateId?: string | null;
+  ruleId?: string | null;
   query?: RouteQueryState;
 }): string {
   let base = `/app/servers/${encodeURIComponent(input.guildId)}/${input.tab}`;
@@ -297,6 +372,10 @@ export function buildDashboardPath(input: {
     base += `/${encodeURIComponent(input.auditId)}`;
   } else if (input.tab === 'members' && input.memberId && isSnowflake(input.memberId)) {
     base += `/${encodeURIComponent(input.memberId)}`;
+  } else if (input.tab === 'embeds' && input.templateId && isSafeRecordId(input.templateId)) {
+    base += `/${encodeURIComponent(input.templateId)}`;
+  } else if (input.tab === 'social' && input.ruleId && isSafeRecordId(input.ruleId)) {
+    base += `/${encodeURIComponent(input.ruleId)}`;
   }
 
   const params = new URLSearchParams();
@@ -321,6 +400,11 @@ export function buildDashboardPath(input: {
       if (q.page && q.page > 1) params.set('page', String(q.page));
     } else if (input.tab === 'appearance') {
       if (q.preview === 'mobile') params.set('preview', 'mobile');
+    } else if (input.tab === 'embeds') {
+      if (q.archived) params.set('archived', '1');
+      if (q.preview === 'mobile') params.set('preview', 'mobile');
+    } else if (input.tab === 'social') {
+      if (q.provider && VALID_SOCIAL_PROVIDERS.has(q.provider)) params.set('provider', q.provider);
     }
   }
 
@@ -360,6 +444,8 @@ export function sanitizeAppReturnPath(raw: string | null | undefined): string {
       issueId: route.issueId,
       auditId: route.auditId,
       memberId: route.memberId,
+      templateId: route.templateId,
+      ruleId: route.ruleId,
       query: route.query,
     });
   }

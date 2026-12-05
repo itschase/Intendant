@@ -32,7 +32,10 @@ export const DISCORD_PERMISSIONS = {
   VIEW_CHANNEL: 1n << 10n,
   SEND_MESSAGES: 1n << 11n,
   EMBED_LINKS: 1n << 14n,
+  ATTACH_FILES: 1n << 15n,
   READ_MESSAGE_HISTORY: 1n << 16n,
+  MANAGE_WEBHOOKS: 1n << 29n,
+  SEND_MESSAGES_IN_THREADS: 1n << 38n,
 } as const;
 
 export const DISCORD_INVITE_ADMIN_PERMISSIONS = '8'; // ADMINISTRATOR
@@ -1205,3 +1208,895 @@ export async function patchBotMemberNickname(
     return { ok: false, status: 503, message: 'Timed out updating Discord bot nickname.' };
   }
 }
+
+export function buildGuildMemberAvatarCdnUrl(
+  guildId: string,
+  userId: string,
+  avatarHash: string | null | undefined,
+): string | null {
+  if (!isValidSnowflake(guildId) || !isValidSnowflake(userId) || !isValidCdnHash(avatarHash)) {
+    return null;
+  }
+  const ext = avatarHash.startsWith('a_') ? 'gif' : 'webp';
+  return `https://cdn.discordapp.com/guilds/${guildId}/users/${userId}/avatars/${avatarHash}.${ext}?size=256`;
+}
+
+export function buildGuildMemberBannerCdnUrl(
+  guildId: string,
+  userId: string,
+  bannerHash: string | null | undefined,
+): string | null {
+  if (!isValidSnowflake(guildId) || !isValidSnowflake(userId) || !isValidCdnHash(bannerHash)) {
+    return null;
+  }
+  const ext = bannerHash.startsWith('a_') ? 'gif' : 'webp';
+  return `https://cdn.discordapp.com/guilds/${guildId}/users/${userId}/banners/${bannerHash}.${ext}?size=600`;
+}
+
+export function buildDiscordWebhookAvatarCdnUrl(
+  webhookId: string,
+  avatarHash: string | null | undefined,
+): string | null {
+  if (!isValidSnowflake(webhookId) || !isValidCdnHash(avatarHash)) return null;
+  return `https://cdn.discordapp.com/avatars/${webhookId}/${avatarHash}.png?size=256`;
+}
+
+export function computeBotChannelCapabilities(params: {
+  guild: DiscordGuild;
+  botMember: DiscordMember | null;
+  channel: DiscordChannel;
+  parentChannel?: DiscordChannel | null;
+}): {
+  canSend: boolean;
+  canEmbed: boolean;
+  canAttach: boolean;
+  canManageWebhooks: boolean;
+} {
+  const { guild, botMember, channel, parentChannel } = params;
+  const isThread = channel.type === 10 || channel.type === 11 || channel.type === 12;
+  const isTextLike = channel.type === 0 || channel.type === 5 || isThread;
+  if (!isTextLike || !botMember) {
+    return { canSend: false, canEmbed: false, canAttach: false, canManageWebhooks: false };
+  }
+
+  const roleMap = new Map(guild.roles.map((r) => [r.id, r]));
+  let base = 0n;
+  const everyone = roleMap.get(guild.id);
+  if (everyone) base |= parsePermissionBits(everyone.permissions);
+  for (const rId of botMember.roles) {
+    const r = roleMap.get(rId);
+    if (r) base |= parsePermissionBits(r.permissions);
+  }
+  if (botMember.permissions) base |= parsePermissionBits(botMember.permissions);
+
+  if ((base & DISCORD_PERMISSIONS.ADMINISTRATOR) !== 0n) {
+    return { canSend: true, canEmbed: true, canAttach: true, canManageWebhooks: !isThread };
+  }
+
+  const targetOverwrites = (isThread && parentChannel
+    ? parentChannel.permission_overwrites
+    : channel.permission_overwrites) ?? [];
+
+  let perms = base;
+  const everyoneOw = targetOverwrites.find((o) => o.type === 0 && o.id === guild.id);
+  if (everyoneOw) {
+    perms &= ~parsePermissionBits(everyoneOw.deny);
+    perms |= parsePermissionBits(everyoneOw.allow);
+  }
+  let roleAllow = 0n;
+  let roleDeny = 0n;
+  const botRoleSet = new Set(botMember.roles);
+  for (const ow of targetOverwrites) {
+    if (ow.type === 0 && ow.id !== guild.id && botRoleSet.has(ow.id)) {
+      roleAllow |= parsePermissionBits(ow.allow);
+      roleDeny |= parsePermissionBits(ow.deny);
+    }
+  }
+  perms &= ~roleDeny;
+  perms |= roleAllow;
+
+  if (botMember.user?.id) {
+    const memberOw = targetOverwrites.find((o) => o.type === 1 && o.id === botMember.user!.id);
+    if (memberOw) {
+      perms &= ~parsePermissionBits(memberOw.deny);
+      perms |= parsePermissionBits(memberOw.allow);
+    }
+  }
+
+  const canView = (perms & DISCORD_PERMISSIONS.VIEW_CHANNEL) !== 0n;
+  const canSend =
+    canView &&
+    ((isThread
+      ? (perms & DISCORD_PERMISSIONS.SEND_MESSAGES_IN_THREADS) !== 0n
+      : (perms & DISCORD_PERMISSIONS.SEND_MESSAGES) !== 0n));
+  const canEmbed = canSend && (perms & DISCORD_PERMISSIONS.EMBED_LINKS) !== 0n;
+  const canAttach = canSend && (perms & DISCORD_PERMISSIONS.ATTACH_FILES) !== 0n;
+  const canManageWebhooks = !isThread && canView && (perms & DISCORD_PERMISSIONS.MANAGE_WEBHOOKS) !== 0n;
+
+  return { canSend, canEmbed, canAttach, canManageWebhooks };
+}
+
+export async function fetchGuildActiveThreads(
+  env: Env,
+  guildId: string,
+  fetcher: FetchLike = fetch,
+): Promise<DiscordChannel[]> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return [];
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/threads/active`, {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+      signal: AbortSignal.timeout(3500),
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as { threads?: DiscordChannel[] };
+    return Array.isArray(data.threads) ? data.threads : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function patchBotGuildProfile(
+  env: Env,
+  guildId: string,
+  patch: {
+    nick?: string | null;
+    bio?: string | null;
+    avatarDataUri?: string | null;
+    bannerDataUri?: string | null;
+  },
+  fetcher: FetchLike = fetch,
+): Promise<{
+  ok: boolean;
+  status: number;
+  message: string;
+  member: DiscordMember | null;
+  verifiedAt: string;
+  fieldOutcomes: Record<
+    string,
+    { status: 'updated' | 'unchanged' | 'unsupported_or_restricted' | 'failed'; message: string }
+  >;
+}> {
+  const verifiedAt = new Date().toISOString();
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN) || !isConfiguredValue(env.DISCORD_CLIENT_ID)) {
+    return {
+      ok: false,
+      status: 503,
+      message: 'Bot token or client ID is unconfigured.',
+      member: null,
+      verifiedAt,
+      fieldOutcomes: {},
+    };
+  }
+
+  const body: Record<string, unknown> = {};
+  if (patch.nick !== undefined) body.nick = patch.nick;
+  if (patch.bio !== undefined) body.bio = patch.bio;
+  if (patch.avatarDataUri !== undefined) body.avatar = patch.avatarDataUri;
+  if (patch.bannerDataUri !== undefined) body.banner = patch.bannerDataUri;
+
+  const fieldOutcomes: Record<
+    string,
+    { status: 'updated' | 'unchanged' | 'unsupported_or_restricted' | 'failed'; message: string }
+  > = {};
+
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/guilds/${guildId}/members/@me`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(5000),
+    });
+
+    if (!resp.ok) {
+      let errMsg = `Discord returned HTTP ${resp.status}.`;
+      try {
+        const errJson = (await resp.json()) as { message?: string; code?: number };
+        if (errJson.message) errMsg = `Discord refused profile update (${resp.status}): ${errJson.message}`;
+      } catch {
+        // Ignore parse failure
+      }
+
+      const restricted = resp.status === 400 || resp.status === 403;
+      for (const key of Object.keys(body)) {
+        fieldOutcomes[key] = {
+          status: restricted && key !== 'nick' ? 'unsupported_or_restricted' : 'failed',
+          message:
+            restricted && key !== 'nick'
+              ? `${errMsg} Note: Discord restricts per-server bot avatars, banners, or bios on some bots/tiers.`
+              : errMsg,
+        };
+      }
+
+      return {
+        ok: false,
+        status: resp.status,
+        message: errMsg,
+        member: null,
+        verifiedAt,
+        fieldOutcomes,
+      };
+    }
+
+    // Read back from Discord GET /guilds/{id}/members/{botId} before reporting live change complete
+    const readBackResp = await fetcher(
+      `${DISCORD_API_BASE}/guilds/${guildId}/members/${env.DISCORD_CLIENT_ID}`,
+      {
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+        signal: AbortSignal.timeout(4000),
+      },
+    );
+
+    const patchedMember = (await resp.json()) as DiscordMember;
+    const verifiedMember = readBackResp.ok
+      ? ((await readBackResp.json()) as DiscordMember)
+      : patchedMember;
+    const readAt = new Date().toISOString();
+
+    if (patch.nick !== undefined) {
+      const matched = (verifiedMember.nick ?? null) === (patch.nick ?? null);
+      fieldOutcomes.nick = matched
+        ? { status: 'updated', message: patch.nick ? `Verified in Discord as "${verifiedMember.nick}".` : 'Verified nickname override cleared.' }
+        : { status: 'failed', message: 'Discord accepted the request, but read-back returned a different nickname.' };
+    }
+    if (patch.bio !== undefined) {
+      const matched = (verifiedMember.bio ?? null) === (patch.bio ?? null);
+      fieldOutcomes.bio = matched
+        ? { status: 'updated', message: 'Server bio verified in Discord read-back.' }
+        : { status: 'unsupported_or_restricted', message: 'Discord accepted the PATCH, but read-back did not reflect a guild bot bio change (Discord may restrict bot server bio on this app/tier).' };
+    }
+    if (patch.avatarDataUri !== undefined) {
+      const hasHash = Boolean(verifiedMember.avatar) || patch.avatarDataUri === null;
+      fieldOutcomes.avatar = hasHash
+        ? { status: 'updated', message: patch.avatarDataUri === null ? 'Cleared guild avatar override.' : 'Server bot avatar verified in Discord read-back.' }
+        : { status: 'unsupported_or_restricted', message: 'Discord did not return a guild avatar hash on read-back.' };
+    }
+    if (patch.bannerDataUri !== undefined) {
+      const hasBanner = Boolean(verifiedMember.banner) || patch.bannerDataUri === null;
+      fieldOutcomes.banner = hasBanner
+        ? { status: 'updated', message: patch.bannerDataUri === null ? 'Cleared guild banner override.' : 'Server bot banner verified in Discord read-back.' }
+        : { status: 'unsupported_or_restricted', message: 'Discord did not return a guild banner hash on read-back (guild bot banners may require Discord entitlement).' };
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      message: 'Saved and read back bot guild profile from Discord.',
+      member: verifiedMember,
+      verifiedAt: readAt,
+      fieldOutcomes,
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 503,
+      message: 'Timed out contacting Discord while updating bot server profile.',
+      member: null,
+      verifiedAt,
+      fieldOutcomes: {},
+    };
+  }
+}
+
+export interface BinaryUploadAttachment {
+  filename: string;
+  contentType: string;
+  bytes: Uint8Array;
+}
+
+function buildDiscordMessageFetchInit(params: {
+  method: 'POST' | 'PATCH';
+  headers: Record<string, string>;
+  payload: Record<string, unknown>;
+  allowedRoleIds: string[];
+  attachments?: BinaryUploadAttachment[];
+}): { headers: Record<string, string>; body: BodyInit } {
+  const fullPayload = {
+    ...params.payload,
+    allowed_mentions: {
+      parse: [] as string[],
+      roles: params.allowedRoleIds.filter(isValidSnowflake).slice(0, 10),
+    },
+  };
+
+  if (params.attachments && params.attachments.length > 0 && params.method === 'POST') {
+    const form = new FormData();
+    const attachMeta = params.attachments.map((att, idx) => ({
+      id: idx,
+      filename: att.filename,
+    }));
+    form.append(
+      'payload_json',
+      JSON.stringify({ ...fullPayload, attachments: attachMeta }),
+    );
+    params.attachments.forEach((att, idx) => {
+      const copy = new Uint8Array(att.bytes.byteLength);
+      copy.set(att.bytes);
+      const blob = new Blob([copy], { type: att.contentType });
+      form.append(`files[${idx}]`, blob, att.filename);
+    });
+    return { headers: params.headers, body: form };
+  }
+
+  return {
+    headers: {
+      ...params.headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(fullPayload),
+  };
+}
+
+export type DiscordSendResult =
+  | { ok: true; messageId: string; channelId?: string }
+  | {
+      ok: false;
+      kind: 'ambiguous' | 'rate_limited' | 'blocked_permissions' | 'failed';
+      statusCode: number;
+      errorCode: string;
+      error: string;
+      hint: string;
+    };
+
+async function interpretDiscordMessageResponse(
+  resp: Response,
+  targetLabel: string,
+): Promise<DiscordSendResult> {
+  if (resp.status === 429) {
+    const retry = parseRetryAfterSeconds(resp.headers);
+    return {
+      ok: false,
+      kind: 'rate_limited',
+      statusCode: 429,
+      errorCode: 'DISCORD_RATE_LIMITED',
+      error: retry
+        ? `Discord rate-limited delivery to ${targetLabel} (retry in ~${retry}s).`
+        : `Discord rate-limited delivery to ${targetLabel}.`,
+      hint: retry
+        ? `Wait ${retry} seconds before retrying.`
+        : 'Wait briefly for Discord rate limits to clear before retrying.',
+    };
+  }
+
+  if (resp.status === 403 || resp.status === 404) {
+    return {
+      ok: false,
+      kind: 'blocked_permissions',
+      statusCode: resp.status,
+      errorCode: resp.status === 404 ? 'TARGET_NOT_FOUND' : 'DISCORD_FORBIDDEN',
+      error: `Discord refused delivery to ${targetLabel} (HTTP ${resp.status}).`,
+      hint:
+        resp.status === 404
+          ? 'Verify that the channel, thread, or webhook still exists in Discord.'
+          : 'Check bot channel permissions (View Channel, Send Messages, Embed Links, Attach Files) or webhook status.',
+    };
+  }
+
+  if (resp.status >= 500) {
+    return {
+      ok: false,
+      kind: 'ambiguous',
+      statusCode: resp.status,
+      errorCode: 'DISCORD_UPSTREAM_5XX',
+      error: `Discord returned HTTP ${resp.status} for ${targetLabel}. Outcome is uncertain.`,
+      hint: 'Check the Discord channel before retrying or reconcile the delivery record to avoid duplicate posts.',
+    };
+  }
+
+  if (!resp.ok) {
+    let detail = '';
+    try {
+      const errBody = (await resp.json()) as { message?: string; code?: number };
+      if (errBody.message) detail = `: ${errBody.message}`;
+    } catch {
+      // Ignore parse failure
+    }
+    return {
+      ok: false,
+      kind: 'failed',
+      statusCode: resp.status,
+      errorCode: 'DISCORD_REJECTED_PAYLOAD',
+      error: `Discord rejected the message for ${targetLabel} (HTTP ${resp.status})${detail}.`,
+      hint: 'Review embed lengths, URLs, Components V2 compatibility, or attachment types and try again.',
+    };
+  }
+
+  const msg = (await resp.json()) as { id?: string; channel_id?: string };
+  if (!msg.id) {
+    return {
+      ok: false,
+      kind: 'ambiguous',
+      statusCode: 502,
+      errorCode: 'MISSING_MESSAGE_ID',
+      error: 'Discord returned HTTP 200 without a message ID.',
+      hint: 'Check the Discord channel and reconcile this attempt before retrying.',
+    };
+  }
+  return { ok: true, messageId: msg.id, channelId: msg.channel_id };
+}
+
+export async function createDiscordBotMessage(
+  env: Env,
+  params: {
+    targetChannelOrThreadId: string;
+    payload: Record<string, unknown>;
+    allowedRoleIds: string[];
+    attachments?: BinaryUploadAttachment[];
+  },
+  fetcher: FetchLike = fetch,
+): Promise<DiscordSendResult> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return {
+      ok: false,
+      kind: 'blocked_permissions',
+      statusCode: 503,
+      errorCode: 'BOT_UNCONFIGURED',
+      error: 'Bot token is unconfigured.',
+      hint: 'Configure DISCORD_BOT_TOKEN on the Worker.',
+    };
+  }
+
+  const reqInit = buildDiscordMessageFetchInit({
+    method: 'POST',
+    headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+    payload: params.payload,
+    allowedRoleIds: params.allowedRoleIds,
+    attachments: params.attachments,
+  });
+
+  try {
+    const resp = await fetcher(
+      `${DISCORD_API_BASE}/channels/${params.targetChannelOrThreadId}/messages`,
+      {
+        method: 'POST',
+        headers: reqInit.headers,
+        body: reqInit.body,
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    return interpretDiscordMessageResponse(resp, `#${params.targetChannelOrThreadId}`);
+  } catch {
+    return {
+      ok: false,
+      kind: 'ambiguous',
+      statusCode: 504,
+      errorCode: 'NETWORK_TIMEOUT',
+      error: 'Network timeout before Discord confirmed message creation.',
+      hint: 'Inspect the target Discord channel and reconcile before retrying to avoid duplicate posts.',
+    };
+  }
+}
+
+export async function editDiscordBotMessage(
+  env: Env,
+  params: {
+    targetChannelOrThreadId: string;
+    messageId: string;
+    payload: Record<string, unknown>;
+    allowedRoleIds: string[];
+  },
+  fetcher: FetchLike = fetch,
+): Promise<DiscordSendResult> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return {
+      ok: false,
+      kind: 'blocked_permissions',
+      statusCode: 503,
+      errorCode: 'BOT_UNCONFIGURED',
+      error: 'Bot token is unconfigured.',
+      hint: 'Configure DISCORD_BOT_TOKEN on the Worker.',
+    };
+  }
+
+  const reqInit = buildDiscordMessageFetchInit({
+    method: 'PATCH',
+    headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+    payload: params.payload,
+    allowedRoleIds: params.allowedRoleIds,
+  });
+
+  try {
+    const resp = await fetcher(
+      `${DISCORD_API_BASE}/channels/${params.targetChannelOrThreadId}/messages/${params.messageId}`,
+      {
+        method: 'PATCH',
+        headers: reqInit.headers,
+        body: reqInit.body,
+        signal: AbortSignal.timeout(5000),
+      },
+    );
+    return interpretDiscordMessageResponse(resp, `message ${params.messageId}`);
+  } catch {
+    return {
+      ok: false,
+      kind: 'ambiguous',
+      statusCode: 504,
+      errorCode: 'NETWORK_TIMEOUT',
+      error: 'Network timeout while editing Discord message.',
+      hint: 'Check the message in Discord before retrying.',
+    };
+  }
+}
+
+export async function deleteDiscordBotMessage(
+  env: Env,
+  params: { targetChannelOrThreadId: string; messageId: string },
+  fetcher: FetchLike = fetch,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return { ok: false, status: 503, error: 'Bot token is unconfigured.' };
+  }
+  try {
+    const resp = await fetcher(
+      `${DISCORD_API_BASE}/channels/${params.targetChannelOrThreadId}/messages/${params.messageId}`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+        signal: AbortSignal.timeout(4000),
+      },
+    );
+    if (resp.status === 204 || resp.status === 200 || resp.status === 404) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      status: resp.status,
+      error: `Discord refused message deletion (HTTP ${resp.status}).`,
+    };
+  } catch {
+    return { ok: false, status: 503, error: 'Timed out deleting Discord message.' };
+  }
+}
+
+export function parseDiscordWebhookUrl(
+  rawUrl: string,
+): { webhookId: string; token: string } | null {
+  const trimmed = rawUrl.trim();
+  const match = trimmed.match(
+    /^https:\/\/(?:canary\.|ptb\.)?discord(?:app)?\.com\/api(?:\/v\d+)?\/webhooks\/(\d{17,20})\/([A-Za-z0-9._-]{16,160})\/?$/,
+  );
+  if (!match) return null;
+  return { webhookId: match[1], token: match[2] };
+}
+
+export interface VerifiedDiscordWebhookInfo {
+  id: string;
+  guildId: string | null;
+  channelId: string;
+  name: string;
+  avatarHash: string | null;
+  applicationId: string | null;
+}
+
+export async function verifyDiscordWebhookToken(
+  webhookId: string,
+  token: string,
+  fetcher: FetchLike = fetch,
+): Promise<
+  | { ok: true; webhook: VerifiedDiscordWebhookInfo }
+  | { ok: false; status: number; error: string }
+> {
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/webhooks/${webhookId}/${token}`, {
+      signal: AbortSignal.timeout(4000),
+    });
+    if (resp.status === 404 || resp.status === 401 || resp.status === 403) {
+      return {
+        ok: false,
+        status: 400,
+        error: 'Discord rejected the webhook URL or token (not found or revoked).',
+      };
+    }
+    if (!resp.ok) {
+      return {
+        ok: false,
+        status: 502,
+        error: `Discord returned HTTP ${resp.status} while verifying the webhook.`,
+      };
+    }
+    const data = (await resp.json()) as {
+      id?: string;
+      guild_id?: string | null;
+      channel_id?: string;
+      name?: string | null;
+      avatar?: string | null;
+      application_id?: string | null;
+    };
+    if (!data.id || !data.channel_id) {
+      return {
+        ok: false,
+        status: 502,
+        error: 'Discord returned incomplete webhook metadata.',
+      };
+    }
+    return {
+      ok: true,
+      webhook: {
+        id: data.id,
+        guildId: data.guild_id ?? null,
+        channelId: data.channel_id,
+        name: data.name ?? 'Discord Webhook',
+        avatarHash: data.avatar ?? null,
+        applicationId: data.application_id ?? null,
+      },
+    };
+  } catch {
+    return { ok: false, status: 503, error: 'Timed out verifying Discord webhook.' };
+  }
+}
+
+export async function createDiscordManagedWebhook(
+  env: Env,
+  params: { channelId: string; name: string; avatarDataUri?: string | null },
+  fetcher: FetchLike = fetch,
+): Promise<
+  | { ok: true; webhook: VerifiedDiscordWebhookInfo; token: string }
+  | { ok: false; status: number; error: string }
+> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return { ok: false, status: 503, error: 'Bot token is unconfigured.' };
+  }
+  const body: Record<string, unknown> = {
+    name: params.name.trim().slice(0, 80) || 'Intendant',
+  };
+  if (params.avatarDataUri) {
+    body.avatar = params.avatarDataUri;
+  }
+
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/channels/${params.channelId}/webhooks`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!resp.ok) {
+      let msg = `Discord returned HTTP ${resp.status} creating webhook.`;
+      try {
+        const err = (await resp.json()) as { message?: string };
+        if (err.message) msg = `Discord refused webhook creation (${resp.status}): ${err.message}`;
+      } catch {
+        // ignore
+      }
+      return { ok: false, status: resp.status, error: msg };
+    }
+    const created = (await resp.json()) as {
+      id: string;
+      guild_id?: string;
+      channel_id: string;
+      name?: string | null;
+      avatar?: string | null;
+      application_id?: string | null;
+      token?: string;
+    };
+    if (!created.id || !created.token) {
+      return { ok: false, status: 502, error: 'Discord created webhook without returning token.' };
+    }
+    return {
+      ok: true,
+      webhook: {
+        id: created.id,
+        guildId: created.guild_id ?? null,
+        channelId: created.channel_id,
+        name: created.name ?? body.name as string,
+        avatarHash: created.avatar ?? null,
+        applicationId: created.application_id ?? null,
+      },
+      token: created.token,
+    };
+  } catch {
+    return { ok: false, status: 503, error: 'Timed out creating Discord webhook.' };
+  }
+}
+
+export async function patchDiscordWebhookConfig(
+  env: Env,
+  params: {
+    discordWebhookId: string;
+    managedByIntendant: boolean;
+    decryptedToken: string;
+    name?: string;
+    avatarDataUri?: string | null;
+  },
+  fetcher: FetchLike = fetch,
+): Promise<
+  | { ok: true; name: string; avatarHash: string | null }
+  | { ok: false; status: number; error: string }
+> {
+  const endpoint = params.managedByIntendant && isConfiguredValue(env.DISCORD_BOT_TOKEN)
+    ? `${DISCORD_API_BASE}/webhooks/${params.discordWebhookId}`
+    : `${DISCORD_API_BASE}/webhooks/${params.discordWebhookId}/${params.decryptedToken}`;
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (params.managedByIntendant && isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    headers.Authorization = `Bot ${env.DISCORD_BOT_TOKEN}`;
+  }
+
+  const body: Record<string, unknown> = {};
+  if (params.name !== undefined) body.name = params.name.trim().slice(0, 80);
+  if (params.avatarDataUri !== undefined) body.avatar = params.avatarDataUri;
+
+  try {
+    const resp = await fetcher(endpoint, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!resp.ok) {
+      return { ok: false, status: resp.status, error: `Discord returned HTTP ${resp.status} updating webhook.` };
+    }
+    const data = (await resp.json()) as { name?: string | null; avatar?: string | null };
+    return {
+      ok: true,
+      name: data.name ?? (params.name ?? 'Webhook'),
+      avatarHash: data.avatar ?? null,
+    };
+  } catch {
+    return { ok: false, status: 503, error: 'Timed out updating Discord webhook.' };
+  }
+}
+
+export async function deleteDiscordWebhookEndpoint(
+  env: Env,
+  params: { discordWebhookId: string; managedByIntendant: boolean; decryptedToken: string },
+  fetcher: FetchLike = fetch,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const endpoint = params.managedByIntendant && isConfiguredValue(env.DISCORD_BOT_TOKEN)
+    ? `${DISCORD_API_BASE}/webhooks/${params.discordWebhookId}`
+    : `${DISCORD_API_BASE}/webhooks/${params.discordWebhookId}/${params.decryptedToken}`;
+  const headers: Record<string, string> = {};
+  if (params.managedByIntendant && isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    headers.Authorization = `Bot ${env.DISCORD_BOT_TOKEN}`;
+  }
+  try {
+    const resp = await fetcher(endpoint, {
+      method: 'DELETE',
+      headers,
+      signal: AbortSignal.timeout(4000),
+    });
+    if (resp.status === 204 || resp.status === 200 || resp.status === 404) {
+      return { ok: true };
+    }
+    return { ok: false, status: resp.status, error: `Discord refused webhook deletion (HTTP ${resp.status}).` };
+  } catch {
+    return { ok: false, status: 503, error: 'Timed out deleting Discord webhook.' };
+  }
+}
+
+export async function executeDiscordWebhook(
+  params: {
+    discordWebhookId: string;
+    decryptedToken: string;
+    threadId?: string | null;
+    payload: Record<string, unknown>;
+    username?: string | null;
+    avatarUrl?: string | null;
+    allowedRoleIds: string[];
+    attachments?: BinaryUploadAttachment[];
+  },
+  fetcher: FetchLike = fetch,
+): Promise<DiscordSendResult> {
+  const payloadWithIdentity: Record<string, unknown> = { ...params.payload };
+  if (params.username && params.username.trim()) {
+    payloadWithIdentity.username = params.username.trim().slice(0, 80);
+  }
+  if (params.avatarUrl && params.avatarUrl.trim()) {
+    payloadWithIdentity.avatar_url = params.avatarUrl.trim();
+  }
+
+  const reqInit = buildDiscordMessageFetchInit({
+    method: 'POST',
+    headers: {},
+    payload: payloadWithIdentity,
+    allowedRoleIds: params.allowedRoleIds,
+    attachments: params.attachments,
+  });
+
+  const url = new URL(
+    `${DISCORD_API_BASE}/webhooks/${params.discordWebhookId}/${params.decryptedToken}`,
+  );
+  url.searchParams.set('wait', 'true');
+  if (params.threadId && isValidSnowflake(params.threadId)) {
+    url.searchParams.set('thread_id', params.threadId);
+  }
+
+  try {
+    const resp = await fetcher(url.toString(), {
+      method: 'POST',
+      headers: reqInit.headers,
+      body: reqInit.body,
+      signal: AbortSignal.timeout(5000),
+    });
+    return interpretDiscordMessageResponse(resp, `webhook ${params.discordWebhookId}`);
+  } catch {
+    return {
+      ok: false,
+      kind: 'ambiguous',
+      statusCode: 504,
+      errorCode: 'NETWORK_TIMEOUT',
+      error: 'Network timeout before Discord webhook confirmed delivery.',
+      hint: 'Check the destination channel and reconcile this attempt before retrying.',
+    };
+  }
+}
+
+export async function editDiscordWebhookMessage(
+  params: {
+    discordWebhookId: string;
+    decryptedToken: string;
+    threadId?: string | null;
+    messageId: string;
+    payload: Record<string, unknown>;
+    allowedRoleIds: string[];
+  },
+  fetcher: FetchLike = fetch,
+): Promise<DiscordSendResult> {
+  const reqInit = buildDiscordMessageFetchInit({
+    method: 'PATCH',
+    headers: {},
+    payload: params.payload,
+    allowedRoleIds: params.allowedRoleIds,
+  });
+
+  const url = new URL(
+    `${DISCORD_API_BASE}/webhooks/${params.discordWebhookId}/${params.decryptedToken}/messages/${params.messageId}`,
+  );
+  if (params.threadId && isValidSnowflake(params.threadId)) {
+    url.searchParams.set('thread_id', params.threadId);
+  }
+
+  try {
+    const resp = await fetcher(url.toString(), {
+      method: 'PATCH',
+      headers: reqInit.headers,
+      body: reqInit.body,
+      signal: AbortSignal.timeout(5000),
+    });
+    return interpretDiscordMessageResponse(resp, `webhook message ${params.messageId}`);
+  } catch {
+    return {
+      ok: false,
+      kind: 'ambiguous',
+      statusCode: 504,
+      errorCode: 'NETWORK_TIMEOUT',
+      error: 'Network timeout while editing webhook message.',
+      hint: 'Verify the message state in Discord before retrying.',
+    };
+  }
+}
+
+export async function deleteDiscordWebhookMessage(
+  params: {
+    discordWebhookId: string;
+    decryptedToken: string;
+    threadId?: string | null;
+    messageId: string;
+  },
+  fetcher: FetchLike = fetch,
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const url = new URL(
+    `${DISCORD_API_BASE}/webhooks/${params.discordWebhookId}/${params.decryptedToken}/messages/${params.messageId}`,
+  );
+  if (params.threadId && isValidSnowflake(params.threadId)) {
+    url.searchParams.set('thread_id', params.threadId);
+  }
+  try {
+    const resp = await fetcher(url.toString(), {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(4000),
+    });
+    if (resp.status === 204 || resp.status === 200 || resp.status === 404) {
+      return { ok: true };
+    }
+    return { ok: false, status: resp.status, error: `Discord refused deleting webhook message (HTTP ${resp.status}).` };
+  } catch {
+    return { ok: false, status: 503, error: 'Timed out deleting webhook message.' };
+  }
+}
+

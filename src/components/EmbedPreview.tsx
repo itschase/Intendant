@@ -1,0 +1,461 @@
+import {
+  IconAlertCircle as AlertCircle,
+  IconAlertTriangle as AlertTriangle,
+  IconExternalLink as ExternalLink,
+  IconFile as FileIcon,
+  IconDeviceDesktop as Monitor,
+  IconDeviceMobile as Smartphone,
+} from '@tabler/icons-react';
+import type {
+  ComponentsV2Block,
+  EmbedMessageMode,
+  GuildMediaAsset,
+} from '../../shared/types';
+import {
+  DISCORD_LIMITS,
+  parseColorHexToInt,
+  type EmbedValidationResult,
+} from '../../shared/embed-validation';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+
+interface EmbedPreviewProps {
+  messageMode: EmbedMessageMode;
+  validation: EmbedValidationResult;
+  senderName: string;
+  senderAvatarUrl?: string | null;
+  mediaAssets?: GuildMediaAsset[];
+  previewWidth: 'desktop' | 'mobile';
+  onPreviewWidthChange: (width: 'desktop' | 'mobile') => void;
+}
+
+function resolveDisplayUrl(
+  rawUrl: string | undefined,
+  mediaAssets: GuildMediaAsset[],
+): string | undefined {
+  if (!rawUrl) return undefined;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.startsWith('guild_media:')) {
+    const assetId = trimmed.slice('guild_media:'.length);
+    const hit = mediaAssets.find((a) => a.id === assetId);
+    return hit?.previewUrl || hit?.discordFetchUrl;
+  }
+  const hitByDiscordUrl = mediaAssets.find((a) => a.discordFetchUrl === trimmed);
+  return hitByDiscordUrl ? hitByDiscordUrl.previewUrl : trimmed;
+}
+
+function formatPreviewTimestamp(iso: string | undefined): string {
+  if (!iso) return '';
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  return new Date(ms).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function V2BlockPreview({
+  block,
+  mediaAssets,
+}: {
+  block: ComponentsV2Block;
+  mediaAssets: GuildMediaAsset[];
+}) {
+  if (block.type === 'text_display') {
+    return (
+      <div className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
+        {block.content}
+      </div>
+    );
+  }
+  if (block.type === 'separator') {
+    return (
+      <div
+        className={`${block.spacing === 2 ? 'my-3' : 'my-1.5'} ${
+          block.divider ? 'border-t border-zinc-700/80' : 'h-1'
+        }`}
+      />
+    );
+  }
+  if (block.type === 'media_gallery') {
+    return (
+      <div className="grid gap-2 sm:grid-cols-2">
+        {block.items.map((item) => {
+          const src = resolveDisplayUrl(item.url, mediaAssets);
+          return (
+            <div
+              key={item.id}
+              className="overflow-hidden rounded border border-zinc-700 bg-zinc-950"
+            >
+              {src ? (
+                <img
+                  src={src}
+                  alt={item.description || 'Gallery media'}
+                  className="h-32 w-full object-cover"
+                  referrerPolicy="no-referrer"
+                />
+              ) : null}
+              {item.description ? (
+                <p className="px-2 py-1 text-xs text-zinc-400">{item.description}</p>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+  if (block.type === 'section') {
+    const thumbSrc =
+      block.accessory?.type === 'thumbnail'
+        ? resolveDisplayUrl(block.accessory.url, mediaAssets)
+        : undefined;
+    return (
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 space-y-1">
+          {block.texts.map((t, i) => (
+            <p key={i} className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
+              {t}
+            </p>
+          ))}
+        </div>
+        {block.accessory?.type === 'thumbnail' && thumbSrc ? (
+          <img
+            src={thumbSrc}
+            alt={block.accessory.description || 'Section thumbnail'}
+            className="size-16 shrink-0 rounded border border-zinc-700 object-cover"
+            referrerPolicy="no-referrer"
+          />
+        ) : null}
+        {block.accessory?.type === 'link_button' ? (
+          <span className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-600 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100">
+            <span>{block.accessory.label}</span>
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </span>
+        ) : null}
+      </div>
+    );
+  }
+  if (block.type === 'action_row') {
+    return (
+      <div className="flex flex-wrap gap-2 pt-1">
+        {block.buttons.map((btn) => (
+          <span
+            key={btn.id}
+            className="inline-flex items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100"
+          >
+            <span>{btn.label}</span>
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </span>
+        ))}
+      </div>
+    );
+  }
+  if (block.type === 'container') {
+    const validHex =
+      block.accentColorHex && parseColorHexToInt(block.accentColorHex) !== null
+        ? block.accentColorHex
+        : '#52525b';
+    return (
+      <div
+        className="space-y-2.5 rounded border border-zinc-700 bg-zinc-900/90 p-3"
+        style={{ borderLeftWidth: '4px', borderLeftColor: validHex }}
+      >
+        {block.blocks.map((child) => (
+          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} />
+        ))}
+      </div>
+    );
+  }
+  return null;
+}
+
+export function EmbedPreview({
+  messageMode,
+  validation,
+  senderName,
+  senderAvatarUrl,
+  mediaAssets = [],
+  previewWidth,
+  onPreviewWidthChange,
+}: EmbedPreviewProps) {
+  const { rendered, stats, errors, warnings } = validation;
+  const resolvedAvatar = resolveDisplayUrl(senderAvatarUrl ?? undefined, mediaAssets);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <p className="text-sm font-medium text-foreground">Discord preview</p>
+          <Badge variant="outline" className="text-xs">
+            {messageMode === 'components_v2' ? 'Components V2' : 'Classic embed'}
+          </Badge>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant={previewWidth === 'desktop' ? 'secondary' : 'ghost'}
+            size="sm"
+            onClick={() => onPreviewWidthChange('desktop')}
+          >
+            <Monitor className="size-3.5" aria-hidden="true" />
+            <span>Desktop</span>
+          </Button>
+          <Button
+            type="button"
+            variant={previewWidth === 'mobile' ? 'secondary' : 'ghost'}
+            size="sm"
+            onClick={() => onPreviewWidthChange('mobile')}
+          >
+            <Smartphone className="size-3.5" aria-hidden="true" />
+            <span>Mobile</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Live Discord Character & Budget Counters */}
+      <div className="flex flex-wrap gap-3 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground tabular-nums">
+        {messageMode === 'classic' ? (
+          <>
+            <span>
+              Content: {stats.contentLength}/{DISCORD_LIMITS.CONTENT_MAX}
+            </span>
+            <span>
+              Embeds: {stats.embedCount}/{DISCORD_LIMITS.EMBEDS_MAX}
+            </span>
+            <span>
+              Embed chars: {stats.totalEmbedChars}/{DISCORD_LIMITS.EMBED_TOTAL_CHARS_MAX}
+            </span>
+            <span>Fields: {stats.fieldCount}</span>
+          </>
+        ) : (
+          <>
+            <span>
+              Components: {stats.componentCount}/{DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX}
+            </span>
+            <span>
+              V2 text: {stats.v2TextLength}/{DISCORD_LIMITS.V2_TEXT_TOTAL_MAX}
+            </span>
+          </>
+        )}
+        <span>
+          Attachments: {stats.attachmentCount}/{DISCORD_LIMITS.ATTACHMENTS_MAX}
+        </span>
+      </div>
+
+      {errors.length > 0 ? (
+        <div
+          role="alert"
+          className="space-y-1 rounded-md border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-xs text-[var(--status-danger-fg)]"
+        >
+          {errors.map((err, i) => (
+            <div key={i} className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <span>{err.message}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      {warnings.length > 0 ? (
+        <div className="space-y-1 rounded-md border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-xs text-[var(--status-warning-fg)]">
+          {warnings.map((w, i) => (
+            <div key={i} className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <span>{w.message}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div
+        data-testid="discord-message-preview"
+        data-preview-width={previewWidth}
+        className={`rounded-md border border-border bg-[#161618] p-4 text-zinc-100 ${
+          previewWidth === 'mobile' ? 'mx-auto max-w-[340px]' : 'w-full'
+        }`}
+      >
+        <div className="flex items-start gap-3">
+          {resolvedAvatar ? (
+            <img
+              src={resolvedAvatar}
+              alt={senderName}
+              className="size-10 shrink-0 rounded-full border border-zinc-700 object-cover"
+              referrerPolicy="no-referrer"
+            />
+          ) : (
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-full border border-zinc-700 bg-zinc-800 text-xs font-semibold text-zinc-200">
+              {senderName.slice(0, 2)}
+            </div>
+          )}
+
+          <div className="min-w-0 flex-1 space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-zinc-100">
+                {senderName}
+              </span>
+              <Badge
+                variant="outline"
+                className="border-zinc-700 bg-zinc-800 px-1.5 py-0 text-[11px] font-medium text-zinc-200"
+              >
+                App
+              </Badge>
+              <span className="text-xs text-zinc-400 tabular-nums">
+                Today
+              </span>
+            </div>
+
+            {messageMode === 'classic' && rendered.content ? (
+              <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
+                {rendered.content}
+              </p>
+            ) : null}
+
+            {messageMode === 'classic'
+              ? rendered.embeds.map((embed) => {
+                  const accent =
+                    embed.colorHex && parseColorHexToInt(embed.colorHex) !== null
+                      ? embed.colorHex
+                      : '#52525b';
+                  const authorIcon = resolveDisplayUrl(embed.authorIconUrl, mediaAssets);
+                  const thumb = resolveDisplayUrl(embed.thumbnailUrl, mediaAssets);
+                  const img = resolveDisplayUrl(embed.imageUrl, mediaAssets);
+                  const footerIcon = resolveDisplayUrl(embed.footerIconUrl, mediaAssets);
+                  const ts = formatPreviewTimestamp(embed.customTimestamp);
+
+                  return (
+                    <div
+                      key={embed.id}
+                      className="rounded border border-zinc-700 bg-zinc-900/95 p-3 space-y-2.5"
+                      style={{ borderLeftWidth: '4px', borderLeftColor: accent }}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1 space-y-1.5">
+                          {embed.authorName ? (
+                            <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
+                              {authorIcon ? (
+                                <img
+                                  src={authorIcon}
+                                  alt=""
+                                  className="size-4 rounded-full object-cover"
+                                  referrerPolicy="no-referrer"
+                                />
+                              ) : null}
+                              <span>{embed.authorName}</span>
+                            </div>
+                          ) : null}
+
+                          {embed.title ? (
+                            <p className="text-sm font-semibold text-zinc-50">
+                              {embed.title}
+                            </p>
+                          ) : null}
+
+                          {embed.description ? (
+                            <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-300">
+                              {embed.description}
+                            </p>
+                          ) : null}
+
+                          {embed.fields.length > 0 ? (
+                            <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-3">
+                              {embed.fields.map((field) => (
+                                <div
+                                  key={field.id}
+                                  className={field.inline ? 'col-span-1' : 'sm:col-span-3'}
+                                >
+                                  <p className="text-xs font-semibold text-zinc-200">
+                                    {field.name}
+                                  </p>
+                                  <p className="whitespace-pre-wrap text-xs text-zinc-300">
+                                    {field.value}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+
+                        {thumb ? (
+                          <img
+                            src={thumb}
+                            alt="Embed thumbnail"
+                            className="size-16 shrink-0 rounded border border-zinc-700 object-cover"
+                            referrerPolicy="no-referrer"
+                          />
+                        ) : null}
+                      </div>
+
+                      {img ? (
+                        <img
+                          src={img}
+                          alt="Embed main artwork"
+                          className="max-h-64 w-full rounded border border-zinc-700 object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : null}
+
+                      {embed.footerText || ts ? (
+                        <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-zinc-400">
+                          {footerIcon ? (
+                            <img
+                              src={footerIcon}
+                              alt=""
+                              className="size-4 rounded-full object-cover"
+                              referrerPolicy="no-referrer"
+                            />
+                          ) : null}
+                          {embed.footerText ? <span>{embed.footerText}</span> : null}
+                          {embed.footerText && ts ? <span aria-hidden="true">·</span> : null}
+                          {ts ? <span className="tabular-nums">{ts}</span> : null}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })
+              : null}
+
+            {messageMode === 'components_v2' ? (
+              <div className="space-y-2.5">
+                {rendered.componentsV2.map((blk) => (
+                  <V2BlockPreview key={blk.id} block={blk} mediaAssets={mediaAssets} />
+                ))}
+              </div>
+            ) : null}
+
+            {rendered.attachments.length > 0 ? (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {rendered.attachments.map((att) => (
+                  <div
+                    key={att.mediaAssetId}
+                    className="inline-flex items-center gap-1.5 rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-xs text-zinc-200"
+                  >
+                    <FileIcon className="size-3.5 text-zinc-400" aria-hidden="true" />
+                    <span className="font-mono">{att.filename}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {messageMode === 'classic' && rendered.linkButtons.length > 0 ? (
+              <div className="flex flex-wrap gap-2 pt-1">
+                {rendered.linkButtons.map((btn) => (
+                  <span
+                    key={btn.id}
+                    className="inline-flex items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100"
+                  >
+                    <span>{btn.label}</span>
+                    <ExternalLink className="size-3" aria-hidden="true" />
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

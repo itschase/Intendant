@@ -1,12 +1,16 @@
-import { useState } from 'react';
+import { useState, type ChangeEvent } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
   IconDeviceDesktop as Monitor,
   IconPalette as Palette,
+  IconPlus as Plus,
   IconRefresh as RefreshCw,
   IconRotate as RotateCcw,
   IconShield as Shield,
   IconDeviceMobile as Smartphone,
+  IconTrash as Trash2,
+  IconUpload as Upload,
+  IconWebhook as WebhookIcon,
 } from '@tabler/icons-react';
 import type {
   AppearanceAvatarFrame,
@@ -16,6 +20,7 @@ import type {
   AppearanceSurfaceStyle,
   GuildAppearanceResponse,
   GuildAppearanceSettings,
+  GuildWebhookRecord,
 } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -36,6 +41,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import {
   Select,
@@ -46,10 +52,12 @@ import {
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Textarea } from '@/components/ui/textarea';
 import { formatLocalTime } from '@/lib/audit-format';
 
 interface AppearanceViewProps {
   appearance: GuildAppearanceResponse | null;
+  webhooks?: GuildWebhookRecord[];
   loading: boolean;
   saving: boolean;
   error: string | null;
@@ -59,8 +67,25 @@ interface AppearanceViewProps {
   onPreviewModeChange: (mode: 'desktop' | 'mobile') => void;
   onRefresh: () => void;
   onSave: (
-    patch: Partial<GuildAppearanceSettings> & { botNickname?: string | null },
+    patch: Partial<GuildAppearanceSettings> & {
+      botNickname?: string | null;
+      botProfile?: {
+        nick?: string | null;
+        bio?: string | null;
+        avatarDataUri?: string | null;
+        bannerDataUri?: string | null;
+        avatarAssetId?: string | null;
+        bannerAssetId?: string | null;
+      };
+    },
   ) => Promise<void> | void;
+  onSaveSenderProfile?: (input: {
+    id?: string;
+    name: string;
+    avatarUrl?: string | null;
+    defaultWebhookId?: string | null;
+  }) => Promise<void> | void;
+  onDeleteSenderProfile?: (profileId: string) => Promise<void> | void;
   onReset: () => Promise<void> | void;
 }
 
@@ -104,7 +129,7 @@ function validateHttpsAssetUrl(raw: string): string | null {
     return 'Custom background URLs must use https://.';
   }
   if (/\.svg(?:$|\?)/i.test(parsed.pathname)) {
-    return 'SVG images are blocked for custom backgrounds. Use PNG, WebP, JPG, or GIF.';
+    return 'SVG images are blocked. Use PNG, WebP, JPG, or GIF.';
   }
   return null;
 }
@@ -142,7 +167,7 @@ export function AppearanceView(props: AppearanceViewProps) {
 
   return (
     <AppearanceViewBody
-      key={`${appearance.guild.id}:${appearance.settings.version}:${appearance.settings.updatedAt}:${appearance.botNickname.current ?? ''}`}
+      key={`${appearance.guild.id}:${appearance.settings.version}:${appearance.settings.updatedAt}:${appearance.botProfile.verifiedAt ?? ''}:${appearance.botNickname.current ?? ''}`}
       {...props}
       appearance={appearance}
     />
@@ -151,6 +176,7 @@ export function AppearanceView(props: AppearanceViewProps) {
 
 function AppearanceViewBody({
   appearance,
+  webhooks = [],
   loading,
   saving,
   actionError,
@@ -159,10 +185,27 @@ function AppearanceViewBody({
   onPreviewModeChange,
   onRefresh,
   onSave,
+  onSaveSenderProfile,
+  onDeleteSenderProfile,
   onReset,
 }: AppearanceViewProps & { appearance: GuildAppearanceResponse }) {
   const settings = appearance.settings;
 
+  // Section 1: Discord Server Bot Profile
+  const [nicknameDraft, setNicknameDraft] = useState<string>(appearance.botProfile.nick ?? '');
+  const [bioDraft, setBioDraft] = useState<string>(appearance.botProfile.bio ?? '');
+  const [avatarDataUri, setAvatarDataUri] = useState<string | null | undefined>(undefined);
+  const [bannerDataUri, setBannerDataUri] = useState<string | null | undefined>(undefined);
+  const [avatarAssetId, setAvatarAssetId] = useState<string>('keep');
+  const [bannerAssetId, setBannerAssetId] = useState<string>('keep');
+  const [imageReadError, setImageReadError] = useState<string | null>(null);
+
+  // Section 2: Webhook Sender Identities
+  const [senderName, setSenderName] = useState('');
+  const [senderAvatarUrl, setSenderAvatarUrl] = useState('');
+  const [senderDefaultHookId, setSenderDefaultHookId] = useState('none');
+
+  // Section 3: Intendant Workspace Styling
   const [presetId, setPresetId] = useState<AppearancePresetId>(settings.presetId);
   const [surfaceStyle, setSurfaceStyle] = useState<AppearanceSurfaceStyle>(settings.surfaceStyle);
   const [backgroundPattern, setBackgroundPattern] = useState<AppearanceBackgroundPattern>(settings.backgroundPattern);
@@ -170,12 +213,39 @@ function AppearanceViewBody({
   const [avatarFrame, setAvatarFrame] = useState<AppearanceAvatarFrame>(settings.avatarFrame);
   const [profileEffect, setProfileEffect] = useState<AppearanceProfileEffect>(settings.profileEffect);
   const [reducedMotionFallback, setReducedMotionFallback] = useState<boolean>(settings.reducedMotionFallback);
-  const [nicknameDraft, setNicknameDraft] = useState<string>(appearance.botNickname.current ?? '');
 
-  const [confirmNickOpen, setConfirmNickOpen] = useState(false);
+  const [confirmBotProfileOpen, setConfirmBotProfileOpen] = useState(false);
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
   const assetUrlError = validateHttpsAssetUrl(customBackgroundUrl);
+  const senderUrlError = validateHttpsAssetUrl(senderAvatarUrl);
+
+  const handleBotImageFile = (
+    event: ChangeEvent<HTMLInputElement>,
+    target: 'avatar' | 'banner',
+  ) => {
+    setImageReadError(null);
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.size > 512 * 1024) {
+      setImageReadError('Discord bot profile uploads must be 512 KB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        if (target === 'avatar') {
+          setAvatarDataUri(reader.result);
+          setAvatarAssetId('uploaded');
+        } else {
+          setBannerDataUri(reader.result);
+          setBannerAssetId('uploaded');
+        }
+      }
+    };
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  };
 
   const handleSaveWorkspace = () => {
     if (assetUrlError) return;
@@ -190,6 +260,51 @@ function AppearanceViewBody({
     });
   };
 
+  const applyBotProfile = () => {
+    const profilePatch: NonNullable<Parameters<typeof onSave>[0]['botProfile']> = {
+      nick: nicknameDraft.trim() || null,
+      bio: bioDraft.trim() || null,
+    };
+    if (avatarAssetId === 'clear') {
+      profilePatch.avatarDataUri = null;
+    } else if (avatarAssetId === 'uploaded' && avatarDataUri) {
+      profilePatch.avatarDataUri = avatarDataUri;
+    } else if (avatarAssetId !== 'keep') {
+      profilePatch.avatarAssetId = avatarAssetId;
+    }
+
+    if (bannerAssetId === 'clear') {
+      profilePatch.bannerDataUri = null;
+    } else if (bannerAssetId === 'uploaded' && bannerDataUri) {
+      profilePatch.bannerDataUri = bannerDataUri;
+    } else if (bannerAssetId !== 'keep') {
+      profilePatch.bannerAssetId = bannerAssetId;
+    }
+
+    void onSave({
+      botNickname: nicknameDraft.trim() || null,
+      botProfile: profilePatch,
+    });
+  };
+
+  const effectiveBotAvatarPreview =
+    avatarAssetId === 'clear'
+      ? null
+      : avatarAssetId === 'uploaded' && avatarDataUri
+        ? avatarDataUri
+        : avatarAssetId !== 'keep'
+          ? (appearance.mediaAssets.find((a) => a.id === avatarAssetId)?.previewUrl ?? null)
+          : appearance.botProfile.avatarUrl;
+
+  const effectiveBotBannerPreview =
+    bannerAssetId === 'clear'
+      ? null
+      : bannerAssetId === 'uploaded' && bannerDataUri
+        ? bannerDataUri
+        : bannerAssetId !== 'keep'
+          ? (appearance.mediaAssets.find((a) => a.id === bannerAssetId)?.previewUrl ?? null)
+          : appearance.botProfile.bannerUrl;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -199,8 +314,8 @@ function AppearanceViewBody({
           </h1>
           <p className="text-sm font-normal leading-relaxed text-muted-foreground">
             {isFixture
-              ? `Simulated Discord server assets and Intendant workspace styling for ${appearance.guild.name}.`
-              : `View Discord server assets, optionally update Intendant’s server nickname, and customize this dashboard for ${appearance.guild.name}.`}
+              ? `Server-level bot branding, webhook sender identities, and dashboard workspace styling for ${appearance.guild.name} (simulated).`
+              : `Configure Intendant’s per-server Discord profile, reusable webhook identities, and dashboard workspace styling for ${appearance.guild.name}.`}
           </p>
         </div>
 
@@ -218,25 +333,26 @@ function AppearanceViewBody({
         </Button>
       </div>
 
-      {actionError ? (
+      {actionError || imageReadError ? (
         <Alert variant="destructive">
           <AlertTitle className="text-sm font-medium">Update failed</AlertTitle>
-          <AlertDescription className="text-sm">{actionError}</AlertDescription>
+          <AlertDescription className="text-sm">{actionError || imageReadError}</AlertDescription>
         </Alert>
       ) : null}
 
+      {/* Section 1: Discord Server Assets & Bot Profile */}
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <CardTitle className="text-[18px] leading-[1.35] font-semibold">
-                Discord server identity &amp; assets
+                Discord server &amp; bot profile
               </CardTitle>
               <CardDescription className="text-sm">
-                Read directly from Discord. Updating server icons, banners, or invites is managed in Discord Server Settings.
+                Server icon, banner, and invite splash are read from Discord. Bot nickname, bio, avatar, and banner update Intendant’s per-server profile inside {appearance.guild.name}.
               </CardDescription>
             </div>
-            <Badge variant="outline">Discord source</Badge>
+            <Badge variant="outline">Changes Discord ({appearance.guild.name} only)</Badge>
           </div>
         </CardHeader>
         <CardContent className="space-y-5">
@@ -264,7 +380,7 @@ function AppearanceViewBody({
               </p>
               <AspectRatio
                 ratio={16 / 9}
-                className="overflow-hidden rounded-md border border-border bg-muted/30 flex items-center justify-center"
+                className="flex items-center justify-center overflow-hidden rounded-md border border-border bg-muted/30"
               >
                 {appearance.discordAssets.bannerUrl ? (
                   <img
@@ -283,7 +399,7 @@ function AppearanceViewBody({
               <p className="text-sm font-medium text-foreground">Invite splash</p>
               <AspectRatio
                 ratio={16 / 9}
-                className="overflow-hidden rounded-md border border-border bg-muted/30 flex items-center justify-center"
+                className="flex items-center justify-center overflow-hidden rounded-md border border-border bg-muted/30"
               >
                 {appearance.discordAssets.splashUrl ? (
                   <img
@@ -301,46 +417,327 @@ function AppearanceViewBody({
 
           <Separator />
 
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-sm font-medium text-foreground">
-                  Discord bot nickname (changes Discord)
+                <p className="text-sm font-semibold text-foreground">
+                  Per-server bot profile (changes Discord)
                 </p>
                 <p className="text-sm text-muted-foreground">
-                  {appearance.botNickname.reason}
+                  {appearance.botProfile.reason}
                 </p>
               </div>
               <StatusBadge
-                tone={appearance.botNickname.editable ? 'success' : 'warning'}
-                label={appearance.botNickname.editable ? 'Editable' : 'Locked'}
+                tone={appearance.botProfile.editable ? 'success' : 'warning'}
+                label={appearance.botProfile.editable ? 'Editable' : 'Locked'}
               />
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 max-w-md">
-              <Input
-                aria-label="Discord bot nickname"
-                placeholder="Intendant (default)"
-                maxLength={32}
-                value={nicknameDraft}
-                disabled={!appearance.botNickname.editable || saving}
-                onChange={(e) => setNicknameDraft(e.target.value)}
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!appearance.botNickname.editable || saving}
-                onClick={() => setConfirmNickOpen(true)}
-              >
-                <Shield className="size-3.5" aria-hidden="true" />
-                <span>Update nickname in Discord</span>
-              </Button>
+            <div className="grid gap-6 lg:grid-cols-2">
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="bot-profile-nick">Server nickname (max 32 chars)</Label>
+                  <Input
+                    id="bot-profile-nick"
+                    aria-label="Discord bot nickname"
+                    placeholder="Intendant (default)"
+                    maxLength={32}
+                    value={nicknameDraft}
+                    disabled={!appearance.botProfile.editable || saving}
+                    onChange={(e) => setNicknameDraft(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="bot-profile-bio">Server bot bio (max 190 chars)</Label>
+                  <Textarea
+                    id="bot-profile-bio"
+                    rows={2}
+                    maxLength={190}
+                    placeholder="Server announcements and automation operator"
+                    value={bioDraft}
+                    disabled={!appearance.botProfile.editable || saving}
+                    onChange={(e) => setBioDraft(e.target.value)}
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="bot-avatar-source">Bot avatar in {appearance.guild.name}</Label>
+                    <Select
+                      value={avatarAssetId}
+                      disabled={!appearance.botProfile.editable || saving}
+                      onValueChange={setAvatarAssetId}
+                    >
+                      <SelectTrigger id="bot-avatar-source">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="keep">Keep current avatar</SelectItem>
+                        <SelectItem value="clear">Reset to global bot avatar</SelectItem>
+                        {avatarDataUri ? (
+                          <SelectItem value="uploaded">Uploaded file</SelectItem>
+                        ) : null}
+                        {appearance.mediaAssets.map((a) => (
+                          <SelectItem key={a.id} value={a.id}>
+                            Media: {a.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted">
+                      <Upload className="size-3.5" aria-hidden="true" />
+                      <span>Upload avatar</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        className="sr-only"
+                        disabled={!appearance.botProfile.editable || saving}
+                        onChange={(e) => handleBotImageFile(e, 'avatar')}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="bot-banner-source">Bot banner in {appearance.guild.name}</Label>
+                    <Select
+                      value={bannerAssetId}
+                      disabled={!appearance.botProfile.editable || saving}
+                      onValueChange={setBannerAssetId}
+                    >
+                      <SelectTrigger id="bot-banner-source">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="keep">Keep current banner</SelectItem>
+                        <SelectItem value="clear">Clear server bot banner</SelectItem>
+                        {bannerDataUri ? (
+                          <SelectItem value="uploaded">Uploaded file</SelectItem>
+                        ) : null}
+                        {appearance.mediaAssets.map((a) => (
+                          <SelectItem key={a.id} value={a.id}>
+                            Media: {a.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 border border-border bg-card px-2.5 text-xs font-medium hover:bg-muted">
+                      <Upload className="size-3.5" aria-hidden="true" />
+                      <span>Upload banner</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif"
+                        className="sr-only"
+                        disabled={!appearance.botProfile.editable || saving}
+                        onChange={(e) => handleBotImageFile(e, 'banner')}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!appearance.botProfile.editable || saving}
+                    onClick={() => setConfirmBotProfileOpen(true)}
+                  >
+                    <Shield className="size-3.5" aria-hidden="true" />
+                    <span>Save bot profile in Discord</span>
+                  </Button>
+                  {appearance.botProfile.verifiedAt ? (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      Verified: {formatLocalTime(appearance.botProfile.verifiedAt)}
+                    </span>
+                  ) : null}
+                </div>
+
+                <p className="text-xs text-muted-foreground">{appearance.botProfile.endpointNote}</p>
+              </div>
+
+              {/* Bot profile card preview + field outcomes */}
+              <div className="space-y-3">
+                <div className="overflow-hidden rounded-md border border-border bg-card">
+                  <div className="h-24 bg-muted/40">
+                    {effectiveBotBannerPreview ? (
+                      <img
+                        src={effectiveBotBannerPreview}
+                        alt="Bot profile banner preview"
+                        className="h-full w-full object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : null}
+                  </div>
+                  <div className="space-y-2 p-4">
+                    <div className="flex items-center gap-3">
+                      {effectiveBotAvatarPreview ? (
+                        <img
+                          src={effectiveBotAvatarPreview}
+                          alt="Bot server avatar preview"
+                          className="size-12 rounded-full border border-border object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      ) : (
+                        <div className="flex size-12 items-center justify-center rounded-full border border-border bg-muted text-sm font-semibold">
+                          IN
+                        </div>
+                      )}
+                      <div>
+                        <p className="text-sm font-semibold text-foreground">
+                          {nicknameDraft.trim() || 'Intendant'}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Per-server profile in {appearance.guild.name}
+                        </p>
+                      </div>
+                    </div>
+                    {bioDraft.trim() ? (
+                      <p className="text-xs leading-relaxed text-muted-foreground">
+                        {bioDraft.trim()}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+
+                {appearance.botProfile.lastFieldOutcomes ? (
+                  <div className="space-y-1.5 rounded-md border border-border bg-muted/20 p-3">
+                    <p className="text-xs font-medium text-foreground">
+                      Last read-back verification outcomes
+                    </p>
+                    {Object.entries(appearance.botProfile.lastFieldOutcomes).map(([field, res]) => (
+                      <div key={field} className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-mono text-muted-foreground">{field}</span>
+                        <span className="truncate text-foreground">{res.message}</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
             </div>
           </div>
         </CardContent>
       </Card>
 
+      {/* Section 2: Webhook & Sender Identities */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-[18px] leading-[1.35] font-semibold">
+                Webhook &amp; sender identities
+              </CardTitle>
+              <CardDescription className="text-sm">
+                Reusable display names and avatars applied when Embed Studio or Social Alerts publish via Discord webhooks. Does not change Intendant’s server bot profile.
+              </CardDescription>
+            </div>
+            <Badge variant="outline">Webhook senders only</Badge>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {onSaveSenderProfile ? (
+            <div className="grid gap-2 sm:grid-cols-4">
+              <Input
+                placeholder="Sender display name"
+                value={senderName}
+                onChange={(e) => setSenderName(e.target.value)}
+              />
+              <Input
+                className="sm:col-span-2"
+                placeholder="Avatar HTTPS URL (non-SVG)"
+                value={senderAvatarUrl}
+                onChange={(e) => setSenderAvatarUrl(e.target.value)}
+              />
+              <div className="flex gap-1.5">
+                <Select value={senderDefaultHookId} onValueChange={setSenderDefaultHookId}>
+                  <SelectTrigger aria-label="Default webhook">
+                    <SelectValue placeholder="Webhook" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Any webhook</SelectItem>
+                    {webhooks.map((w) => (
+                      <SelectItem key={w.id} value={w.id}>
+                        {w.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={!senderName.trim() || Boolean(senderUrlError) || saving}
+                  onClick={async () => {
+                    await onSaveSenderProfile({
+                      name: senderName.trim(),
+                      avatarUrl: senderAvatarUrl.trim() || null,
+                      defaultWebhookId: senderDefaultHookId === 'none' ? null : senderDefaultHookId,
+                    });
+                    setSenderName('');
+                    setSenderAvatarUrl('');
+                  }}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  <span>Add</span>
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {senderUrlError ? (
+            <p className="text-xs text-destructive">{senderUrlError}</p>
+          ) : null}
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            {appearance.senderProfiles.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No reusable webhook sender profiles created yet.
+              </p>
+            ) : (
+              appearance.senderProfiles.map((sp) => (
+                <div
+                  key={sp.id}
+                  className="flex items-center justify-between gap-3 rounded-md border border-border bg-card p-3"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    {sp.avatarUrl ? (
+                      <img
+                        src={sp.avatarUrl}
+                        alt={sp.name}
+                        className="size-9 shrink-0 rounded-full border border-border object-cover"
+                        referrerPolicy="no-referrer"
+                      />
+                    ) : (
+                      <div className="flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-muted">
+                        <WebhookIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium">{sp.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {sp.defaultWebhookId
+                          ? `Default webhook linked`
+                          : 'Usable with any verified webhook'}
+                      </p>
+                    </div>
+                  </div>
+                  {onDeleteSenderProfile ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Delete sender profile ${sp.name}`}
+                      onClick={() => void onDeleteSenderProfile(sp.id)}
+                    >
+                      <Trash2 className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Section 3: Intendant Workspace Styling */}
       <Card>
         <CardHeader>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -367,7 +764,7 @@ function AppearanceViewBody({
                   {PRESET_OPTIONS.map((opt) => (
                     <label
                       key={opt.id}
-                      className="flex items-start gap-3 rounded-md border border-border p-3 cursor-pointer"
+                      className="flex cursor-pointer items-start gap-3 rounded-md border border-border p-3"
                     >
                       <RadioGroupItem value={opt.id} className="mt-0.5" />
                       <div>
@@ -478,7 +875,7 @@ function AppearanceViewBody({
                 )}
               </div>
 
-              <label className="flex items-start gap-2.5 text-sm cursor-pointer">
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm">
                 <Checkbox
                   checked={reducedMotionFallback}
                   onCheckedChange={(checked) => setReducedMotionFallback(checked === true)}
@@ -562,7 +959,7 @@ function AppearanceViewBody({
                     : undefined
                 }
               >
-                <div className="rounded-md border border-border bg-card/95 p-4 space-y-3">
+                <div className="space-y-3 rounded-md border border-border bg-card/95 p-4">
                   <div className="flex items-center gap-3">
                     <GuildAvatar
                       name={appearance.guild.name}
@@ -576,7 +973,8 @@ function AppearanceViewBody({
                         {appearance.guild.name}
                       </p>
                       <p className="text-[13px] text-muted-foreground">
-                        {PRESET_OPTIONS.find((p) => p.id === presetId)?.label} · {previewMode === 'mobile' ? 'Compact mobile' : 'Desktop workspace'}
+                        {PRESET_OPTIONS.find((p) => p.id === presetId)?.label} ·{' '}
+                        {previewMode === 'mobile' ? 'Compact mobile' : 'Desktop workspace'}
                       </p>
                     </div>
                   </div>
@@ -598,22 +996,20 @@ function AppearanceViewBody({
         </CardContent>
       </Card>
 
-      <AlertDialog open={confirmNickOpen} onOpenChange={setConfirmNickOpen}>
+      <AlertDialog open={confirmBotProfileOpen} onOpenChange={setConfirmBotProfileOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Update bot nickname in Discord?</AlertDialogTitle>
+            <AlertDialogTitle>Apply bot profile changes in Discord?</AlertDialogTitle>
             <AlertDialogDescription>
-              This sends a write to Discord for {appearance.guild.name} and records an audit event. Leave blank to clear the custom nickname.
+              Updates Intendant’s per-server nickname, bio, avatar, and banner for {appearance.guild.name} via Discord REST, performs a read-back verification, and records an audit event.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                setConfirmNickOpen(false);
-                void onSave({
-                  botNickname: nicknameDraft.trim() || null,
-                });
+                setConfirmBotProfileOpen(false);
+                applyBotProfile();
               }}
             >
               Apply to Discord
@@ -627,7 +1023,7 @@ function AppearanceViewBody({
           <AlertDialogHeader>
             <AlertDialogTitle>Reset Intendant workspace appearance?</AlertDialogTitle>
             <AlertDialogDescription>
-              Restores Neutral Graphite defaults for {appearance.guild.name} and increments the saved settings version. Your Discord server assets and bot nickname are untouched.
+              Restores Neutral Graphite defaults for {appearance.guild.name} and increments the saved settings version. Your Discord server bot profile and assets are untouched.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

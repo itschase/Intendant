@@ -81,6 +81,33 @@ function makeBaseAdapterStubs(): Pick<
   | 'getGuildAppearance'
   | 'updateGuildAppearance'
   | 'resetGuildAppearance'
+  | 'getEmbedsWorkspace'
+  | 'createEmbedTemplate'
+  | 'updateEmbedTemplate'
+  | 'publishTemplateRevision'
+  | 'duplicateEmbedTemplate'
+  | 'exportEmbedTemplate'
+  | 'publishEmbedToDiscord'
+  | 'editEmbedPublication'
+  | 'deleteEmbedPublication'
+  | 'reconcileEmbedPublication'
+  | 'scheduleEmbedPublication'
+  | 'updateScheduledPublication'
+  | 'deleteScheduledPublication'
+  | 'createManagedWebhook'
+  | 'verifyExistingWebhook'
+  | 'updateWebhook'
+  | 'deleteWebhook'
+  | 'saveSenderProfile'
+  | 'deleteSenderProfile'
+  | 'uploadGuildMedia'
+  | 'deleteGuildMedia'
+  | 'getSocialWorkspace'
+  | 'createSocialRule'
+  | 'updateSocialRule'
+  | 'deleteSocialRule'
+  | 'testSocialRule'
+  | 'checkSocialRuleNow'
 > {
   return {
     buildSignInUrl: (returnTo?: string) =>
@@ -115,6 +142,85 @@ function makeBaseAdapterStubs(): Pick<
       throw new Error('unused');
     },
     resetGuildAppearance: async () => {
+      throw new Error('unused');
+    },
+    getEmbedsWorkspace: async () => {
+      throw new Error('unused');
+    },
+    createEmbedTemplate: async () => {
+      throw new Error('unused');
+    },
+    updateEmbedTemplate: async () => {
+      throw new Error('unused');
+    },
+    publishTemplateRevision: async () => {
+      throw new Error('unused');
+    },
+    duplicateEmbedTemplate: async () => {
+      throw new Error('unused');
+    },
+    exportEmbedTemplate: async () => ({}),
+    publishEmbedToDiscord: async () => {
+      throw new Error('unused');
+    },
+    editEmbedPublication: async () => {
+      throw new Error('unused');
+    },
+    deleteEmbedPublication: async () => {
+      throw new Error('unused');
+    },
+    reconcileEmbedPublication: async () => {
+      throw new Error('unused');
+    },
+    scheduleEmbedPublication: async () => {
+      throw new Error('unused');
+    },
+    updateScheduledPublication: async () => {
+      throw new Error('unused');
+    },
+    deleteScheduledPublication: async () => {
+      throw new Error('unused');
+    },
+    createManagedWebhook: async () => {
+      throw new Error('unused');
+    },
+    verifyExistingWebhook: async () => {
+      throw new Error('unused');
+    },
+    updateWebhook: async () => {
+      throw new Error('unused');
+    },
+    deleteWebhook: async () => {
+      throw new Error('unused');
+    },
+    saveSenderProfile: async () => {
+      throw new Error('unused');
+    },
+    deleteSenderProfile: async () => {
+      throw new Error('unused');
+    },
+    uploadGuildMedia: async () => {
+      throw new Error('unused');
+    },
+    deleteGuildMedia: async () => {
+      throw new Error('unused');
+    },
+    getSocialWorkspace: async () => {
+      throw new Error('unused');
+    },
+    createSocialRule: async () => {
+      throw new Error('unused');
+    },
+    updateSocialRule: async () => {
+      throw new Error('unused');
+    },
+    deleteSocialRule: async () => {
+      throw new Error('unused');
+    },
+    testSocialRule: async () => {
+      throw new Error('unused');
+    },
+    checkSocialRuleNow: async () => {
       throw new Error('unused');
     },
   };
@@ -1272,5 +1378,80 @@ describe('Intendant UI flows and state isolation', () => {
     expect(window.location.search).toContain('preview=mobile');
     fireEvent.click(screen.getByRole('button', { name: /Save workspace appearance/i }));
     expect(await screen.findByText(/version v2/i)).toBeInTheDocument();
+  });
+
+  it('supports Embed Studio library, field reordering, Components V2 preview, portable JSON export, Appearance 3 sections, and Social Alerts rules', async () => {
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+
+    // 1. Navigate to Embed Studio
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Embed Studio$/i }));
+    expect(await screen.findByRole('heading', { name: 'Embed Studio' })).toBeInTheDocument();
+    expect(await screen.findByText('Server Announcement')).toBeInTheDocument();
+    expect(screen.getByText('Weekly Ops Briefing (Components V2)')).toBeInTheDocument();
+
+    // Verify field reorder button works and keeps zero .uppercase classes
+    const moveDownBtn = screen.getByRole('button', { name: /Move field Topic down/i });
+    fireEvent.click(moveDownBtn);
+    expect(document.querySelectorAll('.uppercase').length).toBe(0);
+
+    // Switch to Components V2 starter template and verify preview updates
+    fireEvent.click(screen.getByRole('button', { name: /Weekly Ops Briefing \(Components V2\)/i }));
+    expect(await screen.findByText(/Operations Weekly Briefing/i)).toBeInTheDocument();
+
+    // Export JSON strips server-specific guild ID and secrets
+    fireEvent.click(screen.getByRole('button', { name: /Export JSON/i }));
+    const exportDialog = await screen.findByRole('dialog');
+    expect(within(exportDialog).getByText('Portable template JSON export')).toBeInTheDocument();
+    const exportTextArea = within(exportDialog).getByRole('textbox') as HTMLTextAreaElement;
+    expect(exportTextArea.value).not.toContain('100000000000000001');
+    fireEvent.keyDown(exportDialog, { key: 'Escape' });
+
+    // 2. Navigate to Appearance & verify 3 distinct sections + add webhook sender profile
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Appearance$/i }));
+    expect(await screen.findByRole('heading', { name: 'Appearance' })).toBeInTheDocument();
+    expect(screen.getByText('Discord server & bot profile')).toBeInTheDocument();
+    expect(screen.getByText('Webhook & sender identities')).toBeInTheDocument();
+    expect(screen.getByText('Intendant workspace styling')).toBeInTheDocument();
+
+    const senderNameInput = screen.getByPlaceholderText('Sender display name');
+    fireEvent.change(senderNameInput, { target: { value: 'Dispatch Relay' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Add$/i }));
+    expect(await screen.findByText('Dispatch Relay')).toBeInTheDocument();
+
+    // 3. Navigate to Social Alerts & verify provider readiness, pause/resume, test send, and new rule creation
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Social Alerts$/i }));
+    expect(await screen.findByRole('heading', { name: 'Social Alerts' })).toBeInTheDocument();
+    expect(screen.getByText('Provider readiness')).toBeInTheDocument();
+    expect(screen.getByText('AlderStreamer Twitch Live Alerts')).toBeInTheDocument();
+
+    const pauseButtons = screen.getAllByRole('button', { name: /^Pause$/i });
+    fireEvent.click(pauseButtons[0]);
+    expect(await screen.findByRole('button', { name: /^Resume$/i })).toBeInTheDocument();
+
+    const sendTestButtons = screen.getAllByRole('button', { name: /^Send test$/i });
+    fireEvent.click(sendTestButtons[0]);
+    await waitFor(() => {
+      expect(screen.getAllByText(/Test event/i).length).toBeGreaterThan(0);
+    });
+
+    // Open Create alert rule dialog and add a new rule
+    fireEvent.click(screen.getByRole('button', { name: /Create alert rule/i }));
+    const ruleDialog = await screen.findByRole('dialog');
+    fireEvent.change(within(ruleDialog).getByLabelText(/Creator handle \/ ID \/ URL/i), {
+      target: { value: 'alder_qa_stream' },
+    });
+    fireEvent.change(within(ruleDialog).getByLabelText(/Rule label/i), {
+      target: { value: 'QA Stream Relay' },
+    });
+    fireEvent.click(within(ruleDialog).getByRole('button', { name: /Save alert rule/i }));
+    expect(await screen.findByText('QA Stream Relay')).toBeInTheDocument();
+
+    // Confirm zero .uppercase classes and zero prohibited copy-link / shortcut hints
+    expect(document.querySelectorAll('.uppercase').length).toBe(0);
+    expect(screen.queryByRole('button', { name: /Copy link/i })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Share/i })).toBeNull();
+    expect(screen.queryByText(/⌘K/)).toBeNull();
   });
 });

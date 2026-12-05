@@ -1,0 +1,814 @@
+import { useState } from 'react';
+import {
+  IconAlertTriangle as AlertTriangle,
+  IconArrowUpRight as UpgradeIcon,
+  IconBroadcast as BroadcastIcon,
+  IconPlayerPause as PauseIcon,
+  IconPlayerPlay as PlayIcon,
+  IconPlus as Plus,
+  IconRefresh as RefreshCw,
+  IconSend as Send,
+  IconTrash as Trash2,
+} from '@tabler/icons-react';
+import type {
+  PublishSenderMode,
+  SocialAlertDeliveryRecord,
+  SocialAlertRuleRecord,
+  SocialProviderId,
+  SocialWorkspaceResponse,
+} from '../../shared/types';
+import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Skeleton } from '@/components/ui/skeleton';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { formatLocalTime } from '@/lib/audit-format';
+
+interface SocialAlertsViewProps {
+  workspace: SocialWorkspaceResponse | null;
+  loading: boolean;
+  error: string | null;
+  actionError?: string | null;
+  providerFilter?: SocialProviderId;
+  selectedRuleId: string | null;
+  isFixture: boolean;
+  mutating: boolean;
+  onProviderFilterChange: (provider: SocialProviderId | undefined) => void;
+  onSelectRule: (ruleId: string | null) => void;
+  onRefresh: () => void;
+  onCreateRule: (input: {
+    provider: SocialProviderId;
+    sourceInput: string;
+    name?: string;
+    eventTypes?: string[];
+    channelId: string;
+    channelName?: string;
+    threadId?: string | null;
+    templateId: string;
+    revisionId?: string | null;
+    senderMode: PublishSenderMode;
+    webhookId?: string | null;
+    senderProfileId?: string | null;
+    allowRoleMentions?: string[];
+    authorFilter?: string | null;
+    keywordFilters?: string[];
+    cooldownSeconds?: number;
+    offlineEditEnabled?: boolean;
+  }) => Promise<SocialAlertRuleRecord | null>;
+  onUpdateRule: (
+    ruleId: string,
+    patch: Partial<{
+      name: string;
+      enabled: boolean;
+      templateId: string;
+      revisionId: string;
+    }>,
+  ) => Promise<void>;
+  onDeleteRule: (ruleId: string) => Promise<void>;
+  onTestRule: (ruleId: string) => Promise<void>;
+  onCheckRuleNow: (ruleId: string) => Promise<{ ok: boolean; message: string } | null>;
+}
+
+function deliveryStatusTone(status: SocialAlertDeliveryRecord['status']): StatusTone {
+  switch (status) {
+    case 'sent':
+    case 'edited':
+      return 'success';
+    case 'paused':
+    case 'skipped_cooldown':
+    case 'skipped_filter':
+    case 'pending':
+    case 'ambiguous':
+    case 'rate_limited':
+      return 'warning';
+    case 'failed':
+    case 'blocked_permissions':
+    default:
+      return 'danger';
+  }
+}
+
+export function SocialAlertsView(props: SocialAlertsViewProps) {
+  const { workspace, loading, error, onRefresh } = props;
+
+  if (loading && !workspace) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-56" />
+        <Skeleton className="h-36 w-full" />
+        <Skeleton className="h-64 w-full" />
+      </div>
+    );
+  }
+
+  if (error && !workspace) {
+    return (
+      <Alert variant="destructive">
+        <AlertTriangle className="size-4" aria-hidden="true" />
+        <AlertTitle>Could not load Social Alerts</AlertTitle>
+        <AlertDescription className="mt-2 space-y-2">
+          <p>{error}</p>
+          <Button variant="outline" size="sm" onClick={onRefresh}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  if (!workspace) return null;
+
+  return (
+    <SocialAlertsBody
+      key={`${workspace.guild.id}:${workspace.rules.length}`}
+      {...props}
+      workspace={workspace}
+    />
+  );
+}
+
+function SocialAlertsBody({
+  workspace,
+  actionError,
+  providerFilter,
+  selectedRuleId,
+  isFixture,
+  mutating,
+  onProviderFilterChange,
+  onSelectRule,
+  onRefresh,
+  onCreateRule,
+  onUpdateRule,
+  onDeleteRule,
+  onTestRule,
+  onCheckRuleNow,
+}: SocialAlertsViewProps & { workspace: SocialWorkspaceResponse }) {
+  const [createOpen, setCreateOpen] = useState(false);
+  const [confirmDeleteRule, setConfirmDeleteRule] = useState<SocialAlertRuleRecord | null>(null);
+  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+
+  const publishedTemplates = workspace.templates.filter((t) => t.revisions.length > 0 && !t.archivedAt);
+  const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
+
+  const [provider, setProvider] = useState<SocialProviderId>('twitch');
+  const [sourceInput, setSourceInput] = useState('');
+  const [ruleName, setRuleName] = useState('');
+  const [channelId, setChannelId] = useState(primaryChannels[0]?.id ?? '');
+  const [templateId, setTemplateId] = useState(publishedTemplates[0]?.id ?? '');
+  const [senderMode, setSenderMode] = useState<PublishSenderMode>('bot');
+  const [webhookId, setWebhookId] = useState(workspace.webhooks[0]?.id ?? 'none');
+  const [senderProfileId, setSenderProfileId] = useState('none');
+  const [authorFilter, setAuthorFilter] = useState('');
+  const [keywordInput, setKeywordInput] = useState('');
+  const [cooldownSeconds, setCooldownSeconds] = useState('300');
+  const [offlineEditEnabled, setOfflineEditEnabled] = useState(true);
+  const [allowRoleMentions, setAllowRoleMentions] = useState<string[]>([]);
+  const [wizardError, setWizardError] = useState<string | null>(null);
+
+  const selectedCapability = workspace.capabilities.find((c) => c.provider === provider);
+  const selectedTemplate = publishedTemplates.find((t) => t.id === templateId);
+
+  const filteredRules = providerFilter
+    ? workspace.rules.filter((r) => r.provider === providerFilter)
+    : workspace.rules;
+
+  const filteredDeliveries = providerFilter
+    ? workspace.deliveries.filter((d) => d.provider === providerFilter)
+    : workspace.deliveries;
+
+  const handleCreateSubmit = async () => {
+    setWizardError(null);
+    if (!sourceInput.trim()) {
+      setWizardError('Enter a creator handle, channel ID, or feed URL.');
+      return;
+    }
+    if (!channelId) {
+      setWizardError('Select a Discord destination channel.');
+      return;
+    }
+    if (!templateId || !selectedTemplate?.publishedRevisionId) {
+      setWizardError('Publish at least one Embed Studio template revision first.');
+      return;
+    }
+    try {
+      const ch = workspace.availableChannels.find((c) => c.id === channelId);
+      const created = await onCreateRule({
+        provider,
+        sourceInput: sourceInput.trim(),
+        name: ruleName.trim() || undefined,
+        channelId,
+        channelName: ch?.name,
+        templateId,
+        revisionId: selectedTemplate.publishedRevisionId,
+        senderMode,
+        webhookId: senderMode === 'bot' || webhookId === 'none' ? null : webhookId,
+        senderProfileId: senderProfileId === 'none' ? null : senderProfileId,
+        allowRoleMentions,
+        authorFilter: authorFilter.trim() || null,
+        keywordFilters: keywordInput
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        cooldownSeconds: Math.max(0, Number.parseInt(cooldownSeconds, 10) || 60),
+        offlineEditEnabled: provider === 'twitch' ? offlineEditEnabled : false,
+      });
+      setCreateOpen(false);
+      setSourceInput('');
+      setRuleName('');
+      if (created) onSelectRule(created.id);
+    } catch (err) {
+      setWizardError(err instanceof Error ? err.message : 'Could not create alert rule.');
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="text-[28px] leading-[1.2] font-semibold text-foreground sm:text-[32px]">
+            Social Alerts
+          </h1>
+          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+            {isFixture
+              ? `Creator & feed alert rules for ${workspace.guild.name}, isolated per server and backed by Embed Studio revisions (simulated).`
+              : `Connect Twitch, YouTube, RSS, GitHub, and Bluesky sources to published Embed Studio templates in ${workspace.guild.name}.`}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={() => setCreateOpen(true)}>
+            <Plus className="size-3.5" aria-hidden="true" />
+            <span>Create alert rule</span>
+          </Button>
+          <Button variant="outline" size="sm" onClick={onRefresh}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <span>Refresh</span>
+          </Button>
+        </div>
+      </div>
+
+      {actionError ? (
+        <Alert variant="destructive">
+          <AlertTitle className="text-sm font-medium">Action failed</AlertTitle>
+          <AlertDescription className="text-sm">{actionError}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {statusNotice ? (
+        <Alert className="bg-card">
+          <AlertTitle className="text-sm font-medium">Check complete</AlertTitle>
+          <AlertDescription className="text-sm text-muted-foreground">{statusNotice}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {/* Provider readiness overview */}
+      <Card>
+        <CardHeader>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <CardTitle className="text-[18px] font-semibold">
+                Provider readiness
+              </CardTitle>
+              <CardDescription className="text-sm">
+                Provider setup readiness is separate from pausing or resuming individual server rules.
+              </CardDescription>
+            </div>
+            <Select
+              value={providerFilter ?? 'all'}
+              onValueChange={(v) =>
+                onProviderFilterChange(v === 'all' ? undefined : (v as SocialProviderId))
+              }
+            >
+              <SelectTrigger aria-label="Filter by provider" className="h-8 w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All providers</SelectItem>
+                {workspace.capabilities.map((cap) => (
+                  <SelectItem key={cap.provider} value={cap.provider}>
+                    {cap.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {workspace.capabilities.map((cap) => (
+              <div
+                key={cap.provider}
+                className="space-y-2 rounded-md border border-border bg-card p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-foreground">{cap.label}</span>
+                  <StatusBadge
+                    tone={cap.ready ? 'success' : 'warning'}
+                    label={cap.ready ? 'Ready' : 'Setup required'}
+                  />
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">{cap.setupNote}</p>
+                <p className="text-xs text-muted-foreground">{cap.freshnessNote}</p>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* Active Server Rules */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-[18px] font-semibold">
+            Server alert rules ({filteredRules.length})
+          </CardTitle>
+          <CardDescription className="text-sm">
+            Each rule pins a published Embed Studio template revision and delivers independently for {workspace.guild.name}.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {filteredRules.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No alert rules configured for this filter yet.
+            </p>
+          ) : (
+            filteredRules.map((rule) => {
+              const hasNewerRevision = rule.latestPublishedVersion > rule.pinnedVersion;
+              const tpl = workspace.templates.find((t) => t.id === rule.templateId);
+              const isPollProvider =
+                rule.provider === 'rss' ||
+                rule.provider === 'github' ||
+                rule.provider === 'bluesky';
+              const selected = selectedRuleId === rule.id;
+
+              return (
+                <div
+                  key={rule.id}
+                  onClick={() => onSelectRule(rule.id)}
+                  className={`space-y-3 rounded-md border p-4 transition-colors cursor-pointer ${
+                    selected ? 'border-foreground bg-muted/40' : 'border-border bg-card'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <BroadcastIcon className="size-4 text-muted-foreground" aria-hidden="true" />
+                        <span className="text-sm font-semibold text-foreground">{rule.name}</span>
+                        <Badge variant="outline" className="text-xs">
+                          {rule.provider}
+                        </Badge>
+                        <StatusBadge
+                          tone={rule.enabled ? 'success' : 'warning'}
+                          label={rule.enabled ? 'Active' : 'Paused'}
+                        />
+                        {rule.source.subscriptionStatus !== 'active' ? (
+                          <StatusBadge
+                            tone="warning"
+                            label={rule.source.subscriptionStatus.replace('_', ' ')}
+                          />
+                        ) : null}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        Source: <span className="font-mono">{rule.source.handle}</span> · Channel:{' '}
+                        <span className="font-medium text-foreground">#{rule.channelName}</span> ·
+                        Template: {tpl?.name ?? 'Template'} v{rule.pinnedVersion} · Sender:{' '}
+                        {rule.senderMode.replace('_', ' ')}
+                      </p>
+                      <p className="text-xs text-muted-foreground tabular-nums">
+                        Last received:{' '}
+                        {rule.lastReceivedAt ? formatLocalTime(rule.lastReceivedAt) : 'None yet'} ·
+                        Last delivered:{' '}
+                        {rule.lastDeliveredAt ? formatLocalTime(rule.lastDeliveredAt) : 'None yet'}
+                      </p>
+                    </div>
+
+                    <div
+                      className="flex flex-wrap items-center gap-1.5"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {hasNewerRevision && tpl?.publishedRevisionId ? (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={mutating}
+                          onClick={() =>
+                            void onUpdateRule(rule.id, {
+                              revisionId: tpl.publishedRevisionId ?? undefined,
+                            })
+                          }
+                        >
+                          <UpgradeIcon className="size-3.5" aria-hidden="true" />
+                          <span>Upgrade to v{rule.latestPublishedVersion}</span>
+                        </Button>
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={mutating}
+                        onClick={() =>
+                          void onUpdateRule(rule.id, { enabled: !rule.enabled })
+                        }
+                      >
+                        {rule.enabled ? (
+                          <>
+                            <PauseIcon className="size-3.5" aria-hidden="true" />
+                            <span>Pause</span>
+                          </>
+                        ) : (
+                          <>
+                            <PlayIcon className="size-3.5" aria-hidden="true" />
+                            <span>Resume</span>
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={mutating}
+                        onClick={() => void onTestRule(rule.id)}
+                      >
+                        <Send className="size-3.5" aria-hidden="true" />
+                        <span>Send test</span>
+                      </Button>
+                      {isPollProvider ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={mutating}
+                          onClick={async () => {
+                            const res = await onCheckRuleNow(rule.id);
+                            if (res?.message) setStatusNotice(res.message);
+                          }}
+                        >
+                          <RefreshCw className="size-3.5" aria-hidden="true" />
+                          <span>Check now</span>
+                        </Button>
+                      ) : null}
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        aria-label={`Delete rule ${rule.name}`}
+                        onClick={() => setConfirmDeleteRule(rule)}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  {rule.lastError ? (
+                    <p className="text-xs text-[var(--status-danger-fg)]">{rule.lastError}</p>
+                  ) : null}
+                </div>
+              );
+            })
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Delivery History */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-[18px] font-semibold">
+            Alert delivery history
+          </CardTitle>
+          <CardDescription className="text-sm">
+            Recent provider events evaluated for {workspace.guild.name}.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {filteredDeliveries.length === 0 ? (
+            <p className="text-sm text-muted-foreground">No alert deliveries recorded yet.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Status</TableHead>
+                  <TableHead>Rule</TableHead>
+                  <TableHead>Event</TableHead>
+                  <TableHead>Time</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {filteredDeliveries.slice(0, 20).map((del) => (
+                  <TableRow key={del.id}>
+                    <TableCell>
+                      <StatusBadge
+                        tone={deliveryStatusTone(del.status)}
+                        label={del.status.replace('_', ' ')}
+                      />
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      <span className="font-medium">{del.ruleName}</span>{' '}
+                      <span className="text-xs text-muted-foreground">({del.provider})</span>
+                    </TableCell>
+                    <TableCell className="text-sm">
+                      <p>{del.eventTitle}</p>
+                      {del.errorMessage ? (
+                        <p className="text-xs text-muted-foreground">{del.errorMessage}</p>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground tabular-nums">
+                      {formatLocalTime(del.createdAt)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Create Alert Rule Wizard */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Create social alert rule</DialogTitle>
+            <DialogDescription>
+              Follow a creator or feed and publish matching updates to {workspace.guild.name}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3">
+            {wizardError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {wizardError}
+              </p>
+            ) : null}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="rule-provider">Provider</Label>
+                <Select
+                  value={provider}
+                  onValueChange={(v) => setProvider(v as SocialProviderId)}
+                >
+                  <SelectTrigger id="rule-provider">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {workspace.capabilities.map((c) => (
+                      <SelectItem key={c.provider} value={c.provider}>
+                        {c.label} {!c.ready ? '(setup required)' : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rule-source">Creator handle / ID / URL</Label>
+                <Input
+                  id="rule-source"
+                  placeholder={selectedCapability?.sampleHandlePlaceholder}
+                  value={sourceInput}
+                  onChange={(e) => setSourceInput(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {selectedCapability ? (
+              <p className="text-xs text-muted-foreground">{selectedCapability.setupNote}</p>
+            ) : null}
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="rule-name">Rule label (optional)</Label>
+                <Input
+                  id="rule-name"
+                  placeholder="Creator live announcement"
+                  value={ruleName}
+                  onChange={(e) => setRuleName(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rule-channel">Discord destination channel</Label>
+                <Select value={channelId} onValueChange={setChannelId}>
+                  <SelectTrigger id="rule-channel">
+                    <SelectValue placeholder="Choose channel" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {primaryChannels.map((ch) => (
+                      <SelectItem key={ch.id} value={ch.id}>
+                        #{ch.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <Label htmlFor="rule-template">Published message template</Label>
+                <Select value={templateId} onValueChange={setTemplateId}>
+                  <SelectTrigger id="rule-template">
+                    <SelectValue placeholder="Select published template" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {publishedTemplates.map((t) => (
+                      <SelectItem key={t.id} value={t.id}>
+                        {t.name} (v{t.publishedVersion})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rule-sender-mode">Sender identity</Label>
+                <Select
+                  value={senderMode}
+                  onValueChange={(v) => setSenderMode(v as PublishSenderMode)}
+                >
+                  <SelectTrigger id="rule-sender-mode">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="bot">Send as Intendant (bot)</SelectItem>
+                    <SelectItem value="managed_webhook">Managed webhook</SelectItem>
+                    <SelectItem value="existing_webhook">Verified webhook</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+
+            {senderMode !== 'bot' ? (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Select value={webhookId} onValueChange={setWebhookId}>
+                  <SelectTrigger aria-label="Webhook">
+                    <SelectValue placeholder="Select webhook" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Select webhook</SelectItem>
+                    {workspace.webhooks.map((w) => (
+                      <SelectItem key={w.id} value={w.id}>
+                        {w.name} (#{w.channelName})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select value={senderProfileId} onValueChange={setSenderProfileId}>
+                  <SelectTrigger aria-label="Sender profile">
+                    <SelectValue placeholder="Default sender profile" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Webhook default</SelectItem>
+                    {workspace.senderProfiles.map((sp) => (
+                      <SelectItem key={sp.id} value={sp.id}>
+                        {sp.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="space-y-1">
+                <Label htmlFor="rule-author-filter">Author filter</Label>
+                <Input
+                  id="rule-author-filter"
+                  placeholder="Optional author match"
+                  value={authorFilter}
+                  onChange={(e) => setAuthorFilter(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rule-keywords">Keyword filters</Label>
+                <Input
+                  id="rule-keywords"
+                  placeholder="release, urgent"
+                  value={keywordInput}
+                  onChange={(e) => setKeywordInput(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="rule-cooldown">Cooldown (sec)</Label>
+                <Input
+                  id="rule-cooldown"
+                  type="number"
+                  min={0}
+                  value={cooldownSeconds}
+                  onChange={(e) => setCooldownSeconds(e.target.value)}
+                />
+              </div>
+            </div>
+
+            {provider === 'twitch' ? (
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <Checkbox
+                  checked={offlineEditEnabled}
+                  onCheckedChange={(c) => setOfflineEditEnabled(c === true)}
+                />
+                <span>Edit the live message when stream goes offline</span>
+              </label>
+            ) : null}
+
+            {workspace.roles.length > 0 ? (
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">Allowed role pings</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {workspace.roles.map((r) => (
+                    <label
+                      key={r.id}
+                      className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-0.5 text-xs cursor-pointer"
+                    >
+                      <Checkbox
+                        checked={allowRoleMentions.includes(r.id)}
+                        onCheckedChange={(c) =>
+                          setAllowRoleMentions((prev) =>
+                            c === true
+                              ? [...prev, r.id]
+                              : prev.filter((id) => id !== r.id),
+                          )
+                        }
+                      />
+                      <span>@{r.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCreateOpen(false)}>
+              Cancel
+            </Button>
+            <Button disabled={mutating} onClick={() => void handleCreateSubmit()}>
+              Save alert rule
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog
+        open={Boolean(confirmDeleteRule)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeleteRule(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete alert rule?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Stops delivering alerts for {confirmDeleteRule?.name} in {workspace.guild.name}. Other servers following the same creator are unaffected.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const target = confirmDeleteRule;
+                setConfirmDeleteRule(null);
+                if (target) void onDeleteRule(target.id);
+              }}
+            >
+              Delete rule
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

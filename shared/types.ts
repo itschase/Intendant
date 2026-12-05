@@ -41,7 +41,9 @@ export type NavTab =
   | 'activity'
   | 'notifications'
   | 'members'
-  | 'appearance';
+  | 'appearance'
+  | 'embeds'
+  | 'social';
 
 export interface PermissionDiagnosticItem {
   key: string;
@@ -481,6 +483,11 @@ export interface GuildAppearanceSettings {
   updatedAt: string;
 }
 
+export interface BotProfileFieldOutcome {
+  status: 'updated' | 'unchanged' | 'unsupported_or_restricted' | 'failed';
+  message: string;
+}
+
 export interface GuildAppearanceResponse {
   guild: GuildSummary;
   settings: GuildAppearanceSettings;
@@ -496,6 +503,19 @@ export interface GuildAppearanceResponse {
     editable: boolean;
     reason: string;
   };
+  botProfile: {
+    nick: string | null;
+    bio: string | null;
+    avatarUrl: string | null;
+    bannerUrl: string | null;
+    editable: boolean;
+    reason: string;
+    endpointNote: string;
+    verifiedAt: string | null;
+    lastFieldOutcomes: Record<string, BotProfileFieldOutcome> | null;
+  };
+  senderProfiles: SenderProfileRecord[];
+  mediaAssets: GuildMediaAsset[];
   discordFieldNotice: string;
 }
 
@@ -512,3 +532,369 @@ export interface SessionResponse {
   user: SessionUser | null;
   csrfToken: string | null;
 }
+
+// --- Embed Studio & Channel Publishing ---
+
+export type EmbedMessageMode = 'classic' | 'components_v2';
+export type EmbedTemplateCategory = 'announcement' | 'creator_activity' | 'custom';
+export type MissingVariableBehavior = 'hide_field' | 'fallback';
+
+export interface EmbedFieldSpec {
+  id: string;
+  name: string;
+  value: string;
+  inline: boolean;
+  missingBehavior?: MissingVariableBehavior;
+  fallback?: string;
+}
+
+export interface ClassicEmbedSpec {
+  id: string;
+  authorName?: string;
+  authorUrl?: string;
+  authorIconUrl?: string;
+  title?: string;
+  url?: string;
+  description?: string;
+  colorHex?: string;
+  thumbnailUrl?: string;
+  imageUrl?: string;
+  fields: EmbedFieldSpec[];
+  footerText?: string;
+  footerIconUrl?: string;
+  timestampMode?: 'none' | 'now' | 'event' | 'custom';
+  customTimestamp?: string;
+}
+
+export interface EmbedLinkButtonSpec {
+  id: string;
+  label: string;
+  url: string;
+}
+
+export interface EmbedAttachmentSpec {
+  mediaAssetId: string;
+  filename: string;
+  description?: string;
+}
+
+export type ComponentsV2Block =
+  | { id: string; type: 'text_display'; content: string }
+  | { id: string; type: 'separator'; divider: boolean; spacing: 1 | 2 }
+  | {
+      id: string;
+      type: 'media_gallery';
+      items: Array<{ id: string; url: string; description?: string; spoiler?: boolean }>;
+    }
+  | {
+      id: string;
+      type: 'section';
+      texts: string[];
+      accessory?:
+        | { type: 'thumbnail'; url: string; description?: string }
+        | { type: 'link_button'; label: string; url: string };
+    }
+  | { id: string; type: 'action_row'; buttons: EmbedLinkButtonSpec[] }
+  | {
+      id: string;
+      type: 'container';
+      accentColorHex?: string;
+      spoiler?: boolean;
+      blocks: ComponentsV2Block[];
+    };
+
+export interface EmbedMessageDraft {
+  content: string;
+  embeds: ClassicEmbedSpec[];
+  linkButtons: EmbedLinkButtonSpec[];
+  attachments: EmbedAttachmentSpec[];
+  componentsV2: ComponentsV2Block[];
+  suppressEmbeds?: boolean;
+}
+
+export type TemplateSampleVariables = Record<string, string>;
+
+export interface EmbedTemplateRevision {
+  id: string;
+  guildId: string;
+  templateId: string;
+  version: number;
+  messageMode: EmbedMessageMode;
+  payload: EmbedMessageDraft;
+  sampleVars: TemplateSampleVariables;
+  changeNote: string | null;
+  createdByUserId: string;
+  createdAt: string;
+}
+
+export interface EmbedTemplateRecord {
+  id: string;
+  guildId: string;
+  name: string;
+  description: string | null;
+  category: EmbedTemplateCategory;
+  messageMode: EmbedMessageMode;
+  draftPayload: EmbedMessageDraft;
+  draftSampleVars: TemplateSampleVariables;
+  publishedRevisionId: string | null;
+  publishedVersion: number;
+  archivedAt: string | null;
+  createdByUserId: string;
+  updatedByUserId: string;
+  createdAt: string;
+  updatedAt: string;
+  revisions: EmbedTemplateRevision[];
+}
+
+export type GuildMediaAssetKind =
+  | 'logo'
+  | 'avatar'
+  | 'banner'
+  | 'thumbnail'
+  | 'attachment'
+  | 'branded_card';
+
+export interface GuildMediaAsset {
+  id: string;
+  guildId: string;
+  name: string;
+  kind: GuildMediaAssetKind;
+  sourceType: 'external_url' | 'uploaded' | 'generated_card';
+  previewUrl: string;
+  discordFetchUrl: string;
+  contentType: string | null;
+  byteSize: number | null;
+  width: number | null;
+  height: number | null;
+  cardConfig: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface GuildWebhookRecord {
+  id: string;
+  guildId: string;
+  channelId: string;
+  channelName: string;
+  discordWebhookId: string;
+  name: string;
+  avatarUrl: string | null;
+  managedByIntendant: boolean;
+  status: 'active' | 'disabled' | 'revoked' | 'invalid';
+  verifiedAt: string | null;
+  rotatedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SenderProfileRecord {
+  id: string;
+  guildId: string;
+  name: string;
+  avatarUrl: string | null;
+  defaultWebhookId: string | null;
+  updatedAt: string;
+}
+
+export type PublishSenderMode = 'bot' | 'managed_webhook' | 'existing_webhook';
+
+export type EmbedPublicationStatus =
+  | 'pending'
+  | 'sent'
+  | 'edited'
+  | 'deleted'
+  | 'failed'
+  | 'ambiguous'
+  | 'rate_limited'
+  | 'blocked_permissions';
+
+export interface EmbedPublicationRecord {
+  id: string;
+  guildId: string;
+  templateId: string;
+  revisionId: string;
+  revisionVersion: number;
+  messageMode: EmbedMessageMode;
+  isTest: boolean;
+  channelId: string;
+  channelName: string;
+  threadId: string | null;
+  threadName: string | null;
+  senderMode: PublishSenderMode;
+  webhookId: string | null;
+  senderProfileId: string | null;
+  senderNameSnapshot: string;
+  senderAvatarUrl: string | null;
+  allowedRoleIds: string[];
+  status: EmbedPublicationStatus;
+  discordMessageId: string | null;
+  discordMessageUrl: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  actionableHint: string | null;
+  renderedSummary: string;
+  actorUserId: string;
+  actorLabel: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScheduledPublicationRecord {
+  id: string;
+  guildId: string;
+  templateId: string;
+  revisionId: string;
+  channelId: string;
+  channelName: string;
+  threadId: string | null;
+  senderMode: PublishSenderMode;
+  webhookId: string | null;
+  senderProfileId: string | null;
+  allowedRoleIds: string[];
+  timezone: string;
+  nextRunAt: string;
+  recurrence: 'once' | 'daily' | 'weekly';
+  status: 'scheduled' | 'paused' | 'completed' | 'failed' | 'cancelled';
+  lastRunAt: string | null;
+  lastPublicationId: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DestinationChannelOption {
+  id: string;
+  name: string;
+  type: number;
+  parentId?: string | null;
+  isThread: boolean;
+  botCanSend: boolean;
+  botCanEmbed: boolean;
+  botCanAttach: boolean;
+  botCanManageWebhooks: boolean;
+}
+
+export interface EmbedsWorkspaceResponse {
+  guild: GuildSummary;
+  templates: EmbedTemplateRecord[];
+  mediaAssets: GuildMediaAsset[];
+  webhooks: GuildWebhookRecord[];
+  senderProfiles: SenderProfileRecord[];
+  publications: EmbedPublicationRecord[];
+  scheduledJobs: ScheduledPublicationRecord[];
+  availableChannels: DestinationChannelOption[];
+  channelsStatus: 'available' | 'unavailable' | 'not_installed';
+  channelsNote: string;
+  roles: GuildMemberRoleBadge[];
+}
+
+// --- Social Alerts ---
+
+export type SocialProviderId = 'twitch' | 'youtube' | 'rss' | 'kick' | 'github' | 'bluesky';
+
+export type SocialSubscriptionStatus =
+  | 'active'
+  | 'pending'
+  | 'setup_required'
+  | 'degraded'
+  | 'revoked'
+  | 'disconnected'
+  | 'rate_limited';
+
+export interface SocialProviderCapability {
+  provider: SocialProviderId;
+  label: string;
+  transport: 'eventsub_webhook' | 'pubsub_atom' | 'rss_poll' | 'oauth_eventsub' | 'rest_poll';
+  ready: boolean;
+  setupNote: string;
+  eventTypes: Array<{ id: string; label: string }>;
+  accountRequirement: string;
+  freshnessNote: string;
+  sampleHandlePlaceholder: string;
+}
+
+export interface SocialSourceRecord {
+  id: string;
+  provider: SocialProviderId;
+  externalId: string;
+  handle: string;
+  displayName: string;
+  canonicalUrl: string;
+  subscriptionStatus: SocialSubscriptionStatus;
+  leaseExpiresAt: string | null;
+  lastEventAt: string | null;
+  lastCheckedAt: string | null;
+  lastError: string | null;
+}
+
+export interface SocialAlertRuleRecord {
+  id: string;
+  guildId: string;
+  sourceId: string;
+  provider: SocialProviderId;
+  name: string;
+  enabled: boolean;
+  eventTypes: string[];
+  channelId: string;
+  channelName: string;
+  threadId: string | null;
+  templateId: string;
+  revisionId: string;
+  pinnedVersion: number;
+  latestPublishedVersion: number;
+  senderMode: PublishSenderMode;
+  webhookId: string | null;
+  senderProfileId: string | null;
+  senderNameOverride: string | null;
+  senderAvatarOverride: string | null;
+  allowRoleMentions: string[];
+  authorFilter: string | null;
+  keywordFilters: string[];
+  cooldownSeconds: number;
+  offlineEditEnabled: boolean;
+  lastReceivedAt: string | null;
+  lastDeliveredAt: string | null;
+  lastError: string | null;
+  source: SocialSourceRecord;
+  updatedAt: string;
+}
+
+export interface SocialAlertDeliveryRecord {
+  id: string;
+  guildId: string;
+  ruleId: string;
+  ruleName: string;
+  provider: SocialProviderId;
+  providerEventId: string;
+  eventTitle: string;
+  publicationId: string | null;
+  status:
+    | 'pending'
+    | 'sent'
+    | 'edited'
+    | 'skipped_cooldown'
+    | 'skipped_filter'
+    | 'paused'
+    | 'failed'
+    | 'ambiguous'
+    | 'blocked_permissions'
+    | 'rate_limited';
+  discordMessageId: string | null;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SocialWorkspaceResponse {
+  guild: GuildSummary;
+  capabilities: SocialProviderCapability[];
+  rules: SocialAlertRuleRecord[];
+  deliveries: SocialAlertDeliveryRecord[];
+  templates: EmbedTemplateRecord[];
+  webhooks: GuildWebhookRecord[];
+  senderProfiles: SenderProfileRecord[];
+  availableChannels: DestinationChannelOption[];
+  channelsStatus: 'available' | 'unavailable' | 'not_installed';
+  channelsNote: string;
+  roles: GuildMemberRoleBadge[];
+}
+

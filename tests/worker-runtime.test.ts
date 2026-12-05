@@ -100,7 +100,17 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
   let membersListStatusOverride: number | null;
   let channelMessageStatusOverride: number | null;
   let channelMessagePostCount: number;
+  let channelMessageEditCount: number;
+  let channelMessageDeleteCount: number;
+  let webhookPostCount: number;
+  let webhookEditCount: number;
+  let webhookGuildOverride: string | null;
   let lastPostedChannelMessageBody: Record<string, unknown> | null;
+  let lastPostedWebhookBody: Record<string, unknown> | null;
+  let mockBotProfileByGuild: Record<
+    string,
+    { nick: string | null; bio: string | null; avatar: string | null; banner: string | null }
+  >;
 
   const mockFetcher: typeof fetch = async (input, init) => {
     const url =
@@ -221,13 +231,33 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     );
     if (botMemberMatch) {
       const guildId = botMemberMatch[1];
+      const profile = mockBotProfileByGuild[guildId] ?? {
+        nick: null,
+        bio: null,
+        avatar: null,
+        banner: null,
+      };
       return new Response(
         JSON.stringify({
           roles: [`${guildId.slice(0, 15)}102`],
           permissions: String((1n << 10n) | (1n << 16n) | (1n << 28n)),
+          nick: profile.nick,
+          bio: profile.bio,
+          avatar: profile.avatar,
+          banner: profile.banner,
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
+    }
+
+    const activeThreadsMatch = url.match(
+      /^https:\/\/discord\.com\/api\/v10\/guilds\/(\d+)\/threads\/active$/,
+    );
+    if (activeThreadsMatch) {
+      return new Response(JSON.stringify({ threads: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
 
     const channelsMatch = url.match(
@@ -348,11 +378,40 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       /^https:\/\/discord\.com\/api\/v10\/guilds\/(\d+)\/members\/@me$/,
     );
     if (patchSelfMemberMatch && init?.method === 'PATCH') {
-      const parsed = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { nick?: string | null };
-      return new Response(
-        JSON.stringify({ nick: parsed.nick ?? null }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
-      );
+      const guildId = patchSelfMemberMatch[1];
+      const parsed = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as {
+        nick?: string | null;
+        bio?: string | null;
+        avatar?: string | null;
+        banner?: string | null;
+      };
+      const prev = mockBotProfileByGuild[guildId] ?? {
+        nick: null,
+        bio: null,
+        avatar: null,
+        banner: null,
+      };
+      const next = {
+        nick: parsed.nick !== undefined ? parsed.nick : prev.nick,
+        bio: parsed.bio !== undefined ? parsed.bio : prev.bio,
+        avatar:
+          parsed.avatar === null
+            ? null
+            : parsed.avatar !== undefined
+              ? 'mock_bot_avatar_hash'
+              : prev.avatar,
+        banner:
+          parsed.banner === null
+            ? null
+            : parsed.banner !== undefined
+              ? 'mock_bot_banner_hash'
+              : prev.banner,
+      };
+      mockBotProfileByGuild[guildId] = next;
+      return new Response(JSON.stringify(next), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
 
     const viewerMemberMatch = url.match(
@@ -368,6 +427,71 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
         }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
+    }
+
+    const createManagedHookMatch = url.match(
+      /^https:\/\/discord\.com\/api\/v10\/channels\/(\d+)\/webhooks$/,
+    );
+    if (createManagedHookMatch && init?.method === 'POST') {
+      const body = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as { name?: string };
+      return new Response(
+        JSON.stringify({
+          id: '881122334455667788',
+          name: body.name ?? 'Intendant Relay',
+          channel_id: createManagedHookMatch[1],
+          guild_id: ALDER_ID,
+          avatar: null,
+          token: 'super-secret-managed-webhook-token',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const verifyWebhookMatch = url.match(
+      /^https:\/\/discord\.com\/api\/v10\/webhooks\/(\d+)\/([^/?]+)$/,
+    );
+    if (verifyWebhookMatch && (!init?.method || init.method === 'GET')) {
+      const whId = verifyWebhookMatch[1];
+      const gId = whId === '777777777777777777' ? BIRCH_ID : (webhookGuildOverride ?? BIRCH_ID);
+      return new Response(
+        JSON.stringify({
+          id: whId,
+          name: whId === '777777777777777777' ? 'Birch Hook' : 'Verified Relay',
+          guild_id: gId,
+          channel_id: `${gId.slice(0, 15)}901`,
+          avatar: null,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (verifyWebhookMatch && init?.method === 'DELETE') {
+      return new Response(null, { status: 204 });
+    }
+
+    const webhookMsgMatch = url.match(
+      /^https:\/\/discord\.com\/api\/v10\/webhooks\/(\d+)\/([^/?]+)(?:\?.*)?$/,
+    );
+    if (webhookMsgMatch && init?.method === 'POST') {
+      webhookPostCount += 1;
+      lastPostedWebhookBody = JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<string, unknown>;
+      return new Response(
+        JSON.stringify({ id: `99100000000000000${webhookPostCount}` }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const webhookEditDelMatch = url.match(
+      /^https:\/\/discord\.com\/api\/v10\/webhooks\/(\d+)\/([^/]+)\/messages\/(\d+)(?:\?.*)?$/,
+    );
+    if (webhookEditDelMatch && init?.method === 'PATCH') {
+      webhookEditCount += 1;
+      return new Response(
+        JSON.stringify({ id: webhookEditDelMatch[3] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (webhookEditDelMatch && init?.method === 'DELETE') {
+      return new Response(null, { status: 204 });
     }
 
     const postChannelMsgMatch = url.match(
@@ -386,6 +510,39 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       return new Response(
         JSON.stringify({ id: `99000000000000000${channelMessagePostCount}` }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+
+    const editOrDeleteMsgMatch = url.match(
+      /^https:\/\/discord\.com\/api\/v10\/channels\/(\d+)\/messages\/(\d+)$/,
+    );
+    if (editOrDeleteMsgMatch && init?.method === 'PATCH') {
+      channelMessageEditCount += 1;
+      return new Response(
+        JSON.stringify({ id: editOrDeleteMsgMatch[2] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (editOrDeleteMsgMatch && init?.method === 'DELETE') {
+      channelMessageDeleteCount += 1;
+      return new Response(null, { status: 204 });
+    }
+
+    if (url === 'https://feeds.example.org/alder.xml') {
+      return new Response(
+        `<?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <title>Alder Engineering Notes</title>
+          <entry>
+            <id>tag:alder.example,2026:post-101</id>
+            <title>Release 2.4 Published</title>
+            <link href="https://alder.example/posts/101" />
+            <author><name>Alder Core</name></author>
+            <summary>Summary of release 2.4 changes.</summary>
+            <published>2026-12-05T10:00:00Z</published>
+          </entry>
+        </feed>`,
+        { status: 200, headers: { 'Content-Type': 'application/atom+xml', ETag: '"alder-etag-1"' } },
       );
     }
 
@@ -487,6 +644,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       APP_ORIGIN: 'https://staging.example.workers.dev',
       SESSION_SECRET: makeEncryptionKeyBase64(),
       TOKEN_ENCRYPTION_KEY: makeEncryptionKeyBase64(),
+      TWITCH_EVENTSUB_SECRET: 'synthetic-twitch-eventsub-secret',
+      YOUTUBE_PUBSUB_SECRET: 'synthetic-youtube-pubsub-secret',
     };
   });
 
@@ -506,7 +665,14 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     membersListStatusOverride = null;
     channelMessageStatusOverride = null;
     channelMessagePostCount = 0;
+    channelMessageEditCount = 0;
+    channelMessageDeleteCount = 0;
+    webhookPostCount = 0;
+    webhookEditCount = 0;
+    webhookGuildOverride = null;
     lastPostedChannelMessageBody = null;
+    lastPostedWebhookBody = null;
+    mockBotProfileByGuild = {};
     botInstalledGuildIds = new Set([ALDER_ID, BIRCH_ID]);
     userAGuilds = [
       {
@@ -527,6 +693,18 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       },
     ];
 
+    await db.prepare('DELETE FROM social_alert_deliveries').run();
+    await db.prepare('DELETE FROM social_events').run();
+    await db.prepare('DELETE FROM social_alert_rules').run();
+    await db.prepare('DELETE FROM social_sources').run();
+    await db.prepare('DELETE FROM scheduled_publications').run();
+    await db.prepare('DELETE FROM embed_publications').run();
+    await db.prepare('DELETE FROM embed_template_revisions').run();
+    await db.prepare('DELETE FROM embed_templates').run();
+    await db.prepare('DELETE FROM sender_profiles').run();
+    await db.prepare('DELETE FROM guild_webhooks').run();
+    await db.prepare('DELETE FROM guild_media_assets').run();
+    await db.prepare('DELETE FROM guild_bot_profiles').run();
     await db.prepare('DELETE FROM manager_notifications').run();
     await db.prepare('DELETE FROM notification_deliveries').run();
     await db.prepare('DELETE FROM notification_preferences').run();
@@ -1675,5 +1853,682 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(await resetApp.json()).toMatchObject({
       settings: { presetId: 'neutral_graphite', version: 3 },
     });
+  });
+
+  it('supports Embed Studio CRUD, portable exports, managed & verified webhooks without token leaks, Classic/V2 edit protection, and botProfile verification', async () => {
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const alice = await signInUser('code-user-a');
+    const bob = await signInUser('code-user-b');
+    const alderChannel = `${ALDER_ID.slice(0, 15)}901`;
+    const birchChannel = `${BIRCH_ID.slice(0, 15)}901`;
+
+    // 1. Starter templates load and isolate per guild
+    const wsA = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds`, {
+        headers: { Cookie: alice.sessionCookie },
+      }),
+      env,
+    );
+    expect(wsA.status).toBe(200);
+    const wsAJson = (await wsA.json()) as {
+      templates: Array<{ id: string; messageMode: string; publishedRevisionId: string | null }>;
+    };
+    expect(wsAJson.templates.length).toBeGreaterThanOrEqual(2);
+    const alderTemplate = wsAJson.templates[0];
+
+    // Bob (Birch) cannot read/mutate/export Alice's template
+    const crossExport = await handler.fetch(
+      new Request(
+        `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/templates/${alderTemplate.id}/export`,
+        { headers: { Cookie: bob.sessionCookie } },
+      ),
+      env,
+    );
+    expect(crossExport.status).toBe(403);
+
+    // 2. Managed webhook creation stores AES-GCM encrypted token & never leaks raw token
+    const managedHookResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/webhooks/managed`, {
+        method: 'POST',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ channelId: alderChannel, name: 'Alder Relay Hook' }),
+      }),
+      env,
+    );
+    expect(managedHookResp.status).toBe(201);
+    const managedHookText = await managedHookResp.text();
+    expect(managedHookText).not.toContain('super-secret-managed-webhook-token');
+    const managedHookJson = JSON.parse(managedHookText) as { webhook: { id: string } };
+
+    // 3. Verify existing webhook rejects guild mismatch (Birch webhook tested against Alder)
+    const mismatchHookResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/webhooks/verify-existing`, {
+        method: 'POST',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          webhookUrl: 'https://discord.com/api/webhooks/777777777777777777/other-guild-token-secret',
+        }),
+      }),
+      env,
+    );
+    expect(mismatchHookResp.status).toBe(403);
+
+    // 4. Publish Classic template via managed webhook, edit in place, then verify Classic -> V2 in-place edit is blocked (409)
+    const pubResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/publish`, {
+        method: 'POST',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          templateId: alderTemplate.id,
+          revisionId: alderTemplate.publishedRevisionId,
+          channelId: alderChannel,
+          senderMode: 'managed_webhook',
+          webhookId: managedHookJson.webhook.id,
+        }),
+      }),
+      env,
+    );
+    expect(pubResp.status).toBe(200);
+    expect(webhookPostCount).toBe(1);
+    const pubJson = (await pubResp.json()) as { publication: { id: string } };
+
+    // Publish revision v2 staying classic -> in-place edit works
+    await handler.fetch(
+      new Request(
+        `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/templates/${alderTemplate.id}/publish-revision`,
+        {
+          method: 'POST',
+          headers: {
+            Cookie: alice.sessionCookie,
+            Origin: 'https://staging.example.workers.dev',
+            'X-CSRF-Token': alice.csrfToken,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            changeNote: 'Updated wording',
+            messageMode: 'classic',
+            draftPayload: {
+              content: 'Updated message',
+              embeds: [{ id: 'e1', title: 'Updated Title', description: 'Body', fields: [] }],
+              linkButtons: [],
+              attachments: [],
+              componentsV2: [],
+            },
+          }),
+        },
+      ),
+      env,
+    );
+    const editOkResp = await handler.fetch(
+      new Request(
+        `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/publications/${pubJson.publication.id}`,
+        {
+          method: 'PATCH',
+          headers: {
+            Cookie: alice.sessionCookie,
+            Origin: 'https://staging.example.workers.dev',
+            'X-CSRF-Token': alice.csrfToken,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({}),
+        },
+      ),
+      env,
+    );
+    expect(editOkResp.status).toBe(200);
+    expect(webhookEditCount).toBe(1);
+
+    // Publish revision v3 switching to Components V2 -> in-place edit MUST fail 409
+    await handler.fetch(
+      new Request(
+        `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/templates/${alderTemplate.id}/publish-revision`,
+        {
+          method: 'POST',
+          headers: {
+            Cookie: alice.sessionCookie,
+            Origin: 'https://staging.example.workers.dev',
+            'X-CSRF-Token': alice.csrfToken,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            changeNote: 'Switch to V2',
+            messageMode: 'components_v2',
+            draftPayload: {
+              content: '',
+              embeds: [],
+              linkButtons: [],
+              attachments: [],
+              componentsV2: [{ id: 'v1', type: 'text_display', content: '**V2 Block**' }],
+            },
+          }),
+        },
+      ),
+      env,
+    );
+    const editMismatchResp = await handler.fetch(
+      new Request(
+        `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/publications/${pubJson.publication.id}`,
+        {
+          method: 'PATCH',
+          headers: {
+            Cookie: alice.sessionCookie,
+            Origin: 'https://staging.example.workers.dev',
+            'X-CSRF-Token': alice.csrfToken,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({}),
+        },
+      ),
+      env,
+    );
+    expect(editMismatchResp.status).toBe(409);
+
+    // 5. Delete published message
+    const delPubResp = await handler.fetch(
+      new Request(
+        `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/publications/${pubJson.publication.id}`,
+        {
+          method: 'DELETE',
+          headers: {
+            Cookie: alice.sessionCookie,
+            Origin: 'https://staging.example.workers.dev',
+            'X-CSRF-Token': alice.csrfToken,
+          },
+        },
+      ),
+      env,
+    );
+    expect(delPubResp.status).toBe(200);
+
+    // 6. Export strips guild IDs and secrets
+    const exportResp = await handler.fetch(
+      new Request(
+        `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/templates/${alderTemplate.id}/export`,
+        { headers: { Cookie: alice.sessionCookie } },
+      ),
+      env,
+    );
+    expect(exportResp.status).toBe(200);
+    const exportText = await exportResp.text();
+    expect(exportText).not.toContain(ALDER_ID);
+    expect(exportText).not.toContain('super-secret-managed-webhook-token');
+
+    // 7. Bot profile update calls PATCH /guilds/{id}/members/@me + read-back verification + blocks without Admin
+    const tinyPngDataUri =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=';
+    const botProfileOk = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/appearance`, {
+        method: 'PATCH',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          botProfile: {
+            nick: 'Alder Herald',
+            bio: 'Automated guild announcer',
+            avatarDataUri: tinyPngDataUri,
+          },
+        }),
+      }),
+      env,
+    );
+    expect(botProfileOk.status).toBe(200);
+    const botProfileJson = (await botProfileOk.json()) as {
+      botProfile: { nick: string | null; bio: string | null; verifiedAt: string | null; lastFieldOutcomes: Record<string, { status: string }> };
+    };
+    expect(botProfileJson.botProfile.nick).toBe('Alder Herald');
+    expect(botProfileJson.botProfile.bio).toBe('Automated guild announcer');
+    expect(botProfileJson.botProfile.verifiedAt).toBeTruthy();
+    expect(botProfileJson.botProfile.lastFieldOutcomes.nick.status).toBe('updated');
+    expect(botProfileJson.botProfile.lastFieldOutcomes.avatar.status).toBe('updated');
+
+    // Birch also verifies its own existing webhook without cross-contamination
+    const wsB = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/embeds`, {
+        headers: { Cookie: bob.sessionCookie },
+      }),
+      env,
+    );
+    expect(wsB.status).toBe(200);
+    const birchVerify = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/webhooks/verify-existing`, {
+        method: 'POST',
+        headers: {
+          Cookie: bob.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': bob.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          webhookUrl: `https://discord.com/api/webhooks/777777777777777777/birch-token-secret`,
+        }),
+      }),
+      env,
+    );
+    expect(birchVerify.status).toBe(201);
+    expect(birchChannel).toContain('901');
+  });
+
+  it('fans out signed Twitch EventSub across two isolated guilds, handles deduplication & offline edits, verifies YouTube Atom vs >15m edit ignore, and blocks RSS SSRF', async () => {
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const alice = await signInUser('code-user-a');
+    const bob = await signInUser('code-user-b');
+    const alderChannel = `${ALDER_ID.slice(0, 15)}901`;
+    const birchChannel = `${BIRCH_ID.slice(0, 15)}901`;
+
+    const wsA = (await (
+      await handler.fetch(
+        new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds`, {
+          headers: { Cookie: alice.sessionCookie },
+        }),
+        env,
+      )
+    ).json()) as { templates: Array<{ id: string; category: string }> };
+    const wsB = (await (
+      await handler.fetch(
+        new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/embeds`, {
+          headers: { Cookie: bob.sessionCookie },
+        }),
+        env,
+      )
+    ).json()) as { templates: Array<{ id: string; category: string }> };
+
+    const alderTpl = wsA.templates.find((t) => t.category === 'creator_activity') ?? wsA.templates[0];
+    const birchTpl = wsB.templates.find((t) => t.category === 'creator_activity') ?? wsB.templates[0];
+
+    // Birch verifies its own webhook for creator alerts
+    const birchHook = (await (
+      await handler.fetch(
+        new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/webhooks/verify-existing`, {
+          method: 'POST',
+          headers: {
+            Cookie: bob.sessionCookie,
+            Origin: 'https://staging.example.workers.dev',
+            'X-CSRF-Token': bob.csrfToken,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            webhookUrl: 'https://discord.com/api/webhooks/777777777777777777/birch-live-token',
+          }),
+        }),
+        env,
+      )
+    ).json()) as { webhook: { id: string } };
+
+    // Both Alder (Bot + offline edit) and Birch (Verified Webhook) follow Twitch "alderstreamer"
+    const ruleAResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/social/rules`, {
+        method: 'POST',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'twitch',
+          sourceInput: 'alderstreamer',
+          channelId: alderChannel,
+          channelName: 'general',
+          templateId: alderTpl.id,
+          senderMode: 'bot',
+          offlineEditEnabled: true,
+        }),
+      }),
+      env,
+    );
+    expect(ruleAResp.status).toBe(201);
+    const ruleA = ((await ruleAResp.json()) as { rule: { id: string } }).rule;
+
+    const ruleBResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/social/rules`, {
+        method: 'POST',
+        headers: {
+          Cookie: bob.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': bob.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'twitch',
+          sourceInput: 'https://twitch.tv/alderstreamer',
+          channelId: birchChannel,
+          channelName: 'general',
+          templateId: birchTpl.id,
+          senderMode: 'existing_webhook',
+          webhookId: birchHook.webhook.id,
+          offlineEditEnabled: false,
+        }),
+      }),
+      env,
+    );
+    expect(ruleBResp.status).toBe(201);
+
+    // Helper for Twitch EventSub HMAC signature
+    async function signTwitch(msgId: string, msgTs: string, body: string, secret = env.TWITCH_EVENTSUB_SECRET!) {
+      const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(secret),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign'],
+      );
+      const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(msgId + msgTs + body));
+      return (
+        'sha256=' +
+        Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, '0')).join('')
+      );
+    }
+
+    const nowTs = new Date(nowMs).toISOString();
+    const onlineBody = JSON.stringify({
+      subscription: { id: 'sub_1', type: 'stream.online', condition: { broadcaster_user_id: 'alderstreamer' } },
+      event: {
+        id: 'evt_stream_001',
+        broadcaster_user_login: 'alderstreamer',
+        broadcaster_user_name: 'AlderStreamer',
+        title: 'Building Workers! @everyone',
+        category_name: 'Science & Technology',
+        started_at: nowTs,
+      },
+    });
+
+    // Reject forged HMAC
+    const forgedTwitch = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/webhooks/twitch', {
+        method: 'POST',
+        headers: {
+          'Twitch-Eventsub-Message-Id': 'msg-1',
+          'Twitch-Eventsub-Message-Timestamp': nowTs,
+          'Twitch-Eventsub-Message-Signature': 'sha256=deadbeef',
+          'Twitch-Eventsub-Message-Type': 'notification',
+        },
+        body: onlineBody,
+      }),
+      env,
+    );
+    expect(forgedTwitch.status).toBe(403);
+
+    // Reject stale (>10m) replay
+    const staleTs = new Date(nowMs - 15 * 60_000).toISOString();
+    const staleTwitch = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/webhooks/twitch', {
+        method: 'POST',
+        headers: {
+          'Twitch-Eventsub-Message-Id': 'msg-stale',
+          'Twitch-Eventsub-Message-Timestamp': staleTs,
+          'Twitch-Eventsub-Message-Signature': await signTwitch('msg-stale', staleTs, onlineBody),
+          'Twitch-Eventsub-Message-Type': 'notification',
+        },
+        body: onlineBody,
+      }),
+      env,
+    );
+    expect(staleTwitch.status).toBe(403);
+
+    // Valid Twitch stream.online -> fans out to BOTH Alder (Bot) and Birch (Webhook) with escaped @everyone!
+    const validSig = await signTwitch('msg-online-1', nowTs, onlineBody);
+    const liveResp1 = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/webhooks/twitch', {
+        method: 'POST',
+        headers: {
+          'Twitch-Eventsub-Message-Id': 'msg-online-1',
+          'Twitch-Eventsub-Message-Timestamp': nowTs,
+          'Twitch-Eventsub-Message-Signature': validSig,
+          'Twitch-Eventsub-Message-Type': 'notification',
+        },
+        body: onlineBody,
+      }),
+      env,
+    );
+    expect(liveResp1.status).toBe(204);
+    expect(channelMessagePostCount).toBe(1);
+    expect(webhookPostCount).toBe(1);
+    expect(JSON.stringify(lastPostedChannelMessageBody)).not.toContain('@everyone');
+    expect(JSON.stringify(lastPostedWebhookBody)).not.toContain('@everyone');
+
+    // Replay same EventSub message -> deduplicated (0 extra Discord posts!)
+    const liveRespDup = await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/webhooks/twitch', {
+        method: 'POST',
+        headers: {
+          'Twitch-Eventsub-Message-Id': 'msg-online-1',
+          'Twitch-Eventsub-Message-Timestamp': nowTs,
+          'Twitch-Eventsub-Message-Signature': validSig,
+          'Twitch-Eventsub-Message-Type': 'notification',
+        },
+        body: onlineBody,
+      }),
+      env,
+    );
+    expect(liveRespDup.status).toBe(204);
+    expect(channelMessagePostCount).toBe(1);
+    expect(webhookPostCount).toBe(1);
+
+    // stream.offline -> edits Alder's live bot message in place!
+    const offlineBody = JSON.stringify({
+      subscription: { id: 'sub_1', type: 'stream.offline', condition: { broadcaster_user_id: 'alderstreamer' } },
+      event: {
+        broadcaster_user_login: 'alderstreamer',
+        broadcaster_user_name: 'AlderStreamer',
+      },
+    });
+    await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/webhooks/twitch', {
+        method: 'POST',
+        headers: {
+          'Twitch-Eventsub-Message-Id': 'msg-offline-1',
+          'Twitch-Eventsub-Message-Timestamp': nowTs,
+          'Twitch-Eventsub-Message-Signature': await signTwitch('msg-offline-1', nowTs, offlineBody),
+          'Twitch-Eventsub-Message-Type': 'notification',
+        },
+        body: offlineBody,
+      }),
+      env,
+    );
+    expect(channelMessageEditCount).toBe(1);
+
+    // Pause Alder rule -> next stream does NOT post to Alder, ONLY to Birch!
+    await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/social/rules/${ruleA.id}`, {
+        method: 'PATCH',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ enabled: false }),
+      }),
+      env,
+    );
+    const secondOnlineBody = JSON.stringify({
+      subscription: { id: 'sub_1', type: 'stream.online', condition: { broadcaster_user_id: 'alderstreamer' } },
+      event: {
+        id: 'evt_stream_002',
+        broadcaster_user_login: 'alderstreamer',
+        broadcaster_user_name: 'AlderStreamer',
+        title: 'Stream #2',
+        category_name: 'Coding',
+        started_at: nowTs,
+      },
+    });
+    await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/webhooks/twitch', {
+        method: 'POST',
+        headers: {
+          'Twitch-Eventsub-Message-Id': 'msg-online-2',
+          'Twitch-Eventsub-Message-Timestamp': nowTs,
+          'Twitch-Eventsub-Message-Signature': await signTwitch('msg-online-2', nowTs, secondOnlineBody),
+          'Twitch-Eventsub-Message-Type': 'notification',
+        },
+        body: secondOnlineBody,
+      }),
+      env,
+    );
+    expect(channelMessagePostCount).toBe(1); // Alder paused
+    expect(webhookPostCount).toBe(2); // Birch active
+
+    // RSS SSRF blocks private/metadata IPs cleanly while safe HTTPS RSS feed polls & posts
+    const ssrfRss = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/social/rules`, {
+        method: 'POST',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'rss',
+          sourceInput: 'http://169.254.169.254/latest/meta-data',
+          channelId: alderChannel,
+          templateId: alderTpl.id,
+          senderMode: 'bot',
+        }),
+      }),
+      env,
+    );
+    expect(ssrfRss.status).toBe(400);
+
+    const safeRssResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/social/rules`, {
+        method: 'POST',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'rss',
+          sourceInput: 'https://feeds.example.org/alder.xml',
+          channelId: alderChannel,
+          templateId: alderTpl.id,
+          senderMode: 'bot',
+        }),
+      }),
+      env,
+    );
+    expect(safeRssResp.status).toBe(201);
+    const rssRule = ((await safeRssResp.json()) as { rule: { id: string } }).rule;
+    const rssCheckResp = await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/social/rules/${rssRule.id}/check`, {
+        method: 'POST',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+        },
+      }),
+      env,
+    );
+    expect(rssCheckResp.status).toBe(200);
+    expect(channelMessagePostCount).toBe(2);
+
+    // YouTube Hub verification + upload vs >15m metadata edit ignore
+    await handler.fetch(
+      new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/social/rules`, {
+        method: 'POST',
+        headers: {
+          Cookie: alice.sessionCookie,
+          Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          provider: 'youtube',
+          sourceInput: 'UC1234567890abcdefghij',
+          channelId: alderChannel,
+          templateId: alderTpl.id,
+          senderMode: 'bot',
+        }),
+      }),
+      env,
+    );
+    const ytChallengeResp = await handler.fetch(
+      new Request(
+        'https://staging.example.workers.dev/api/webhooks/youtube?hub.mode=subscribe&hub.topic=https%3A%2F%2Fwww.youtube.com%2Fxml%2Ffeeds%2Fvideos.xml%3Fchannel_id%3DUC1234567890abcdefghij&hub.challenge=yt_ok_challenge',
+      ),
+      env,
+    );
+    expect(ytChallengeResp.status).toBe(200);
+    expect(await ytChallengeResp.text()).toBe('yt_ok_challenge');
+
+    async function signYt(body: string) {
+      const key = await crypto.subtle.importKey(
+        'raw',
+        new TextEncoder().encode(env.YOUTUBE_PUBSUB_SECRET!),
+        { name: 'HMAC', hash: 'SHA-1' },
+        false,
+        ['sign'],
+      );
+      const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body));
+      return (
+        'sha1=' + Array.from(new Uint8Array(mac), (b) => b.toString(16).padStart(2, '0')).join('')
+      );
+    }
+
+    const oldEditAtom = `<?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
+        <entry>
+          <yt:videoId>vid_old_edit</yt:videoId>
+          <yt:channelId>UC1234567890abcdefghij</yt:channelId>
+          <title>Old Video Metadata Tweak</title>
+          <link rel="alternate" href="https://www.youtube.com/watch?v=vid_old_edit"/>
+          <author><name>Alder Creator</name></author>
+          <published>2026-12-01T00:00:00Z</published>
+          <updated>2026-12-05T10:00:00Z</updated>
+        </entry>
+      </feed>`;
+    await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/webhooks/youtube', {
+        method: 'POST',
+        headers: { 'X-Hub-Signature': await signYt(oldEditAtom) },
+        body: oldEditAtom,
+      }),
+      env,
+    );
+    expect(channelMessagePostCount).toBe(2); // Ignored >15m metadata edit!
+
+    const freshUploadAtom = `<?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns="http://www.w3.org/2005/Atom">
+        <entry>
+          <yt:videoId>vid_fresh_1</yt:videoId>
+          <yt:channelId>UC1234567890abcdefghij</yt:channelId>
+          <title>Brand New Upload</title>
+          <link rel="alternate" href="https://www.youtube.com/watch?v=vid_fresh_1"/>
+          <author><name>Alder Creator</name></author>
+          <published>2026-12-05T10:00:00Z</published>
+          <updated>2026-12-05T10:02:00Z</updated>
+        </entry>
+      </feed>`;
+    await handler.fetch(
+      new Request('https://staging.example.workers.dev/api/webhooks/youtube', {
+        method: 'POST',
+        headers: { 'X-Hub-Signature': await signYt(freshUploadAtom) },
+        body: freshUploadAtom,
+      }),
+      env,
+    );
+    expect(channelMessagePostCount).toBe(3); // Fresh upload delivered!
   });
 });

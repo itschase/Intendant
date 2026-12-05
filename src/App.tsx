@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
+  EmbedsWorkspaceResponse,
   GuildAppearanceResponse,
   GuildAppearanceSettings,
   GuildDetail,
@@ -21,18 +22,21 @@ import type {
   NotificationPreferences,
   NotificationsWorkspaceResponse,
   SessionResponse,
+  SocialWorkspaceResponse,
 } from '../shared/types';
 import { ActivityView } from '@/components/ActivityView';
 import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
 import { AppearanceView } from '@/components/AppearanceView';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
+import { EmbedStudioView } from '@/components/EmbedStudioView';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { MembersView } from '@/components/MembersView';
 import { NotificationsView } from '@/components/NotificationsView';
 import { OverviewView } from '@/components/OverviewView';
 import { RolesPermissionsView } from '@/components/RolesPermissionsView';
 import { SetupView } from '@/components/SetupView';
+import { SocialAlertsView } from '@/components/SocialAlertsView';
 import {
   AccessDeniedState,
   DashboardLoadingSkeleton,
@@ -96,6 +100,8 @@ const SECTION_LABELS: Record<NavTab, string> = {
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
+  embeds: 'Embed Studio',
+  social: 'Social Alerts',
   appearance: 'Appearance',
 };
 
@@ -127,6 +133,8 @@ export default function App({
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(initialRoute.issueId);
   const [deepLinkedAuditId, setDeepLinkedAuditId] = useState<string | null>(initialRoute.auditId);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(initialRoute.memberId);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(initialRoute.templateId);
+  const [selectedRuleId, setSelectedRuleId] = useState<string | null>(initialRoute.ruleId);
   const [notFoundRoute, setNotFoundRoute] = useState<boolean>(initialRoute.kind === 'not_found');
 
   const [session, setSession] = useState<SessionResponse | null>(null);
@@ -142,6 +150,8 @@ export default function App({
   const [notificationsData, setNotificationsData] = useState<NotificationsWorkspaceResponse | null>(null);
   const [membersData, setMembersData] = useState<GuildMembersResponse | null>(null);
   const [appearanceData, setAppearanceData] = useState<GuildAppearanceResponse | null>(null);
+  const [embedsData, setEmbedsData] = useState<EmbedsWorkspaceResponse | null>(null);
+  const [socialData, setSocialData] = useState<SocialWorkspaceResponse | null>(null);
 
   const [loadingSession, setLoadingSession] = useState(true);
   const [loadingGuilds, setLoadingGuilds] = useState(false);
@@ -152,6 +162,8 @@ export default function App({
   const [loadingMembers, setLoadingMembers] = useState(false);
   const [loadingMoreMembers, setLoadingMoreMembers] = useState(false);
   const [loadingAppearance, setLoadingAppearance] = useState(false);
+  const [loadingEmbeds, setLoadingEmbeds] = useState(false);
+  const [loadingSocial, setLoadingSocial] = useState(false);
 
   const [refreshingServers, setRefreshingServers] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -160,6 +172,8 @@ export default function App({
   const [savingNotificationPrefs, setSavingNotificationPrefs] = useState(false);
   const [sendingNotificationCat, setSendingNotificationCat] = useState<'test' | 'digest' | null>(null);
   const [savingAppearance, setSavingAppearance] = useState(false);
+  const [mutatingEmbeds, setMutatingEmbeds] = useState(false);
+  const [mutatingSocial, setMutatingSocial] = useState(false);
 
   const [viewError, setViewError] = useState<AdapterError | null>(null);
   const [rolesError, setRolesError] = useState<string | null>(null);
@@ -167,6 +181,8 @@ export default function App({
   const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const [membersError, setMembersError] = useState<string | null>(null);
   const [appearanceError, setAppearanceError] = useState<string | null>(null);
+  const [embedsError, setEmbedsError] = useState<string | null>(null);
+  const [socialError, setSocialError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [refreshFeedback, setRefreshFeedback] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
@@ -191,6 +207,8 @@ export default function App({
   const notificationsSeqRef = useRef(0);
   const membersSeqRef = useRef(0);
   const appearanceSeqRef = useRef(0);
+  const embedsSeqRef = useRef(0);
+  const socialSeqRef = useRef(0);
   const installRequestSeqRef = useRef(0);
   const pendingInviteRef = useRef<{
     mode: InstallPermissionMode;
@@ -231,6 +249,8 @@ export default function App({
     issueId: initialRoute.issueId,
     auditId: initialRoute.auditId,
     memberId: initialRoute.memberId,
+    templateId: initialRoute.templateId,
+    ruleId: initialRoute.ruleId,
     query: initialRoute.query,
   });
 
@@ -241,6 +261,8 @@ export default function App({
       issueId?: string | null;
       auditId?: string | null;
       memberId?: string | null;
+      templateId?: string | null;
+      ruleId?: string | null;
       query?: RouteQueryState;
     },
     options?: { replace?: boolean },
@@ -252,6 +274,8 @@ export default function App({
       issueId: next.issueId ?? null,
       auditId: next.auditId ?? null,
       memberId: next.memberId ?? null,
+      templateId: next.templateId ?? null,
+      ruleId: next.ruleId ?? null,
       query: cleanQuery,
     };
     setNotFoundRoute(false);
@@ -260,6 +284,8 @@ export default function App({
     setSelectedIssueId(next.issueId ?? null);
     setDeepLinkedAuditId(next.auditId ?? null);
     setSelectedMemberId(next.memberId ?? null);
+    setSelectedTemplateId(next.templateId ?? null);
+    setSelectedRuleId(next.ruleId ?? null);
     setRouteQuery(cleanQuery);
 
     const path = buildDashboardPath({
@@ -268,6 +294,8 @@ export default function App({
       issueId: next.issueId ?? null,
       auditId: next.auditId ?? null,
       memberId: next.memberId ?? null,
+      templateId: next.templateId ?? null,
+      ruleId: next.ruleId ?? null,
       query: cleanQuery,
     });
     writeBrowserUrl(path, Boolean(options?.replace));
@@ -290,6 +318,8 @@ export default function App({
         issueId: current.issueId,
         auditId: current.auditId,
         memberId: current.memberId,
+        templateId: current.templateId,
+        ruleId: current.ruleId,
         query: merged,
       },
       { replace: true },
@@ -341,6 +371,8 @@ export default function App({
       setNotificationsData(null);
       setMembersData(null);
       setAppearanceData(null);
+      setEmbedsData(null);
+      setSocialData(null);
       setDiscordAuditData(null);
       return true;
     }
@@ -486,6 +518,50 @@ export default function App({
     }
   };
 
+  const loadEmbedsWorkspace = async (guildId: string) => {
+    const reqId = ++embedsSeqRef.current;
+    setLoadingEmbeds(true);
+    setEmbedsError(null);
+    try {
+      const data = await adapter.getEmbedsWorkspace(guildId);
+      if (reqId !== embedsSeqRef.current || data.guild.id !== guildId) return;
+      setEmbedsData(data);
+    } catch (err) {
+      if (reqId !== embedsSeqRef.current) return;
+      if (!handleGuildAuthError(err)) {
+        setEmbedsError(
+          err instanceof Error ? err.message : 'Could not load Embed Studio.',
+        );
+      }
+    } finally {
+      if (reqId === embedsSeqRef.current) {
+        setLoadingEmbeds(false);
+      }
+    }
+  };
+
+  const loadSocialWorkspace = async (guildId: string) => {
+    const reqId = ++socialSeqRef.current;
+    setLoadingSocial(true);
+    setSocialError(null);
+    try {
+      const data = await adapter.getSocialWorkspace(guildId);
+      if (reqId !== socialSeqRef.current || data.guild.id !== guildId) return;
+      setSocialData(data);
+    } catch (err) {
+      if (reqId !== socialSeqRef.current) return;
+      if (!handleGuildAuthError(err)) {
+        setSocialError(
+          err instanceof Error ? err.message : 'Could not load Social Alerts.',
+        );
+      }
+    } finally {
+      if (reqId === socialSeqRef.current) {
+        setLoadingSocial(false);
+      }
+    }
+  };
+
   const ensureTabDataLoaded = (
     guildId: string,
     tab: NavTab,
@@ -502,8 +578,15 @@ export default function App({
       }
     } else if (tab === 'members') {
       void loadMembersDirectory(guildId);
+    } else if (tab === 'embeds') {
+      void loadEmbedsWorkspace(guildId);
+    } else if (tab === 'social') {
+      void loadSocialWorkspace(guildId);
     } else if (tab === 'appearance') {
       void loadAppearanceWorkspace(guildId);
+      if (embedsData?.guild.id !== guildId) {
+        void loadEmbedsWorkspace(guildId);
+      }
     }
   };
 
@@ -513,6 +596,8 @@ export default function App({
     notificationsSeqRef.current += 1;
     membersSeqRef.current += 1;
     appearanceSeqRef.current += 1;
+    embedsSeqRef.current += 1;
+    socialSeqRef.current += 1;
     setRolesData(null);
     setRolesError(null);
     setLoadingRoles(false);
@@ -529,6 +614,12 @@ export default function App({
     setAppearanceData(null);
     setAppearanceError(null);
     setLoadingAppearance(false);
+    setEmbedsData(null);
+    setEmbedsError(null);
+    setLoadingEmbeds(false);
+    setSocialData(null);
+    setSocialError(null);
+    setLoadingSocial(false);
     setSelectedAudit(null);
   };
 
@@ -797,6 +888,8 @@ export default function App({
       setSelectedIssueId(parsed.issueId);
       setDeepLinkedAuditId(parsed.auditId);
       setSelectedMemberId(parsed.memberId);
+      setSelectedTemplateId(parsed.templateId);
+      setSelectedRuleId(parsed.ruleId);
 
       if (guildChanged || guildDetail?.guild.id !== targetGuildId) {
         void loadGuildDetail(targetGuildId);
@@ -928,6 +1021,8 @@ export default function App({
       issueId: null,
       auditId: null,
       memberId: null,
+      templateId: null,
+      ruleId: null,
       query: {},
     });
     void loadGuildDetail(guildId);
@@ -946,6 +1041,8 @@ export default function App({
       issueId: null,
       auditId: null,
       memberId: null,
+      templateId: null,
+      ruleId: null,
       query: nextQuery,
     });
     if (
@@ -962,8 +1059,17 @@ export default function App({
         }
       } else if (tab === 'members' && membersData?.guild.id !== selectedGuildId) {
         void loadMembersDirectory(selectedGuildId);
-      } else if (tab === 'appearance' && appearanceData?.guild.id !== selectedGuildId) {
-        void loadAppearanceWorkspace(selectedGuildId);
+      } else if (tab === 'embeds' && embedsData?.guild.id !== selectedGuildId) {
+        void loadEmbedsWorkspace(selectedGuildId);
+      } else if (tab === 'social' && socialData?.guild.id !== selectedGuildId) {
+        void loadSocialWorkspace(selectedGuildId);
+      } else if (tab === 'appearance') {
+        if (appearanceData?.guild.id !== selectedGuildId) {
+          void loadAppearanceWorkspace(selectedGuildId);
+        }
+        if (embedsData?.guild.id !== selectedGuildId) {
+          void loadEmbedsWorkspace(selectedGuildId);
+        }
       }
     }
   };
@@ -1210,7 +1316,17 @@ export default function App({
   };
 
   const handleSaveAppearance = async (
-    patch: Partial<GuildAppearanceSettings> & { botNickname?: string | null },
+    patch: Partial<GuildAppearanceSettings> & {
+      botNickname?: string | null;
+      botProfile?: {
+        nick?: string | null;
+        bio?: string | null;
+        avatarDataUri?: string | null;
+        bannerDataUri?: string | null;
+        avatarAssetId?: string | null;
+        bannerAssetId?: string | null;
+      };
+    },
   ) => {
     if (!selectedGuildId) return;
     const targetGuildId = selectedGuildId;
@@ -1221,9 +1337,11 @@ export default function App({
       if (targetGuildId !== selectedGuildId) return;
       setAppearanceData(updated);
       toast.success(
-        patch.botNickname !== undefined
-          ? 'Bot nickname updated in Discord'
-          : 'Workspace appearance saved',
+        patch.botProfile !== undefined
+          ? 'Bot profile updated in Discord'
+          : patch.botNickname !== undefined
+            ? 'Bot nickname updated in Discord'
+            : 'Workspace appearance saved',
       );
       void loadGuildDetail(targetGuildId, { preserveScopedBuffers: true });
     } catch (err) {
@@ -1232,6 +1350,73 @@ export default function App({
           err instanceof Error
             ? err.message
             : 'Could not update appearance settings.';
+        setActionError(msg);
+        toast.error(msg);
+      }
+    } finally {
+      setSavingAppearance(false);
+    }
+  };
+
+  const handleSaveSenderProfile = async (input: {
+    id?: string;
+    name: string;
+    avatarUrl?: string | null;
+    defaultWebhookId?: string | null;
+  }) => {
+    if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    setSavingAppearance(true);
+    setActionError(null);
+    try {
+      const res = await adapter.saveSenderProfile(targetGuildId, input);
+      if (targetGuildId !== selectedGuildId) return;
+      setAppearanceData((prev) =>
+        prev && prev.guild.id === targetGuildId
+          ? { ...prev, senderProfiles: res.senderProfiles }
+          : prev,
+      );
+      setEmbedsData((prev) =>
+        prev && prev.guild.id === targetGuildId
+          ? { ...prev, senderProfiles: res.senderProfiles }
+          : prev,
+      );
+      toast.success('Webhook sender identity saved');
+    } catch (err) {
+      if (!handleGuildAuthError(err)) {
+        const msg =
+          err instanceof Error ? err.message : 'Could not save sender identity.';
+        setActionError(msg);
+        toast.error(msg);
+      }
+    } finally {
+      setSavingAppearance(false);
+    }
+  };
+
+  const handleDeleteSenderProfile = async (profileId: string) => {
+    if (!selectedGuildId) return;
+    const targetGuildId = selectedGuildId;
+    setSavingAppearance(true);
+    setActionError(null);
+    try {
+      const res = await adapter.deleteSenderProfile(targetGuildId, profileId);
+      if (targetGuildId !== selectedGuildId) return;
+      setAppearanceData((prev) =>
+        prev && prev.guild.id === targetGuildId
+          ? { ...prev, senderProfiles: res.senderProfiles }
+          : prev,
+      );
+      setEmbedsData((prev) =>
+        prev && prev.guild.id === targetGuildId
+          ? { ...prev, senderProfiles: res.senderProfiles }
+          : prev,
+      );
+      toast.success('Webhook sender identity removed');
+    } catch (err) {
+      if (!handleGuildAuthError(err)) {
+        const msg =
+          err instanceof Error ? err.message : 'Could not delete sender identity.';
         setActionError(msg);
         toast.error(msg);
       }
@@ -1591,15 +1776,520 @@ export default function App({
       );
     }
 
+    if (activeTab === 'embeds' && selectedGuildId) {
+      const activeEmbeds =
+        embedsData && embedsData.guild.id === selectedGuildId ? embedsData : null;
+      return (
+        <EmbedStudioView
+          key={selectedGuildId}
+          workspace={activeEmbeds}
+          loading={loadingEmbeds}
+          error={embedsError}
+          selectedTemplateId={selectedTemplateId}
+          searchQuery={routeQuery.q ?? ''}
+          showArchived={Boolean(routeQuery.archived)}
+          previewWidth={routeQuery.preview ?? 'desktop'}
+          isFixture={isFixture}
+          botHasAdministrator={
+            guildDetail?.guild.id === selectedGuildId
+              ? guildDetail.botAccess.hasAdministratorGrant
+              : null
+          }
+          actionError={actionError}
+          mutating={mutatingEmbeds}
+          onSelectTemplate={(templateId) =>
+            navigateToRoute({
+              guildId: selectedGuildId,
+              tab: 'embeds',
+              templateId,
+              query: routeQuery,
+            })
+          }
+          onSearchChange={(q) => updateRouteQuery({ q: q || undefined })}
+          onShowArchivedChange={(archived) =>
+            updateRouteQuery({ archived: archived ? true : undefined })
+          }
+          onPreviewWidthChange={(preview) =>
+            updateRouteQuery({ preview: preview === 'mobile' ? 'mobile' : undefined })
+          }
+          onRefresh={() => void loadEmbedsWorkspace(selectedGuildId)}
+          onCreateTemplate={async (input) => {
+            setMutatingEmbeds(true);
+            setActionError(null);
+            try {
+              const res = await adapter.createEmbedTemplate(selectedGuildId, input);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, templates: res.templates }
+                  : prev,
+              );
+              toast.success(`Template "${res.template.name}" created`);
+              return res.template;
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                const msg = err instanceof Error ? err.message : 'Could not create template.';
+                setActionError(msg);
+                toast.error(msg);
+              }
+              return null;
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onUpdateTemplate={async (templateId, patch) => {
+            setMutatingEmbeds(true);
+            setActionError(null);
+            try {
+              const res = await adapter.updateEmbedTemplate(selectedGuildId, templateId, patch);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, templates: res.templates }
+                  : prev,
+              );
+              toast.success('Template draft saved');
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                const msg = err instanceof Error ? err.message : 'Could not save template.';
+                setActionError(msg);
+                toast.error(msg);
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onPublishRevision={async (templateId, input) => {
+            setMutatingEmbeds(true);
+            setActionError(null);
+            try {
+              const res = await adapter.publishTemplateRevision(selectedGuildId, templateId, input);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, templates: res.templates }
+                  : prev,
+              );
+              toast.success(`Published revision v${res.revision.version}`);
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                const msg = err instanceof Error ? err.message : 'Could not publish revision.';
+                setActionError(msg);
+                toast.error(msg);
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onDuplicateTemplate={async (templateId) => {
+            setMutatingEmbeds(true);
+            setActionError(null);
+            try {
+              const res = await adapter.duplicateEmbedTemplate(selectedGuildId, templateId);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, templates: res.templates }
+                  : prev,
+              );
+              toast.success(`Duplicated as "${res.template.name}"`);
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                const msg = err instanceof Error ? err.message : 'Could not duplicate template.';
+                setActionError(msg);
+                toast.error(msg);
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onExportTemplate={async (templateId) => {
+            try {
+              return await adapter.exportEmbedTemplate(selectedGuildId, templateId);
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not export template.');
+              }
+              return null;
+            }
+          }}
+          onPublishToDiscord={async (input) => {
+            setMutatingEmbeds(true);
+            setActionError(null);
+            try {
+              const res = await adapter.publishEmbedToDiscord(selectedGuildId, input);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, publications: res.publications }
+                  : prev,
+              );
+              if (res.ok) {
+                toast.success(
+                  res.deduplicated
+                    ? 'Skipped duplicate send'
+                    : input.isTest
+                      ? 'Test message sent to Discord'
+                      : 'Published message to Discord',
+                );
+                void loadGuildDetail(selectedGuildId, { preserveScopedBuffers: true });
+              } else if (res.error) {
+                toast.error(res.error);
+              }
+              return { ok: res.ok, error: res.error, code: res.code };
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                const msg = err instanceof Error ? err.message : 'Publish failed.';
+                setActionError(msg);
+                toast.error(msg);
+                return { ok: false, error: msg };
+              }
+              return { ok: false };
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onEditPublication={async (publicationId, revisionId) => {
+            setMutatingEmbeds(true);
+            setActionError(null);
+            try {
+              const res = await adapter.editEmbedPublication(selectedGuildId, publicationId, {
+                revisionId,
+              });
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, publications: res.publications }
+                  : prev,
+              );
+              if (res.ok) {
+                toast.success('Discord message updated in place');
+              } else if (res.error) {
+                toast.error(res.error);
+              }
+              return { ok: res.ok, error: res.error };
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                const msg = err instanceof Error ? err.message : 'Could not edit message.';
+                setActionError(msg);
+                toast.error(msg);
+                return { ok: false, error: msg };
+              }
+              return { ok: false };
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onDeletePublication={async (publicationId) => {
+            setMutatingEmbeds(true);
+            setActionError(null);
+            try {
+              const res = await adapter.deleteEmbedPublication(selectedGuildId, publicationId);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, publications: res.publications }
+                  : prev,
+              );
+              toast.success('Published Discord message deleted');
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not delete message.');
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onReconcilePublication={async (publicationId) => {
+            setMutatingEmbeds(true);
+            try {
+              const res = await adapter.reconcileEmbedPublication(selectedGuildId, publicationId);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, publications: res.publications }
+                  : prev,
+              );
+              toast.success('Delivery status reconciled');
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not reconcile delivery.');
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onSchedulePublication={async (input) => {
+            setMutatingEmbeds(true);
+            try {
+              const res = await adapter.scheduleEmbedPublication(selectedGuildId, input);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, scheduledJobs: res.scheduledJobs }
+                  : prev,
+              );
+              toast.success('Scheduled send created');
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not create schedule.');
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onToggleScheduledJob={async (jobId, nextStatus) => {
+            setMutatingEmbeds(true);
+            try {
+              const res = await adapter.updateScheduledPublication(selectedGuildId, jobId, nextStatus);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, scheduledJobs: res.scheduledJobs }
+                  : prev,
+              );
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not update schedule.');
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onDeleteScheduledJob={async (jobId) => {
+            setMutatingEmbeds(true);
+            try {
+              const res = await adapter.deleteScheduledPublication(selectedGuildId, jobId);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, scheduledJobs: res.scheduledJobs }
+                  : prev,
+              );
+              toast.success('Scheduled job deleted');
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not delete schedule.');
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onCreateManagedWebhook={async (input) => {
+            setMutatingEmbeds(true);
+            try {
+              const res = await adapter.createManagedWebhook(selectedGuildId, input);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, webhooks: res.webhooks }
+                  : prev,
+              );
+              toast.success(`Managed webhook "${res.webhook.name}" created`);
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not create webhook.');
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onVerifyExistingWebhook={async (input) => {
+            setMutatingEmbeds(true);
+            try {
+              const res = await adapter.verifyExistingWebhook(selectedGuildId, input);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, webhooks: res.webhooks }
+                  : prev,
+              );
+              toast.success(`Verified webhook "${res.webhook.name}"`);
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Webhook verification failed.');
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onUploadMedia={async (input) => {
+            setMutatingEmbeds(true);
+            try {
+              const res = await adapter.uploadGuildMedia(selectedGuildId, input);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, mediaAssets: res.mediaAssets }
+                  : prev,
+              );
+              toast.success(`Media asset "${res.asset.name}" added`);
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not add media.');
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+          onDeleteMedia={async (assetId) => {
+            setMutatingEmbeds(true);
+            try {
+              const res = await adapter.deleteGuildMedia(selectedGuildId, assetId);
+              setEmbedsData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, mediaAssets: res.mediaAssets }
+                  : prev,
+              );
+              toast.success('Media asset removed');
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not remove media.');
+              }
+            } finally {
+              setMutatingEmbeds(false);
+            }
+          }}
+        />
+      );
+    }
+
+    if (activeTab === 'social' && selectedGuildId) {
+      const activeSocial =
+        socialData && socialData.guild.id === selectedGuildId ? socialData : null;
+      return (
+        <SocialAlertsView
+          key={selectedGuildId}
+          workspace={activeSocial}
+          loading={loadingSocial}
+          error={socialError}
+          actionError={actionError}
+          providerFilter={routeQuery.provider}
+          selectedRuleId={selectedRuleId}
+          isFixture={isFixture}
+          mutating={mutatingSocial}
+          onProviderFilterChange={(provider) => updateRouteQuery({ provider })}
+          onSelectRule={(ruleId) =>
+            navigateToRoute({
+              guildId: selectedGuildId,
+              tab: 'social',
+              ruleId,
+              query: routeQuery,
+            })
+          }
+          onRefresh={() => void loadSocialWorkspace(selectedGuildId)}
+          onCreateRule={async (input) => {
+            setMutatingSocial(true);
+            setActionError(null);
+            try {
+              const res = await adapter.createSocialRule(selectedGuildId, input);
+              setSocialData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, rules: res.rules }
+                  : prev,
+              );
+              toast.success(`Created alert rule "${res.rule.name}"`);
+              return res.rule;
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                const msg = err instanceof Error ? err.message : 'Could not create alert rule.';
+                setActionError(msg);
+                toast.error(msg);
+              }
+              throw err;
+            } finally {
+              setMutatingSocial(false);
+            }
+          }}
+          onUpdateRule={async (ruleId, patch) => {
+            setMutatingSocial(true);
+            setActionError(null);
+            try {
+              const res = await adapter.updateSocialRule(selectedGuildId, ruleId, patch);
+              setSocialData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, rules: res.rules }
+                  : prev,
+              );
+              toast.success(
+                patch.revisionId
+                  ? 'Rule upgraded to latest template revision'
+                  : patch.enabled !== undefined
+                    ? patch.enabled
+                      ? 'Alert rule resumed'
+                      : 'Alert rule paused'
+                    : 'Alert rule updated',
+              );
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                const msg = err instanceof Error ? err.message : 'Could not update rule.';
+                setActionError(msg);
+                toast.error(msg);
+              }
+            } finally {
+              setMutatingSocial(false);
+            }
+          }}
+          onDeleteRule={async (ruleId) => {
+            setMutatingSocial(true);
+            try {
+              const res = await adapter.deleteSocialRule(selectedGuildId, ruleId);
+              setSocialData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, rules: res.rules }
+                  : prev,
+              );
+              toast.success('Alert rule deleted');
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Could not delete rule.');
+              }
+            } finally {
+              setMutatingSocial(false);
+            }
+          }}
+          onTestRule={async (ruleId) => {
+            setMutatingSocial(true);
+            try {
+              const res = await adapter.testSocialRule(selectedGuildId, ruleId);
+              setSocialData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, rules: res.rules, deliveries: res.deliveries }
+                  : prev,
+              );
+              toast.success('Test social alert sent');
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Test send failed.');
+              }
+            } finally {
+              setMutatingSocial(false);
+            }
+          }}
+          onCheckRuleNow={async (ruleId) => {
+            setMutatingSocial(true);
+            try {
+              const res = await adapter.checkSocialRuleNow(selectedGuildId, ruleId);
+              setSocialData((prev) =>
+                prev && prev.guild.id === selectedGuildId
+                  ? { ...prev, rules: res.rules, deliveries: res.deliveries }
+                  : prev,
+              );
+              toast.success(res.message);
+              return { ok: res.ok, message: res.message };
+            } catch (err) {
+              if (!handleGuildAuthError(err)) {
+                toast.error(err instanceof Error ? err.message : 'Manual check failed.');
+              }
+              return null;
+            } finally {
+              setMutatingSocial(false);
+            }
+          }}
+        />
+      );
+    }
+
     if (activeTab === 'appearance' && selectedGuildId) {
       const activeAppearance =
         appearanceData && appearanceData.guild.id === selectedGuildId
           ? appearanceData
           : null;
+      const activeWebhooks =
+        embedsData && embedsData.guild.id === selectedGuildId
+          ? embedsData.webhooks
+          : undefined;
       return (
         <AppearanceView
           key={selectedGuildId}
           appearance={activeAppearance}
+          webhooks={activeWebhooks}
           loading={loadingAppearance}
           saving={savingAppearance}
           error={appearanceError}
@@ -1611,6 +2301,8 @@ export default function App({
           }
           onRefresh={() => void loadAppearanceWorkspace(selectedGuildId)}
           onSave={handleSaveAppearance}
+          onSaveSenderProfile={handleSaveSenderProfile}
+          onDeleteSenderProfile={handleDeleteSenderProfile}
           onReset={handleResetAppearance}
         />
       );

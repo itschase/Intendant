@@ -1,0 +1,2587 @@
+import { useMemo, useState, type ChangeEvent } from 'react';
+import {
+  IconAlertTriangle as AlertTriangle,
+  IconArchive as Archive,
+  IconArrowDown as ArrowDown,
+  IconArrowUp as ArrowUp,
+  IconCalendarTime as CalendarTime,
+  IconCheck as Check,
+  IconCopy as DuplicateIcon,
+  IconDownload as Download,
+  IconEdit as EditIcon,
+  IconExternalLink as ExternalLink,
+  IconFileImport as FileImport,
+  IconPhotoPlus as PhotoPlus,
+  IconPlus as Plus,
+  IconRefresh as RefreshCw,
+  IconSend as Send,
+  IconTrash as Trash2,
+  IconUpload as Upload,
+  IconWebhook as WebhookIcon,
+} from '@tabler/icons-react';
+import type {
+  ClassicEmbedSpec,
+  ComponentsV2Block,
+  EmbedFieldSpec,
+  EmbedMessageDraft,
+  EmbedMessageMode,
+  EmbedPublicationRecord,
+  EmbedsWorkspaceResponse,
+  EmbedTemplateCategory,
+  EmbedTemplateRecord,
+  GuildMediaAssetKind,
+  PublishSenderMode,
+  TemplateSampleVariables,
+} from '../../shared/types';
+import {
+  buildStarterTemplates,
+  DISCORD_LIMITS,
+  TEMPLATE_VARIABLE_CATALOG,
+  validateAndRenderEmbedDraft,
+} from '../../shared/embed-validation';
+import { BrandedCardModal } from '@/components/BrandedCardModal';
+import { EmbedPreview } from '@/components/EmbedPreview';
+import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Separator } from '@/components/ui/separator';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Textarea } from '@/components/ui/textarea';
+import { formatLocalTime } from '@/lib/audit-format';
+
+interface EmbedStudioViewProps {
+  workspace: EmbedsWorkspaceResponse | null;
+  loading: boolean;
+  error: string | null;
+  selectedTemplateId: string | null;
+  searchQuery: string;
+  showArchived: boolean;
+  previewWidth: 'desktop' | 'mobile';
+  isFixture: boolean;
+  botHasAdministrator: boolean | null;
+  actionError?: string | null;
+  mutating: boolean;
+  onSelectTemplate: (templateId: string | null) => void;
+  onSearchChange: (q: string) => void;
+  onShowArchivedChange: (archived: boolean) => void;
+  onPreviewWidthChange: (width: 'desktop' | 'mobile') => void;
+  onRefresh: () => void;
+  onCreateTemplate: (input: {
+    name: string;
+    description?: string | null;
+    category?: EmbedTemplateCategory;
+    messageMode?: EmbedMessageMode;
+    payload?: EmbedMessageDraft;
+    sampleVars?: TemplateSampleVariables;
+    publishInitialRevision?: boolean;
+  }) => Promise<EmbedTemplateRecord | null>;
+  onUpdateTemplate: (
+    templateId: string,
+    patch: {
+      name?: string;
+      description?: string | null;
+      category?: EmbedTemplateCategory;
+      messageMode?: EmbedMessageMode;
+      draftPayload?: EmbedMessageDraft;
+      draftSampleVars?: TemplateSampleVariables;
+      archived?: boolean;
+    },
+  ) => Promise<void>;
+  onPublishRevision: (
+    templateId: string,
+    input: {
+      changeNote?: string;
+      messageMode?: EmbedMessageMode;
+      draftPayload?: EmbedMessageDraft;
+      draftSampleVars?: TemplateSampleVariables;
+    },
+  ) => Promise<void>;
+  onDuplicateTemplate: (templateId: string) => Promise<void>;
+  onExportTemplate: (templateId: string) => Promise<Record<string, unknown> | null>;
+  onPublishToDiscord: (input: {
+    templateId: string;
+    revisionId?: string | null;
+    channelId: string;
+    threadId?: string | null;
+    senderMode: PublishSenderMode;
+    webhookId?: string | null;
+    senderProfileId?: string | null;
+    senderNameOverride?: string | null;
+    senderAvatarOverride?: string | null;
+    allowedRoleIds?: string[];
+    variables?: TemplateSampleVariables;
+    isTest?: boolean;
+  }) => Promise<{ ok: boolean; error?: string; code?: string }>;
+  onEditPublication: (publicationId: string, revisionId?: string) => Promise<{ ok: boolean; error?: string }>;
+  onDeletePublication: (publicationId: string) => Promise<void>;
+  onReconcilePublication: (publicationId: string) => Promise<void>;
+  onSchedulePublication: (input: {
+    templateId: string;
+    revisionId?: string | null;
+    channelId: string;
+    channelName: string;
+    threadId?: string | null;
+    senderMode: PublishSenderMode;
+    webhookId?: string | null;
+    senderProfileId?: string | null;
+    allowedRoleIds?: string[];
+    timezone: string;
+    nextRunAt: string;
+    recurrence: 'once' | 'daily' | 'weekly';
+  }) => Promise<void>;
+  onToggleScheduledJob: (jobId: string, nextStatus: 'paused' | 'scheduled') => Promise<void>;
+  onDeleteScheduledJob: (jobId: string) => Promise<void>;
+  onCreateManagedWebhook: (input: { channelId: string; name: string }) => Promise<void>;
+  onVerifyExistingWebhook: (input: { webhookUrl: string; label?: string }) => Promise<void>;
+  onUploadMedia: (input: {
+    name: string;
+    kind: GuildMediaAssetKind;
+    sourceType: 'external_url' | 'uploaded' | 'generated_card';
+    externalUrl?: string;
+    dataUri?: string;
+    cardConfig?: Record<string, unknown>;
+  }) => Promise<void>;
+  onDeleteMedia: (assetId: string) => Promise<void>;
+}
+
+function makeUid(prefix: string): string {
+  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function makeBlankClassicEmbed(): ClassicEmbedSpec {
+  return {
+    id: makeUid('emb'),
+    title: 'New Announcement',
+    description: '',
+    colorHex: '#52525b',
+    fields: [],
+    timestampMode: 'none',
+  };
+}
+
+function pubStatusTone(status: EmbedPublicationRecord['status']): StatusTone {
+  switch (status) {
+    case 'sent':
+    case 'edited':
+      return 'success';
+    case 'ambiguous':
+    case 'rate_limited':
+    case 'pending':
+      return 'warning';
+    case 'failed':
+    case 'blocked_permissions':
+      return 'danger';
+    case 'deleted':
+    default:
+      return 'unknown';
+  }
+}
+
+export function EmbedStudioView(props: EmbedStudioViewProps) {
+  const { workspace, loading, error, onRefresh } = props;
+
+  if (loading && !workspace) {
+    return (
+      <div className="space-y-4">
+        <Skeleton className="h-8 w-56" />
+        <Skeleton className="h-44 w-full" />
+        <Skeleton className="h-80 w-full" />
+      </div>
+    );
+  }
+
+  if (error && !workspace) {
+    return (
+      <Alert variant="destructive">
+        <AlertTriangle className="size-4" aria-hidden="true" />
+        <AlertTitle>Could not load Embed Studio</AlertTitle>
+        <AlertDescription className="mt-2 space-y-2">
+          <p>{error}</p>
+          <Button variant="outline" size="sm" onClick={onRefresh}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </Button>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  if (!workspace) return null;
+
+  const filteredTemplates = workspace.templates.filter((t) => {
+    const matchesArchive = props.showArchived ? Boolean(t.archivedAt) : !t.archivedAt;
+    if (!matchesArchive) return false;
+    const q = props.searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      t.name.toLowerCase().includes(q) ||
+      (t.description ?? '').toLowerCase().includes(q) ||
+      t.category.toLowerCase().includes(q)
+    );
+  });
+
+  const activeTemplate =
+    (props.selectedTemplateId
+      ? workspace.templates.find((t) => t.id === props.selectedTemplateId)
+      : null) ??
+    filteredTemplates[0] ??
+    workspace.templates[0] ??
+    null;
+
+  return (
+    <EmbedStudioBody
+      key={`${workspace.guild.id}:${activeTemplate?.id ?? 'none'}:${activeTemplate?.updatedAt ?? ''}`}
+      {...props}
+      workspace={workspace}
+      filteredTemplates={filteredTemplates}
+      activeTemplate={activeTemplate}
+    />
+  );
+}
+
+function EmbedStudioBody({
+  workspace,
+  filteredTemplates,
+  activeTemplate,
+  searchQuery,
+  showArchived,
+  previewWidth,
+  isFixture,
+  botHasAdministrator,
+  actionError,
+  mutating,
+  onSelectTemplate,
+  onSearchChange,
+  onShowArchivedChange,
+  onPreviewWidthChange,
+  onRefresh,
+  onCreateTemplate,
+  onUpdateTemplate,
+  onPublishRevision,
+  onDuplicateTemplate,
+  onExportTemplate,
+  onPublishToDiscord,
+  onEditPublication,
+  onDeletePublication,
+  onReconcilePublication,
+  onSchedulePublication,
+  onToggleScheduledJob,
+  onDeleteScheduledJob,
+  onCreateManagedWebhook,
+  onVerifyExistingWebhook,
+  onUploadMedia,
+  onDeleteMedia,
+}: EmbedStudioViewProps & {
+  workspace: EmbedsWorkspaceResponse;
+  filteredTemplates: EmbedTemplateRecord[];
+  activeTemplate: EmbedTemplateRecord | null;
+}) {
+  const [name, setName] = useState(activeTemplate?.name ?? '');
+  const [description, setDescription] = useState(activeTemplate?.description ?? '');
+  const [category, setCategory] = useState<EmbedTemplateCategory>(
+    activeTemplate?.category ?? 'custom',
+  );
+  const [messageMode, setMessageMode] = useState<EmbedMessageMode>(
+    activeTemplate?.messageMode ?? 'classic',
+  );
+  const [draftPayload, setDraftPayload] = useState<EmbedMessageDraft>(
+    activeTemplate?.draftPayload ?? {
+      content: '',
+      embeds: [makeBlankClassicEmbed()],
+      linkButtons: [],
+      attachments: [],
+      componentsV2: [],
+    },
+  );
+  const [sampleVars, setSampleVars] = useState<TemplateSampleVariables>(
+    activeTemplate?.draftSampleVars ?? {
+      'server.name': workspace.guild.name,
+      'server.id': workspace.guild.id,
+      'timestamp.iso': new Date().toISOString(),
+    },
+  );
+  const [changeNote, setChangeNote] = useState('');
+
+  // Publishing controls state
+  const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
+  const threads = workspace.availableChannels.filter((c) => c.isThread);
+  const [selectedChannelId, setSelectedChannelId] = useState(
+    primaryChannels[0]?.id ?? workspace.availableChannels[0]?.id ?? '',
+  );
+  const [selectedThreadId, setSelectedThreadId] = useState<string>('none');
+  const [senderMode, setSenderMode] = useState<PublishSenderMode>('bot');
+  const [selectedWebhookId, setSelectedWebhookId] = useState<string>(
+    workspace.webhooks[0]?.id ?? 'none',
+  );
+  const [selectedSenderProfileId, setSelectedSenderProfileId] = useState<string>('none');
+  const [senderNameOverride, setSenderNameOverride] = useState('');
+  const [senderAvatarOverride, setSenderAvatarOverride] = useState('');
+  const [allowedRoleIds, setAllowedRoleIds] = useState<string[]>([]);
+  const [selectedRevisionId, setSelectedRevisionId] = useState<string>('draft');
+  const [localError, setLocalError] = useState<string | null>(null);
+
+  // Schedule controls
+  const [schedRecurrence, setSchedRecurrence] = useState<'once' | 'daily' | 'weekly'>('once');
+  const [schedRunAt, setSchedRunAt] = useState('2026-12-15T18:00:00Z');
+  const [schedTimezone, setSchedTimezone] = useState('UTC');
+
+  // Dialogs
+  const [newTplOpen, setNewTplOpen] = useState(false);
+  const [newTplName, setNewTplName] = useState('');
+  const [newTplStarter, setNewTplStarter] = useState<
+    'blank_classic' | 'blank_v2' | 'starter_announcement' | 'starter_creator'
+  >('starter_announcement');
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [importJsonText, setImportJsonText] = useState('');
+  const [importError, setImportError] = useState<string | null>(null);
+
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportedJson, setExportedJson] = useState<string>('');
+
+  const [managedHookOpen, setManagedHookOpen] = useState(false);
+  const [managedHookName, setManagedHookName] = useState(`${workspace.guild.name} Relay`);
+  const [managedHookChannelId, setManagedHookChannelId] = useState(
+    primaryChannels.find((c) => c.botCanManageWebhooks)?.id ?? primaryChannels[0]?.id ?? '',
+  );
+
+  const [existingHookOpen, setExistingHookOpen] = useState(false);
+  const [existingHookUrl, setExistingHookUrl] = useState('');
+  const [existingHookLabel, setExistingHookLabel] = useState('');
+
+  const [mediaUrlName, setMediaUrlName] = useState('');
+  const [mediaUrlInput, setMediaUrlInput] = useState('');
+  const [mediaKind, setMediaKind] = useState<GuildMediaAssetKind>('thumbnail');
+  const [brandedModalOpen, setBrandedModalOpen] = useState(false);
+
+  const [confirmLivePublishOpen, setConfirmLivePublishOpen] = useState(false);
+  const [confirmDeletePubId, setConfirmDeletePubId] = useState<string | null>(null);
+
+  const selectedProfile = workspace.senderProfiles.find(
+    (p) => p.id === selectedSenderProfileId,
+  );
+  const selectedWebhook = workspace.webhooks.find((w) => w.id === selectedWebhookId);
+  const effectiveSenderName =
+    senderMode === 'bot'
+      ? 'Intendant'
+      : senderNameOverride.trim() ||
+        selectedProfile?.name ||
+        selectedWebhook?.name ||
+        'Webhook Sender';
+  const effectiveSenderAvatar =
+    senderMode === 'bot'
+      ? undefined
+      : senderAvatarOverride.trim() ||
+        selectedProfile?.avatarUrl ||
+        selectedWebhook?.avatarUrl ||
+        undefined;
+
+  // Use the exact same validation + rendering module as the Worker publisher!
+  const previewValidation = useMemo(
+    () =>
+      validateAndRenderEmbedDraft({
+        messageMode,
+        draft: draftPayload,
+        variables: sampleVars,
+        senderMode,
+        mediaAssets: workspace.mediaAssets,
+      }),
+    [messageMode, draftPayload, sampleVars, senderMode, workspace.mediaAssets],
+  );
+
+  const templateHasSentPubs = Boolean(
+    activeTemplate &&
+      workspace.publications.some(
+        (p) => p.templateId === activeTemplate.id && p.status !== 'deleted',
+      ),
+  );
+
+  const selectedChannelObj = workspace.availableChannels.find(
+    (c) => c.id === selectedChannelId,
+  );
+
+  const updateEmbedAt = (idx: number, patch: Partial<ClassicEmbedSpec>) => {
+    setDraftPayload((prev) => ({
+      ...prev,
+      embeds: prev.embeds.map((e, i) => (i === idx ? { ...e, ...patch } : e)),
+    }));
+  };
+
+  const moveEmbedField = (embedIdx: number, fieldIdx: number, dir: -1 | 1) => {
+    setDraftPayload((prev) => ({
+      ...prev,
+      embeds: prev.embeds.map((e, i) => {
+        if (i !== embedIdx) return e;
+        const nextIdx = fieldIdx + dir;
+        if (nextIdx < 0 || nextIdx >= e.fields.length) return e;
+        const nextFields = [...e.fields];
+        const [item] = nextFields.splice(fieldIdx, 1);
+        nextFields.splice(nextIdx, 0, item);
+        return { ...e, fields: nextFields };
+      }),
+    }));
+  };
+
+  const addEmbedField = (embedIdx: number) => {
+    setDraftPayload((prev) => ({
+      ...prev,
+      embeds: prev.embeds.map((e, i) =>
+        i === embedIdx && e.fields.length < DISCORD_LIMITS.EMBED_FIELDS_MAX
+          ? {
+              ...e,
+              fields: [
+                ...e.fields,
+                {
+                  id: makeUid('fld'),
+                  name: 'New field',
+                  value: 'Value',
+                  inline: true,
+                  missingBehavior: 'hide_field',
+                },
+              ],
+            }
+          : e,
+      ),
+    }));
+  };
+
+  const updateEmbedField = (
+    embedIdx: number,
+    fieldIdx: number,
+    patch: Partial<EmbedFieldSpec>,
+  ) => {
+    setDraftPayload((prev) => ({
+      ...prev,
+      embeds: prev.embeds.map((e, i) =>
+        i === embedIdx
+          ? {
+              ...e,
+              fields: e.fields.map((f, fi) => (fi === fieldIdx ? { ...f, ...patch } : f)),
+            }
+          : e,
+      ),
+    }));
+  };
+
+  const removeEmbedField = (embedIdx: number, fieldIdx: number) => {
+    setDraftPayload((prev) => ({
+      ...prev,
+      embeds: prev.embeds.map((e, i) =>
+        i === embedIdx
+          ? { ...e, fields: e.fields.filter((_, fi) => fi !== fieldIdx) }
+          : e,
+      ),
+    }));
+  };
+
+  const addV2Block = (kind: ComponentsV2Block['type']) => {
+    let block: ComponentsV2Block;
+    if (kind === 'text_display') {
+      block = { id: makeUid('v2_txt'), type: 'text_display', content: '**{{event.title}}**\n{{event.summary}}' };
+    } else if (kind === 'separator') {
+      block = { id: makeUid('v2_sep'), type: 'separator', divider: true, spacing: 1 };
+    } else if (kind === 'media_gallery') {
+      block = {
+        id: makeUid('v2_gal'),
+        type: 'media_gallery',
+        items: [
+          {
+            id: makeUid('v2_img'),
+            url: workspace.mediaAssets[0]?.discordFetchUrl ?? 'https://cdn.example.com/artwork.png',
+            description: 'Featured artwork',
+          },
+        ],
+      };
+    } else if (kind === 'section') {
+      block = {
+        id: makeUid('v2_sec'),
+        type: 'section',
+        texts: ['### {{event.title}}', '{{event.summary}}'],
+        accessory: { type: 'link_button', label: 'Open link', url: '{{event.url}}' },
+      };
+    } else if (kind === 'action_row') {
+      block = {
+        id: makeUid('v2_row'),
+        type: 'action_row',
+        buttons: [{ id: makeUid('btn'), label: 'Learn more', url: '{{event.url}}' }],
+      };
+    } else {
+      block = {
+        id: makeUid('v2_cnt'),
+        type: 'container',
+        accentColorHex: '#52525b',
+        blocks: [
+          { id: makeUid('v2_in_txt'), type: 'text_display', content: '**{{event.title}}**' },
+        ],
+      };
+    }
+    setDraftPayload((prev) => ({
+      ...prev,
+      componentsV2: [...prev.componentsV2, block],
+    }));
+  };
+
+  const moveV2Block = (idx: number, dir: -1 | 1) => {
+    setDraftPayload((prev) => {
+      const nextIdx = idx + dir;
+      if (nextIdx < 0 || nextIdx >= prev.componentsV2.length) return prev;
+      const list = [...prev.componentsV2];
+      const [item] = list.splice(idx, 1);
+      list.splice(nextIdx, 0, item);
+      return { ...prev, componentsV2: list };
+    });
+  };
+
+  const handleSaveDraft = async () => {
+    if (!activeTemplate) return;
+    setLocalError(null);
+    await onUpdateTemplate(activeTemplate.id, {
+      name,
+      description: description.trim() || null,
+      category,
+      messageMode,
+      draftPayload,
+      draftSampleVars: sampleVars,
+    });
+  };
+
+  const handlePublishRev = async () => {
+    if (!activeTemplate) return;
+    setLocalError(null);
+    if (!previewValidation.valid) {
+      setLocalError(previewValidation.errors[0]?.message ?? 'Fix validation errors first.');
+      return;
+    }
+    await onPublishRevision(activeTemplate.id, {
+      changeNote: changeNote.trim() || undefined,
+      messageMode,
+      draftPayload,
+      draftSampleVars: sampleVars,
+    });
+    setChangeNote('');
+  };
+
+  const handleCreateTemplateSubmit = async () => {
+    const cleanName = newTplName.trim();
+    if (!cleanName) return;
+    const starters = buildStarterTemplates(
+      workspace.guild.id,
+      workspace.guild.name,
+      new Date().toISOString(),
+    );
+    let mode: EmbedMessageMode = 'classic';
+    let tplCategory: EmbedTemplateCategory = 'custom';
+    let payload: EmbedMessageDraft = {
+      content: '',
+      embeds: [makeBlankClassicEmbed()],
+      linkButtons: [],
+      attachments: [],
+      componentsV2: [],
+    };
+    let vars: TemplateSampleVariables = {
+      'server.name': workspace.guild.name,
+      'server.id': workspace.guild.id,
+      'timestamp.iso': new Date().toISOString(),
+    };
+    if (newTplStarter === 'blank_v2') {
+      mode = 'components_v2';
+      payload = {
+        content: '',
+        embeds: [],
+        linkButtons: [],
+        attachments: [],
+        componentsV2: [
+          { id: makeUid('v2_txt'), type: 'text_display', content: '**{{event.title}}**\n{{event.summary}}' },
+        ],
+      };
+      vars['event.title'] = 'Update Title';
+      vars['event.summary'] = 'Structured Components V2 announcement.';
+    } else if (newTplStarter === 'starter_announcement') {
+      const s = starters[0];
+      tplCategory = s.category;
+      payload = s.payload;
+      vars = s.sampleVars;
+    } else if (newTplStarter === 'starter_creator') {
+      const s = starters[1];
+      tplCategory = s.category;
+      payload = s.payload;
+      vars = s.sampleVars;
+    }
+    const created = await onCreateTemplate({
+      name: cleanName,
+      category: tplCategory,
+      messageMode: mode,
+      payload,
+      sampleVars: vars,
+      publishInitialRevision: true,
+    });
+    setNewTplOpen(false);
+    setNewTplName('');
+    if (created) onSelectTemplate(created.id);
+  };
+
+  const handleImportSubmit = async () => {
+    setImportError(null);
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(importJsonText) as Record<string, unknown>;
+    } catch {
+      setImportError('Paste valid JSON exported from Intendant.');
+      return;
+    }
+    try {
+      const created = await onCreateTemplate({
+        name: String(parsed.name || 'Imported Template'),
+        description: typeof parsed.description === 'string' ? parsed.description : null,
+        category:
+          parsed.category === 'announcement' || parsed.category === 'creator_activity'
+            ? parsed.category
+            : 'custom',
+        messageMode: parsed.messageMode === 'components_v2' ? 'components_v2' : 'classic',
+        payload: (parsed.payload as EmbedMessageDraft) ?? undefined,
+        sampleVars: (parsed.sampleVars as TemplateSampleVariables) ?? undefined,
+        publishInitialRevision: false,
+      });
+      setImportOpen(false);
+      setImportJsonText('');
+      if (created) onSelectTemplate(created.id);
+    } catch (err) {
+      setImportError(err instanceof Error ? err.message : 'Import rejected.');
+    }
+  };
+
+  const handleFileUpload = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (file.size > 512 * 1024) {
+      setLocalError('Uploaded images must be 512 KB or smaller.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        void onUploadMedia({
+          name: file.name.replace(/\.[^.]+$/, ''),
+          kind: mediaKind,
+          sourceType: 'uploaded',
+          dataUri: reader.result,
+        });
+      }
+    };
+    reader.readAsDataURL(file);
+    event.target.value = '';
+  };
+
+  const handlePublishInvoke = async (isTest: boolean) => {
+    if (!activeTemplate || !selectedChannelId) return;
+    setLocalError(null);
+    const revId = selectedRevisionId === 'draft' ? null : selectedRevisionId;
+    if (!revId && activeTemplate.revisions.length === 0) {
+      setLocalError('Publish Revision #1 first before sending a live or test Discord message.');
+      return;
+    }
+    const res = await onPublishToDiscord({
+      templateId: activeTemplate.id,
+      revisionId: revId ?? activeTemplate.publishedRevisionId,
+      channelId: selectedChannelId,
+      threadId: selectedThreadId === 'none' ? null : selectedThreadId,
+      senderMode,
+      webhookId: senderMode === 'bot' ? null : (selectedWebhookId === 'none' ? null : selectedWebhookId),
+      senderProfileId: selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
+      senderNameOverride: senderNameOverride.trim() || null,
+      senderAvatarOverride: senderAvatarOverride.trim() || null,
+      allowedRoleIds,
+      variables: sampleVars,
+      isTest,
+    });
+    if (!res.ok && res.error) {
+      setLocalError(res.error);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="space-y-1">
+          <h1 className="text-[28px] leading-[1.2] font-semibold text-foreground sm:text-[32px]">
+            Embed Studio
+          </h1>
+          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+            {isFixture
+              ? `Design server-scoped message templates, webhooks, and reusable media for ${workspace.guild.name} (simulated).`
+              : `Create versioned Discord messages, verify webhooks, manage guild media, and publish to ${workspace.guild.name}.`}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+            <FileImport className="size-3.5" aria-hidden="true" />
+            <span>Import JSON</span>
+          </Button>
+          <Button size="sm" onClick={() => setNewTplOpen(true)}>
+            <Plus className="size-3.5" aria-hidden="true" />
+            <span>New template</span>
+          </Button>
+          <Button variant="outline" size="sm" onClick={onRefresh}>
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <span>Refresh</span>
+          </Button>
+        </div>
+      </div>
+
+      {botHasAdministrator === false ? (
+        <Alert className="border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-fg)]">
+          <AlertTriangle className="size-4" aria-hidden="true" />
+          <AlertTitle className="text-sm font-medium">
+            Administrator permission missing on Discord
+          </AlertTitle>
+          <AlertDescription className="text-sm">
+            Drafting and previewing templates remains available, but sending as Intendant or creating managed webhooks is blocked until Administrator is restored.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {localError || actionError ? (
+        <Alert variant="destructive">
+          <AlertTitle className="text-sm font-medium">Studio notice</AlertTitle>
+          <AlertDescription className="text-sm">{localError || actionError}</AlertDescription>
+        </Alert>
+      ) : null}
+
+      {/* Top library selector */}
+      <Card>
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <CardTitle className="text-[17px] font-semibold">Message library</CardTitle>
+              <CardDescription className="text-sm">
+                {workspace.templates.length} templates stored for {workspace.guild.name}
+              </CardDescription>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                aria-label="Search templates"
+                placeholder="Search templates..."
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                className="h-8 w-52"
+              />
+              <Button
+                type="button"
+                variant={showArchived ? 'secondary' : 'outline'}
+                size="sm"
+                onClick={() => onShowArchivedChange(!showArchived)}
+              >
+                <Archive className="size-3.5" aria-hidden="true" />
+                <span>{showArchived ? 'Showing archived' : 'Active only'}</span>
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent>
+          {filteredTemplates.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No templates match the current filter. Create a template or toggle archived view.
+            </p>
+          ) : (
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredTemplates.map((tpl) => {
+                const selected = activeTemplate?.id === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => onSelectTemplate(tpl.id)}
+                    className={`flex flex-col items-start gap-1.5 rounded-md border p-3 text-left transition-colors ${
+                      selected
+                        ? 'border-foreground bg-muted/60'
+                        : 'border-border bg-card hover:bg-muted/30'
+                    }`}
+                  >
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {tpl.name}
+                      </span>
+                      <Badge variant="outline" className="shrink-0 text-xs tabular-nums">
+                        {tpl.publishedVersion > 0 ? `v${tpl.publishedVersion}` : 'Draft'}
+                      </Badge>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                      <span>
+                        {tpl.messageMode === 'components_v2' ? 'Components V2' : 'Classic'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{tpl.category.replace('_', ' ')}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {activeTemplate ? (
+        <div className="grid gap-6 xl:grid-cols-12">
+          {/* Left 7 columns: Editor & Media */}
+          <div className="space-y-6 xl:col-span-7">
+            <Card>
+              <CardHeader>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <CardTitle className="text-[18px] font-semibold">
+                      Template editor
+                    </CardTitle>
+                    <CardDescription className="text-sm">
+                      {activeTemplate.publishedVersion > 0
+                        ? `Latest published revision: v${activeTemplate.publishedVersion}`
+                        : 'Unpublished draft'}
+                    </CardDescription>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={mutating}
+                      onClick={() => void onDuplicateTemplate(activeTemplate.id)}
+                    >
+                      <DuplicateIcon className="size-3.5" aria-hidden="true" />
+                      <span>Duplicate</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={async () => {
+                        const data = await onExportTemplate(activeTemplate.id);
+                        if (data) {
+                          setExportedJson(JSON.stringify(data, null, 2));
+                          setExportOpen(true);
+                        }
+                      }}
+                    >
+                      <Download className="size-3.5" aria-hidden="true" />
+                      <span>Export JSON</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={mutating}
+                      onClick={() =>
+                        void onUpdateTemplate(activeTemplate.id, {
+                          archived: !activeTemplate.archivedAt,
+                        })
+                      }
+                    >
+                      <Archive className="size-3.5" aria-hidden="true" />
+                      <span>{activeTemplate.archivedAt ? 'Unarchive' : 'Archive'}</span>
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+
+              <CardContent className="space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="tpl-name-input">Template name</Label>
+                    <Input
+                      id="tpl-name-input"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="tpl-mode-select">Discord message mode</Label>
+                    <Select
+                      value={messageMode}
+                      onValueChange={(v) => setMessageMode(v as EmbedMessageMode)}
+                    >
+                      <SelectTrigger id="tpl-mode-select">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="classic">Classic message &amp; embeds</SelectItem>
+                        <SelectItem value="components_v2">
+                          Components V2 (IS_COMPONENTS_V2)
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                {templateHasSentPubs ? (
+                  <p className="text-xs text-muted-foreground">
+                    Discord keeps Classic embeds and Components V2 permanent per posted message. Changing modes affects new sends; editing an earlier sent message across modes requires posting a new message.
+                  </p>
+                ) : null}
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="tpl-cat-select">Category</Label>
+                    <Select
+                      value={category}
+                      onValueChange={(v) => setCategory(v as EmbedTemplateCategory)}
+                    >
+                      <SelectTrigger id="tpl-cat-select">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="announcement">Announcement</SelectItem>
+                        <SelectItem value="creator_activity">Creator Activity Alert</SelectItem>
+                        <SelectItem value="custom">Custom</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="tpl-desc-input">Description</Label>
+                    <Input
+                      id="tpl-desc-input"
+                      placeholder="Optional internal note for moderators"
+                      value={description}
+                      onChange={(e) => setDescription(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <Separator />
+
+                <Tabs defaultValue="builder" className="w-full">
+                  <TabsList className="grid w-full grid-cols-4">
+                    <TabsTrigger value="builder">Content</TabsTrigger>
+                    <TabsTrigger value="variables">Variables</TabsTrigger>
+                    <TabsTrigger value="media">Guild Media</TabsTrigger>
+                    <TabsTrigger value="revisions">
+                      Revisions ({activeTemplate.revisions.length})
+                    </TabsTrigger>
+                  </TabsList>
+
+                  <TabsContent value="builder" className="mt-4 space-y-5">
+                    {messageMode === 'classic' ? (
+                      <>
+                        <div className="space-y-1.5">
+                          <Label htmlFor="classic-content-input">
+                            Message content above embeds
+                          </Label>
+                          <Textarea
+                            id="classic-content-input"
+                            rows={2}
+                            placeholder="Optional text or {{source.name}} is live!"
+                            value={draftPayload.content}
+                            onChange={(e) =>
+                              setDraftPayload((prev) => ({
+                                ...prev,
+                                content: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
+
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between">
+                            <p className="text-sm font-medium text-foreground">
+                              Embeds ({draftPayload.embeds.length}/{DISCORD_LIMITS.EMBEDS_MAX})
+                            </p>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={draftPayload.embeds.length >= DISCORD_LIMITS.EMBEDS_MAX}
+                              onClick={() =>
+                                setDraftPayload((prev) => ({
+                                  ...prev,
+                                  embeds: [...prev.embeds, makeBlankClassicEmbed()],
+                                }))
+                              }
+                            >
+                              <Plus className="size-3.5" aria-hidden="true" />
+                              <span>Add embed</span>
+                            </Button>
+                          </div>
+
+                          {draftPayload.embeds.map((embed, eIdx) => (
+                            <div
+                              key={embed.id}
+                              className="space-y-3 rounded-md border border-border bg-muted/20 p-3.5"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="text-sm font-medium">Embed #{eIdx + 1}</span>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    setDraftPayload((prev) => ({
+                                      ...prev,
+                                      embeds: prev.embeds.filter((_, i) => i !== eIdx),
+                                    }))
+                                  }
+                                >
+                                  <Trash2 className="size-3.5" aria-hidden="true" />
+                                  <span>Remove</span>
+                                </Button>
+                              </div>
+
+                              <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-1">
+                                  <Label htmlFor={`emb-title-${eIdx}`}>Title</Label>
+                                  <Input
+                                    id={`emb-title-${eIdx}`}
+                                    value={embed.title ?? ''}
+                                    onChange={(e) =>
+                                      updateEmbedAt(eIdx, { title: e.target.value })
+                                    }
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <Label htmlFor={`emb-url-${eIdx}`}>Title URL</Label>
+                                  <Input
+                                    id={`emb-url-${eIdx}`}
+                                    placeholder="{{event.url}}"
+                                    value={embed.url ?? ''}
+                                    onChange={(e) =>
+                                      updateEmbedAt(eIdx, { url: e.target.value })
+                                    }
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <Label htmlFor={`emb-author-${eIdx}`}>Author name</Label>
+                                  <Input
+                                    id={`emb-author-${eIdx}`}
+                                    value={embed.authorName ?? ''}
+                                    onChange={(e) =>
+                                      updateEmbedAt(eIdx, { authorName: e.target.value })
+                                    }
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <Label htmlFor={`emb-color-${eIdx}`}>
+                                    Accent hex (#RRGGBB)
+                                  </Label>
+                                  <Input
+                                    id={`emb-color-${eIdx}`}
+                                    placeholder="#52525b"
+                                    value={embed.colorHex ?? ''}
+                                    onChange={(e) =>
+                                      updateEmbedAt(eIdx, { colorHex: e.target.value })
+                                    }
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="space-y-1">
+                                <Label htmlFor={`emb-desc-${eIdx}`}>Description</Label>
+                                <Textarea
+                                  id={`emb-desc-${eIdx}`}
+                                  rows={3}
+                                  value={embed.description ?? ''}
+                                  onChange={(e) =>
+                                    updateEmbedAt(eIdx, { description: e.target.value })
+                                  }
+                                />
+                              </div>
+
+                              <div className="grid gap-3 sm:grid-cols-2">
+                                <div className="space-y-1">
+                                  <Label htmlFor={`emb-thumb-${eIdx}`}>Thumbnail URL</Label>
+                                  <Input
+                                    id={`emb-thumb-${eIdx}`}
+                                    placeholder="{{media.thumbnailUrl}} or https://..."
+                                    value={embed.thumbnailUrl ?? ''}
+                                    onChange={(e) =>
+                                      updateEmbedAt(eIdx, { thumbnailUrl: e.target.value })
+                                    }
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <Label htmlFor={`emb-img-${eIdx}`}>Main image URL</Label>
+                                  <Input
+                                    id={`emb-img-${eIdx}`}
+                                    placeholder="{{media.imageUrl}} or https://..."
+                                    value={embed.imageUrl ?? ''}
+                                    onChange={(e) =>
+                                      updateEmbedAt(eIdx, { imageUrl: e.target.value })
+                                    }
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <Label htmlFor={`emb-footer-${eIdx}`}>Footer text</Label>
+                                  <Input
+                                    id={`emb-footer-${eIdx}`}
+                                    value={embed.footerText ?? ''}
+                                    onChange={(e) =>
+                                      updateEmbedAt(eIdx, { footerText: e.target.value })
+                                    }
+                                  />
+                                </div>
+                                <div className="space-y-1">
+                                  <Label htmlFor={`emb-ts-${eIdx}`}>Timestamp</Label>
+                                  <Select
+                                    value={embed.timestampMode ?? 'none'}
+                                    onValueChange={(v) =>
+                                      updateEmbedAt(eIdx, {
+                                        timestampMode: v as ClassicEmbedSpec['timestampMode'],
+                                      })
+                                    }
+                                  >
+                                    <SelectTrigger id={`emb-ts-${eIdx}`}>
+                                      <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                      <SelectItem value="none">None</SelectItem>
+                                      <SelectItem value="now">Publish time</SelectItem>
+                                      <SelectItem value="event">Event timestamp</SelectItem>
+                                    </SelectContent>
+                                  </Select>
+                                </div>
+                              </div>
+
+                              <div className="space-y-2 pt-2">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-xs font-medium text-muted-foreground">
+                                    Fields ({embed.fields.length}/25)
+                                  </span>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => addEmbedField(eIdx)}
+                                  >
+                                    <Plus className="size-3.5" aria-hidden="true" />
+                                    <span>Add field</span>
+                                  </Button>
+                                </div>
+
+                                {embed.fields.map((fld, fIdx) => (
+                                  <div
+                                    key={fld.id}
+                                    className="space-y-2 rounded border border-border bg-card p-2.5"
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-xs font-medium">
+                                        Field #{fIdx + 1}
+                                      </span>
+                                      <div className="flex items-center gap-1">
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          aria-label={`Move field ${fld.name} up`}
+                                          disabled={fIdx === 0}
+                                          onClick={() => moveEmbedField(eIdx, fIdx, -1)}
+                                        >
+                                          <ArrowUp className="size-3.5" aria-hidden="true" />
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          aria-label={`Move field ${fld.name} down`}
+                                          disabled={fIdx === embed.fields.length - 1}
+                                          onClick={() => moveEmbedField(eIdx, fIdx, 1)}
+                                        >
+                                          <ArrowDown className="size-3.5" aria-hidden="true" />
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          aria-label={`Remove field ${fld.name}`}
+                                          onClick={() => removeEmbedField(eIdx, fIdx)}
+                                        >
+                                          <Trash2 className="size-3.5" aria-hidden="true" />
+                                        </Button>
+                                      </div>
+                                    </div>
+                                    <div className="grid gap-2 sm:grid-cols-2">
+                                      <Input
+                                        aria-label={`Field ${fIdx + 1} name`}
+                                        value={fld.name}
+                                        onChange={(e) =>
+                                          updateEmbedField(eIdx, fIdx, { name: e.target.value })
+                                        }
+                                      />
+                                      <Input
+                                        aria-label={`Field ${fIdx + 1} value`}
+                                        value={fld.value}
+                                        onChange={(e) =>
+                                          updateEmbedField(eIdx, fIdx, { value: e.target.value })
+                                        }
+                                      />
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-3 text-xs">
+                                      <label className="flex items-center gap-1.5 cursor-pointer">
+                                        <Checkbox
+                                          checked={fld.inline}
+                                          onCheckedChange={(c) =>
+                                            updateEmbedField(eIdx, fIdx, { inline: c === true })
+                                          }
+                                        />
+                                        <span>Inline</span>
+                                      </label>
+                                      <Select
+                                        value={fld.missingBehavior ?? 'hide_field'}
+                                        onValueChange={(v) =>
+                                          updateEmbedField(eIdx, fIdx, {
+                                            missingBehavior: v as 'hide_field' | 'fallback',
+                                          })
+                                        }
+                                      >
+                                        <SelectTrigger className="h-7 w-44 text-xs">
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                          <SelectItem value="hide_field">
+                                            Hide if variable empty
+                                          </SelectItem>
+                                          <SelectItem value="fallback">Use fallback text</SelectItem>
+                                        </SelectContent>
+                                      </Select>
+                                      {fld.missingBehavior === 'fallback' ? (
+                                        <Input
+                                          className="h-7 w-40 text-xs"
+                                          placeholder="Fallback text"
+                                          value={fld.fallback ?? ''}
+                                          onChange={(e) =>
+                                            updateEmbedField(eIdx, fIdx, {
+                                              fallback: e.target.value,
+                                            })
+                                          }
+                                        />
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm font-medium">Link buttons ({draftPayload.linkButtons.length}/5)</span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={draftPayload.linkButtons.length >= 5}
+                              onClick={() =>
+                                setDraftPayload((prev) => ({
+                                  ...prev,
+                                  linkButtons: [
+                                    ...prev.linkButtons,
+                                    { id: makeUid('btn'), label: 'Open link', url: '{{event.url}}' },
+                                  ],
+                                }))
+                              }
+                            >
+                              <Plus className="size-3.5" aria-hidden="true" />
+                              <span>Add link button</span>
+                            </Button>
+                          </div>
+                          {draftPayload.linkButtons.map((btn, idx) => (
+                            <div key={btn.id} className="flex flex-wrap items-center gap-2">
+                              <Input
+                                className="w-40"
+                                placeholder="Label"
+                                value={btn.label}
+                                onChange={(e) =>
+                                  setDraftPayload((prev) => ({
+                                    ...prev,
+                                    linkButtons: prev.linkButtons.map((b, i) =>
+                                      i === idx ? { ...b, label: e.target.value } : b,
+                                    ),
+                                  }))
+                                }
+                              />
+                              <Input
+                                className="min-w-0 flex-1"
+                                placeholder="https://... or {{event.url}}"
+                                value={btn.url}
+                                onChange={(e) =>
+                                  setDraftPayload((prev) => ({
+                                    ...prev,
+                                    linkButtons: prev.linkButtons.map((b, i) =>
+                                      i === idx ? { ...b, url: e.target.value } : b,
+                                    ),
+                                  }))
+                                }
+                              />
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() =>
+                                  setDraftPayload((prev) => ({
+                                    ...prev,
+                                    linkButtons: prev.linkButtons.filter((_, i) => i !== idx),
+                                  }))
+                                }
+                              >
+                                <Trash2 className="size-3.5" aria-hidden="true" />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="text-sm font-medium">Components V2 blocks</p>
+                          <div className="flex flex-wrap gap-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => addV2Block('text_display')}
+                            >
+                              + Text Display
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => addV2Block('section')}
+                            >
+                              + Section
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => addV2Block('container')}
+                            >
+                              + Container
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => addV2Block('media_gallery')}
+                            >
+                              + Media Gallery
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => addV2Block('separator')}
+                            >
+                              + Separator
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => addV2Block('action_row')}
+                            >
+                              + Buttons
+                            </Button>
+                          </div>
+                        </div>
+
+                        {draftPayload.componentsV2.map((blk, bIdx) => (
+                          <div
+                            key={blk.id}
+                            className="space-y-2 rounded-md border border-border bg-muted/20 p-3"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <Badge variant="outline" className="text-xs">
+                                {blk.type.replace('_', ' ')}
+                              </Badge>
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`Move block ${bIdx + 1} up`}
+                                  disabled={bIdx === 0}
+                                  onClick={() => moveV2Block(bIdx, -1)}
+                                >
+                                  <ArrowUp className="size-3.5" aria-hidden="true" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`Move block ${bIdx + 1} down`}
+                                  disabled={bIdx === draftPayload.componentsV2.length - 1}
+                                  onClick={() => moveV2Block(bIdx, 1)}
+                                >
+                                  <ArrowDown className="size-3.5" aria-hidden="true" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() =>
+                                    setDraftPayload((prev) => ({
+                                      ...prev,
+                                      componentsV2: prev.componentsV2.filter((_, i) => i !== bIdx),
+                                    }))
+                                  }
+                                >
+                                  <Trash2 className="size-3.5" aria-hidden="true" />
+                                </Button>
+                              </div>
+                            </div>
+
+                            {blk.type === 'text_display' ? (
+                              <Textarea
+                                rows={2}
+                                value={blk.content}
+                                onChange={(e) =>
+                                  setDraftPayload((prev) => ({
+                                    ...prev,
+                                    componentsV2: prev.componentsV2.map((item, i) =>
+                                      i === bIdx && item.type === 'text_display'
+                                        ? { ...item, content: e.target.value }
+                                        : item,
+                                    ),
+                                  }))
+                                }
+                              />
+                            ) : blk.type === 'container' ? (
+                              <div className="space-y-2">
+                                <div className="flex items-center gap-2">
+                                  <Label className="text-xs">Accent hex</Label>
+                                  <Input
+                                    className="h-7 w-28 text-xs"
+                                    value={blk.accentColorHex ?? ''}
+                                    onChange={(e) =>
+                                      setDraftPayload((prev) => ({
+                                        ...prev,
+                                        componentsV2: prev.componentsV2.map((item, i) =>
+                                          i === bIdx && item.type === 'container'
+                                            ? { ...item, accentColorHex: e.target.value }
+                                            : item,
+                                        ),
+                                      }))
+                                    }
+                                  />
+                                </div>
+                                <p className="text-xs text-muted-foreground">
+                                  Container wraps {blk.blocks.length} nested block(s) (previewed cleanly to the right).
+                                </p>
+                              </div>
+                            ) : blk.type === 'section' ? (
+                              <Textarea
+                                rows={2}
+                                value={blk.texts.join('\n')}
+                                onChange={(e) =>
+                                  setDraftPayload((prev) => ({
+                                    ...prev,
+                                    componentsV2: prev.componentsV2.map((item, i) =>
+                                      i === bIdx && item.type === 'section'
+                                        ? { ...item, texts: e.target.value.split('\n').slice(0, 3) }
+                                        : item,
+                                    ),
+                                  }))
+                                }
+                              />
+                            ) : blk.type === 'media_gallery' ? (
+                              <Input
+                                placeholder="https://... or {{media.imageUrl}}"
+                                value={blk.items[0]?.url ?? ''}
+                                onChange={(e) =>
+                                  setDraftPayload((prev) => ({
+                                    ...prev,
+                                    componentsV2: prev.componentsV2.map((item, i) =>
+                                      i === bIdx && item.type === 'media_gallery'
+                                        ? {
+                                            ...item,
+                                            items: [{ id: makeUid('img'), url: e.target.value }],
+                                          }
+                                        : item,
+                                    ),
+                                  }))
+                                }
+                              />
+                            ) : blk.type === 'action_row' ? (
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                <Input
+                                  placeholder="Button label"
+                                  value={blk.buttons[0]?.label ?? ''}
+                                  onChange={(e) =>
+                                    setDraftPayload((prev) => ({
+                                      ...prev,
+                                      componentsV2: prev.componentsV2.map((item, i) =>
+                                        i === bIdx && item.type === 'action_row'
+                                          ? {
+                                              ...item,
+                                              buttons: [
+                                                {
+                                                  id: item.buttons[0]?.id ?? makeUid('btn'),
+                                                  label: e.target.value,
+                                                  url: item.buttons[0]?.url ?? '{{event.url}}',
+                                                },
+                                              ],
+                                            }
+                                          : item,
+                                      ),
+                                    }))
+                                  }
+                                />
+                                <Input
+                                  placeholder="https://... or {{event.url}}"
+                                  value={blk.buttons[0]?.url ?? ''}
+                                  onChange={(e) =>
+                                    setDraftPayload((prev) => ({
+                                      ...prev,
+                                      componentsV2: prev.componentsV2.map((item, i) =>
+                                        i === bIdx && item.type === 'action_row'
+                                          ? {
+                                              ...item,
+                                              buttons: [
+                                                {
+                                                  id: item.buttons[0]?.id ?? makeUid('btn'),
+                                                  label: item.buttons[0]?.label ?? 'Open',
+                                                  url: e.target.value,
+                                                },
+                                              ],
+                                            }
+                                          : item,
+                                      ),
+                                    }))
+                                  }
+                                />
+                              </div>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">Horizontal divider separator</p>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Attachments */}
+                    <div className="space-y-2 border-t border-border pt-3">
+                      <p className="text-sm font-medium">Attachments from Guild Media</p>
+                      <div className="flex flex-wrap gap-2">
+                        {workspace.mediaAssets.map((asset) => {
+                          const attached = draftPayload.attachments.some(
+                            (a) => a.mediaAssetId === asset.id,
+                          );
+                          return (
+                            <Button
+                              key={asset.id}
+                              type="button"
+                              variant={attached ? 'secondary' : 'outline'}
+                              size="sm"
+                              onClick={() =>
+                                setDraftPayload((prev) => ({
+                                  ...prev,
+                                  attachments: attached
+                                    ? prev.attachments.filter((a) => a.mediaAssetId !== asset.id)
+                                    : [
+                                        ...prev.attachments,
+                                        {
+                                          mediaAssetId: asset.id,
+                                          filename: `${asset.name.toLowerCase().replace(/[^a-z0-9]+/g, '_')}.png`,
+                                        },
+                                      ],
+                                }))
+                              }
+                            >
+                              {attached ? <Check className="size-3.5" aria-hidden="true" /> : <Plus className="size-3.5" aria-hidden="true" />}
+                              <span>{asset.name}</span>
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent value="variables" className="mt-4 space-y-4">
+                    <p className="text-sm text-muted-foreground">
+                      Insert typed placeholder tokens into any field and adjust sample values below to inspect the live preview. Untrusted alert text automatically escapes Discord mentions.
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {TEMPLATE_VARIABLE_CATALOG.map((spec) => (
+                        <div key={spec.key} className="space-y-1">
+                          <Label htmlFor={`var-${spec.key}`} className="text-xs">
+                            <span>{spec.label}</span>{' '}
+                            <span className="font-mono text-muted-foreground">{`{{${spec.key}}}`}</span>
+                          </Label>
+                          <Input
+                            id={`var-${spec.key}`}
+                            className="h-8 text-xs"
+                            placeholder={spec.example}
+                            value={sampleVars[spec.key] ?? ''}
+                            onChange={(e) =>
+                              setSampleVars((prev) => ({
+                                ...prev,
+                                [spec.key]: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent value="media" className="mt-4 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-sm text-muted-foreground">
+                        Upload or link reusable images scoped to {workspace.guild.name}.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setBrandedModalOpen(true)}
+                        >
+                          <PhotoPlus className="size-3.5" aria-hidden="true" />
+                          <span>Create branded card</span>
+                        </Button>
+                        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 border border-border bg-card px-3 text-xs font-medium hover:bg-muted">
+                          <Upload className="size-3.5" aria-hidden="true" />
+                          <span>Upload PNG/JPG/WebP</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/gif"
+                            className="sr-only"
+                            onChange={handleFileUpload}
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-2 sm:grid-cols-4">
+                      <Input
+                        placeholder="Asset name"
+                        value={mediaUrlName}
+                        onChange={(e) => setMediaUrlName(e.target.value)}
+                      />
+                      <Input
+                        className="sm:col-span-2"
+                        placeholder="https://cdn.example.com/image.png"
+                        value={mediaUrlInput}
+                        onChange={(e) => setMediaUrlInput(e.target.value)}
+                      />
+                      <div className="flex gap-1.5">
+                        <Select
+                          value={mediaKind}
+                          onValueChange={(v) => setMediaKind(v as GuildMediaAssetKind)}
+                        >
+                          <SelectTrigger className="h-9">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="thumbnail">Thumbnail</SelectItem>
+                            <SelectItem value="logo">Logo</SelectItem>
+                            <SelectItem value="banner">Banner</SelectItem>
+                            <SelectItem value="attachment">Attachment</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={!mediaUrlName.trim() || !mediaUrlInput.trim() || mutating}
+                          onClick={async () => {
+                            await onUploadMedia({
+                              name: mediaUrlName.trim(),
+                              kind: mediaKind,
+                              sourceType: 'external_url',
+                              externalUrl: mediaUrlInput.trim(),
+                            });
+                            setMediaUrlName('');
+                            setMediaUrlInput('');
+                          }}
+                        >
+                          Add
+                        </Button>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {workspace.mediaAssets.map((asset) => (
+                        <div
+                          key={asset.id}
+                          className="flex items-center justify-between gap-3 rounded-md border border-border bg-card p-2.5"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <img
+                              src={asset.previewUrl}
+                              alt={asset.name}
+                              className="size-11 shrink-0 rounded border border-border object-cover"
+                              referrerPolicy="no-referrer"
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium">{asset.name}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {asset.kind.replace('_', ' ')} · {asset.sourceType.replace('_', ' ')}
+                              </p>
+                            </div>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Delete media ${asset.name}`}
+                            onClick={() => void onDeleteMedia(asset.id)}
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                          </Button>
+                        </div>
+                      ))}
+                    </div>
+                  </TabsContent>
+
+                  <TabsContent value="revisions" className="mt-4 space-y-3">
+                    {activeTemplate.revisions.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">
+                        No published revisions yet. Publish revision #1 below before scheduling or automating alerts.
+                      </p>
+                    ) : (
+                      activeTemplate.revisions.map((rev) => (
+                        <div
+                          key={rev.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-card p-3"
+                        >
+                          <div>
+                            <p className="text-sm font-medium tabular-nums">
+                              Revision v{rev.version}{' '}
+                              <span className="font-normal text-muted-foreground">
+                                · {rev.messageMode === 'components_v2' ? 'Components V2' : 'Classic'}
+                              </span>
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {rev.changeNote || 'No change note'} · {formatLocalTime(rev.createdAt)}
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setMessageMode(rev.messageMode);
+                              setDraftPayload(rev.payload);
+                              setSampleVars(rev.sampleVars);
+                            }}
+                          >
+                            Load into editor
+                          </Button>
+                        </div>
+                      ))
+                    )}
+                  </TabsContent>
+                </Tabs>
+
+                <Separator />
+
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <Input
+                    className="max-w-xs"
+                    placeholder="Revision change note (optional)"
+                    value={changeNote}
+                    onChange={(e) => setChangeNote(e.target.value)}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={mutating}
+                      onClick={() => void handleSaveDraft()}
+                    >
+                      Save draft
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={mutating || !previewValidation.valid}
+                      onClick={() => void handlePublishRev()}
+                    >
+                      Publish revision v{activeTemplate.publishedVersion + 1}
+                    </Button>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Right 5 columns: Live Preview + Publish + History + Schedule */}
+          <div className="space-y-6 xl:col-span-5">
+            <Card>
+              <CardContent className="pt-6">
+                <EmbedPreview
+                  messageMode={messageMode}
+                  validation={previewValidation}
+                  senderName={effectiveSenderName}
+                  senderAvatarUrl={effectiveSenderAvatar}
+                  mediaAssets={workspace.mediaAssets}
+                  previewWidth={previewWidth}
+                  onPreviewWidthChange={onPreviewWidthChange}
+                />
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-[18px] font-semibold">
+                  Publish to Discord
+                </CardTitle>
+                <CardDescription className="text-sm">
+                  Send a test or publish live to a verified channel in {workspace.guild.name}.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label htmlFor="pub-channel-select">Channel</Label>
+                  <Select value={selectedChannelId} onValueChange={setSelectedChannelId}>
+                    <SelectTrigger id="pub-channel-select">
+                      <SelectValue placeholder="Select Discord channel" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {primaryChannels.map((ch) => (
+                        <SelectItem key={ch.id} value={ch.id}>
+                          #{ch.name}{' '}
+                          {!ch.botCanSend ? '(bot lacks Send)' : ''}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {selectedChannelObj && !selectedChannelObj.botCanSend && senderMode === 'bot' ? (
+                    <p className="text-xs text-[var(--status-warning-fg)]">
+                      Intendant currently lacks Send Messages or Administrator in #{selectedChannelObj.name}.
+                    </p>
+                  ) : null}
+                </div>
+
+                {threads.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="pub-thread-select">Optional active thread</Label>
+                    <Select value={selectedThreadId} onValueChange={setSelectedThreadId}>
+                      <SelectTrigger id="pub-thread-select">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Post directly to channel</SelectItem>
+                        {threads.map((th) => (
+                          <SelectItem key={th.id} value={th.id}>
+                            Thread: {th.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="pub-sender-mode">Sender identity</Label>
+                  <Select
+                    value={senderMode}
+                    onValueChange={(v) => setSenderMode(v as PublishSenderMode)}
+                  >
+                    <SelectTrigger id="pub-sender-mode">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="bot">Send as Intendant (bot)</SelectItem>
+                      <SelectItem value="managed_webhook">Use / create managed webhook</SelectItem>
+                      <SelectItem value="existing_webhook">Use verified existing webhook</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {senderMode !== 'bot' ? (
+                  <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label htmlFor="pub-webhook-select">Verified webhook</Label>
+                      <div className="flex gap-1.5">
+                        {senderMode === 'managed_webhook' ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setManagedHookOpen(true)}
+                          >
+                            <WebhookIcon className="size-3.5" aria-hidden="true" />
+                            <span>Create managed</span>
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setExistingHookOpen(true)}
+                          >
+                            <WebhookIcon className="size-3.5" aria-hidden="true" />
+                            <span>Verify webhook</span>
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                    <Select value={selectedWebhookId} onValueChange={setSelectedWebhookId}>
+                      <SelectTrigger id="pub-webhook-select">
+                        <SelectValue placeholder="Choose webhook" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">None selected</SelectItem>
+                        {workspace.webhooks.map((wh) => (
+                          <SelectItem key={wh.id} value={wh.id}>
+                            {wh.name} (#{wh.channelName})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    <div className="space-y-1">
+                      <Label htmlFor="pub-sender-profile">Saved sender profile</Label>
+                      <Select
+                        value={selectedSenderProfileId}
+                        onValueChange={setSelectedSenderProfileId}
+                      >
+                        <SelectTrigger id="pub-sender-profile">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="none">Webhook default</SelectItem>
+                          {workspace.senderProfiles.map((sp) => (
+                            <SelectItem key={sp.id} value={sp.id}>
+                              {sp.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Input
+                        placeholder="One-off sender name override"
+                        value={senderNameOverride}
+                        onChange={(e) => setSenderNameOverride(e.target.value)}
+                      />
+                      <Input
+                        placeholder="One-off avatar HTTPS URL"
+                        value={senderAvatarOverride}
+                        onChange={(e) => setSenderAvatarOverride(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="pub-revision-select">Revision to send</Label>
+                  <Select value={selectedRevisionId} onValueChange={setSelectedRevisionId}>
+                    <SelectTrigger id="pub-revision-select">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="draft">
+                        Latest published ({activeTemplate.publishedVersion > 0 ? `v${activeTemplate.publishedVersion}` : 'Publish first'})
+                      </SelectItem>
+                      {activeTemplate.revisions.map((r) => (
+                        <SelectItem key={r.id} value={r.id}>
+                          Revision v{r.version} ({r.messageMode})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {workspace.roles.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      Allowed role pings (@everyone and @here are blocked)
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {workspace.roles.map((role) => {
+                        const checked = allowedRoleIds.includes(role.id);
+                        return (
+                          <label
+                            key={role.id}
+                            className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1 text-xs cursor-pointer"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={(c) =>
+                                setAllowedRoleIds((prev) =>
+                                  c === true
+                                    ? [...prev, role.id]
+                                    : prev.filter((id) => id !== role.id),
+                                )
+                              }
+                            />
+                            <span>@{role.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="flex flex-wrap gap-2 pt-1">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={mutating || !previewValidation.valid}
+                    onClick={() => void handlePublishInvoke(true)}
+                  >
+                    <Send className="size-3.5" aria-hidden="true" />
+                    <span>Send test</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={mutating || !previewValidation.valid}
+                    onClick={() => setConfirmLivePublishOpen(true)}
+                  >
+                    <Send className="size-3.5" aria-hidden="true" />
+                    <span>Publish to Discord</span>
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Schedule */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-[17px] font-semibold">
+                  Schedule publication
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="grid gap-2 sm:grid-cols-3">
+                  <Select
+                    value={schedRecurrence}
+                    onValueChange={(v) =>
+                      setSchedRecurrence(v as 'once' | 'daily' | 'weekly')
+                    }
+                  >
+                    <SelectTrigger aria-label="Schedule recurrence">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="once">Run once</SelectItem>
+                      <SelectItem value="daily">Daily</SelectItem>
+                      <SelectItem value="weekly">Weekly</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    aria-label="Scheduled run ISO time"
+                    value={schedRunAt}
+                    onChange={(e) => setSchedRunAt(e.target.value)}
+                  />
+                  <Input
+                    aria-label="Timezone"
+                    value={schedTimezone}
+                    onChange={(e) => setSchedTimezone(e.target.value)}
+                  />
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={mutating || !activeTemplate.publishedRevisionId || !selectedChannelId}
+                  onClick={() =>
+                    void onSchedulePublication({
+                      templateId: activeTemplate.id,
+                      revisionId: activeTemplate.publishedRevisionId,
+                      channelId: selectedChannelId,
+                      channelName: selectedChannelObj?.name ?? 'channel',
+                      threadId: selectedThreadId === 'none' ? null : selectedThreadId,
+                      senderMode,
+                      webhookId:
+                        senderMode === 'bot' || selectedWebhookId === 'none'
+                          ? null
+                          : selectedWebhookId,
+                      senderProfileId:
+                        selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
+                      allowedRoleIds,
+                      timezone: schedTimezone,
+                      nextRunAt: schedRunAt,
+                      recurrence: schedRecurrence,
+                    })
+                  }
+                >
+                  <CalendarTime className="size-3.5" aria-hidden="true" />
+                  <span>Add schedule</span>
+                </Button>
+
+                {workspace.scheduledJobs.length > 0 ? (
+                  <div className="space-y-2 pt-2">
+                    {workspace.scheduledJobs.map((job) => (
+                      <div
+                        key={job.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-border p-2 text-xs"
+                      >
+                        <div>
+                          <p className="font-medium">
+                            #{job.channelName} · {job.recurrence} ({job.status})
+                          </p>
+                          <p className="text-muted-foreground tabular-nums">
+                            Next: {formatLocalTime(job.nextRunAt)} ({job.timezone})
+                          </p>
+                        </div>
+                        <div className="flex gap-1">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() =>
+                              void onToggleScheduledJob(
+                                job.id,
+                                job.status === 'paused' ? 'scheduled' : 'paused',
+                              )
+                            }
+                          >
+                            {job.status === 'paused' ? 'Resume' : 'Pause'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void onDeleteScheduledJob(job.id)}
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+
+            {/* Delivery history */}
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-[17px] font-semibold">
+                  Publication history
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {workspace.publications.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No messages sent from Embed Studio yet.
+                  </p>
+                ) : (
+                  workspace.publications.slice(0, 12).map((pub) => (
+                    <div
+                      key={pub.id}
+                      className="space-y-2 rounded-md border border-border bg-card p-3"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <StatusBadge
+                            tone={pubStatusTone(pub.status)}
+                            label={pub.status.replace('_', ' ')}
+                          />
+                          <span className="text-sm font-medium">
+                            #{pub.channelName}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            v{pub.revisionVersion} · {pub.senderNameSnapshot}
+                          </span>
+                        </div>
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {formatLocalTime(pub.createdAt)}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-muted-foreground">{pub.renderedSummary}</p>
+
+                      {pub.errorMessage ? (
+                        <p className="text-xs text-[var(--status-danger-fg)]">
+                          {pub.errorMessage}
+                        </p>
+                      ) : null}
+                      {pub.actionableHint ? (
+                        <p className="text-xs text-muted-foreground">
+                          Hint: {pub.actionableHint}
+                        </p>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {pub.discordMessageUrl && pub.status !== 'deleted' ? (
+                          <a
+                            href={pub.discordMessageUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
+                          >
+                            <span>View message</span>
+                            <ExternalLink className="size-3" aria-hidden="true" />
+                          </a>
+                        ) : null}
+                        {(pub.status === 'sent' || pub.status === 'edited') && pub.discordMessageId ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={mutating}
+                              onClick={async () => {
+                                const res = await onEditPublication(
+                                  pub.id,
+                                  activeTemplate.publishedRevisionId ?? undefined,
+                                );
+                                if (!res.ok && res.error) setLocalError(res.error);
+                              }}
+                            >
+                              <EditIcon className="size-3.5" aria-hidden="true" />
+                              <span>Edit in place</span>
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={mutating}
+                              onClick={() => setConfirmDeletePubId(pub.id)}
+                            >
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                              <span>Delete</span>
+                            </Button>
+                          </>
+                        ) : null}
+                        {pub.status === 'ambiguous' ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={mutating}
+                            onClick={() => void onReconcilePublication(pub.id)}
+                          >
+                            Reconcile ambiguous send
+                          </Button>
+                        ) : null}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      ) : null}
+
+      {/* New template dialog */}
+      <Dialog open={newTplOpen} onOpenChange={setNewTplOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>New message template</DialogTitle>
+            <DialogDescription>
+              Start from a working starter layout or a blank Classic / Components V2 draft.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="new-tpl-name">Template name</Label>
+              <Input
+                id="new-tpl-name"
+                placeholder="Patch Notes Dispatch"
+                value={newTplName}
+                onChange={(e) => setNewTplName(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="new-tpl-starter">Starter layout</Label>
+              <Select
+                value={newTplStarter}
+                onValueChange={(v) =>
+                  setNewTplStarter(
+                    v as
+                      | 'blank_classic'
+                      | 'blank_v2'
+                      | 'starter_announcement'
+                      | 'starter_creator',
+                  )
+                }
+              >
+                <SelectTrigger id="new-tpl-starter">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="starter_announcement">Server Announcement starter</SelectItem>
+                  <SelectItem value="starter_creator">Creator Activity Alert starter</SelectItem>
+                  <SelectItem value="blank_classic">Blank Classic Embed</SelectItem>
+                  <SelectItem value="blank_v2">Blank Components V2</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setNewTplOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!newTplName.trim() || mutating}
+              onClick={() => void handleCreateTemplateSubmit()}
+            >
+              Create template
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Import JSON dialog */}
+      <Dialog open={importOpen} onOpenChange={setImportOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Import portable template JSON</DialogTitle>
+            <DialogDescription>
+              Credentials, webhook tokens, and server attachment IDs are stripped or rejected during import.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2">
+            <Textarea
+              rows={8}
+              placeholder='{"schemaVersion":1,"name":"My Template","messageMode":"classic","payload":...}'
+              value={importJsonText}
+              onChange={(e) => setImportJsonText(e.target.value)}
+            />
+            {importError ? (
+              <p className="text-xs text-destructive">{importError}</p>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setImportOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!importJsonText.trim() || mutating}
+              onClick={() => void handleImportSubmit()}
+            >
+              Import template
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Export JSON dialog */}
+      <Dialog open={exportOpen} onOpenChange={setExportOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Portable template JSON export</DialogTitle>
+            <DialogDescription>
+              Webhook secrets, guild IDs, and internal media bindings are omitted from portable exports.
+            </DialogDescription>
+          </DialogHeader>
+          <Textarea readOnly rows={10} className="font-mono text-xs" value={exportedJson} />
+          <DialogFooter>
+            <a
+              href={`data:application/json;charset=utf-8,${encodeURIComponent(exportedJson)}`}
+              download={`${(activeTemplate?.name ?? 'template').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.json`}
+              className="inline-flex h-9 items-center gap-1.5 border border-border bg-primary px-4 text-sm font-medium text-primary-foreground"
+            >
+              <Download className="size-3.5" aria-hidden="true" />
+              <span>Download JSON</span>
+            </a>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Create managed webhook dialog */}
+      <Dialog open={managedHookOpen} onOpenChange={setManagedHookOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create Intendant-managed webhook</DialogTitle>
+            <DialogDescription>
+              Intendant creates this webhook directly via Discord REST and stores its credential encrypted on the Worker.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="mhook-channel">Target channel</Label>
+              <Select
+                value={managedHookChannelId}
+                onValueChange={setManagedHookChannelId}
+              >
+                <SelectTrigger id="mhook-channel">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {primaryChannels.map((ch) => (
+                    <SelectItem key={ch.id} value={ch.id}>
+                      #{ch.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="mhook-name">Webhook name</Label>
+              <Input
+                id="mhook-name"
+                value={managedHookName}
+                onChange={(e) => setManagedHookName(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setManagedHookOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!managedHookChannelId || !managedHookName.trim() || mutating}
+              onClick={async () => {
+                await onCreateManagedWebhook({
+                  channelId: managedHookChannelId,
+                  name: managedHookName.trim(),
+                });
+                setManagedHookOpen(false);
+              }}
+            >
+              Create webhook
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Verify existing webhook dialog */}
+      <Dialog open={existingHookOpen} onOpenChange={setExistingHookOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Verify existing Discord webhook</DialogTitle>
+            <DialogDescription>
+              The Worker verifies that the webhook belongs to {workspace.guild.name} and a channel you can view before encrypting its token.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="ehook-url">Discord webhook URL</Label>
+              <Input
+                id="ehook-url"
+                type="password"
+                placeholder="https://discord.com/api/webhooks/..."
+                value={existingHookUrl}
+                onChange={(e) => setExistingHookUrl(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="ehook-label">Display label</Label>
+              <Input
+                id="ehook-label"
+                placeholder="Optional label"
+                value={existingHookLabel}
+                onChange={(e) => setExistingHookLabel(e.target.value)}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setExistingHookOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              disabled={!existingHookUrl.trim() || mutating}
+              onClick={async () => {
+                await onVerifyExistingWebhook({
+                  webhookUrl: existingHookUrl.trim(),
+                  label: existingHookLabel.trim() || undefined,
+                });
+                setExistingHookUrl('');
+                setExistingHookLabel('');
+                setExistingHookOpen(false);
+              }}
+            >
+              Verify &amp; save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <BrandedCardModal
+        open={brandedModalOpen}
+        onOpenChange={setBrandedModalOpen}
+        guildName={workspace.guild.name}
+        mediaAssets={workspace.mediaAssets}
+        saving={mutating}
+        onSaveCard={async (card) => {
+          await onUploadMedia({
+            name: card.name,
+            kind: 'branded_card',
+            sourceType: 'generated_card',
+            dataUri: card.dataUri,
+            cardConfig: card.cardConfig,
+          });
+        }}
+      />
+
+      <AlertDialog open={confirmLivePublishOpen} onOpenChange={setConfirmLivePublishOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Publish message to Discord?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Sends this rendered message to #{selectedChannelObj?.name ?? 'selected channel'} using {effectiveSenderName}.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setConfirmLivePublishOpen(false);
+                void handlePublishInvoke(false);
+              }}
+            >
+              Publish now
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={Boolean(confirmDeletePubId)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmDeletePubId(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete message from Discord?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Removes the published message from the Discord channel and marks this publication record deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const targetId = confirmDeletePubId;
+                setConfirmDeletePubId(null);
+                if (targetId) void onDeletePublication(targetId);
+              }}
+            >
+              Delete message
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

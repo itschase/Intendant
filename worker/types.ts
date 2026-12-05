@@ -9,6 +9,13 @@ export interface Env {
   APP_ORIGIN?: string;
   SESSION_SECRET?: string;
   TOKEN_ENCRYPTION_KEY?: string;
+  TWITCH_CLIENT_ID?: string;
+  TWITCH_CLIENT_SECRET?: string;
+  TWITCH_EVENTSUB_SECRET?: string;
+  YOUTUBE_PUBSUB_SECRET?: string;
+  KICK_CLIENT_ID?: string;
+  KICK_CLIENT_SECRET?: string;
+  KICK_WEBHOOK_PUBLIC_KEY?: string;
 }
 
 export interface DiscordUser {
@@ -85,6 +92,8 @@ export interface DiscordMember {
   user?: DiscordUser;
   nick?: string | null;
   avatar?: string | null;
+  banner?: string | null;
+  bio?: string | null;
   roles: string[];
   joined_at?: string | null;
   pending?: boolean;

@@ -1,0 +1,777 @@
+import type {
+  PublishSenderMode,
+  SocialProviderId,
+  SocialWorkspaceResponse,
+} from '../../shared/types';
+import { getAuthorizedGuildRecord, insertAuditEventIdempotent } from '../lib/db';
+import {
+  fetchDiscordGuildLiveContext,
+  fetchGuildActiveThreads,
+  inspectBotInstallation,
+  type FetchLike,
+} from '../lib/discord-api';
+import {
+  ensureGuildParentRow,
+  getGuildTemplateAndRevision,
+  listGuildTemplates,
+  listGuildWebhooks,
+  listSenderProfiles,
+} from '../lib/embeds-store';
+import {
+  errorResponse,
+  isConfiguredValue,
+  isValidSnowflake,
+  jsonResponse,
+  verifyCsrfHeader,
+  verifySameOrigin,
+} from '../lib/http';
+import {
+  buildDestinationChannelsForViewer,
+  resolveWorkerAppOrigin,
+} from '../lib/publisher';
+import {
+  dispatchNormalizedSocialEvent,
+  getSocialProviderCapabilities,
+  listGuildSocialDeliveries,
+  listGuildSocialRules,
+  type NormalizedSocialEvent,
+  parseYouTubeAtomNotification,
+  pollSocialSourceNow,
+  type RawSocialSourceRow,
+  resolveSocialSourceInput,
+  verifyTwitchEventSubRequest,
+  verifyYouTubeHubSignature,
+} from '../lib/social-providers';
+import type { Env } from '../types';
+import { resolveAuthenticatedSession } from './auth';
+import { authorizeGuildLive } from './guilds';
+
+const VALID_PROVIDERS = new Set<SocialProviderId>([
+  'twitch',
+  'youtube',
+  'rss',
+  'kick',
+  'github',
+  'bluesky',
+]);
+const VALID_SENDER_MODES = new Set<PublishSenderMode>(['bot', 'managed_webhook', 'existing_webhook']);
+
+async function buildSocialWorkspace(params: {
+  request: Request;
+  env: Env;
+  guildId: string;
+  viewerUserId: string;
+  viewerGuild: import('../types').DiscordPartialGuild;
+  authorityReason: import('../../shared/types').UserAuthorityReason;
+  fetcher: FetchLike;
+}): Promise<SocialWorkspaceResponse> {
+  const { env, guildId, viewerUserId, viewerGuild, fetcher } = params;
+  const [
+    storedGuild,
+    botAccess,
+    context,
+    threads,
+    rules,
+    deliveries,
+    templates,
+    webhooks,
+    senderProfiles,
+  ] = await Promise.all([
+    getAuthorizedGuildRecord(env.DB, guildId),
+    inspectBotInstallation(env, guildId, fetcher),
+    fetchDiscordGuildLiveContext(env, guildId, viewerUserId, viewerGuild, fetcher),
+    fetchGuildActiveThreads(env, guildId, fetcher),
+    listGuildSocialRules(env.DB, guildId),
+    listGuildSocialDeliveries(env.DB, guildId),
+    listGuildTemplates(env.DB, guildId),
+    listGuildWebhooks(env.DB, guildId),
+    listSenderProfiles(env.DB, guildId),
+  ]);
+
+  let availableChannels: SocialWorkspaceResponse['availableChannels'] = [];
+  let channelsStatus: SocialWorkspaceResponse['channelsStatus'] = 'unavailable';
+  let channelsNote = context.statusMessage;
+  const roles: SocialWorkspaceResponse['roles'] = [];
+
+  if (context.status === 'not_installed') {
+    channelsStatus = 'not_installed';
+    channelsNote = 'Intendant is not installed on this server yet.';
+  } else if (context.status === 'ok' && context.guild && context.channels) {
+    availableChannels = buildDestinationChannelsForViewer({
+      guild: context.guild,
+      botMember: context.botMember,
+      channels: context.channels,
+      threads,
+      viewerUserId,
+      viewerGuild,
+      viewerMember: context.viewerMember,
+    });
+    channelsStatus = 'available';
+    channelsNote = `Showing ${availableChannels.length} channels & active threads visible to your Discord account.`;
+    for (const r of context.guild.roles) {
+      if (r.id === guildId) continue;
+      roles.push({
+        id: r.id,
+        name: r.name,
+        colorHex: r.color ? `#${r.color.toString(16).padStart(6, '0')}` : null,
+        position: r.position,
+      });
+    }
+    roles.sort((a, b) => b.position - a.position);
+  }
+
+  return {
+    guild: {
+      id: guildId,
+      name: context.guild?.name ?? storedGuild?.name ?? viewerGuild.name,
+      iconHash: context.guild?.icon ?? storedGuild?.icon_hash ?? viewerGuild.icon,
+      bannerHash: context.guild?.banner ?? storedGuild?.banner_hash ?? viewerGuild.banner ?? null,
+      splashHash: context.guild?.splash ?? storedGuild?.splash_hash ?? viewerGuild.splash ?? null,
+      authorityReason: params.authorityReason,
+      installationStatus: botAccess.installationStatus,
+      diagnosticStatus: botAccess.diagnosticStatus,
+      diagnosticsEnabled: storedGuild?.diagnostics_enabled !== 0,
+      lastDiagnosticAt: storedGuild?.last_diagnostic_at ?? null,
+      lastSuccessfulCheckAt: storedGuild?.last_successful_diagnostic_at ?? null,
+    },
+    capabilities: getSocialProviderCapabilities(env),
+    rules,
+    deliveries,
+    templates,
+    webhooks,
+    senderProfiles,
+    availableChannels,
+    channelsStatus,
+    channelsNote,
+    roles,
+  };
+}
+
+export async function handleGetSocialWorkspace(
+  request: Request,
+  env: Env,
+  guildId: string,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  const workspace = await buildSocialWorkspace({
+    request,
+    env,
+    guildId,
+    viewerUserId: auth.session.user_id,
+    viewerGuild: authz.guild,
+    authorityReason: authz.reason,
+    fetcher,
+  });
+  return jsonResponse(workspace);
+}
+
+export async function handleCreateSocialRule(
+  request: Request,
+  env: Env,
+  guildId: string,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  if (!verifySameOrigin(request, env)) return errorResponse(403, 'Cross-origin mutation rejected.', 'ORIGIN_MISMATCH');
+  if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
+    return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
+  }
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON');
+  }
+
+  const provider =
+    typeof body.provider === 'string' && VALID_PROVIDERS.has(body.provider as SocialProviderId)
+      ? (body.provider as SocialProviderId)
+      : null;
+  if (!provider) return errorResponse(400, 'Unsupported social provider.', 'INVALID_PROVIDER');
+
+  const sourceInput = typeof body.sourceInput === 'string' ? body.sourceInput : '';
+  const resolved = resolveSocialSourceInput(provider, sourceInput);
+  if (!resolved.ok) return errorResponse(400, resolved.error, 'INVALID_SOCIAL_SOURCE');
+
+  const channelId = typeof body.channelId === 'string' ? body.channelId.trim() : '';
+  const channelName = typeof body.channelName === 'string' ? body.channelName.trim().slice(0, 64) : channelId;
+  const templateId = typeof body.templateId === 'string' ? body.templateId.trim() : '';
+  const senderMode =
+    typeof body.senderMode === 'string' && VALID_SENDER_MODES.has(body.senderMode as PublishSenderMode)
+      ? (body.senderMode as PublishSenderMode)
+      : 'bot';
+  if (!isValidSnowflake(channelId) || !templateId) {
+    return errorResponse(400, 'Select a valid destination channel and message template.', 'INVALID_RULE_CONFIG');
+  }
+
+  const tplBundle = await getGuildTemplateAndRevision(
+    env.DB,
+    guildId,
+    templateId,
+    typeof body.revisionId === 'string' ? body.revisionId : null,
+  );
+  if (!tplBundle || !tplBundle.revision) {
+    return errorResponse(400, 'Publish a template revision before connecting it to a social alert.', 'REVISION_NOT_FOUND');
+  }
+
+  const rawRoles = Array.isArray(body.allowRoleMentions)
+    ? body.allowRoleMentions.filter((r): r is string => typeof r === 'string')
+    : [];
+  if (rawRoles.includes(guildId)) {
+    return errorResponse(400, 'Broad @everyone mentions are blocked on social alerts.', 'UNSAFE_MENTIONS_BLOCKED');
+  }
+  const safeRoles = rawRoles.filter((id) => isValidSnowflake(id) && id !== guildId);
+
+  const capabilities = getSocialProviderCapabilities(env);
+  const cap = capabilities.find((c) => c.provider === provider)!;
+  const initialSourceStatus = cap.ready ? 'active' : 'setup_required';
+  const nowIso = new Date().toISOString();
+
+  await ensureGuildParentRow(env.DB, guildId, authz.guild.name, authz.guild.icon, nowIso);
+
+  const sourceId = `src_${crypto.randomUUID()}`;
+  await env.DB.prepare(
+    `INSERT INTO social_sources (
+       id, provider, external_id, handle, display_name, canonical_url,
+       subscription_status, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(provider, external_id) DO UPDATE SET
+       updated_at = excluded.updated_at`,
+  )
+    .bind(
+      sourceId,
+      provider,
+      resolved.externalId,
+      resolved.handle,
+      resolved.displayName,
+      resolved.canonicalUrl,
+      initialSourceStatus,
+      nowIso,
+      nowIso,
+    )
+    .run();
+
+  const savedSource = await env.DB.prepare(
+    `SELECT * FROM social_sources WHERE provider = ? AND external_id = ?`,
+  )
+    .bind(provider, resolved.externalId)
+    .first<RawSocialSourceRow>();
+
+  const ruleId = `srule_${crypto.randomUUID()}`;
+  const name =
+    typeof body.name === 'string' && body.name.trim()
+      ? body.name.trim().slice(0, 80)
+      : `${cap.label}: ${resolved.displayName}`;
+  const eventTypes = Array.isArray(body.eventTypes)
+    ? body.eventTypes.filter((t): t is string => typeof t === 'string')
+    : [cap.eventTypes[0]?.id ?? 'post'];
+  const keywords = Array.isArray(body.keywordFilters)
+    ? body.keywordFilters.filter((k): k is string => typeof k === 'string' && k.trim().length > 0).slice(0, 12)
+    : [];
+  const cooldownSeconds =
+    typeof body.cooldownSeconds === 'number' && Number.isFinite(body.cooldownSeconds)
+      ? Math.min(Math.max(Math.round(body.cooldownSeconds), 0), 86400)
+      : 300;
+
+  await env.DB.prepare(
+    `INSERT INTO social_alert_rules (
+       id, guild_id, source_id, provider, name, enabled, event_types_json,
+       channel_id, channel_name, thread_id, template_id, revision_id,
+       sender_mode, webhook_id, sender_profile_id, sender_name_override,
+       sender_avatar_override, allow_role_mentions_json, author_filter,
+       keyword_filters_json, cooldown_seconds, offline_edit_enabled,
+       created_by_user_id, updated_by_user_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      ruleId,
+      guildId,
+      savedSource!.id,
+      provider,
+      name,
+      JSON.stringify(eventTypes),
+      channelId,
+      channelName.replace(/^#/, ''),
+      typeof body.threadId === 'string' && isValidSnowflake(body.threadId) ? body.threadId : null,
+      tplBundle.template.id,
+      tplBundle.revision.id,
+      senderMode,
+      typeof body.webhookId === 'string' ? body.webhookId : null,
+      typeof body.senderProfileId === 'string' ? body.senderProfileId : null,
+      typeof body.senderNameOverride === 'string' && body.senderNameOverride.trim()
+        ? body.senderNameOverride.trim().slice(0, 80)
+        : null,
+      typeof body.senderAvatarOverride === 'string' && body.senderAvatarOverride.trim()
+        ? body.senderAvatarOverride.trim()
+        : null,
+      JSON.stringify(safeRoles),
+      typeof body.authorFilter === 'string' && body.authorFilter.trim()
+        ? body.authorFilter.trim().slice(0, 80)
+        : null,
+      JSON.stringify(keywords),
+      cooldownSeconds,
+      body.offlineEditEnabled === true ? 1 : 0,
+      auth.session.user_id,
+      auth.session.user_id,
+      nowIso,
+      nowIso,
+    )
+    .run();
+
+  const actorLabel = auth.session.global_name ?? auth.session.username;
+  await insertAuditEventIdempotent(env.DB, {
+    id: crypto.randomUUID(),
+    guildId,
+    interactionId: null,
+    source: 'dashboard',
+    action: 'social.rule_create',
+    actorUserId: auth.session.user_id,
+    actorLabel,
+    outcome: 'ok',
+    summary: `Connected ${cap.label} source "${resolved.displayName}" to #${channelName.replace(/^#/, '')}.`,
+    detail: { ruleId, provider, sourceId: savedSource!.id, channelId },
+    createdAt: nowIso,
+  });
+
+  const rules = await listGuildSocialRules(env.DB, guildId);
+  return jsonResponse({ rule: rules.find((r) => r.id === ruleId), rules }, { status: 201 });
+}
+
+export async function handleUpdateOrDeleteSocialRule(
+  request: Request,
+  env: Env,
+  guildId: string,
+  ruleId: string,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  if (!verifySameOrigin(request, env)) return errorResponse(403, 'Cross-origin mutation rejected.', 'ORIGIN_MISMATCH');
+  if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
+    return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
+  }
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  const existing = await env.DB.prepare(
+    `SELECT * FROM social_alert_rules WHERE guild_id = ? AND id = ?`,
+  )
+    .bind(guildId, ruleId)
+    .first<{
+      id: string;
+      name: string;
+      enabled: number;
+      channel_id: string;
+      channel_name: string;
+      thread_id: string | null;
+      template_id: string;
+      revision_id: string;
+      sender_mode: PublishSenderMode;
+      webhook_id: string | null;
+      sender_profile_id: string | null;
+      cooldown_seconds: number;
+      offline_edit_enabled: number;
+      author_filter: string | null;
+      keyword_filters_json: string;
+      allow_role_mentions_json: string;
+    }>();
+  if (!existing) return errorResponse(404, 'Social alert rule not found.', 'NOT_FOUND');
+
+  const nowIso = new Date().toISOString();
+  const actorLabel = auth.session.global_name ?? auth.session.username;
+
+  if (request.method === 'DELETE') {
+    await env.DB.prepare('DELETE FROM social_alert_rules WHERE guild_id = ? AND id = ?')
+      .bind(guildId, ruleId)
+      .run();
+    await insertAuditEventIdempotent(env.DB, {
+      id: crypto.randomUUID(),
+      guildId,
+      interactionId: null,
+      source: 'dashboard',
+      action: 'social.rule_delete',
+      actorUserId: auth.session.user_id,
+      actorLabel,
+      outcome: 'ok',
+      summary: `Deleted social alert rule "${existing.name}".`,
+      detail: { ruleId },
+      createdAt: nowIso,
+    });
+    return jsonResponse({ ok: true, rules: await listGuildSocialRules(env.DB, guildId) });
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON');
+  }
+
+  const nextEnabled = typeof body.enabled === 'boolean' ? (body.enabled ? 1 : 0) : existing.enabled;
+  const nextName = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : existing.name;
+  const nextChannelId = typeof body.channelId === 'string' && isValidSnowflake(body.channelId) ? body.channelId : existing.channel_id;
+  const nextChannelName = typeof body.channelName === 'string' && body.channelName.trim() ? body.channelName.trim().slice(0, 64).replace(/^#/, '') : existing.channel_name;
+  const nextTemplateId = typeof body.templateId === 'string' && body.templateId.trim() ? body.templateId : existing.template_id;
+  const nextRevisionId = typeof body.revisionId === 'string' && body.revisionId.trim() ? body.revisionId : existing.revision_id;
+  const nextSenderMode =
+    typeof body.senderMode === 'string' && VALID_SENDER_MODES.has(body.senderMode as PublishSenderMode)
+      ? (body.senderMode as PublishSenderMode)
+      : existing.sender_mode;
+  const nextCooldown =
+    typeof body.cooldownSeconds === 'number' && Number.isFinite(body.cooldownSeconds)
+      ? Math.min(Math.max(Math.round(body.cooldownSeconds), 0), 86400)
+      : existing.cooldown_seconds;
+  const nextOfflineEdit =
+    typeof body.offlineEditEnabled === 'boolean'
+      ? (body.offlineEditEnabled ? 1 : 0)
+      : existing.offline_edit_enabled;
+
+  await env.DB.prepare(
+    `UPDATE social_alert_rules
+     SET name = ?, enabled = ?, channel_id = ?, channel_name = ?,
+         template_id = ?, revision_id = ?, sender_mode = ?,
+         webhook_id = ?, sender_profile_id = ?, cooldown_seconds = ?,
+         offline_edit_enabled = ?, author_filter = ?, keyword_filters_json = ?,
+         allow_role_mentions_json = ?, updated_by_user_id = ?, updated_at = ?
+     WHERE guild_id = ? AND id = ?`,
+  )
+    .bind(
+      nextName,
+      nextEnabled,
+      nextChannelId,
+      nextChannelName,
+      nextTemplateId,
+      nextRevisionId,
+      nextSenderMode,
+      Object.prototype.hasOwnProperty.call(body, 'webhookId')
+        ? (typeof body.webhookId === 'string' ? body.webhookId : null)
+        : existing.webhook_id,
+      Object.prototype.hasOwnProperty.call(body, 'senderProfileId')
+        ? (typeof body.senderProfileId === 'string' ? body.senderProfileId : null)
+        : existing.sender_profile_id,
+      nextCooldown,
+      nextOfflineEdit,
+      Object.prototype.hasOwnProperty.call(body, 'authorFilter')
+        ? (typeof body.authorFilter === 'string' && body.authorFilter.trim() ? body.authorFilter.trim().slice(0, 80) : null)
+        : existing.author_filter,
+      Array.isArray(body.keywordFilters)
+        ? JSON.stringify(body.keywordFilters.filter((k): k is string => typeof k === 'string' && k.trim().length > 0))
+        : existing.keyword_filters_json,
+      Array.isArray(body.allowRoleMentions)
+        ? JSON.stringify(body.allowRoleMentions.filter((r): r is string => typeof r === 'string' && isValidSnowflake(r) && r !== guildId))
+        : existing.allow_role_mentions_json,
+      auth.session.user_id,
+      nowIso,
+      guildId,
+      ruleId,
+    )
+    .run();
+
+  const rules = await listGuildSocialRules(env.DB, guildId);
+  return jsonResponse({ rule: rules.find((r) => r.id === ruleId), rules });
+}
+
+export async function handleTestOrCheckSocialRule(
+  request: Request,
+  env: Env,
+  guildId: string,
+  ruleId: string,
+  mode: 'test' | 'check',
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  if (!verifySameOrigin(request, env)) return errorResponse(403, 'Cross-origin mutation rejected.', 'ORIGIN_MISMATCH');
+  if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
+    return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
+  }
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+
+  const rules = await listGuildSocialRules(env.DB, guildId);
+  const rule = rules.find((r) => r.id === ruleId);
+  if (!rule) return errorResponse(404, 'Social alert rule not found.', 'NOT_FOUND');
+
+  const appOrigin = resolveWorkerAppOrigin(request.url, env);
+  if (mode === 'check') {
+    const srcRow = await env.DB.prepare('SELECT * FROM social_sources WHERE id = ?')
+      .bind(rule.sourceId)
+      .first<RawSocialSourceRow>();
+    if (!srcRow) return errorResponse(404, 'Source record not found.', 'NOT_FOUND');
+    const pollOut = await pollSocialSourceNow({ env, source: srcRow, fetcher, appOrigin });
+    return jsonResponse({
+      ...pollOut,
+      rules: await listGuildSocialRules(env.DB, guildId),
+      deliveries: await listGuildSocialDeliveries(env.DB, guildId),
+    });
+  }
+
+  const nowIso = new Date().toISOString();
+  const syntheticEvent: NormalizedSocialEvent = {
+    provider: rule.provider,
+    externalSourceId: rule.source.externalId,
+    sourceHandle: rule.source.handle,
+    externalEventId: `test_${Date.now()}`,
+    dedupeKey: `test:${rule.id}:${Date.now()}`,
+    eventType: rule.eventTypes[0] ?? 'post',
+    title: `Test alert for ${rule.source.displayName}`,
+    summary: `Sample ${rule.provider} event triggered by ${auth.session.global_name ?? auth.session.username}.`,
+    category: rule.provider === 'twitch' ? 'Just Chatting' : 'Creator Activity',
+    authorName: rule.source.displayName,
+    authorAvatarUrl: '',
+    url: rule.source.canonicalUrl,
+    thumbnailUrl: '',
+    imageUrl: '',
+    occurredAt: nowIso,
+  };
+
+  const out = await dispatchNormalizedSocialEvent({
+    env,
+    fetcher,
+    appOrigin,
+    sourceId: rule.sourceId,
+    event: syntheticEvent,
+    isTest: true,
+    targetRuleId: rule.id,
+  });
+
+  const first = out.results[0];
+  return jsonResponse({
+    ok: first?.status === 'sent',
+    result: first ?? null,
+    rules: await listGuildSocialRules(env.DB, guildId),
+    deliveries: await listGuildSocialDeliveries(env.DB, guildId),
+  });
+}
+
+// --- Public Signed Provider Webhook Handlers ---
+
+export async function handleTwitchEventSubWebhook(
+  request: Request,
+  env: Env,
+  fetcher: FetchLike = fetch,
+  nowMs?: number,
+): Promise<Response> {
+  if (!isConfiguredValue(env.TWITCH_EVENTSUB_SECRET)) {
+    return errorResponse(503, 'Twitch EventSub webhook secret is not configured.', 'TWITCH_UNCONFIGURED');
+  }
+  const rawBody = await request.text();
+  const verified = await verifyTwitchEventSubRequest({
+    headers: request.headers,
+    rawBody,
+    secret: env.TWITCH_EVENTSUB_SECRET,
+    nowMs,
+  });
+  if (!verified.ok) {
+    return errorResponse(verified.status, verified.error, verified.code);
+  }
+
+  const subscription = (verified.payload.subscription ?? {}) as {
+    id?: string;
+    type?: string;
+    condition?: { broadcaster_user_id?: string };
+  };
+  const eventObj = (verified.payload.event ?? {}) as {
+    id?: string;
+    broadcaster_user_id?: string;
+    broadcaster_user_login?: string;
+    broadcaster_user_name?: string;
+    title?: string;
+    category_name?: string;
+    started_at?: string;
+  };
+  const nowIso = new Date().toISOString();
+
+  if (verified.messageType === 'webhook_callback_verification') {
+    const challenge = typeof verified.payload.challenge === 'string' ? verified.payload.challenge : '';
+    if (subscription.condition?.broadcaster_user_id) {
+      await env.DB.prepare(
+        `UPDATE social_sources SET subscription_id = ?, subscription_status = 'active', updated_at = ?
+         WHERE provider = 'twitch' AND (external_id = ? OR subscription_id = ?)`,
+      )
+        .bind(subscription.id ?? null, nowIso, subscription.condition.broadcaster_user_id, subscription.id ?? '')
+        .run();
+    }
+    return new Response(challenge, {
+      status: 200,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
+
+  if (verified.messageType === 'revocation') {
+    await env.DB.prepare(
+      `UPDATE social_sources
+       SET subscription_status = 'revoked', last_error = 'Twitch revoked EventSub subscription.', updated_at = ?
+       WHERE provider = 'twitch' AND (subscription_id = ? OR external_id = ?)`,
+    )
+      .bind(nowIso, subscription.id ?? '', subscription.condition?.broadcaster_user_id ?? '')
+      .run();
+    return new Response(null, { status: 204 });
+  }
+
+  const login = (eventObj.broadcaster_user_login ?? '').toLowerCase();
+  const broadcasterId = eventObj.broadcaster_user_id ?? '';
+  const source = await env.DB.prepare(
+    `SELECT * FROM social_sources
+     WHERE provider = 'twitch' AND (lower(handle) = ? OR external_id = ?)
+     LIMIT 1`,
+  )
+    .bind(login, broadcasterId || login)
+    .first<RawSocialSourceRow>();
+
+  if (!source) {
+    return new Response(null, { status: 204 });
+  }
+
+  const appOrigin = resolveWorkerAppOrigin(request.url, env);
+  if (subscription.type === 'stream.offline') {
+    const offlineEvt: NormalizedSocialEvent = {
+      provider: 'twitch',
+      externalSourceId: source.external_id,
+      sourceHandle: source.handle,
+      externalEventId: `${verified.messageId}:offline`,
+      dedupeKey: `twitch:stream.offline:${verified.messageId}`,
+      eventType: 'offline',
+      title: `${eventObj.broadcaster_user_name || source.display_name} is now offline`,
+      summary: 'Stream ended. Check channel VODs for the replay.',
+      category: 'Offline',
+      authorName: eventObj.broadcaster_user_name || source.display_name,
+      authorAvatarUrl: '',
+      url: source.canonical_url,
+      thumbnailUrl: '',
+      imageUrl: '',
+      occurredAt: nowIso,
+    };
+    await dispatchNormalizedSocialEvent({ env, fetcher, appOrigin, sourceId: source.id, event: offlineEvt });
+    return new Response(null, { status: 204 });
+  }
+
+  const streamEventId = eventObj.id ?? verified.messageId;
+  const onlineEvt: NormalizedSocialEvent = {
+    provider: 'twitch',
+    externalSourceId: source.external_id,
+    sourceHandle: source.handle,
+    externalEventId: streamEventId,
+    dedupeKey: `twitch:stream.online:${streamEventId}`,
+    eventType: 'live',
+    title: eventObj.title || `${eventObj.broadcaster_user_name || source.display_name} is live!`,
+    summary: `Streaming ${eventObj.category_name || 'Live'} on Twitch.`,
+    category: eventObj.category_name || 'Live',
+    authorName: eventObj.broadcaster_user_name || source.display_name,
+    authorAvatarUrl: '',
+    url: `https://twitch.tv/${source.handle}`,
+    thumbnailUrl: `https://static-cdn.jtvnw.net/previews-ttv/live_user_${encodeURIComponent(source.handle)}-1280x720.jpg`,
+    imageUrl: '',
+    occurredAt: eventObj.started_at || nowIso,
+  };
+
+  await dispatchNormalizedSocialEvent({ env, fetcher, appOrigin, sourceId: source.id, event: onlineEvt });
+  return new Response(null, { status: 204 });
+}
+
+export async function handleYouTubePubSubWebhook(
+  request: Request,
+  env: Env,
+  fetcher: FetchLike = fetch,
+): Promise<Response> {
+  const url = new URL(request.url);
+  if (request.method === 'GET') {
+    const mode = url.searchParams.get('hub.mode');
+    const topic = url.searchParams.get('hub.topic') ?? '';
+    const challenge = url.searchParams.get('hub.challenge') ?? '';
+    const leaseSeconds = Number.parseInt(url.searchParams.get('hub.lease_seconds') ?? '432000', 10);
+
+    if (!challenge || (mode !== 'subscribe' && mode !== 'unsubscribe')) {
+      return errorResponse(400, 'Invalid PubSubHubbub verification query.', 'INVALID_PUBSUB_CHALLENGE');
+    }
+
+    const channelMatch = topic.match(/channel_id=(UC[A-Za-z0-9_-]+)/);
+    if (channelMatch) {
+      const nowMs = Date.now();
+      const leaseIso = Number.isFinite(leaseSeconds)
+        ? new Date(nowMs + leaseSeconds * 1000).toISOString()
+        : null;
+      await env.DB.prepare(
+        `UPDATE social_sources
+         SET subscription_status = ?, lease_expires_at = ?, updated_at = ?
+         WHERE provider = 'youtube' AND external_id = ?`,
+      )
+        .bind(
+          mode === 'subscribe' ? 'active' : 'disconnected',
+          mode === 'subscribe' ? leaseIso : null,
+          new Date(nowMs).toISOString(),
+          channelMatch[1],
+        )
+        .run();
+    }
+
+    return new Response(challenge, {
+      status: 200,
+      headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+    });
+  }
+
+  const rawBody = await request.text();
+  if (isConfiguredValue(env.YOUTUBE_PUBSUB_SECRET)) {
+    const sig = request.headers.get('X-Hub-Signature');
+    const valid = await verifyYouTubeHubSignature(rawBody, sig, env.YOUTUBE_PUBSUB_SECRET);
+    if (!valid) {
+      return errorResponse(403, 'Invalid YouTube X-Hub-Signature.', 'INVALID_SIGNATURE');
+    }
+  }
+
+  const parsed = parseYouTubeAtomNotification(rawBody);
+  if (!parsed) {
+    return new Response(null, { status: 204 });
+  }
+
+  // Distinguish metadata update vs genuine upload
+  if (parsed.isMetadataUpdateOnly) {
+    return new Response(null, { status: 204 });
+  }
+
+  const source = await env.DB.prepare(
+    `SELECT * FROM social_sources WHERE provider = 'youtube' AND external_id = ? LIMIT 1`,
+  )
+    .bind(parsed.channelId)
+    .first<RawSocialSourceRow>();
+
+  if (!source) {
+    return new Response(null, { status: 204 });
+  }
+
+  const appOrigin = resolveWorkerAppOrigin(request.url, env);
+  const evt: NormalizedSocialEvent = {
+    provider: 'youtube',
+    externalSourceId: parsed.channelId,
+    sourceHandle: source.handle,
+    externalEventId: parsed.videoId,
+    dedupeKey: `youtube:upload:${parsed.videoId}`,
+    eventType: 'upload',
+    title: parsed.title,
+    summary: `New upload by ${parsed.authorName}`,
+    category: 'YouTube Upload',
+    authorName: parsed.authorName,
+    authorAvatarUrl: '',
+    url: parsed.url,
+    thumbnailUrl: parsed.thumbnailUrl,
+    imageUrl: '',
+    occurredAt: parsed.publishedAt,
+  };
+
+  await dispatchNormalizedSocialEvent({ env, fetcher, appOrigin, sourceId: source.id, event: evt });
+  return new Response(null, { status: 204 });
+}

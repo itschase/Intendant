@@ -1,0 +1,1471 @@
+import { insertAuditEventIdempotent } from './db';
+import { constantTimeEqual } from './crypto';
+import type { FetchLike } from './discord-api';
+import { isConfiguredValue } from './http';
+import { safeFetchBounded, validateOutboundUrl } from './media-safety';
+import {
+  editPublishedDiscordMessage,
+  publishTemplateRevisionToDiscord,
+} from './publisher';
+import type {
+  PublishSenderMode,
+  SocialAlertDeliveryRecord,
+  SocialAlertRuleRecord,
+  SocialProviderCapability,
+  SocialProviderId,
+  SocialSourceRecord,
+  SocialSubscriptionStatus,
+  TemplateSampleVariables,
+} from '../../shared/types';
+import type { Env } from '../types';
+
+const textEncoder = new TextEncoder();
+
+export interface NormalizedSocialEvent {
+  provider: SocialProviderId;
+  externalSourceId: string;
+  sourceHandle: string;
+  externalEventId: string;
+  dedupeKey: string;
+  eventType: string;
+  title: string;
+  summary: string;
+  category: string;
+  authorName: string;
+  authorAvatarUrl: string;
+  url: string;
+  thumbnailUrl: string;
+  imageUrl: string;
+  occurredAt: string;
+  isMetadataUpdateOnly?: boolean;
+}
+
+export interface RawSocialSourceRow {
+  id: string;
+  provider: SocialProviderId;
+  external_id: string;
+  handle: string;
+  display_name: string;
+  canonical_url: string;
+  subscription_id: string | null;
+  subscription_status: SocialSubscriptionStatus;
+  lease_expires_at: string | null;
+  last_event_at: string | null;
+  last_checked_at: string | null;
+  last_error: string | null;
+  etag: string | null;
+  last_modified: string | null;
+  metadata_json: string | null;
+}
+
+export interface RawSocialRuleJoinedRow {
+  id: string;
+  guild_id: string;
+  guild_name: string;
+  source_id: string;
+  provider: SocialProviderId;
+  name: string;
+  enabled: number;
+  event_types_json: string;
+  channel_id: string;
+  channel_name: string;
+  thread_id: string | null;
+  template_id: string;
+  revision_id: string;
+  pinned_version: number;
+  latest_published_version: number;
+  sender_mode: PublishSenderMode;
+  webhook_id: string | null;
+  sender_profile_id: string | null;
+  sender_name_override: string | null;
+  sender_avatar_override: string | null;
+  allow_role_mentions_json: string;
+  author_filter: string | null;
+  keyword_filters_json: string;
+  cooldown_seconds: number;
+  offline_edit_enabled: number;
+  last_received_at: string | null;
+  last_delivered_at: string | null;
+  last_live_publication_id: string | null;
+  last_error: string | null;
+  updated_at: string;
+  src_external_id: string;
+  src_handle: string;
+  src_display_name: string;
+  src_canonical_url: string;
+  src_subscription_status: SocialSubscriptionStatus;
+  src_lease_expires_at: string | null;
+  src_last_event_at: string | null;
+  src_last_checked_at: string | null;
+  src_last_error: string | null;
+}
+
+export function getSocialProviderCapabilities(env: Env): SocialProviderCapability[] {
+  const twitchReady =
+    isConfiguredValue(env.TWITCH_CLIENT_ID) &&
+    isConfiguredValue(env.TWITCH_CLIENT_SECRET) &&
+    isConfiguredValue(env.TWITCH_EVENTSUB_SECRET);
+  const kickReady =
+    isConfiguredValue(env.KICK_CLIENT_ID) &&
+    isConfiguredValue(env.KICK_CLIENT_SECRET);
+  const ytSigned = isConfiguredValue(env.YOUTUBE_PUBSUB_SECRET);
+
+  return [
+    {
+      provider: 'twitch',
+      label: 'Twitch',
+      transport: 'eventsub_webhook',
+      ready: twitchReady,
+      setupNote: twitchReady
+        ? 'EventSub HMAC webhook active at /api/webhooks/twitch (supports live & opt-in offline message edits).'
+        : 'Requires TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, and TWITCH_EVENTSUB_SECRET on the Worker to accept EventSub webhooks.',
+      eventTypes: [
+        { id: 'live', label: 'Stream goes live' },
+        { id: 'offline', label: 'Update message when stream goes offline' },
+      ],
+      accountRequirement: 'Twitch channel login or twitch.tv/<username>',
+      freshnessNote: 'Real-time via Twitch EventSub webhooks (< 10 min replay window enforced).',
+      sampleHandlePlaceholder: 'alderstreamer or https://twitch.tv/alderstreamer',
+    },
+    {
+      provider: 'youtube',
+      label: 'YouTube',
+      transport: 'pubsub_atom',
+      ready: true,
+      setupNote: ytSigned
+        ? 'PubSubHubbub Atom webhook active with HMAC verification at /api/webhooks/youtube.'
+        : 'PubSubHubbub Atom webhook active at /api/webhooks/youtube (configure YOUTUBE_PUBSUB_SECRET for HMAC verification).',
+      eventTypes: [{ id: 'upload', label: 'New video upload (ignores title/description edits)' }],
+      accountRequirement: 'YouTube channel ID (UC...) or channel/UC... URL',
+      freshnessNote: 'Push notifications via YouTube PubSubHubbub with automatic lease tracking.',
+      sampleHandlePlaceholder: 'UCxxxxxxxxxxxxxxxxxxxxxx or https://youtube.com/channel/UC...',
+    },
+    {
+      provider: 'rss',
+      label: 'RSS / Atom Feed',
+      transport: 'rss_poll',
+      ready: true,
+      setupNote: 'Polls HTTPS/HTTP feeds safely with SSRF checks, conditional ETag/Last-Modified, and GUID deduplication.',
+      eventTypes: [{ id: 'post', label: 'New feed item' }],
+      accountRequirement: 'Public RSS 2.0 or Atom XML feed URL',
+      freshnessNote: 'Polled on schedule and on-demand with "Check now".',
+      sampleHandlePlaceholder: 'https://status.example.com/feed.xml',
+    },
+    {
+      provider: 'github',
+      label: 'GitHub Releases',
+      transport: 'rest_poll',
+      ready: true,
+      setupNote: 'Polls public GitHub repository releases via api.github.com.',
+      eventTypes: [{ id: 'release', label: 'Published release' }],
+      accountRequirement: 'owner/repo or https://github.com/owner/repo',
+      freshnessNote: 'Polled on schedule and on-demand with "Check now".',
+      sampleHandlePlaceholder: 'itschase/Intendant',
+    },
+    {
+      provider: 'bluesky',
+      label: 'Bluesky',
+      transport: 'rest_poll',
+      ready: true,
+      setupNote: 'Polls public ATProto author feeds via public.api.bsky.app.',
+      eventTypes: [{ id: 'post', label: 'New public post' }],
+      accountRequirement: 'Bluesky handle (e.g. alder.bsky.social)',
+      freshnessNote: 'Polled on schedule and on-demand with "Check now".',
+      sampleHandlePlaceholder: 'alder.bsky.social',
+    },
+    {
+      provider: 'kick',
+      label: 'Kick',
+      transport: 'oauth_eventsub',
+      ready: kickReady,
+      setupNote: kickReady
+        ? 'Kick OAuth client configured for channel live notifications.'
+        : 'Requires KICK_CLIENT_ID and KICK_CLIENT_SECRET from Kick Developer settings to verify webhook events.',
+      eventTypes: [{ id: 'live', label: 'Stream goes live' }],
+      accountRequirement: 'Kick channel slug or https://kick.com/<slug>',
+      freshnessNote: 'Requires registered Kick app webhook credentials.',
+      sampleHandlePlaceholder: 'channelname',
+    },
+  ];
+}
+
+export function resolveSocialSourceInput(
+  provider: SocialProviderId,
+  rawInput: string,
+):
+  | {
+      ok: true;
+      externalId: string;
+      handle: string;
+      displayName: string;
+      canonicalUrl: string;
+    }
+  | { ok: false; error: string } {
+  const trimmed = rawInput.trim();
+  if (!trimmed || trimmed.length > 500) {
+    return { ok: false, error: 'Enter a creator handle, channel ID, or feed URL.' };
+  }
+
+  if (provider === 'twitch') {
+    let login = trimmed.replace(/^@/, '');
+    if (/^https?:\/\//i.test(login)) {
+      const check = validateOutboundUrl(login, { allowHttp: false });
+      if (!check.ok) return { ok: false, error: check.error };
+      if (!/^(?:www\.)?twitch\.tv$/i.test(check.url.hostname)) {
+        return { ok: false, error: 'Enter a twitch.tv channel URL or Twitch username.' };
+      }
+      login = check.url.pathname.split('/').filter(Boolean)[0] ?? '';
+    }
+    login = login.toLowerCase();
+    if (!/^[a-z0-9_]{3,32}$/.test(login)) {
+      return { ok: false, error: 'Invalid Twitch username (3-32 letters, numbers, or underscores).' };
+    }
+    return {
+      ok: true,
+      externalId: login,
+      handle: login,
+      displayName: login,
+      canonicalUrl: `https://twitch.tv/${login}`,
+    };
+  }
+
+  if (provider === 'youtube') {
+    let channelId = trimmed;
+    if (/^https?:\/\//i.test(trimmed)) {
+      const check = validateOutboundUrl(trimmed, { allowHttp: false });
+      if (!check.ok) return { ok: false, error: check.error };
+      if (!/^(?:www\.)?(?:youtube\.com|youtu\.be)$/i.test(check.url.hostname)) {
+        return { ok: false, error: 'Enter a youtube.com channel URL or YouTube UC channel ID.' };
+      }
+      const match = check.url.pathname.match(/\/channel\/(UC[A-Za-z0-9_-]{18,30})/);
+      if (!match) {
+        return {
+          ok: false,
+          error: 'Use a YouTube channel ID (UC...) or https://youtube.com/channel/UC... URL.',
+        };
+      }
+      channelId = match[1];
+    }
+    if (!/^UC[A-Za-z0-9_-]{18,30}$/.test(channelId)) {
+      return {
+        ok: false,
+        error: 'YouTube channel ID must start with UC followed by 18-30 channel characters.',
+      };
+    }
+    return {
+      ok: true,
+      externalId: channelId,
+      handle: channelId,
+      displayName: channelId,
+      canonicalUrl: `https://www.youtube.com/channel/${channelId}`,
+    };
+  }
+
+  if (provider === 'rss') {
+    const check = validateOutboundUrl(trimmed, { allowHttp: true, blockSvg: true });
+    if (!check.ok) {
+      return { ok: false, error: check.error };
+    }
+    const urlStr = check.url.toString();
+    return {
+      ok: true,
+      externalId: urlStr,
+      handle: check.url.hostname + check.url.pathname,
+      displayName: check.url.hostname,
+      canonicalUrl: urlStr,
+    };
+  }
+
+  if (provider === 'github') {
+    let repoPath = trimmed;
+    if (/^https?:\/\//i.test(trimmed)) {
+      const check = validateOutboundUrl(trimmed, { allowHttp: false });
+      if (!check.ok) return { ok: false, error: check.error };
+      if (!/^(?:www\.)?github\.com$/i.test(check.url.hostname)) {
+        return { ok: false, error: 'Enter owner/repo or a github.com repository URL.' };
+      }
+      const parts = check.url.pathname.split('/').filter(Boolean);
+      if (parts.length < 2) {
+        return { ok: false, error: 'Include both owner and repository name (owner/repo).' };
+      }
+      repoPath = `${parts[0]}/${parts[1]}`;
+    }
+    if (!/^[A-Za-z0-9_.-]{1,64}\/[A-Za-z0-9_.-]{1,100}$/.test(repoPath)) {
+      return { ok: false, error: 'Repository must use owner/repo format.' };
+    }
+    return {
+      ok: true,
+      externalId: repoPath.toLowerCase(),
+      handle: repoPath,
+      displayName: repoPath,
+      canonicalUrl: `https://github.com/${repoPath}`,
+    };
+  }
+
+  if (provider === 'bluesky') {
+    let handle = trimmed.replace(/^@/, '');
+    if (/^https?:\/\//i.test(handle)) {
+      const check = validateOutboundUrl(handle, { allowHttp: false });
+      if (!check.ok) return { ok: false, error: check.error };
+      const match = check.url.pathname.match(/\/profile\/([^/]+)/);
+      handle = match ? match[1] : '';
+    }
+    handle = handle.toLowerCase();
+    if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(handle)) {
+      return { ok: false, error: 'Enter a valid Bluesky handle such as name.bsky.social.' };
+    }
+    return {
+      ok: true,
+      externalId: handle,
+      handle,
+      displayName: `@${handle}`,
+      canonicalUrl: `https://bsky.app/profile/${handle}`,
+    };
+  }
+
+  // Kick
+  let slug = trimmed.replace(/^@/, '');
+  if (/^https?:\/\//i.test(slug)) {
+    const check = validateOutboundUrl(slug, { allowHttp: false });
+    if (!check.ok) return { ok: false, error: check.error };
+    if (!/^(?:www\.)?kick\.com$/i.test(check.url.hostname)) {
+      return { ok: false, error: 'Enter a kick.com channel URL or channel slug.' };
+    }
+    slug = check.url.pathname.split('/').filter(Boolean)[0] ?? '';
+  }
+  slug = slug.toLowerCase();
+  if (!/^[a-z0-9_-]{2,40}$/.test(slug)) {
+    return { ok: false, error: 'Invalid Kick channel slug.' };
+  }
+  return {
+    ok: true,
+    externalId: slug,
+    handle: slug,
+    displayName: slug,
+    canonicalUrl: `https://kick.com/${slug}`,
+  };
+}
+
+export function mapSocialSourceRow(row: RawSocialSourceRow): SocialSourceRecord {
+  return {
+    id: row.id,
+    provider: row.provider,
+    externalId: row.external_id,
+    handle: row.handle,
+    displayName: row.display_name,
+    canonicalUrl: row.canonical_url,
+    subscriptionStatus: row.subscription_status,
+    leaseExpiresAt: row.lease_expires_at,
+    lastEventAt: row.last_event_at,
+    lastCheckedAt: row.last_checked_at,
+    lastError: row.last_error,
+  };
+}
+
+export function mapSocialRuleRow(row: RawSocialRuleJoinedRow): SocialAlertRuleRecord {
+  return {
+    id: row.id,
+    guildId: row.guild_id,
+    sourceId: row.source_id,
+    provider: row.provider,
+    name: row.name,
+    enabled: row.enabled === 1,
+    eventTypes: JSON.parse(row.event_types_json) as string[],
+    channelId: row.channel_id,
+    channelName: row.channel_name,
+    threadId: row.thread_id,
+    templateId: row.template_id,
+    revisionId: row.revision_id,
+    pinnedVersion: row.pinned_version,
+    latestPublishedVersion: row.latest_published_version,
+    senderMode: row.sender_mode,
+    webhookId: row.webhook_id,
+    senderProfileId: row.sender_profile_id,
+    senderNameOverride: row.sender_name_override,
+    senderAvatarOverride: row.sender_avatar_override,
+    allowRoleMentions: JSON.parse(row.allow_role_mentions_json) as string[],
+    authorFilter: row.author_filter,
+    keywordFilters: JSON.parse(row.keyword_filters_json) as string[],
+    cooldownSeconds: row.cooldown_seconds,
+    offlineEditEnabled: row.offline_edit_enabled === 1,
+    lastReceivedAt: row.last_received_at,
+    lastDeliveredAt: row.last_delivered_at,
+    lastError: row.last_error,
+    source: {
+      id: row.source_id,
+      provider: row.provider,
+      externalId: row.src_external_id,
+      handle: row.src_handle,
+      displayName: row.src_display_name,
+      canonicalUrl: row.src_canonical_url,
+      subscriptionStatus: row.src_subscription_status,
+      leaseExpiresAt: row.src_lease_expires_at,
+      lastEventAt: row.src_last_event_at,
+      lastCheckedAt: row.src_last_checked_at,
+      lastError: row.src_last_error,
+    },
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function listGuildSocialRules(
+  db: D1Database,
+  guildId: string,
+): Promise<SocialAlertRuleRecord[]> {
+  const rows = await db
+    .prepare(
+      `SELECT r.id, r.guild_id, COALESCE(g.name, r.guild_id) AS guild_name,
+              r.source_id, r.provider, r.name, r.enabled, r.event_types_json,
+              r.channel_id, r.channel_name, r.thread_id, r.template_id, r.revision_id,
+              COALESCE(rev.version, 1) AS pinned_version,
+              COALESCE(tpl.published_version, 1) AS latest_published_version,
+              r.sender_mode, r.webhook_id, r.sender_profile_id,
+              r.sender_name_override, r.sender_avatar_override,
+              r.allow_role_mentions_json, r.author_filter, r.keyword_filters_json,
+              r.cooldown_seconds, r.offline_edit_enabled, r.last_received_at,
+              r.last_delivered_at, r.last_live_publication_id, r.last_error, r.updated_at,
+              s.external_id AS src_external_id, s.handle AS src_handle,
+              s.display_name AS src_display_name, s.canonical_url AS src_canonical_url,
+              s.subscription_status AS src_subscription_status,
+              s.lease_expires_at AS src_lease_expires_at,
+              s.last_event_at AS src_last_event_at,
+              s.last_checked_at AS src_last_checked_at,
+              s.last_error AS src_last_error
+       FROM social_alert_rules r
+       JOIN social_sources s ON s.id = r.source_id
+       LEFT JOIN guilds g ON g.id = r.guild_id
+       LEFT JOIN embed_template_revisions rev ON rev.id = r.revision_id
+       LEFT JOIN embed_templates tpl ON tpl.id = r.template_id
+       WHERE r.guild_id = ?
+       ORDER BY r.updated_at DESC`,
+    )
+    .bind(guildId)
+    .all<RawSocialRuleJoinedRow>();
+
+  return rows.results.map(mapSocialRuleRow);
+}
+
+export async function listGuildSocialDeliveries(
+  db: D1Database,
+  guildId: string,
+  limit = 40,
+): Promise<SocialAlertDeliveryRecord[]> {
+  const rows = await db
+    .prepare(
+      `SELECT d.id, d.guild_id, d.rule_id, COALESCE(r.name, d.rule_id) AS rule_name,
+              COALESCE(r.provider, evt.provider, 'rss') AS provider,
+              d.provider_event_id,
+              COALESCE(json_extract(evt.normalized_payload_json, '$.title'), evt.external_event_id, 'Event') AS event_title,
+              d.publication_id, d.status, d.discord_message_id, d.error_message,
+              d.created_at, d.updated_at
+       FROM social_alert_deliveries d
+       LEFT JOIN social_alert_rules r ON r.id = d.rule_id
+       LEFT JOIN social_provider_events evt ON evt.id = d.provider_event_id
+       WHERE d.guild_id = ?
+       ORDER BY d.created_at DESC
+       LIMIT ?`,
+    )
+    .bind(guildId, limit)
+    .all<{
+      id: string;
+      guild_id: string;
+      rule_id: string;
+      rule_name: string;
+      provider: SocialProviderId;
+      provider_event_id: string;
+      event_title: string;
+      publication_id: string | null;
+      status: SocialAlertDeliveryRecord['status'];
+      discord_message_id: string | null;
+      error_message: string | null;
+      created_at: string;
+      updated_at: string;
+    }>();
+
+  return rows.results.map((r) => ({
+    id: r.id,
+    guildId: r.guild_id,
+    ruleId: r.rule_id,
+    ruleName: r.rule_name,
+    provider: r.provider,
+    providerEventId: r.provider_event_id,
+    eventTitle: r.event_title,
+    publicationId: r.publication_id,
+    status: r.status,
+    discordMessageId: r.discord_message_id,
+    errorMessage: r.error_message,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  }));
+}
+
+async function computeHmacHex(secret: string, message: string, algorithm: 'SHA-256' | 'SHA-1' = 'SHA-256'): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    textEncoder.encode(secret),
+    { name: 'HMAC', hash: algorithm },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, textEncoder.encode(message));
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function verifyTwitchEventSubRequest(params: {
+  headers: Headers;
+  rawBody: string;
+  secret: string;
+  nowMs?: number;
+}): Promise<
+  | {
+      ok: true;
+      messageId: string;
+      messageTimestamp: string;
+      messageType: 'webhook_callback_verification' | 'notification' | 'revocation';
+      payload: Record<string, unknown>;
+    }
+  | { ok: false; status: number; code: string; error: string }
+> {
+  const msgId = params.headers.get('Twitch-Eventsub-Message-Id');
+  const msgTimestamp = params.headers.get('Twitch-Eventsub-Message-Timestamp');
+  const msgSignature = params.headers.get('Twitch-Eventsub-Message-Signature');
+  const msgType = params.headers.get('Twitch-Eventsub-Message-Type');
+
+  if (!msgId || !msgTimestamp || !msgSignature || !msgType) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'MISSING_EVENTSUB_HEADERS',
+      error: 'Missing required Twitch EventSub headers.',
+    };
+  }
+
+  const parsedMs = Date.parse(msgTimestamp);
+  const nowMs = params.nowMs ?? Date.now();
+  if (Number.isNaN(parsedMs) || Math.abs(nowMs - parsedMs) > 10 * 60 * 1000) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'REPLAY_WINDOW_EXCEEDED',
+      error: 'Twitch EventSub timestamp is outside the 10-minute replay window.',
+    };
+  }
+
+  const expectedHex = await computeHmacHex(params.secret, `${msgId}${msgTimestamp}${params.rawBody}`, 'SHA-256');
+  const expectedHeader = `sha256=${expectedHex}`;
+  if (!constantTimeEqual(expectedHeader, msgSignature.toLowerCase())) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'INVALID_SIGNATURE',
+      error: 'Invalid Twitch EventSub HMAC signature.',
+    };
+  }
+
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(params.rawBody) as Record<string, unknown>;
+  } catch {
+    return { ok: false, status: 400, code: 'INVALID_JSON', error: 'Invalid EventSub JSON body.' };
+  }
+
+  if (
+    msgType !== 'webhook_callback_verification' &&
+    msgType !== 'notification' &&
+    msgType !== 'revocation'
+  ) {
+    return { ok: false, status: 400, code: 'UNSUPPORTED_MESSAGE_TYPE', error: 'Unsupported EventSub message type.' };
+  }
+
+  return {
+    ok: true,
+    messageId: msgId,
+    messageTimestamp: msgTimestamp,
+    messageType: msgType,
+    payload,
+  };
+}
+
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .trim();
+}
+
+function extractXmlTag(block: string, tagName: string): string {
+  const escaped = tagName.replace(/[:.]/g, '\\$&');
+  const match = block.match(new RegExp(`<${escaped}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${escaped}>`, 'i'));
+  return match ? decodeXmlEntities(match[1]) : '';
+}
+
+function extractXmlAttr(block: string, tagName: string, attrName: string): string {
+  const escaped = tagName.replace(/[:.]/g, '\\$&');
+  const regex = new RegExp(`<${escaped}\\s+([^>]*?)\\/?>`, 'gi');
+  let m: RegExpExecArray | null;
+  while ((m = regex.exec(block)) !== null) {
+    const attrs = m[1];
+    const attrMatch = attrs.match(new RegExp(`${attrName}=["']([^"']+)["']`, 'i'));
+    if (attrMatch) return decodeXmlEntities(attrMatch[1]);
+  }
+  return '';
+}
+
+export function parseYouTubeAtomNotification(xml: string): {
+  channelId: string;
+  videoId: string;
+  title: string;
+  authorName: string;
+  url: string;
+  thumbnailUrl: string;
+  publishedAt: string;
+  updatedAt: string;
+  isMetadataUpdateOnly: boolean;
+} | null {
+  const entryMatch = xml.match(/<entry(?:\s[^>]*)?>([\s\S]*?)<\/entry>/i);
+  if (!entryMatch) return null;
+  const entry = entryMatch[1];
+
+  const videoId = extractXmlTag(entry, 'yt:videoId') || extractXmlTag(entry, 'id').replace(/^yt:video:/, '');
+  const channelId = extractXmlTag(entry, 'yt:channelId');
+  if (!videoId || !channelId) return null;
+
+  const title = extractXmlTag(entry, 'title') || 'New video';
+  const authorBlock = entry.match(/<author(?:\s[^>]*)?>([\s\S]*?)<\/author>/i)?.[1] ?? entry;
+  const authorName = extractXmlTag(authorBlock, 'name') || channelId;
+  const url = extractXmlAttr(entry, 'link', 'href') || `https://www.youtube.com/watch?v=${videoId}`;
+  const published = extractXmlTag(entry, 'published') || new Date().toISOString();
+  const updated = extractXmlTag(entry, 'updated') || published;
+
+  const pubMs = Date.parse(published);
+  const updMs = Date.parse(updated);
+  const isMetadataUpdateOnly =
+    !Number.isNaN(pubMs) && !Number.isNaN(updMs) && updMs - pubMs > 15 * 60 * 1000;
+
+  return {
+    channelId,
+    videoId,
+    title,
+    authorName,
+    url,
+    thumbnailUrl: `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/hqdefault.jpg`,
+    publishedAt: Number.isNaN(pubMs) ? new Date().toISOString() : new Date(pubMs).toISOString(),
+    updatedAt: Number.isNaN(updMs) ? new Date().toISOString() : new Date(updMs).toISOString(),
+    isMetadataUpdateOnly,
+  };
+}
+
+export function parseRssOrAtomFeed(
+  xml: string,
+  source: RawSocialSourceRow,
+): NormalizedSocialEvent[] {
+  const items: NormalizedSocialEvent[] = [];
+  const itemMatches = xml.match(/<item(?:\s[^>]*)?>([\s\S]*?)<\/item>/gi);
+  if (itemMatches && itemMatches.length > 0) {
+    const channelTitle = extractXmlTag(xml.split(/<item/i)[0] ?? '', 'title') || source.display_name;
+    for (const rawItem of itemMatches.slice(0, 5)) {
+      const title = extractXmlTag(rawItem, 'title') || 'Feed update';
+      const link = extractXmlTag(rawItem, 'link') || source.canonical_url;
+      const guid = extractXmlTag(rawItem, 'guid') || link || title;
+      const description = extractXmlTag(rawItem, 'description')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 360);
+      const author = extractXmlTag(rawItem, 'dc:creator') || extractXmlTag(rawItem, 'author') || channelTitle;
+      const pubDateRaw = extractXmlTag(rawItem, 'pubDate');
+      const occurredAt = pubDateRaw && !Number.isNaN(Date.parse(pubDateRaw))
+        ? new Date(pubDateRaw).toISOString()
+        : new Date().toISOString();
+      items.push({
+        provider: 'rss',
+        externalSourceId: source.external_id,
+        sourceHandle: source.handle,
+        externalEventId: guid,
+        dedupeKey: `rss:${source.id}:${guid}`,
+        eventType: 'post',
+        title,
+        summary: description || title,
+        category: 'RSS Feed',
+        authorName: author,
+        authorAvatarUrl: '',
+        url: link,
+        thumbnailUrl: '',
+        imageUrl: '',
+        occurredAt,
+      });
+    }
+    return items;
+  }
+
+  const entryMatches = xml.match(/<entry(?:\s[^>]*)?>([\s\S]*?)<\/entry>/gi) ?? [];
+  for (const rawEntry of entryMatches.slice(0, 5)) {
+    const title = extractXmlTag(rawEntry, 'title') || 'Atom update';
+    const link = extractXmlAttr(rawEntry, 'link', 'href') || source.canonical_url;
+    const id = extractXmlTag(rawEntry, 'id') || link || title;
+    const summary = (extractXmlTag(rawEntry, 'summary') || extractXmlTag(rawEntry, 'content'))
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 360);
+    const author = extractXmlTag(rawEntry, 'name') || source.display_name;
+    const dateRaw = extractXmlTag(rawEntry, 'published') || extractXmlTag(rawEntry, 'updated');
+    const occurredAt = dateRaw && !Number.isNaN(Date.parse(dateRaw))
+      ? new Date(dateRaw).toISOString()
+      : new Date().toISOString();
+    items.push({
+      provider: 'rss',
+      externalSourceId: source.external_id,
+      sourceHandle: source.handle,
+      externalEventId: id,
+      dedupeKey: `rss:${source.id}:${id}`,
+      eventType: 'post',
+      title,
+      summary: summary || title,
+      category: 'Atom Feed',
+      authorName: author,
+      authorAvatarUrl: '',
+      url: link,
+      thumbnailUrl: '',
+      imageUrl: '',
+      occurredAt,
+    });
+  }
+  return items;
+}
+
+export async function verifyYouTubeHubSignature(
+  rawBody: string,
+  signatureHeader: string | null,
+  secret: string,
+): Promise<boolean> {
+  if (!signatureHeader) return false;
+  const trimmed = signatureHeader.trim().toLowerCase();
+  if (trimmed.startsWith('sha256=')) {
+    const expected = `sha256=${await computeHmacHex(secret, rawBody, 'SHA-256')}`;
+    return constantTimeEqual(expected, trimmed);
+  }
+  if (trimmed.startsWith('sha1=')) {
+    const expected = `sha1=${await computeHmacHex(secret, rawBody, 'SHA-1')}`;
+    return constantTimeEqual(expected, trimmed);
+  }
+  return false;
+}
+
+export function buildSocialEventVariables(event: NormalizedSocialEvent): TemplateSampleVariables {
+  return {
+    'source.name': event.provider.charAt(0).toUpperCase() + event.provider.slice(1),
+    'source.handle': event.sourceHandle,
+    'author.name': event.authorName,
+    'author.avatar_url': event.authorAvatarUrl,
+    'event.title': event.title,
+    'event.summary': event.summary,
+    'event.url': event.url,
+    'event.category': event.category,
+    'event.type': event.eventType,
+    'media.thumbnail_url': event.thumbnailUrl,
+    'media.image_url': event.imageUrl,
+    'timestamp.iso': event.occurredAt,
+  };
+}
+
+export async function dispatchNormalizedSocialEvent(params: {
+  env: Env;
+  fetcher: FetchLike;
+  appOrigin: string;
+  sourceId: string;
+  event: NormalizedSocialEvent;
+  isTest?: boolean;
+  targetRuleId?: string;
+}): Promise<{
+  providerEventId: string;
+  results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string }>;
+}> {
+  const { env, fetcher, appOrigin, sourceId, event } = params;
+  const nowIso = new Date().toISOString();
+  const isTest = params.isTest === true;
+
+  // Store normalized provider event (or deduplicate live event globally per source event)
+  let providerEventId = `sevt_${crypto.randomUUID()}`;
+  if (isTest) {
+    await env.DB.prepare(
+      `INSERT INTO social_provider_events (
+         id, source_id, provider, external_event_id, event_type,
+         dedupe_key, occurred_at, normalized_payload_json, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        providerEventId,
+        sourceId,
+        event.provider,
+        event.externalEventId,
+        event.eventType,
+        `test:${providerEventId}`,
+        event.occurredAt,
+        JSON.stringify(event),
+        nowIso,
+      )
+      .run();
+  } else {
+    await env.DB.prepare(
+      `INSERT OR IGNORE INTO social_provider_events (
+         id, source_id, provider, external_event_id, event_type,
+         dedupe_key, occurred_at, normalized_payload_json, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+      .bind(
+        providerEventId,
+        sourceId,
+        event.provider,
+        event.externalEventId,
+        event.eventType,
+        event.dedupeKey,
+        event.occurredAt,
+        JSON.stringify(event),
+        nowIso,
+      )
+      .run();
+
+    const storedEvent = await env.DB.prepare(
+      'SELECT id FROM social_provider_events WHERE dedupe_key = ?',
+    )
+      .bind(event.dedupeKey)
+      .first<{ id: string }>();
+    if (storedEvent) providerEventId = storedEvent.id;
+
+    await env.DB.prepare(
+      `UPDATE social_sources SET last_event_at = ?, subscription_status = 'active', last_error = NULL, updated_at = ? WHERE id = ?`,
+    )
+      .bind(nowIso, nowIso, sourceId)
+      .run();
+  }
+
+  // Load matching guild rules independently
+  const sql = params.targetRuleId
+    ? `SELECT r.id, r.guild_id, COALESCE(g.name, r.guild_id) AS guild_name,
+              r.source_id, r.provider, r.name, r.enabled, r.event_types_json,
+              r.channel_id, r.channel_name, r.thread_id, r.template_id, r.revision_id,
+              COALESCE(rev.version, 1) AS pinned_version,
+              COALESCE(tpl.published_version, 1) AS latest_published_version,
+              r.sender_mode, r.webhook_id, r.sender_profile_id,
+              r.sender_name_override, r.sender_avatar_override,
+              r.allow_role_mentions_json, r.author_filter, r.keyword_filters_json,
+              r.cooldown_seconds, r.offline_edit_enabled, r.last_received_at,
+              r.last_delivered_at, r.last_live_publication_id, r.last_error, r.updated_at,
+              s.external_id AS src_external_id, s.handle AS src_handle,
+              s.display_name AS src_display_name, s.canonical_url AS src_canonical_url,
+              s.subscription_status AS src_subscription_status,
+              s.lease_expires_at AS src_lease_expires_at,
+              s.last_event_at AS src_last_event_at,
+              s.last_checked_at AS src_last_checked_at,
+              s.last_error AS src_last_error
+       FROM social_alert_rules r
+       JOIN social_sources s ON s.id = r.source_id
+       LEFT JOIN guilds g ON g.id = r.guild_id
+       LEFT JOIN embed_template_revisions rev ON rev.id = r.revision_id
+       LEFT JOIN embed_templates tpl ON tpl.id = r.template_id
+       WHERE r.id = ?`
+    : `SELECT r.id, r.guild_id, COALESCE(g.name, r.guild_id) AS guild_name,
+              r.source_id, r.provider, r.name, r.enabled, r.event_types_json,
+              r.channel_id, r.channel_name, r.thread_id, r.template_id, r.revision_id,
+              COALESCE(rev.version, 1) AS pinned_version,
+              COALESCE(tpl.published_version, 1) AS latest_published_version,
+              r.sender_mode, r.webhook_id, r.sender_profile_id,
+              r.sender_name_override, r.sender_avatar_override,
+              r.allow_role_mentions_json, r.author_filter, r.keyword_filters_json,
+              r.cooldown_seconds, r.offline_edit_enabled, r.last_received_at,
+              r.last_delivered_at, r.last_live_publication_id, r.last_error, r.updated_at,
+              s.external_id AS src_external_id, s.handle AS src_handle,
+              s.display_name AS src_display_name, s.canonical_url AS src_canonical_url,
+              s.subscription_status AS src_subscription_status,
+              s.lease_expires_at AS src_lease_expires_at,
+              s.last_event_at AS src_last_event_at,
+              s.last_checked_at AS src_last_checked_at,
+              s.last_error AS src_last_error
+       FROM social_alert_rules r
+       JOIN social_sources s ON s.id = r.source_id
+       LEFT JOIN guilds g ON g.id = r.guild_id
+       LEFT JOIN embed_template_revisions rev ON rev.id = r.revision_id
+       LEFT JOIN embed_templates tpl ON tpl.id = r.template_id
+       WHERE r.source_id = ?`;
+
+  const rulesRes = await env.DB.prepare(sql)
+    .bind(params.targetRuleId ?? sourceId)
+    .all<RawSocialRuleJoinedRow>();
+
+  const results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string }> = [];
+
+  for (const rule of rulesRes.results) {
+    const ruleDedupeKey = isTest
+      ? `test:${rule.id}:${providerEventId}`
+      : `${rule.id}:${event.dedupeKey}`;
+
+    if (!isTest) {
+      const existingDelivery = await env.DB.prepare(
+        `SELECT id, status FROM social_alert_deliveries WHERE dedupe_key = ?`,
+      )
+        .bind(ruleDedupeKey)
+        .first<{ id: string; status: SocialAlertDeliveryRecord['status'] }>();
+      if (existingDelivery) {
+        results.push({ guildId: rule.guild_id, ruleId: rule.id, status: existingDelivery.status });
+        continue;
+      }
+    }
+
+    await env.DB.prepare(
+      `UPDATE social_alert_rules SET last_received_at = ? WHERE id = ?`,
+    )
+      .bind(nowIso, rule.id)
+      .run();
+
+    const recordDelivery = async (opts: {
+      status: SocialAlertDeliveryRecord['status'];
+      publicationId?: string | null;
+      messageId?: string | null;
+      errorMessage?: string | null;
+    }) => {
+      const delId = `sdel_${crypto.randomUUID()}`;
+      await env.DB.prepare(
+        `INSERT OR IGNORE INTO social_alert_deliveries (
+           id, guild_id, rule_id, provider_event_id, publication_id,
+           dedupe_key, status, discord_message_id, error_message, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+        .bind(
+          delId,
+          rule.guild_id,
+          rule.id,
+          providerEventId,
+          opts.publicationId ?? null,
+          ruleDedupeKey,
+          opts.status,
+          opts.messageId ?? null,
+          opts.errorMessage ?? null,
+          nowIso,
+          nowIso,
+        )
+        .run();
+      results.push({
+        guildId: rule.guild_id,
+        ruleId: rule.id,
+        status: opts.status,
+        error: opts.errorMessage ?? undefined,
+      });
+    };
+
+    if (!isTest && rule.enabled !== 1) {
+      await recordDelivery({ status: 'paused', errorMessage: 'Alert rule is paused for this server.' });
+      continue;
+    }
+
+    // Event type matching (offline handled separately unless offline_edit_enabled)
+    const eventTypes = JSON.parse(rule.event_types_json) as string[];
+    if (event.eventType === 'offline' && rule.offline_edit_enabled === 1 && rule.last_live_publication_id) {
+      const editOut = await editPublishedDiscordMessage({
+        env,
+        fetcher,
+        appOrigin,
+        guildId: rule.guild_id,
+        guildName: rule.guild_name,
+        publicationId: rule.last_live_publication_id,
+        revisionId: rule.revision_id,
+        variables: buildSocialEventVariables(event),
+        actorUserId: 'system_social',
+        actorLabel: 'Social Alert Automation',
+      });
+      await env.DB.prepare(
+        `UPDATE social_alert_rules SET last_live_publication_id = NULL, updated_at = ? WHERE id = ?`,
+      )
+        .bind(nowIso, rule.id)
+        .run();
+      await recordDelivery({
+        status: editOut.ok ? 'edited' : 'failed',
+        publicationId: editOut.publication?.id ?? rule.last_live_publication_id,
+        messageId: editOut.publication?.discordMessageId ?? null,
+        errorMessage: editOut.ok ? null : editOut.error,
+      });
+      continue;
+    }
+
+    if (!isTest && eventTypes.length > 0 && !eventTypes.includes(event.eventType)) {
+      await recordDelivery({
+        status: 'skipped_filter',
+        errorMessage: `Event type "${event.eventType}" is not enabled on this rule.`,
+      });
+      continue;
+    }
+
+    if (!isTest && rule.author_filter && rule.author_filter.trim()) {
+      const needle = rule.author_filter.trim().toLowerCase();
+      if (
+        !event.authorName.toLowerCase().includes(needle) &&
+        !event.sourceHandle.toLowerCase().includes(needle)
+      ) {
+        await recordDelivery({ status: 'skipped_filter', errorMessage: 'Author filter did not match.' });
+        continue;
+      }
+    }
+
+    const keywords = JSON.parse(rule.keyword_filters_json) as string[];
+    if (!isTest && keywords.length > 0) {
+      const haystack = `${event.title}\n${event.summary}\n${event.category}`.toLowerCase();
+      const matched = keywords.some((kw) => kw.trim() && haystack.includes(kw.trim().toLowerCase()));
+      if (!matched) {
+        await recordDelivery({ status: 'skipped_filter', errorMessage: 'Keyword filter did not match.' });
+        continue;
+      }
+    }
+
+    if (!isTest && rule.cooldown_seconds > 0 && rule.last_delivered_at) {
+      const elapsed = (Date.now() - Date.parse(rule.last_delivered_at)) / 1000;
+      if (elapsed >= 0 && elapsed < rule.cooldown_seconds) {
+        await recordDelivery({
+          status: 'skipped_cooldown',
+          errorMessage: `Skipped during ${rule.cooldown_seconds}s rule cooldown window.`,
+        });
+        continue;
+      }
+    }
+
+    const allowedRoles = JSON.parse(rule.allow_role_mentions_json) as string[];
+    const pubOut = await publishTemplateRevisionToDiscord({
+      env,
+      fetcher,
+      appOrigin,
+      guildId: rule.guild_id,
+      guildName: rule.guild_name,
+      actorUserId: 'system_social',
+      actorLabel: `Social Alert (${event.provider})`,
+      templateId: rule.template_id,
+      revisionId: rule.revision_id,
+      channelId: rule.channel_id,
+      threadId: rule.thread_id,
+      senderMode: rule.sender_mode,
+      webhookId: rule.webhook_id,
+      senderProfileId: rule.sender_profile_id,
+      senderNameOverride: rule.sender_name_override,
+      senderAvatarOverride: rule.sender_avatar_override,
+      allowedRoleIds: allowedRoles,
+      variables: buildSocialEventVariables(event),
+      isTest,
+      idempotencyKey: isTest ? null : `social:${rule.id}:${event.dedupeKey}`,
+      auditAction: isTest ? 'social.test_send' : 'social.deliver',
+    });
+
+    if (pubOut.ok) {
+      await env.DB.prepare(
+        `UPDATE social_alert_rules
+         SET last_delivered_at = ?,
+             last_live_publication_id = CASE WHEN ? = 'live' AND offline_edit_enabled = 1 THEN ? ELSE last_live_publication_id END,
+             last_error = NULL,
+             updated_at = ?
+         WHERE id = ?`,
+      )
+        .bind(nowIso, event.eventType, pubOut.publication.id, nowIso, rule.id)
+        .run();
+
+      await recordDelivery({
+        status: 'sent',
+        publicationId: pubOut.publication.id,
+        messageId: pubOut.publication.discordMessageId,
+      });
+    } else {
+      const failStatus: SocialAlertDeliveryRecord['status'] =
+        pubOut.publication?.status === 'ambiguous'
+          ? 'ambiguous'
+          : pubOut.publication?.status === 'rate_limited'
+            ? 'rate_limited'
+            : pubOut.publication?.status === 'blocked_permissions' ||
+                pubOut.code === 'BOT_ADMINISTRATOR_REQUIRED' ||
+                pubOut.code === 'MISSING_CHANNEL_PERMISSIONS'
+              ? 'blocked_permissions'
+              : 'failed';
+
+      await env.DB.prepare(
+        `UPDATE social_alert_rules SET last_error = ?, updated_at = ? WHERE id = ?`,
+      )
+        .bind(pubOut.error, nowIso, rule.id)
+        .run();
+
+      await recordDelivery({
+        status: failStatus,
+        publicationId: pubOut.publication?.id ?? null,
+        errorMessage: pubOut.error,
+      });
+    }
+  }
+
+  return { providerEventId, results };
+}
+
+export async function pollSocialSourceNow(params: {
+  env: Env;
+  source: RawSocialSourceRow;
+  fetcher: FetchLike;
+  appOrigin: string;
+}): Promise<{ ok: boolean; checked: boolean; newEventsCount: number; message: string }> {
+  const { env, source, fetcher, appOrigin } = params;
+  const nowIso = new Date().toISOString();
+
+  if (source.provider === 'rss') {
+    const headers: Record<string, string> = {
+      Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml',
+      'User-Agent': 'IntendantBot/1.0 (+https://intendant.app)',
+    };
+    if (source.etag) headers['If-None-Match'] = source.etag;
+    if (source.last_modified) headers['If-Modified-Since'] = source.last_modified;
+
+    const res = await safeFetchBounded(source.canonical_url, {
+      allowHttp: true,
+      maxBytes: 512 * 1024,
+      timeoutMs: 5000,
+      headers,
+      fetcher,
+    });
+    if (!res.ok) {
+      await env.DB.prepare(
+        `UPDATE social_sources SET subscription_status = 'degraded', last_checked_at = ?, last_error = ?, updated_at = ? WHERE id = ?`,
+      )
+        .bind(nowIso, res.error, nowIso, source.id)
+        .run();
+      return { ok: false, checked: true, newEventsCount: 0, message: res.error };
+    }
+    if (res.status === 304) {
+      await env.DB.prepare(
+        `UPDATE social_sources SET subscription_status = 'active', last_checked_at = ?, last_error = NULL, updated_at = ? WHERE id = ?`,
+      )
+        .bind(nowIso, nowIso, source.id)
+        .run();
+      return { ok: true, checked: true, newEventsCount: 0, message: 'Feed unchanged (304 Not Modified).' };
+    }
+    if (res.status < 200 || res.status >= 300) {
+      const msg = `Feed returned HTTP ${res.status}.`;
+      await env.DB.prepare(
+        `UPDATE social_sources SET subscription_status = ?, last_checked_at = ?, last_error = ?, updated_at = ? WHERE id = ?`,
+      )
+        .bind(res.status === 429 ? 'rate_limited' : 'degraded', nowIso, msg, nowIso, source.id)
+        .run();
+      return { ok: false, checked: true, newEventsCount: 0, message: msg };
+    }
+
+    const xml = new TextDecoder().decode(res.bytes);
+    const events = parseRssOrAtomFeed(xml, source);
+    const nextEtag = res.headers.get('etag') ?? source.etag;
+    const nextLastMod = res.headers.get('last-modified') ?? source.last_modified;
+    await env.DB.prepare(
+      `UPDATE social_sources SET subscription_status = 'active', etag = ?, last_modified = ?, last_checked_at = ?, last_error = NULL, updated_at = ? WHERE id = ?`,
+    )
+      .bind(nextEtag, nextLastMod, nowIso, nowIso, source.id)
+      .run();
+
+    let dispatched = 0;
+    for (const evt of events) {
+      const existing = await env.DB.prepare(
+        'SELECT id FROM social_provider_events WHERE dedupe_key = ?',
+      )
+        .bind(evt.dedupeKey)
+        .first<{ id: string }>();
+      if (!existing) {
+        await dispatchNormalizedSocialEvent({ env, fetcher, appOrigin, sourceId: source.id, event: evt });
+        dispatched += 1;
+      }
+    }
+    return {
+      ok: true,
+      checked: true,
+      newEventsCount: dispatched,
+      message: dispatched > 0 ? `Delivered ${dispatched} new feed item(s).` : 'Checked feed; no unseen items.',
+    };
+  }
+
+  if (source.provider === 'github') {
+    const apiUrl = `https://api.github.com/repos/${source.handle}/releases?per_page=3`;
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'IntendantBot/1.0',
+    };
+    if (source.etag) headers['If-None-Match'] = source.etag;
+
+    const res = await safeFetchBounded(apiUrl, { allowHttp: false, maxBytes: 512 * 1024, timeoutMs: 5000, headers, fetcher });
+    if (!res.ok) {
+      await env.DB.prepare(
+        `UPDATE social_sources SET subscription_status = 'degraded', last_checked_at = ?, last_error = ?, updated_at = ? WHERE id = ?`,
+      )
+        .bind(nowIso, res.error, nowIso, source.id)
+        .run();
+      return { ok: false, checked: true, newEventsCount: 0, message: res.error };
+    }
+    if (res.status === 304) {
+      await env.DB.prepare(
+        `UPDATE social_sources SET subscription_status = 'active', last_checked_at = ?, last_error = NULL, updated_at = ? WHERE id = ?`,
+      )
+        .bind(nowIso, nowIso, source.id)
+        .run();
+      return { ok: true, checked: true, newEventsCount: 0, message: 'No new GitHub releases (304).' };
+    }
+    if (res.status < 200 || res.status >= 300) {
+      const msg = `GitHub API returned HTTP ${res.status}.`;
+      await env.DB.prepare(
+        `UPDATE social_sources SET subscription_status = ?, last_checked_at = ?, last_error = ?, updated_at = ? WHERE id = ?`,
+      )
+        .bind(res.status === 429 || res.status === 403 ? 'rate_limited' : 'degraded', nowIso, msg, nowIso, source.id)
+        .run();
+      return { ok: false, checked: true, newEventsCount: 0, message: msg };
+    }
+
+    const releases = JSON.parse(new TextDecoder().decode(res.bytes)) as Array<{
+      id: number;
+      tag_name: string;
+      name: string | null;
+      body: string | null;
+      html_url: string;
+      published_at: string | null;
+      author?: { login?: string; avatar_url?: string };
+    }>;
+    await env.DB.prepare(
+      `UPDATE social_sources SET subscription_status = 'active', etag = ?, last_checked_at = ?, last_error = NULL, updated_at = ? WHERE id = ?`,
+    )
+      .bind(res.headers.get('etag') ?? source.etag, nowIso, nowIso, source.id)
+      .run();
+
+    let dispatched = 0;
+    for (const rel of releases.slice(0, 3)) {
+      const evt: NormalizedSocialEvent = {
+        provider: 'github',
+        externalSourceId: source.external_id,
+        sourceHandle: source.handle,
+        externalEventId: String(rel.id),
+        dedupeKey: `github:${source.id}:${rel.id}`,
+        eventType: 'release',
+        title: rel.name || rel.tag_name,
+        summary: (rel.body ?? '').slice(0, 360),
+        category: 'GitHub Release',
+        authorName: rel.author?.login ?? source.handle,
+        authorAvatarUrl: rel.author?.avatar_url ?? '',
+        url: rel.html_url,
+        thumbnailUrl: rel.author?.avatar_url ?? '',
+        imageUrl: '',
+        occurredAt: rel.published_at ?? nowIso,
+      };
+      const existing = await env.DB.prepare(
+        'SELECT id FROM social_provider_events WHERE dedupe_key = ?',
+      )
+        .bind(evt.dedupeKey)
+        .first<{ id: string }>();
+      if (!existing) {
+        await dispatchNormalizedSocialEvent({ env, fetcher, appOrigin, sourceId: source.id, event: evt });
+        dispatched += 1;
+      }
+    }
+    return {
+      ok: true,
+      checked: true,
+      newEventsCount: dispatched,
+      message: dispatched > 0 ? `Delivered ${dispatched} GitHub release(s).` : 'Checked GitHub releases; up to date.',
+    };
+  }
+
+  if (source.provider === 'bluesky') {
+    const apiUrl = `https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(source.handle)}&limit=5`;
+    const res = await safeFetchBounded(apiUrl, { allowHttp: false, maxBytes: 512 * 1024, timeoutMs: 5000, fetcher });
+    if (!res.ok || res.status < 200 || res.status >= 300) {
+      const msg = res.ok ? `Bluesky API returned HTTP ${res.status}.` : res.error;
+      await env.DB.prepare(
+        `UPDATE social_sources SET subscription_status = 'degraded', last_checked_at = ?, last_error = ?, updated_at = ? WHERE id = ?`,
+      )
+        .bind(nowIso, msg, nowIso, source.id)
+        .run();
+      return { ok: false, checked: true, newEventsCount: 0, message: msg };
+    }
+
+    const payload = JSON.parse(new TextDecoder().decode(res.bytes)) as {
+      feed?: Array<{
+        post?: {
+          uri?: string;
+          author?: { handle?: string; displayName?: string; avatar?: string };
+          record?: { text?: string; createdAt?: string };
+        };
+      }>;
+    };
+    await env.DB.prepare(
+      `UPDATE social_sources SET subscription_status = 'active', last_checked_at = ?, last_error = NULL, updated_at = ? WHERE id = ?`,
+    )
+      .bind(nowIso, nowIso, source.id)
+      .run();
+
+    let dispatched = 0;
+    for (const entry of (payload.feed ?? []).slice(0, 3)) {
+      const post = entry.post;
+      if (!post?.uri) continue;
+      const rkey = post.uri.split('/').pop() ?? '';
+      const handle = post.author?.handle ?? source.handle;
+      const evt: NormalizedSocialEvent = {
+        provider: 'bluesky',
+        externalSourceId: source.external_id,
+        sourceHandle: handle,
+        externalEventId: post.uri,
+        dedupeKey: `bluesky:${source.id}:${post.uri}`,
+        eventType: 'post',
+        title: `New post by ${post.author?.displayName ?? handle}`,
+        summary: (post.record?.text ?? '').slice(0, 360),
+        category: 'Bluesky',
+        authorName: post.author?.displayName ?? handle,
+        authorAvatarUrl: post.author?.avatar ?? '',
+        url: rkey ? `https://bsky.app/profile/${handle}/post/${rkey}` : source.canonical_url,
+        thumbnailUrl: post.author?.avatar ?? '',
+        imageUrl: '',
+        occurredAt: post.record?.createdAt ?? nowIso,
+      };
+      const existing = await env.DB.prepare(
+        'SELECT id FROM social_provider_events WHERE dedupe_key = ?',
+      )
+        .bind(evt.dedupeKey)
+        .first<{ id: string }>();
+      if (!existing) {
+        await dispatchNormalizedSocialEvent({ env, fetcher, appOrigin, sourceId: source.id, event: evt });
+        dispatched += 1;
+      }
+    }
+    return {
+      ok: true,
+      checked: true,
+      newEventsCount: dispatched,
+      message: dispatched > 0 ? `Delivered ${dispatched} Bluesky post(s).` : 'Checked Bluesky feed; no unseen posts.',
+    };
+  }
+
+  return {
+    ok: true,
+    checked: false,
+    newEventsCount: 0,
+    message: `${source.provider} is push/webhook driven; wait for webhook events or trigger a Test Event.`,
+  };
+}
+
+export async function runScheduledTasks(
+  env: Env,
+  fetcher: FetchLike = fetch,
+): Promise<{ executedSchedules: number; polledSources: number }> {
+  const nowIso = new Date().toISOString();
+  const appOrigin = isConfiguredValue(env.APP_ORIGIN) ? env.APP_ORIGIN : 'https://intendant.local';
+  let executedSchedules = 0;
+  let polledSources = 0;
+
+  // 1. Execute due scheduled Embed Studio publications
+  const dueJobs = await env.DB.prepare(
+    `SELECT j.*, g.name AS guild_name
+     FROM scheduled_publications j
+     LEFT JOIN guilds g ON g.id = j.guild_id
+     WHERE j.status = 'scheduled' AND j.next_run_at <= ?
+     ORDER BY j.next_run_at ASC
+     LIMIT 20`,
+  )
+    .bind(nowIso)
+    .all<{
+      id: string;
+      guild_id: string;
+      guild_name: string | null;
+      template_id: string;
+      revision_id: string;
+      channel_id: string;
+      thread_id: string | null;
+      sender_mode: PublishSenderMode;
+      webhook_id: string | null;
+      sender_profile_id: string | null;
+      allowed_role_ids_json: string;
+      next_run_at: string;
+      recurrence: 'once' | 'daily' | 'weekly';
+      actor_user_id: string;
+    }>();
+
+  for (const job of dueJobs.results) {
+    const out = await publishTemplateRevisionToDiscord({
+      env,
+      fetcher,
+      appOrigin,
+      guildId: job.guild_id,
+      guildName: job.guild_name ?? job.guild_id,
+      actorUserId: job.actor_user_id,
+      actorLabel: 'Scheduled Publisher',
+      templateId: job.template_id,
+      revisionId: job.revision_id,
+      channelId: job.channel_id,
+      threadId: job.thread_id,
+      senderMode: job.sender_mode,
+      webhookId: job.webhook_id,
+      senderProfileId: job.sender_profile_id,
+      allowedRoleIds: JSON.parse(job.allowed_role_ids_json) as string[],
+      idempotencyKey: `sched:${job.id}:${job.next_run_at}`,
+      auditAction: 'embed.schedule_run',
+    });
+
+    const baseMs = Date.parse(job.next_run_at) || Date.now();
+    const nextRun =
+      job.recurrence === 'daily'
+        ? new Date(baseMs + 24 * 60 * 60 * 1000).toISOString()
+        : job.recurrence === 'weekly'
+          ? new Date(baseMs + 7 * 24 * 60 * 60 * 1000).toISOString()
+          : job.next_run_at;
+    const nextStatus =
+      job.recurrence === 'once'
+        ? out.ok
+          ? 'completed'
+          : 'failed'
+        : 'scheduled';
+
+    await env.DB.prepare(
+      `UPDATE scheduled_publications
+       SET status = ?, next_run_at = ?, last_run_at = ?, last_publication_id = ?, last_error = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+      .bind(
+        nextStatus,
+        nextRun,
+        nowIso,
+        out.publication?.id ?? null,
+        out.ok ? null : out.error,
+        nowIso,
+        job.id,
+      )
+      .run();
+
+    await insertAuditEventIdempotent(env.DB, {
+      id: crypto.randomUUID(),
+      guildId: job.guild_id,
+      interactionId: null,
+      source: 'dashboard',
+      action: 'embed.schedule_run',
+      actorUserId: job.actor_user_id,
+      actorLabel: 'Scheduled Publisher',
+      outcome: out.ok ? 'ok' : 'unavailable',
+      summary: out.ok
+        ? `Executed scheduled publication ${job.id} (${job.recurrence}).`
+        : `Scheduled publication ${job.id} failed: ${out.error}`,
+      detail: { scheduleId: job.id, recurrence: job.recurrence },
+      createdAt: nowIso,
+    });
+
+    executedSchedules += 1;
+  }
+
+  // 2. Poll active RSS/GitHub/Bluesky sources that have at least one enabled rule
+  const pollSources = await env.DB.prepare(
+    `SELECT DISTINCT s.*
+     FROM social_sources s
+     JOIN social_alert_rules r ON r.source_id = s.id
+     WHERE s.provider IN ('rss', 'github', 'bluesky') AND r.enabled = 1
+     LIMIT 25`,
+  ).all<RawSocialSourceRow>();
+
+  for (const src of pollSources.results) {
+    await pollSocialSourceNow({ env, source: src, fetcher, appOrigin });
+    polledSources += 1;
+  }
+
+  return { executedSchedules, polledSources };
+}
