@@ -8,3 +8,4 @@
 - Use only profile fields Discord exposes through the application's authorized API. Missing banners or decoration are optional; never imitate decorations or effects Discord does not expose.
 
 - Social rule cards identify the creator with the channel avatar, never a video cover. Keep video artwork inside the upload picker or Discord preview. Group maintenance and destructive commands separately from the day-to-day editing and publishing controls.
+- For YouTube delivery, keep webhook identity separate from the message: a branded sender uses the channel avatar with YouTube or the channel name, while opening text, role mentions, and the alert card sit in that order. A historical edit updates only that Discord message and never re-pings roles.

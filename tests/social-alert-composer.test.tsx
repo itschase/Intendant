@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { YouTubeUploadList } from '../shared/types';
 import { socialMessagePreset } from '../shared/social-alert-message';
 import { SocialAlertComposer } from '../src/components/SocialAlertComposer';
@@ -42,5 +42,31 @@ describe('Social Alert Composer', () => {
     expect(screen.getByText('Example data')).toBeInTheDocument();
     expect(load).not.toHaveBeenCalled();
   });
+});
+
+
+afterEach(cleanup);
+
+it('previews sanitized composer text, selected role names, and the actual historical event in order', () => {
+  function Fixture() {
+    const [message, setMessage] = useState({ ...socialMessagePreset('youtube'), introText: 'Thanks for watching, ' });
+    return <SocialAlertComposer provider="youtube" value={message} onChange={(next) => setMessage({ ...next, introText: next.introText ?? '' })}
+      senderName="YouTube" previewRoles={[{ id: 'role-one', name: 'Video alerts' }]}
+      previewVariables={{ 'author.name': 'Actual channel', 'event.title': 'Original upload', 'event.url': 'https://www.youtube.com/watch?v=jNQXAC9IVRw' }} />;
+  }
+  render(<Fixture />);
+  const field = screen.getByRole('textbox', { name: /Text above the alert/ }) as HTMLTextAreaElement;
+  field.setSelectionRange(21, 21);
+  fireEvent.focus(field);
+  fireEvent.click(screen.getByRole('button', { name: 'Creator' }));
+  expect(field.value).toBe('Thanks for watching, {{author.name}}');
+  expect(screen.getByText('Sent event')).toBeTruthy();
+  expect(screen.queryByText('Example data')).toBeNull();
+  const intro = screen.getByText('Thanks for watching, Actual channel');
+  const role = screen.getByLabelText('Preview of selected Discord roles');
+  const title = screen.getByText('Original upload');
+  expect(intro.compareDocumentPosition(role) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(role.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(role.textContent).toBe('@Video alerts');
 });
 

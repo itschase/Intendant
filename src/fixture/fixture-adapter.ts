@@ -1,5 +1,5 @@
-import type { SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
-import { socialMessagePreset } from '../../shared/social-alert-message';
+import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import { readSocialAlertMessage, socialAlertPreviewVars, socialMessagePreset } from '../../shared/social-alert-message';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -82,6 +82,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
   private appearanceByGuild: Record<string, GuildAppearanceResponse>;
   private embedsByGuild: Record<string, EmbedsWorkspaceResponse>;
   private socialByGuild: Record<string, SocialWorkspaceResponse>;
+  private readonly fixtureMessageSnapshots = new Map<string, SocialDeliveryMessageDetails>();
 
   constructor(
     personaId: FixturePersonaId = 'dual_operator',
@@ -94,6 +95,14 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     this.appearanceByGuild = deepClone(FIXTURE_APPEARANCE);
     this.embedsByGuild = deepClone(FIXTURE_EMBEDS_WORKSPACES);
     this.socialByGuild = deepClone(FIXTURE_SOCIAL_WORKSPACES);
+    for (const workspace of Object.values(this.socialByGuild)) {
+      for (const delivery of workspace.deliveries) {
+        const rule = workspace.rules.find((item) => item.id === delivery.ruleId);
+        if (rule && delivery.discordMessageId && (delivery.status === 'sent' || delivery.status === 'edited')) {
+          this.saveFixtureMessageSnapshot(delivery, rule);
+        }
+      }
+    }
   }
 
   buildSignInUrl(): string | null {
@@ -1520,6 +1529,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       message?: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId?: string | null;
+      youtubeSenderName?: import('../../shared/types').YouTubeSenderName;
       senderProfileId?: string | null;
       senderNameOverride?: string | null;
       senderAvatarOverride?: string | null;
@@ -1564,6 +1574,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       latestPublishedVersion: 1,
       message: input.message ?? socialMessagePreset(input.provider),
       senderMode: input.senderMode,
+      youtubeSenderName: input.youtubeSenderName,
       webhookId: input.webhookId ?? null,
       senderProfileId: input.senderProfileId ?? null,
       senderNameOverride: input.senderNameOverride ?? null,
@@ -1611,6 +1622,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       message: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId: string | null;
+      youtubeSenderName: import('../../shared/types').YouTubeSenderName;
       senderProfileId: string | null;
       cooldownSeconds: number;
       offlineEditEnabled: boolean;
@@ -1694,6 +1706,44 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     return result;
   }
 
+  private saveFixtureMessageSnapshot(delivery: SocialAlertDeliveryRecord, rule: SocialAlertRuleRecord) {
+    delivery.canEdit = true;
+    this.fixtureMessageSnapshots.set(delivery.id, {
+      deliveryId: delivery.id,
+      message: deepClone(rule.message ?? socialMessagePreset(rule.provider)),
+      provider: delivery.provider,
+      eventTitle: delivery.eventTitle,
+      channelName: rule.channelName,
+      senderName: rule.senderNameOverride ?? 'Intendant',
+      senderAvatarUrl: rule.senderAvatarOverride ?? null,
+      previewVariables: { ...socialAlertPreviewVars(rule.provider),
+        'author.name': rule.source.displayName, 'event.title': delivery.eventTitle },
+    });
+  }
+
+  async getSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<SocialDeliveryMessageDetails> {
+    this.assertGuildAllowed(guildId);
+    const delivery = this.socialByGuild[guildId]?.deliveries.find((item) => item.id === deliveryId);
+    const snapshot = this.fixtureMessageSnapshots.get(deliveryId);
+    if (!delivery?.canEdit || delivery.messageRemoved || !snapshot) {
+      throw new AdapterError(404, 'UNKNOWN', 'This Discord message is no longer editable.');
+    }
+    return deepClone(snapshot);
+  }
+
+  async updateSocialDeliveryMessage(guildId: string, deliveryId: string, message: SocialAlertMessage): Promise<SocialDeliveryMessageDetails> {
+    const snapshot = await this.getSocialDeliveryMessage(guildId, deliveryId);
+    const normalized = readSocialAlertMessage(message);
+    if (!normalized) throw new AdapterError(400, 'UNKNOWN', 'Enter a heading and valid message settings.');
+    const delivery = this.socialByGuild[guildId].deliveries.find((item) => item.id === deliveryId)!;
+    if (delivery.messageRemoved) throw new AdapterError(404, 'UNKNOWN', 'This Discord message is no longer editable.');
+    const result = { ...snapshot, message: normalized };
+    this.fixtureMessageSnapshots.set(deliveryId, result);
+    delivery.status = 'edited';
+    delivery.updatedAt = new Date().toISOString();
+    return deepClone(result);
+  }
+
   async deleteSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }> {
     this.assertGuildAllowed(guildId);
     const social = this.socialByGuild[guildId];
@@ -1723,6 +1773,12 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       social.deliveries[0].eventTitle = video.title;
       social.deliveries[0].isTest = input.mode === 'test';
       this.fixtureUploadByDelivery.set(social.deliveries[0].id, video.id);
+      const snapshot = this.fixtureMessageSnapshots.get(social.deliveries[0].id);
+      if (snapshot) {
+        snapshot.eventTitle = video.title;
+        snapshot.previewVariables = { ...snapshot.previewVariables, 'event.title': video.title,
+          'event.url': video.url, 'media.thumbnail_url': video.thumbnailUrl };
+      }
     }
     if (result.ok && input.mode === 'post' && input.resendId) this.fixtureResendAttempts.add(attemptKey);
     if (result.ok && previous) previous.messageRemoved = true;
@@ -1757,6 +1813,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     };
     rule.lastReceivedAt = nowIso;
     if (rule.enabled) rule.lastDeliveredAt = nowIso;
+    if (delivery.discordMessageId) this.saveFixtureMessageSnapshot(delivery, rule);
     social.deliveries.unshift(delivery);
     return {
       ok: rule.enabled,

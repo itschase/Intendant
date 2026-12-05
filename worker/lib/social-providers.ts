@@ -18,11 +18,21 @@ import type {
   SocialProviderId,
   SocialSourceRecord,
   SocialSubscriptionStatus,
+  YouTubeSenderName,
   TemplateSampleVariables,
 } from '../../shared/types';
 import type { Env } from '../types';
 
 const textEncoder = new TextEncoder();
+const youtubeSenderNames = { provider: '{{youtube.provider_name}}', channel: '{{youtube.channel_name}}' } as const;
+
+export function storeYouTubeSenderName(choice: YouTubeSenderName): string | null {
+  return choice === 'webhook' ? null : youtubeSenderNames[choice];
+}
+
+function readYouTubeSenderName(value: string | null): YouTubeSenderName {
+  return value === youtubeSenderNames.provider ? 'provider' : value === youtubeSenderNames.channel ? 'channel' : 'webhook';
+}
 
 export interface NormalizedSocialEvent {
   provider: SocialProviderId;
@@ -354,7 +364,9 @@ export function mapSocialRuleRow(row: RawSocialRuleJoinedRow): SocialAlertRuleRe
     senderMode: row.sender_mode,
     webhookId: row.webhook_id,
     senderProfileId: row.sender_profile_id,
-    senderNameOverride: row.sender_name_override,
+    youtubeSenderName: row.provider === 'youtube' ? readYouTubeSenderName(row.sender_name_override) : undefined,
+    senderNameOverride: row.provider === 'youtube' && readYouTubeSenderName(row.sender_name_override) !== 'webhook'
+      ? null : row.sender_name_override,
     senderAvatarOverride: row.sender_avatar_override,
     allowRoleMentions: JSON.parse(row.allow_role_mentions_json) as string[],
     authorFilter: row.author_filter,
@@ -436,10 +448,19 @@ export async function listGuildSocialDeliveries(
               COALESCE(r.provider, evt.provider, 'rss') AS provider,
               d.provider_event_id,
               COALESCE(json_extract(evt.normalized_payload_json, '$.title'), evt.external_event_id, 'Event') AS event_title,
-              d.publication_id, d.status, d.discord_message_id, d.error_message,
-              d.created_at, d.updated_at, p.status AS publication_status, p.is_test
+              d.publication_id, CASE WHEN d.status = 'sent' AND p.status = 'edited' THEN 'edited' ELSE d.status END AS status,
+              d.discord_message_id, d.error_message,
+              d.created_at, CASE WHEN p.status = 'edited' THEN p.updated_at ELSE d.updated_at END AS updated_at,
+              p.status AS publication_status, p.is_test,
+              CASE WHEN d.status IN ('sent','edited') AND p.status IN ('sent','edited')
+                 AND p.actor_user_id = 'system_social' AND p.message_mode = 'components_v2'
+                 AND p.discord_message_id IS NOT NULL AND evt.provider IS NOT NULL
+                 AND (json_type(CASE WHEN json_valid(p.payload_snapshot_json) THEN p.payload_snapshot_json ELSE '{}' END, '$.socialMessage') = 'object'
+                   OR json_type(CASE WHEN json_valid(rev.payload_json) THEN rev.payload_json ELSE '{}' END, '$.socialMessage') = 'object')
+                THEN 1 ELSE 0 END AS can_edit
        FROM social_alert_deliveries d
        LEFT JOIN embed_publications p ON p.id = d.publication_id AND p.guild_id = d.guild_id
+       LEFT JOIN embed_template_revisions rev ON rev.id = p.revision_id AND rev.guild_id = d.guild_id AND rev.template_id = p.template_id
        LEFT JOIN social_alert_rules r ON r.id = d.rule_id
        LEFT JOIN social_provider_events evt ON evt.id = d.provider_event_id
        WHERE d.guild_id = ? AND (? IS NULL OR COALESCE(r.provider, evt.provider, 'rss') = ?)
@@ -460,6 +481,7 @@ export async function listGuildSocialDeliveries(
       status: SocialAlertDeliveryRecord['status'];
       publication_status: string | null;
       is_test: number | null;
+      can_edit: number;
       discord_message_id: string | null;
       error_message: string | null;
       created_at: string;
@@ -478,6 +500,7 @@ export async function listGuildSocialDeliveries(
     status: r.status,
     isTest: r.is_test === 1,
     messageRemoved: r.publication_status === 'deleted',
+    canEdit: r.can_edit === 1,
     discordMessageId: r.discord_message_id,
     errorMessage: r.error_message,
     createdAt: r.created_at,
@@ -868,6 +891,7 @@ export async function dispatchNormalizedSocialEvent(params: {
               r.last_delivered_at, r.last_live_publication_id, r.last_error, r.updated_at,
               s.external_id AS src_external_id, s.handle AS src_handle,
               s.display_name AS src_display_name, s.canonical_url AS src_canonical_url,
+              CASE WHEN json_valid(s.metadata_json) THEN json_extract(s.metadata_json, '$.channelAvatarUrl') END AS src_avatar_url,
               s.subscription_status AS src_subscription_status,
               s.lease_expires_at AS src_lease_expires_at,
               s.last_event_at AS src_last_event_at,
@@ -891,6 +915,7 @@ export async function dispatchNormalizedSocialEvent(params: {
               r.last_delivered_at, r.last_live_publication_id, r.last_error, r.updated_at,
               s.external_id AS src_external_id, s.handle AS src_handle,
               s.display_name AS src_display_name, s.canonical_url AS src_canonical_url,
+              CASE WHEN json_valid(s.metadata_json) THEN json_extract(s.metadata_json, '$.channelAvatarUrl') END AS src_avatar_url,
               s.subscription_status AS src_subscription_status,
               s.lease_expires_at AS src_lease_expires_at,
               s.last_event_at AS src_last_event_at,
@@ -1046,6 +1071,10 @@ export async function dispatchNormalizedSocialEvent(params: {
     }
 
     const allowedRoles = manual && !manual.pingRoles ? [] : JSON.parse(rule.allow_role_mentions_json) as string[];
+    const youtubeName = event.provider === 'youtube' && rule.sender_mode !== 'bot'
+      ? readYouTubeSenderName(rule.sender_name_override) : 'webhook';
+    const namedYouTubeSender = youtubeName !== 'webhook';
+    const channelName = rule.src_display_name !== rule.src_external_id ? rule.src_display_name : event.authorName;
     const pubOut = await publishTemplateRevisionToDiscord({
       env,
       fetcher,
@@ -1061,8 +1090,10 @@ export async function dispatchNormalizedSocialEvent(params: {
       senderMode: rule.sender_mode,
       webhookId: rule.webhook_id,
       senderProfileId: rule.sender_profile_id,
-      senderNameOverride: rule.sender_name_override,
-      senderAvatarOverride: rule.sender_avatar_override,
+      senderNameOverride: youtubeName === 'provider' ? 'YouTube' : youtubeName === 'channel'
+        ? channelName || 'YouTube' : rule.sender_name_override,
+      senderAvatarOverride: namedYouTubeSender ? safeYouTubeChannelAvatar(rule.src_avatar_url) ?? rule.sender_avatar_override
+        : rule.sender_avatar_override,
       allowedRoleIds: allowedRoles,
       variables: buildSocialEventVariables(event),
       youtubeThumbnailUrl: event.provider === 'youtube' ? event.thumbnailUrl : undefined,

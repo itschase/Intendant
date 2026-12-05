@@ -1,4 +1,4 @@
-import { withYouTubeAlertThumbnail } from '../../shared/social-alert-message';
+import { buildSocialAlertDraft, withYouTubeAlertThumbnail } from '../../shared/social-alert-message';
 import { DISCORD_LIMITS, validateAndRenderEmbedDraft, type EmbedValidationResult } from '../../shared/embed-validation';
 import type {
   DestinationChannelOption,
@@ -6,6 +6,7 @@ import type {
   EmbedPublicationRecord,
   EmbedPublicationStatus,
   PublishSenderMode,
+  SocialAlertMessage,
   TemplateSampleVariables,
 } from '../../shared/types';
 import { insertAuditEventIdempotent } from './db';
@@ -172,9 +173,11 @@ function withSocialRolePreamble(rendered: EmbedValidationResult, mode: EmbedMess
   if (mode === 'components_v2') {
     if (rendered.stats.componentCount >= DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX ||
         rendered.stats.v2TextLength + preamble.length > 4000) return null;
+    const components = rendered.discordPayload.components as unknown[];
+    const afterOpeningText = rendered.rendered.componentsV2[0]?.id === 'social-intro' ? 1 : 0;
     return {
       ...rendered.discordPayload,
-      components: [{ type: 10, content: preamble }, ...(rendered.discordPayload.components as unknown[])],
+      components: [...components.slice(0, afterOpeningText), { type: 10, content: preamble }, ...components.slice(afterOpeningText)],
     };
   }
   const content = [preamble, rendered.rendered.content].filter(Boolean).join('\n');
@@ -690,6 +693,8 @@ export async function editPublishedDiscordMessage(params: {
   publicationId: string;
   revisionId?: string | null;
   variables?: TemplateSampleVariables;
+  /** Only the authorized Social Alert delivery route supplies this publication-local draft. */
+  socialOverride?: { message: SocialAlertMessage; youtubeThumbnailUrl?: string };
   actorUserId: string;
   actorLabel: string;
 }): Promise<PublishOutcome> {
@@ -712,7 +717,13 @@ export async function editPublishedDiscordMessage(params: {
     return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Publication record not found.' };
   }
   const existing = mapPublicationRow(pubRow);
-  if (existing.actorUserId === 'system_social' && params.actorUserId !== 'system_social') {
+  const socialEdit = existing.actorUserId === 'system_social';
+  const socialOverride = params.socialOverride;
+  if (socialOverride && (!socialEdit || existing.messageMode !== 'components_v2' ||
+      !['sent', 'edited'].includes(existing.status) || params.revisionId)) {
+    return { ok: false, status: 409, code: 'MESSAGE_NOT_EDITABLE', error: 'This alert does not support an in-place edit.' };
+  }
+  if (socialEdit && params.actorUserId !== 'system_social' && !socialOverride) {
     return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Manual publication not found.' };
   }
   if (!existing.discordMessageId || existing.status === 'deleted') {
@@ -730,7 +741,7 @@ export async function editPublishedDiscordMessage(params: {
     guildId,
     existing.templateId,
     targetRevisionId,
-    params.actorUserId === 'system_social',
+    socialEdit,
   );
   if (!tplBundle || !tplBundle.revision) {
     return {
@@ -754,9 +765,13 @@ export async function editPublishedDiscordMessage(params: {
 
   const mediaAssets = await listGuildMediaAssets(env.DB, guildId, params.appOrigin);
   const nowIso = new Date().toISOString();
+  const socialDraft = socialOverride && buildSocialAlertDraft(socialOverride.message);
+  const draft = socialDraft && socialOverride?.youtubeThumbnailUrl
+    ? withYouTubeAlertThumbnail(socialDraft, socialOverride.youtubeThumbnailUrl, params.variables?.['event.title'])
+    : socialDraft || revision.payload;
   const rendered = validateAndRenderEmbedDraft({
     messageMode: revision.messageMode,
-    draft: revision.payload,
+    draft,
     variables: {
       'server.id': guildId,
       'server.name': params.guildName,
@@ -776,7 +791,6 @@ export async function editPublishedDiscordMessage(params: {
     };
   }
 
-  const socialEdit = existing.actorUserId === 'system_social';
   const editPayload = socialEdit
     ? withSocialRolePreamble(rendered, revision.messageMode, existing.allowedRoleIds.filter((id) => isValidSnowflake(id) && id !== guildId).slice(0, 10))
     : rendered.discordPayload;
@@ -840,7 +854,21 @@ export async function editPublishedDiscordMessage(params: {
       ? 'ambiguous'
       : existing.status;
 
-  await env.DB.prepare(
+  if (socialOverride && editResult.ok) {
+    // Keep the rule revision, history row, and automatic dedupe key intact. This text belongs only to this message.
+    const snapshot = JSON.stringify({
+      discordPayload: editPayload, senderMode: existing.senderMode, messageMode: existing.messageMode,
+      socialMessage: socialOverride.message,
+    });
+    const changed = await env.DB.prepare(
+      "UPDATE embed_publications SET status = 'edited', error_code = NULL, error_message = NULL, " +
+      "actionable_hint = NULL, rendered_summary = ?, payload_snapshot_json = ?, updated_at = ? " +
+      "WHERE guild_id = ? AND id = ? AND status IN ('sent','edited')",
+    ).bind(socialOverride.message.title.slice(0, 200), snapshot, updatedAt, guildId, publicationId).run();
+    if ((changed.meta.changes ?? 0) !== 1) {
+      return { ok: false, status: 409, code: 'MESSAGE_NOT_EDITABLE', error: 'This alert changed or was removed while you were editing.' };
+    }
+  } else if (!socialOverride) await env.DB.prepare(
     `UPDATE embed_publications
      SET revision_id = ?,
          revision_version = ?,
@@ -871,12 +899,13 @@ export async function editPublishedDiscordMessage(params: {
     guildId,
     interactionId: null,
     source: 'dashboard',
-    action: 'embed.edit',
+    action: socialOverride ? 'social.delivery.edit' : 'embed.edit',
     actorUserId: params.actorUserId,
     actorLabel: params.actorLabel,
     outcome: editResult.ok ? 'ok' : 'unavailable',
     summary: editResult.ok
-      ? `Edited published message ${existing.discordMessageId} in #${existing.channelName} using "${template.name}" v${revision.version}.`
+      ? socialOverride ? 'Edited one published social alert in #' + existing.channelName + '.'
+        : `Edited published message ${existing.discordMessageId} in #${existing.channelName} using "${template.name}" v${revision.version}.`
       : `Failed editing published message ${existing.discordMessageId}: ${editResult.error}`,
     detail: {
       publicationId,

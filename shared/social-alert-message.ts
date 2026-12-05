@@ -21,8 +21,10 @@ export function readSocialAlertMessage(value: unknown): SocialAlertMessage | nul
       typeof v.body !== 'string' || v.body.length > 3000 ||
       typeof v.linkLabel !== 'string' || v.linkLabel.length > 80 ||
       typeof v.accentColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(v.accentColor)) return null;
+  if (v.introText !== undefined && (typeof v.introText !== 'string' || v.introText.length > 500)) return null;
   if (v.showThumbnail !== undefined && typeof v.showThumbnail !== 'boolean') return null;
   return { layout: v.layout, title: v.title.trim(), body: v.body.trim(), linkLabel: v.linkLabel.trim(), accentColor: v.accentColor,
+    ...(typeof v.introText === 'string' && v.introText.trim() ? { introText: v.introText.trim() } : {}),
     ...(typeof v.showThumbnail === 'boolean' ? { showThumbnail: v.showThumbnail } : {}) };
 }
 
@@ -37,9 +39,12 @@ export function buildSocialAlertDraft(message: SocialAlertMessage): EmbedMessage
   });
   return {
     socialMessage: message, content: '', embeds: [], linkButtons: [], attachments: [],
-    componentsV2: message.layout === 'card'
-      ? [{ id: 'social-card', type: 'container', accentColorHex: message.accentColor, blocks: components }]
-      : components,
+    componentsV2: [
+      ...(message.introText?.trim() ? [{ id: 'social-intro', type: 'text_display' as const, content: message.introText.trim() }] : []),
+      ...(message.layout === 'card'
+        ? [{ id: 'social-card', type: 'container' as const, accentColorHex: message.accentColor, blocks: components }]
+        : components),
+    ],
   };
 }
 
@@ -76,6 +81,10 @@ export function socialAlertPreviewVars(provider: SocialProviderId): TemplateSamp
     bluesky: ['Example Creator', 'A new post is available', 'https://bsky.app/'],
   };
   const [name, title, url] = data[provider];
-  return { 'event.title': title, 'event.url': url, 'author.name': name, 'source.name': name,
+  return { 'event.title': title, 'event.url': url, 'author.name': name,
+    'source.name': provider === 'youtube' ? 'YouTube' : provider.charAt(0).toUpperCase() + provider.slice(1),
+    'source.handle': '@example', 'event.summary': 'The latest update from ' + name,
+    'event.category': provider === 'youtube' ? 'YouTube Upload' : 'Creator Activity',
+    'event.type': provider === 'youtube' ? 'upload' : 'post', 'timestamp.iso': '2026-01-01T00:00:00Z',
     ...(provider === 'youtube' ? { 'media.thumbnail_url': 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg' } : {}) };
 }

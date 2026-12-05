@@ -2184,6 +2184,15 @@ export default function App({
             })
           }
           onRefresh={() => void loadSocialWorkspace(selectedGuildId)}
+          onCreateManagedSender={async (channelId) => {
+            const existing = socialData?.webhooks.find((item) => item.status === 'active' &&
+              item.managedByIntendant && item.channelId === channelId && item.name === 'YouTube Alerts');
+            if (existing) return existing;
+            const res = await adapter.createManagedWebhook(selectedGuildId, { channelId, name: 'YouTube Alerts' });
+            setSocialData((prev) => prev && prev.guild.id === selectedGuildId ? { ...prev, webhooks: res.webhooks } : prev);
+            setEmbedsData((prev) => prev && prev.guild.id === selectedGuildId ? { ...prev, webhooks: res.webhooks } : prev);
+            return res.webhook;
+          }}
           onCreateRule={async (input) => {
             setMutatingSocial(true);
             setActionError(null);
@@ -2232,7 +2241,7 @@ export default function App({
                 setActionError(msg);
                 toast.error(msg);
               }
-              if (patch.message || patch.channelId || patch.allowRoleMentions) throw err;
+              if (patch.message || patch.channelId || patch.allowRoleMentions || patch.youtubeSenderName !== undefined) throw err;
             } finally {
               setMutatingSocial(false);
             }
@@ -2261,6 +2270,10 @@ export default function App({
           }}
           onLoadDeliveries={adapter.getSocialDeliveries ? (page, provider, includeRemoved) =>
             adapter.getSocialDeliveries!(selectedGuildId, page, provider, includeRemoved) : undefined}
+          onLoadDeliveryMessage={adapter.getSocialDeliveryMessage ? (id) =>
+            adapter.getSocialDeliveryMessage!(selectedGuildId, id) : undefined}
+          onSaveDeliveryMessage={adapter.updateSocialDeliveryMessage ? (id, message) =>
+            adapter.updateSocialDeliveryMessage!(selectedGuildId, id, message) : undefined}
           onRemoveDeliveryMessages={adapter.removeSocialDeliveryMessages ? (ids) =>
             adapter.removeSocialDeliveryMessages!(selectedGuildId, ids) : undefined}
           onRemoveDeliveryMessage={adapter.deleteSocialDeliveryMessage ? async (deliveryId) => {

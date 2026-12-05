@@ -7,6 +7,7 @@ import type {
   PublishSenderMode,
   SocialProviderId,
   SocialAlertRuleRecord,
+  YouTubeSenderName,
   SocialDeliveryRemoveResult,
   SocialWorkspaceResponse,
 } from '../../shared/types';
@@ -46,6 +47,7 @@ import {
   type NormalizedSocialEvent,
   parseYouTubeAtomNotification,
   pollSocialSourceNow,
+  storeYouTubeSenderName,
   type RawSocialSourceRow,
   resolveSocialSourceInput,
   verifyTwitchEventSubRequest,
@@ -63,6 +65,7 @@ const VALID_PROVIDERS = new Set<SocialProviderId>([
   'github',
   'bluesky',
 ]);
+const YOUTUBE_SENDER_NAMES = new Set<YouTubeSenderName>(['provider', 'channel', 'webhook']);
 const VALID_SENDER_MODES = new Set<PublishSenderMode>(['bot', 'managed_webhook', 'existing_webhook']);
 
 async function checkSocialDestination(
@@ -287,6 +290,17 @@ export async function handleCreateSocialRule(
   const destinationError = await checkSocialDestination(env, guildId, auth.session.user_id, authz.guild, channelId, fetcher);
   if (destinationError) return destinationError;
 
+  if (body.youtubeSenderName !== undefined && (provider !== 'youtube' || !YOUTUBE_SENDER_NAMES.has(body.youtubeSenderName as YouTubeSenderName))) {
+    return errorResponse(400, 'Choose a YouTube sender name.', 'INVALID_RULE_CONFIG');
+  }
+  if (senderMode !== 'bot') {
+    const hooks = await listGuildWebhooks(env.DB, guildId);
+    if (!hooks.some((hook) => hook.id === body.webhookId && hook.status === 'active' &&
+      hook.channelId === channelId && hook.managedByIntendant === (senderMode === 'managed_webhook'))) {
+      return errorResponse(400, 'Choose an active webhook for this channel or send as Intendant.', 'INVALID_RULE_WEBHOOK');
+    }
+  }
+
   // Older clients can copy a manual revision, but the rule never follows it.
   const legacy = templateId && body.message === undefined
     ? (await getGuildTemplateAndRevision(env.DB, guildId, templateId,
@@ -390,9 +404,9 @@ export async function handleCreateSocialRule(
       senderMode,
       typeof body.webhookId === 'string' ? body.webhookId : null,
       typeof body.senderProfileId === 'string' ? body.senderProfileId : null,
-      typeof body.senderNameOverride === 'string' && body.senderNameOverride.trim()
-        ? body.senderNameOverride.trim().slice(0, 80)
-        : null,
+      body.youtubeSenderName !== undefined ? storeYouTubeSenderName(body.youtubeSenderName as YouTubeSenderName)
+        : typeof body.senderNameOverride === 'string' && body.senderNameOverride.trim()
+          ? body.senderNameOverride.trim().slice(0, 80) : null,
       typeof body.senderAvatarOverride === 'string' && body.senderAvatarOverride.trim()
         ? body.senderAvatarOverride.trim()
         : null,
@@ -466,6 +480,7 @@ export async function handleUpdateOrDeleteSocialRule(
       sender_mode: PublishSenderMode;
       webhook_id: string | null;
       sender_profile_id: string | null;
+      sender_name_override: string | null;
       cooldown_seconds: number;
       offline_edit_enabled: number;
       author_filter: string | null;
@@ -504,6 +519,9 @@ export async function handleUpdateOrDeleteSocialRule(
     return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON');
   }
 
+  if (body.youtubeSenderName !== undefined && (existing.provider !== 'youtube' || !YOUTUBE_SENDER_NAMES.has(body.youtubeSenderName as YouTubeSenderName))) {
+    return errorResponse(400, 'Choose a YouTube sender name.', 'INVALID_RULE_CONFIG');
+  }
   const nextEnabled = typeof body.enabled === 'boolean' ? (body.enabled ? 1 : 0) : existing.enabled;
   const nextName = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : existing.name;
   if (body.channelId !== undefined && (typeof body.channelId !== 'string' || !isValidSnowflake(body.channelId))) {
@@ -557,7 +575,7 @@ export async function handleUpdateOrDeleteSocialRule(
          thread_id = CASE WHEN ? THEN NULL ELSE thread_id END,
          last_live_publication_id = CASE WHEN ? THEN NULL ELSE last_live_publication_id END,
          template_id = ?, revision_id = ?, sender_mode = ?,
-         webhook_id = ?, sender_profile_id = ?, cooldown_seconds = ?,
+         webhook_id = ?, sender_profile_id = ?, sender_name_override = ?, cooldown_seconds = ?,
          offline_edit_enabled = ?, author_filter = ?, keyword_filters_json = ?,
          allow_role_mentions_json = ?, updated_by_user_id = ?, updated_at = ?
      WHERE guild_id = ? AND id = ?`,
@@ -576,6 +594,7 @@ export async function handleUpdateOrDeleteSocialRule(
       Object.prototype.hasOwnProperty.call(body, 'senderProfileId')
         ? (typeof body.senderProfileId === 'string' ? body.senderProfileId : null)
         : existing.sender_profile_id,
+      body.youtubeSenderName !== undefined ? storeYouTubeSenderName(body.youtubeSenderName as YouTubeSenderName) : existing.sender_name_override,
       nextCooldown,
       nextOfflineEdit,
       Object.prototype.hasOwnProperty.call(body, 'authorFilter')

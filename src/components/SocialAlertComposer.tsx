@@ -19,19 +19,27 @@ interface ComposerProps {
   ruleId?: string;
   sourceName?: string;
   sourceHandle?: string;
+  sourceAvatarUrl?: string | null;
   senderName?: string;
   senderAvatarUrl?: string | null;
+  previewRoles?: Array<{ id: string; name: string }>;
+  previewVariables?: TemplateSampleVariables;
   onLoadUploads?: (ruleId: string) => Promise<YouTubeUploadList>;
 }
 
 const TOKENS = [
   ['Creator', '{{author.name}}'],
   ['Provider', '{{source.name}}'],
+  ['Handle', '{{source.handle}}'],
   ['Title', '{{event.title}}'],
+  ['Summary', '{{event.summary}}'],
   ['Link', '{{event.url}}'],
 ] as const;
 
-export function SocialAlertComposer({ provider, value, onChange, ruleId, sourceName, sourceHandle, senderName = 'Intendant', senderAvatarUrl, onLoadUploads }: ComposerProps) {
+export function SocialAlertComposer({
+  provider, value, onChange, ruleId, sourceName, sourceHandle, sourceAvatarUrl,
+  senderName = 'Intendant', senderAvatarUrl, previewRoles = [], previewVariables, onLoadUploads,
+}: ComposerProps) {
   const id = useId();
   const [panel, setPanel] = useState<'compose' | 'preview'>('compose');
   const [uploads, setUploads] = useState<YouTubeUploadList['videos']>([]);
@@ -39,10 +47,11 @@ export function SocialAlertComposer({ provider, value, onChange, ruleId, sourceN
   const [selection, setSelection] = useState('');
   const load = useRef(onLoadUploads);
   const pending = useRef<Promise<YouTubeUploadList> | null>(null);
+  const intro = useRef<HTMLTextAreaElement>(null);
   const heading = useRef<HTMLInputElement>(null);
   const body = useRef<HTMLTextAreaElement>(null);
-  const insertTarget = useRef<'title' | 'body'>('body');
-  const canLoad = provider === 'youtube' && Boolean(ruleId && onLoadUploads);
+  const insertTarget = useRef<'introText' | 'title' | 'body'>('body');
+  const canLoad = !previewVariables && provider === 'youtube' && Boolean(ruleId && onLoadUploads);
 
   useEffect(() => {
     if (!canLoad || !ruleId || !load.current) return;
@@ -58,12 +67,18 @@ export function SocialAlertComposer({ provider, value, onChange, ruleId, sourceN
   }, [canLoad, ruleId]);
 
   const video = uploads.find((item) => item.id === selection);
-  const sample: TemplateSampleVariables = { ...socialAlertPreviewVars(provider), 'source.name': provider.charAt(0).toUpperCase() + provider.slice(1) };
-  const variables: TemplateSampleVariables = video ? {
+  const templateSample = socialAlertPreviewVars(provider);
+  const sample: TemplateSampleVariables = {
+    ...templateSample,
+    'source.name': provider === 'youtube' ? 'YouTube' : provider.charAt(0).toUpperCase() + provider.slice(1),
+    'source.handle': sourceHandle || '@examplecreator',
+    'author.name': sourceName || templateSample['author.name'],
+    'author.avatar_url': sourceAvatarUrl ?? '',
+    'event.summary': sourceName ? 'New update from ' + sourceName : 'A preview of the latest update.',
+  };
+  const variables: TemplateSampleVariables = previewVariables ?? (video ? {
     ...sample,
-    'source.handle': sourceHandle || '',
-    'author.name': video.authorName || sourceName || sample['author.name'],
-    'author.avatar_url': '',
+    'author.name': video.authorName || sample['author.name'],
     'event.title': video.title,
     'event.summary': 'Upload by ' + video.authorName,
     'event.category': 'YouTube Upload',
@@ -72,7 +87,7 @@ export function SocialAlertComposer({ provider, value, onChange, ruleId, sourceN
     'media.thumbnail_url': video.thumbnailUrl,
     'media.image_url': '',
     'timestamp.iso': video.publishedAt,
-  } : sample;
+  } : sample);
   const draft = buildSocialAlertDraft(value);
   const validation = validateAndRenderEmbedDraft({
     messageMode: 'components_v2',
@@ -83,12 +98,12 @@ export function SocialAlertComposer({ provider, value, onChange, ruleId, sourceN
 
   function insertVariable(token: string) {
     const field = insertTarget.current;
-    const input = field === 'title' ? heading.current : body.current;
-    const original = value[field];
+    const input = field === 'title' ? heading.current : field === 'introText' ? intro.current : body.current;
+    const original = value[field] ?? '';
     const start = input?.selectionStart ?? original.length;
     const end = input?.selectionEnd ?? start;
     const updated = original.slice(0, start) + token + original.slice(end);
-    if (updated.length > (field === 'title' ? 250 : 3000)) return;
+    if (updated.length > (field === 'title' ? 250 : field === 'introText' ? 500 : 3000)) return;
     set({ [field]: updated });
     requestAnimationFrame(() => {
       input?.focus();
@@ -122,6 +137,16 @@ export function SocialAlertComposer({ provider, value, onChange, ruleId, sourceN
             </div>
             <Button className="justify-self-start" type="button" variant="outline"
               onClick={() => onChange(socialMessagePreset(provider, value.layout))}>Reset to preset</Button>
+          </div>
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-1">
+              <Label htmlFor={id + '-intro'}>Text above the alert <span className="text-xs font-normal text-muted-foreground">(optional)</span></Label>
+              <span className="text-xs text-muted-foreground tabular-nums">{(value.introText ?? '').length}/500</span>
+            </div>
+            <Textarea ref={intro} id={id + '-intro'} aria-describedby={id + '-intro-hint'} value={value.introText ?? ''}
+              maxLength={500} rows={2} placeholder="Add a short note…" onFocus={() => { insertTarget.current = 'introText'; }}
+              onChange={(event) => set({ introText: event.target.value })} />
+            <p id={id + '-intro-hint'} className="text-xs text-muted-foreground text-pretty">This note appears before any role mentions and the alert itself.</p>
           </div>
           <div className="min-w-0 space-y-1.5">
             <Label htmlFor={id + '-heading'}>Heading</Label>
@@ -164,7 +189,7 @@ export function SocialAlertComposer({ provider, value, onChange, ruleId, sourceN
         <div id={id + '-preview'} className={cn('min-w-0 space-y-3 bg-muted/20 p-3 sm:p-4 lg:block lg:border-l lg:border-border', panel !== 'preview' && 'hidden')}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-medium">Discord preview</p>
-            <Badge variant="outline">{video ? 'Public upload' : 'Example data'}</Badge>
+            <Badge variant="outline">{previewVariables ? 'Sent event' : video ? 'Public upload' : 'Example data'}</Badge>
           </div>
           {uploads.length ? (
             <div className="min-w-0 space-y-1.5">
@@ -176,16 +201,16 @@ export function SocialAlertComposer({ provider, value, onChange, ruleId, sourceN
                 </SelectContent>
               </Select>
             </div>
-          ) : (
+          ) : !previewVariables ? (
             <p className="text-xs text-muted-foreground" role="status">
               {canLoad && uploadState === 'initial' ? 'Looking up recent uploads. Example shown for now.'
                 : uploadState === 'unavailable' ? 'Could not load recent uploads. Previewing with an example.'
                   : canLoad ? 'No recent public upload available. Previewing with an example.'
                   : 'Example only. Live alerts use the actual event.'}
             </p>
-          )}
+          ) : null}
           <EmbedPreview messageMode="components_v2" validation={validation} senderName={senderName} senderAvatarUrl={senderAvatarUrl}
-            previewWidth="desktop" onPreviewWidthChange={() => {}} socialComposer />
+            previewWidth="desktop" onPreviewWidthChange={() => {}} socialComposer previewSocialRoles={previewRoles} />
         </div>
       </div>
     </section>

@@ -830,7 +830,10 @@ export interface SocialSourceRecord {
   lastError: string | null;
 }
 
+export type YouTubeSenderName = 'provider' | 'channel' | 'webhook';
+
 export interface SocialAlertMessage {
+  introText?: string;
   layout: 'card' | 'compact';
   title: string;
   body: string;
@@ -869,6 +872,7 @@ export interface SocialAlertRuleRecord {
   lastDeliveredAt: string | null;
   lastError: string | null;
   source: SocialSourceRecord;
+  youtubeSenderName?: YouTubeSenderName;
   updatedAt: string;
 }
 
@@ -882,6 +886,7 @@ export interface SocialAlertDeliveryRecord {
   eventTitle: string;
   isTest?: boolean;
   messageRemoved?: boolean;
+  canEdit?: boolean;
   publicationId: string | null;
   status:
     | 'pending'
@@ -898,6 +903,17 @@ export interface SocialAlertDeliveryRecord {
   errorMessage: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface SocialDeliveryMessageDetails {
+  deliveryId: string;
+  message: SocialAlertMessage;
+  provider: SocialProviderId;
+  eventTitle: string;
+  channelName: string;
+  previewVariables?: TemplateSampleVariables;
+  senderName?: string;
+  senderAvatarUrl?: string | null;
 }
 
 export interface SocialDeliveryPage {

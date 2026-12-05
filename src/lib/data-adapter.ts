@@ -1,4 +1,4 @@
-import type { SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -309,6 +309,7 @@ export interface IntendantAdapter {
       message?: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId?: string | null;
+      youtubeSenderName?: import('../../shared/types').YouTubeSenderName;
       senderProfileId?: string | null;
       senderNameOverride?: string | null;
       senderAvatarOverride?: string | null;
@@ -332,6 +333,7 @@ export interface IntendantAdapter {
       message: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId: string | null;
+      youtubeSenderName: import('../../shared/types').YouTubeSenderName;
       senderProfileId: string | null;
       cooldownSeconds: number;
       offlineEditEnabled: boolean;
@@ -346,6 +348,8 @@ export interface IntendantAdapter {
   ): Promise<{ ok: boolean; rules: SocialAlertRuleRecord[] }>;
   getYouTubeUploads?(guildId: string, ruleId: string): Promise<YouTubeUploadList>;
   getSocialDeliveries?(guildId: string, page: number, provider?: SocialProviderId, includeRemoved?: boolean): Promise<SocialDeliveryPage>;
+  getSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<SocialDeliveryMessageDetails>;
+  updateSocialDeliveryMessage?(guildId: string, deliveryId: string, message: SocialAlertMessage): Promise<SocialDeliveryMessageDetails>;
   removeSocialDeliveryMessages?(guildId: string, ids: string[]): Promise<SocialDeliveryRemoveResult>;
   deleteSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }>;
   sendYouTubeUpload?(guildId: string, ruleId: string, input: YouTubeUploadSendInput): Promise<YouTubeUploadSendResult>;

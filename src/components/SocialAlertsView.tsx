@@ -16,8 +16,10 @@ import {
 import { readSocialAlertMessage, socialMessagePreset } from '../../shared/social-alert-message';
 import { SocialAlertComposer } from '@/components/SocialAlertComposer';
 import type {
+  GuildWebhookRecord,
   PublishSenderMode,
   SocialAlertMessage,
+  SocialDeliveryMessageDetails,
   SocialDeliveryPage,
   SocialDeliveryRemoveResult,
   SocialAlertRuleRecord,
@@ -62,6 +64,8 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatLocalTime } from '@/lib/audit-format';
 
+type YouTubeSenderName = NonNullable<SocialAlertRuleRecord['youtubeSenderName']>;
+
 interface SocialAlertsViewProps {
   workspace: SocialWorkspaceResponse | null;
   loading: boolean;
@@ -86,6 +90,7 @@ interface SocialAlertsViewProps {
     senderMode: PublishSenderMode;
     webhookId?: string | null;
     senderProfileId?: string | null;
+    youtubeSenderName?: YouTubeSenderName;
     allowRoleMentions?: string[];
     authorFilter?: string | null;
     keywordFilters?: string[];
@@ -103,11 +108,15 @@ interface SocialAlertsViewProps {
       allowRoleMentions: string[];
       senderMode: PublishSenderMode;
       webhookId: string | null;
+      youtubeSenderName: YouTubeSenderName;
     }>,
   ) => Promise<void>;
+  onCreateManagedSender?: (channelId: string) => Promise<GuildWebhookRecord>;
   onDeleteRule: (ruleId: string) => Promise<void>;
   onTestRule: (ruleId: string) => Promise<void>;
   onLoadUploads?: (ruleId: string) => Promise<YouTubeUploadList>;
+  onLoadDeliveryMessage?: (deliveryId: string) => Promise<SocialDeliveryMessageDetails>;
+  onSaveDeliveryMessage?: (deliveryId: string, message: SocialAlertMessage) => Promise<SocialDeliveryMessageDetails>;
   onRemoveDeliveryMessage?: (deliveryId: string) => Promise<void>;
   onLoadDeliveries?: (page: number, provider?: SocialProviderId, includeRemoved?: boolean) => Promise<SocialDeliveryPage>;
   onRemoveDeliveryMessages?: (ids: string[]) => Promise<SocialDeliveryRemoveResult>;
@@ -167,9 +176,12 @@ function SocialAlertsBody({
   onRefresh,
   onCreateRule,
   onUpdateRule,
+  onCreateManagedSender,
   onDeleteRule,
   onTestRule,
   onLoadUploads,
+  onLoadDeliveryMessage,
+  onSaveDeliveryMessage,
   onRemoveDeliveryMessage,
   onRemoveDeliveryMessages,
   onLoadDeliveries,
@@ -187,15 +199,6 @@ function SocialAlertsBody({
   const [deliveryRule, setDeliveryRule] = useState<SocialAlertRuleRecord | null>(null);
   const [editingRule, setEditingRule] = useState<SocialAlertRuleRecord | null>(null);
   const [editMessage, setEditMessage] = useState<SocialAlertMessage>(socialMessagePreset('youtube'));
-  const senderForPreview = (mode: PublishSenderMode, webhookId: string | null, profileId: string | null, name?: string | null, avatar?: string | null) => {
-    if (mode === 'bot') return { senderName: 'Intendant' };
-    const webhook = workspace.webhooks.find((item) => item.id === webhookId);
-    const profile = workspace.senderProfiles.find((item) => item.id === profileId);
-    return {
-      senderName: name || profile?.name || webhook?.name || 'Webhook',
-      senderAvatarUrl: avatar || (profile ? profile.avatarUrl : webhook?.avatarUrl),
-    };
-  };
   const [editError, setEditError] = useState<string | null>(null);
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
 
@@ -204,9 +207,9 @@ function SocialAlertsBody({
   const [ruleName, setRuleName] = useState('');
   const [channelId, setChannelId] = useState(primaryChannels[0]?.id ?? '');
   const [message, setMessage] = useState<SocialAlertMessage>(() => socialMessagePreset(initialProvider));
-  const [senderMode, setSenderMode] = useState<PublishSenderMode>('bot');
-  const [webhookId, setWebhookId] = useState(workspace.webhooks[0]?.id ?? 'none');
+  const [webhookId, setWebhookId] = useState('bot');
   const [senderProfileId, setSenderProfileId] = useState('none');
+  const [youtubeSenderName, setYouTubeSenderName] = useState<YouTubeSenderName>('webhook');
   const [authorFilter, setAuthorFilter] = useState('');
   const [keywordInput, setKeywordInput] = useState('');
   const [cooldownSeconds, setCooldownSeconds] = useState('300');
@@ -216,6 +219,9 @@ function SocialAlertsBody({
   const [sourceError, setSourceError] = useState<string | null>(null);
 
   const selectedCapability = workspace.capabilities.find((c) => c.provider === provider);
+  const wizardWebhooks = workspace.webhooks.filter((hook) => hook.status === 'active' && hook.channelId === channelId);
+  const wizardWebhook = wizardWebhooks.find((hook) => hook.id === webhookId);
+  const wizardSenderMode: PublishSenderMode = wizardWebhook ? wizardWebhook.managedByIntendant ? 'managed_webhook' : 'existing_webhook' : 'bot';
 
   const filteredRules = providerFilter
     ? workspace.rules.filter((r) => r.provider === providerFilter)
@@ -247,9 +253,10 @@ function SocialAlertsBody({
         channelId,
         channelName: ch?.name,
         message: normalized,
-        senderMode,
-        webhookId: senderMode === 'bot' || webhookId === 'none' ? null : webhookId,
-        senderProfileId: senderProfileId === 'none' ? null : senderProfileId,
+        senderMode: wizardSenderMode,
+        webhookId: wizardWebhook?.id ?? null,
+        senderProfileId: !wizardWebhook || senderProfileId === 'none' || (provider === 'youtube' && youtubeSenderName !== 'webhook') ? null : senderProfileId,
+        youtubeSenderName: provider === 'youtube' && wizardWebhook ? youtubeSenderName : undefined,
         allowRoleMentions,
         authorFilter: authorFilter.trim() || null,
         keywordFilters: keywordInput
@@ -343,7 +350,9 @@ function SocialAlertsBody({
               const showUploads = rule.provider === 'youtube' && onLoadUploads && onSendUpload;
               const feedUrl = rule.provider === 'youtube'
                 ? 'https://www.youtube.com/xml/feeds/videos.xml?channel_id=' + encodeURIComponent(rule.source.externalId) : null;
-              const sender = rule.senderNameOverride || (rule.senderMode === 'bot' ? 'Intendant bot' : 'Webhook');
+              const sender = senderForPreview(workspace, rule.senderMode, rule.webhookId, rule.senderProfileId,
+                rule.senderNameOverride, rule.senderAvatarOverride, rule.provider === 'youtube' ? rule.youtubeSenderName : undefined,
+                sourceName, rule.source.avatarUrl).senderName;
               const layout = rule.message?.layout === 'card' ? 'Alert card' : rule.message?.layout === 'compact' ? 'Compact update' : 'Saved layout';
               const subscription = rule.source.subscriptionStatus;
 
@@ -473,7 +482,8 @@ function SocialAlertsBody({
       </Card>
 
       <SocialDeliveryHistory guildName={workspace.guild.name} latest={workspace.deliveries} provider={providerFilter}
-        onLoadPage={onLoadDeliveries} onRemove={onRemoveDeliveryMessages} onRemoveOne={onRemoveDeliveryMessage} />
+        onLoadPage={onLoadDeliveries} onRemove={onRemoveDeliveryMessages} onRemoveOne={onRemoveDeliveryMessage}
+        onLoadMessage={onLoadDeliveryMessage} onSaveMessage={onSaveDeliveryMessage} />
 
       <Card>
         <CardHeader>
@@ -573,7 +583,7 @@ function SocialAlertsBody({
               </div>
               <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-channel">Discord destination channel</Label>
-                <Select value={channelId} onValueChange={setChannelId}>
+                <Select value={channelId} onValueChange={(next) => { setChannelId(next); setWebhookId('bot'); }}>
                   <SelectTrigger className="w-full" id="rule-channel">
                     <SelectValue placeholder="Choose channel" />
                   </SelectTrigger>
@@ -588,59 +598,46 @@ function SocialAlertsBody({
               </div>
             </div>
 
-            <SocialAlertComposer key={provider} provider={provider} value={message} onChange={setMessage}
-              {...senderForPreview(senderMode, webhookId, senderProfileId)} />
-            <AlertRolePicker roles={workspace.roles} selected={allowRoleMentions} onChange={setAllowRoleMentions} />
-            <details className="space-y-3 rounded-md border border-border p-3">
-              <summary className="cursor-pointer text-sm font-medium">Advanced delivery settings</summary>
-              <div className="min-w-0 space-y-1">
-                <Label htmlFor="rule-sender-mode">Sender identity</Label>
-                <Select
-                  value={senderMode}
-                  onValueChange={(v) => setSenderMode(v as PublishSenderMode)}
-                >
-                  <SelectTrigger className="w-full" id="rule-sender-mode">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="bot">Send as Intendant (bot)</SelectItem>
-                    <SelectItem value="managed_webhook">Managed webhook</SelectItem>
-                    <SelectItem value="existing_webhook">Verified webhook</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-            {senderMode !== 'bot' ? (
+            <fieldset className="space-y-3 rounded-md border border-border p-3">
+              <legend className="px-1 text-sm font-medium">Discord sender</legend>
               <div className="grid gap-3 sm:grid-cols-2">
-                <Select value={webhookId} onValueChange={setWebhookId}>
-                  <SelectTrigger className="w-full" aria-label="Webhook">
-                    <SelectValue placeholder="Select webhook" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">Select webhook</SelectItem>
-                    {workspace.webhooks.map((w) => (
-                      <SelectItem key={w.id} value={w.id}>
-                        {w.name} (#{w.channelName})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                <Select value={senderProfileId} onValueChange={setSenderProfileId}>
-                  <SelectTrigger className="w-full" aria-label="Sender profile">
-                    <SelectValue placeholder="Default sender profile" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">Webhook default</SelectItem>
-                    {workspace.senderProfiles.map((sp) => (
-                      <SelectItem key={sp.id} value={sp.id}>
-                        {sp.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <div className="min-w-0 space-y-1.5">
+                  <Label htmlFor="rule-sender">Sender identity</Label>
+                  <Select value={wizardWebhook?.id ?? 'bot'} onValueChange={setWebhookId}>
+                    <SelectTrigger className="w-full" id="rule-sender"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="bot">Intendant bot</SelectItem>
+                      {wizardWebhooks.map((hook) => <SelectItem key={hook.id} value={hook.id}>{hook.name} (webhook)</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  {provider === 'youtube' && !wizardWebhooks.length ? (
+                    <p className="text-xs text-muted-foreground text-pretty">Add a webhook for this channel in Embed Studio to use YouTube branding.</p>
+                  ) : null}
+                </div>
+                {provider === 'youtube' && wizardWebhook ? (
+                  <YouTubeSenderPicker id="rule-youtube-sender" value={youtubeSenderName} onChange={setYouTubeSenderName} />
+                ) : null}
+                {wizardWebhook && (provider !== 'youtube' || youtubeSenderName === 'webhook') && workspace.senderProfiles.length ? (
+                  <div className="min-w-0 space-y-1.5">
+                    <Label htmlFor="rule-sender-profile">Sender profile</Label>
+                    <Select value={senderProfileId} onValueChange={setSenderProfileId}>
+                      <SelectTrigger className="w-full" id="rule-sender-profile"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">Webhook default</SelectItem>
+                        {workspace.senderProfiles.map((profile) => <SelectItem key={profile.id} value={profile.id}>{profile.name}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-
+            </fieldset>
+            <AlertRolePicker roles={workspace.roles} selected={allowRoleMentions} onChange={setAllowRoleMentions} />
+            <SocialAlertComposer key={provider} provider={provider} value={message} onChange={setMessage}
+              previewRoles={workspace.roles.filter((role) => allowRoleMentions.includes(role.id))}
+              {...senderForPreview(workspace, wizardSenderMode, wizardWebhook?.id ?? null, senderProfileId,
+                undefined, undefined, provider === 'youtube' ? youtubeSenderName : undefined)} />
+            <details className="space-y-3 rounded-md border border-border p-3">
+              <summary className="cursor-pointer text-sm font-medium select-none">Advanced delivery settings</summary>
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-author-filter">Author filter</Label>
@@ -698,7 +695,7 @@ function SocialAlertsBody({
 
       {deliveryRule ? (
         <EditAlertDelivery rule={deliveryRule} workspace={workspace} mutating={mutating}
-          onClose={() => setDeliveryRule(null)} onSave={onUpdateRule} />
+          onClose={() => setDeliveryRule(null)} onSave={onUpdateRule} onCreateManagedSender={onCreateManagedSender} />
       ) : null}
 
       <Dialog open={Boolean(editingRule)} onOpenChange={(open) => { if (!open) setEditingRule(null); }}>
@@ -711,8 +708,13 @@ function SocialAlertsBody({
             </DialogDescription>
           </DialogHeader>
           {editingRule ? <SocialAlertComposer key={editingRule.id} provider={editingRule.provider} value={editMessage} onChange={setEditMessage}
-            ruleId={editingRule.id} sourceName={editingRule.source.displayName} sourceHandle={editingRule.source.handle} onLoadUploads={onLoadUploads}
-            {...senderForPreview(editingRule.senderMode, editingRule.webhookId, editingRule.senderProfileId, editingRule.senderNameOverride, editingRule.senderAvatarOverride)} /> : null}
+            ruleId={editingRule.id} sourceName={editingRule.source.displayName} sourceHandle={editingRule.source.handle}
+            sourceAvatarUrl={editingRule.source.avatarUrl} onLoadUploads={onLoadUploads}
+            previewRoles={workspace.roles.filter((role) => editingRule.allowRoleMentions.includes(role.id))}
+            {...senderForPreview(workspace, editingRule.senderMode, editingRule.webhookId, editingRule.senderProfileId,
+              editingRule.senderNameOverride, editingRule.senderAvatarOverride,
+              editingRule.provider === 'youtube' ? editingRule.youtubeSenderName : undefined,
+              editingRule.source.displayName, editingRule.source.avatarUrl)} /> : null}
           {editError ? <p role="alert" className="text-sm text-destructive">{editError}</p> : null}
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditingRule(null)}>Cancel</Button>
@@ -784,25 +786,87 @@ function AlertRolePicker({ roles, selected, onChange }: {
   );
 }
 
-function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave }: {
+function senderForPreview(
+  workspace: SocialWorkspaceResponse, mode: PublishSenderMode, webhookId: string | null, profileId: string | null,
+  name?: string | null, avatar?: string | null, youtube?: YouTubeSenderName, creatorName?: string, creatorAvatar?: string | null,
+) {
+  if (mode === 'bot') return { senderName: 'Intendant', senderAvatarUrl: null };
+  const webhook = workspace.webhooks.find((item) => item.id === webhookId);
+  const profile = workspace.senderProfiles.find((item) => item.id === profileId);
+  const defaultAvatar = avatar || (profile ? profile.avatarUrl : webhook?.avatarUrl) || null;
+  if (youtube === 'channel' || youtube === 'provider') return {
+    senderName: youtube === 'provider' ? 'YouTube' : creatorName || 'YouTube channel',
+    senderAvatarUrl: creatorAvatar || defaultAvatar,
+  };
+  return { senderName: name || profile?.name || webhook?.name || 'Webhook', senderAvatarUrl: defaultAvatar };
+}
+
+function YouTubeSenderPicker({ id, value, onChange }: {
+  id: string;
+  value: YouTubeSenderName;
+  onChange: (name: YouTubeSenderName) => void;
+}) {
+  return (
+    <div className="min-w-0 space-y-1.5">
+      <Label htmlFor={id}>YouTube webhook branding</Label>
+      <Select value={value} onValueChange={(next) => onChange(next as YouTubeSenderName)}>
+        <SelectTrigger id={id} className="w-full" aria-describedby={id + '-hint'}><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="webhook">Webhook default</SelectItem>
+          <SelectItem value="provider">YouTube</SelectItem>
+          <SelectItem value="channel">YouTube channel name</SelectItem>
+        </SelectContent>
+      </Select>
+      <p id={id + '-hint'} className="text-xs text-muted-foreground text-pretty">
+        {value === 'webhook' ? 'Use the saved webhook identity.' : 'Use the YouTube channel avatar when available.'}
+      </p>
+    </div>
+  );
+}
+
+function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave, onCreateManagedSender }: {
   rule: SocialAlertRuleRecord;
   workspace: SocialWorkspaceResponse;
   mutating: boolean;
   onClose: () => void;
   onSave: SocialAlertsViewProps['onUpdateRule'];
+  onCreateManagedSender?: SocialAlertsViewProps['onCreateManagedSender'];
 }) {
   const [channelId, setChannelId] = useState(rule.channelId);
   const [roles, setRoles] = useState(rule.allowRoleMentions.slice(0, 10));
   const [sender, setSender] = useState(rule.senderMode === 'bot' ? 'bot' : rule.webhookId ?? 'bot');
+  const [youtubeSenderName, setYouTubeSenderName] = useState<YouTubeSenderName>(rule.youtubeSenderName ?? 'webhook');
   const [error, setError] = useState<string | null>(null);
+  const [creatingWebhook, setCreatingWebhook] = useState(false);
+  const [localWebhook, setLocalWebhook] = useState<GuildWebhookRecord | null>(null);
   const channels = workspace.availableChannels.filter((channel) => !channel.isThread);
-  const webhooks = workspace.webhooks.filter((hook) => hook.status === 'active' && hook.channelId === channelId);
+  const allWebhooks = localWebhook && !workspace.webhooks.some((hook) => hook.id === localWebhook.id)
+    ? [...workspace.webhooks, localWebhook] : workspace.webhooks;
+  const webhooks = allWebhooks.filter((hook) => hook.status === 'active' && hook.channelId === channelId);
   const selectedHook = webhooks.find((hook) => hook.id === sender);
+  const previewSender = senderForPreview({ ...workspace, webhooks: allWebhooks }, sender === 'bot' ? 'bot' : selectedHook?.managedByIntendant ? 'managed_webhook' : 'existing_webhook',
+    sender === 'bot' ? null : sender, rule.senderProfileId, rule.senderNameOverride, rule.senderAvatarOverride,
+    rule.provider === 'youtube' ? youtubeSenderName : undefined, rule.source.displayName, rule.source.avatarUrl);
   const selectedChannel = channels.find((channel) => channel.id === channelId);
   const currentMissing = !channels.some((channel) => channel.id === rule.channelId);
   const valid = (channelId === rule.channelId || !!selectedChannel) && (sender === 'bot' || !!selectedHook || (sender === rule.webhookId && channelId === rule.channelId));
+  async function createWebhook() {
+    if (!selectedChannel || !onCreateManagedSender || creatingWebhook || mutating) return;
+    setError(null);
+    setCreatingWebhook(true);
+    try {
+      const created = await onCreateManagedSender(selectedChannel.id);
+      setLocalWebhook(created);
+      if (sender === 'bot') setYouTubeSenderName('provider');
+      setSender(created.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create this channel webhook.');
+    } finally {
+      setCreatingWebhook(false);
+    }
+  }
   async function save() {
-    if (!valid) return;
+    if (!valid || creatingWebhook) return;
     setError(null);
     try {
       const patch: Parameters<SocialAlertsViewProps['onUpdateRule']>[1] = { allowRoleMentions: roles };
@@ -814,6 +878,7 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave }: {
         patch.senderMode = sender === 'bot' ? 'bot' : selectedHook?.managedByIntendant ? 'managed_webhook' : 'existing_webhook';
         patch.webhookId = sender === 'bot' ? null : sender;
       }
+      if (rule.provider === 'youtube' && sender !== 'bot') patch.youtubeSenderName = youtubeSenderName;
       await onSave(rule.id, patch);
       onClose();
     } catch (err) {
@@ -821,7 +886,7 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave }: {
     }
   }
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+    <Dialog open onOpenChange={(open) => { if (!open && !creatingWebhook) onClose(); }}>
       <DialogContent className="min-w-0 overflow-y-auto" style={{ width: 'min(28rem, calc(100vw - 2rem))', maxWidth: 'calc(100vw - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }}>
         <DialogHeader>
           <DialogTitle>Edit alert delivery</DialogTitle>
@@ -830,7 +895,7 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave }: {
         <div className="min-w-0 space-y-3">
           <div className="min-w-0 space-y-1">
             <Label htmlFor="edit-alert-channel">Discord destination channel</Label>
-            <Select value={channelId} onValueChange={(next) => { setChannelId(next); setError(null); }}>
+            <Select value={channelId} disabled={creatingWebhook} onValueChange={(next) => { setChannelId(next); setError(null); }}>
               <SelectTrigger className="w-full" id="edit-alert-channel"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {currentMissing ? <SelectItem value={rule.channelId}>#{rule.channelName} (current)</SelectItem> : null}
@@ -840,7 +905,7 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave }: {
           </div>
           <div className="min-w-0 space-y-1">
             <Label htmlFor="edit-alert-sender">Sender</Label>
-            <Select value={sender} onValueChange={setSender}>
+            <Select value={sender} disabled={creatingWebhook} onValueChange={setSender}>
               <SelectTrigger className="w-full" id="edit-alert-sender"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="bot">Send as Intendant (bot)</SelectItem>
@@ -855,12 +920,33 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave }: {
               <p className="text-xs text-muted-foreground">For reliable pings to roles that aren’t mentionable by everyone, use Intendant as the sender.</p>
             ) : null}
           </div>
+          {rule.provider === 'youtube' && onCreateManagedSender && selectedChannel && !webhooks.length ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2.5">
+              <p className="flex-1 basis-32 text-xs text-muted-foreground text-pretty">Create a webhook in #{selectedChannel.name} to show YouTube branding on alerts.</p>
+              <Button type="button" variant="outline" size="sm" disabled={creatingWebhook || mutating} onClick={() => void createWebhook()}>
+                {creatingWebhook ? 'Creating webhook…' : 'Create webhook'}
+              </Button>
+            </div>
+          ) : null}
+          {rule.provider === 'youtube' && sender !== 'bot' ? (
+            <YouTubeSenderPicker id="edit-alert-youtube-sender" value={youtubeSenderName} onChange={setYouTubeSenderName} />
+          ) : null}
+          <div className="flex min-w-0 items-center gap-2.5 rounded-md border border-border p-2.5">
+            <Avatar aria-hidden="true">
+              {previewSender.senderAvatarUrl ? <AvatarImage src={previewSender.senderAvatarUrl} alt="" referrerPolicy="no-referrer" /> : null}
+              <AvatarFallback>{previewSender.senderName.slice(0, 2)}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <p className="text-xs text-muted-foreground">Discord sender preview</p>
+              <p className="break-words text-sm font-medium">{previewSender.senderName}</p>
+            </div>
+          </div>
           <AlertRolePicker roles={workspace.roles} selected={roles} onChange={setRoles} />
           {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button disabled={mutating || !valid} onClick={() => void save()}>Save delivery</Button>
+          <Button variant="outline" disabled={creatingWebhook} onClick={onClose}>Cancel</Button>
+          <Button disabled={creatingWebhook || mutating || !valid} onClick={() => void save()}>Save delivery</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

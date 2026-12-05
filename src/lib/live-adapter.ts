@@ -1,4 +1,4 @@
-import type { SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -888,6 +888,7 @@ export class LiveWorkerAdapter implements IntendantAdapter {
       message?: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId?: string | null;
+      youtubeSenderName?: import('../../shared/types').YouTubeSenderName;
       senderProfileId?: string | null;
       senderNameOverride?: string | null;
       senderAvatarOverride?: string | null;
@@ -921,6 +922,7 @@ export class LiveWorkerAdapter implements IntendantAdapter {
       message: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId: string | null;
+      youtubeSenderName: import('../../shared/types').YouTubeSenderName;
       senderProfileId: string | null;
       cooldownSeconds: number;
       offlineEditEnabled: boolean;
@@ -979,6 +981,22 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     });
     if (!resp.ok) throw await parseError(resp);
     return await resp.json() as SocialDeliveryRemoveResult;
+  }
+
+  async getSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<SocialDeliveryMessageDetails> {
+    const path = '/api/guilds/' + encodeURIComponent(guildId) + '/social/deliveries/' + encodeURIComponent(deliveryId) + '/message';
+    const resp = await fetch(path, { credentials: 'same-origin', cache: 'no-store' });
+    if (!resp.ok) throw await parseError(resp);
+    return await resp.json() as SocialDeliveryMessageDetails;
+  }
+
+  async updateSocialDeliveryMessage(guildId: string, deliveryId: string, message: SocialAlertMessage): Promise<SocialDeliveryMessageDetails> {
+    const path = '/api/guilds/' + encodeURIComponent(guildId) + '/social/deliveries/' + encodeURIComponent(deliveryId) + '/message';
+    const resp = await fetch(path, {
+      method: 'PATCH', credentials: 'same-origin', headers: this.jsonHeaders(true), body: JSON.stringify({ message }),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return await resp.json() as SocialDeliveryMessageDetails;
   }
 
   async deleteSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }> {

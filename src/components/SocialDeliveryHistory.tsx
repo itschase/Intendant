@@ -1,6 +1,7 @@
-import { useEffect, useEffectEvent, useState } from 'react';
-import { IconChevronLeft, IconChevronRight, IconTrash } from '@tabler/icons-react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { IconChevronLeft, IconChevronRight, IconPencil, IconTrash } from '@tabler/icons-react';
 import type { SocialAlertDeliveryRecord, SocialDeliveryPage, SocialDeliveryRemoveResult, SocialProviderId } from '../../shared/types';
+import { SocialDeliveryEditor, type LoadSocialDeliveryMessage, type SaveSocialDeliveryMessage } from '@/components/SocialDeliveryEditor';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
@@ -24,13 +25,15 @@ function canRemove(row: SocialAlertDeliveryRecord) {
   return !row.messageRemoved && Boolean(row.discordMessageId) && (row.status === 'sent' || row.status === 'edited');
 }
 
-export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage, onRemove, onRemoveOne }: {
+export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage, onRemove, onRemoveOne, onLoadMessage, onSaveMessage }: {
   guildName: string;
   latest: SocialAlertDeliveryRecord[];
   provider?: SocialProviderId;
   onLoadPage?: LoadPage;
   onRemove?: (ids: string[]) => Promise<SocialDeliveryRemoveResult>;
   onRemoveOne?: (id: string) => Promise<void>;
+  onLoadMessage?: LoadSocialDeliveryMessage;
+  onSaveMessage?: SaveSocialDeliveryMessage;
 }) {
   const [nav, setNav] = useState<{ provider?: SocialProviderId; page: number }>({ provider, page: 1 });
   const page = nav.provider === provider ? nav.page : 1;
@@ -44,6 +47,9 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
   const [dialogError, setDialogError] = useState('');
+  const [editing, setEditing] = useState<SocialAlertDeliveryRecord | null>(null);
+  const editingTrigger = useRef<HTMLButtonElement>(null);
+  const historyHeading = useRef<HTMLHeadingElement>(null);
 
   const requestPage = useEffectEvent((pageNumber: number, filter?: SocialProviderId, removed?: boolean) =>
     onLoadPage?.(pageNumber, filter, removed));
@@ -115,7 +121,7 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg">Alert delivery history</CardTitle>
+        <CardTitle className="text-lg"><h2 ref={historyHeading} tabIndex={-1}>Alert delivery history</h2></CardTitle>
         <CardDescription>Review Discord posts and tests for {guildName}.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
@@ -177,11 +183,23 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
                     <StatusBadge className="px-1.5 text-xs" tone={statusTone(row)} label={row.messageRemoved ? 'Removed' : row.status.replaceAll('_', ' ')} />
                     <time className="hidden text-xs tabular-nums text-muted-foreground sm:block" dateTime={row.createdAt}>{formatLocalTime(row.createdAt)}</time>
                   </div>
-                  {(hasBulk || onRemoveOne) && canRemove(row) ? (
-                    <Button size="icon-sm" variant="ghost" disabled={removing} className="shrink-0" aria-label={'Remove Discord message: ' + row.eventTitle}
-                      onClick={() => { setDialogError(''); setConfirm(new Map([[row.id, row.eventTitle]])); }}>
-                      <IconTrash aria-hidden="true" />
-                    </Button>
+                  {canRemove(row) && (onLoadMessage && onSaveMessage && row.canEdit || hasBulk || onRemoveOne) ? (
+                    <div className="flex shrink-0 gap-0.5">
+                      {onLoadMessage && onSaveMessage && row.canEdit ? (
+                        <Button type="button" size="icon-sm" variant="ghost" disabled={removing}
+                          aria-label={'Edit Discord message: ' + row.eventTitle} title="Edit sent message"
+                          onClick={(event) => { editingTrigger.current = event.currentTarget; setEditing(row); }}>
+                          <IconPencil aria-hidden="true" />
+                        </Button>
+                      ) : null}
+                      {hasBulk || onRemoveOne ? (
+                        <Button type="button" size="icon-sm" variant="ghost" disabled={removing}
+                          aria-label={'Remove Discord message: ' + row.eventTitle} title="Remove sent message"
+                          onClick={() => { setDialogError(''); setConfirm(new Map([[row.id, row.eventTitle]])); }}>
+                          <IconTrash aria-hidden="true" />
+                        </Button>
+                      ) : null}
+                    </div>
                   ) : null}
                 </li>
               ))}
@@ -202,6 +220,23 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
           </nav>
         ) : null}
       </CardContent>
+      {editing && onLoadMessage && onSaveMessage ? (
+        <SocialDeliveryEditor key={editing.id} deliveryId={editing.id} eventTitle={editing.eventTitle}
+          onLoad={onLoadMessage} onSave={onSaveMessage} onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            setNotice('Discord message updated in place.');
+            setFailure('');
+            if (activePage !== page) setNav({ provider, page: activePage });
+            setReload((n) => n + 1);
+          }}
+          onRestoreFocus={() => {
+            const trigger = editingTrigger.current;
+            if (trigger?.isConnected) trigger.focus();
+            else historyHeading.current?.focus();
+          }}
+        />
+      ) : null}
       <AlertDialog open={Boolean(confirm)} onOpenChange={(open) => { if (!open && !removing) setConfirm(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>

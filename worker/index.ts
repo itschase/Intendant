@@ -49,6 +49,7 @@ import {
   handleSendStaffNotification,
   handleUpdateNotificationPreferences,
 } from './routes/notifications';
+import { handleSocialDeliveryMessageEdit } from './routes/social-delivery-edit';
 import {
   handleCreateSocialRule,
   handleDeleteSocialDeliveryMessage,
@@ -349,6 +350,9 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       }
 
       const socialDeliveryMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/deliveries\/([^/]+)\/message$/);
+      if (socialDeliveryMatch && (request.method === 'GET' || request.method === 'PATCH')) {
+        return handleSocialDeliveryMessageEdit(request, env, socialDeliveryMatch[1], decodeURIComponent(socialDeliveryMatch[2]), fetcher);
+      }
       if (socialDeliveryMatch && request.method === 'DELETE') {
         return handleDeleteSocialDeliveryMessage(request, env, socialDeliveryMatch[1], decodeURIComponent(socialDeliveryMatch[2]), fetcher);
       }

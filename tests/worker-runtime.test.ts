@@ -103,6 +103,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
   let channelMessagePostCount: number;
   let deletedChannelMessages: string[];
   let channelMessageEditCount: number;
+  let lastChannelMessageEdit: { channel: string; id: string; payload: Record<string, unknown> } | null;
   let webhookPostCount: number;
   let webhookEditCount: number;
   let webhookGuildOverride: string | null;
@@ -523,6 +524,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     );
     if (editOrDeleteMsgMatch && init?.method === 'PATCH') {
       channelMessageEditCount += 1;
+      lastChannelMessageEdit = { channel: editOrDeleteMsgMatch[1], id: editOrDeleteMsgMatch[2],
+        payload: JSON.parse(typeof init.body === 'string' ? init.body : '{}') as Record<string, unknown> };
       return new Response(
         JSON.stringify({ id: editOrDeleteMsgMatch[2] }),
         { status: 200, headers: { 'Content-Type': 'application/json' } },
@@ -678,6 +681,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     channelMessagePostCount = 0;
     deletedChannelMessages = [];
     channelMessageEditCount = 0;
+    lastChannelMessageEdit = null;
     webhookPostCount = 0;
     webhookEditCount = 0;
     webhookGuildOverride = null;
@@ -2605,7 +2609,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const uploadsPath = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/rules/' + ytCreated.rule.id + '/uploads';
     const listing = await handler.fetch(new Request(uploadsPath, { headers: { Cookie: alice.sessionCookie } }), env);
     expect(await listing.json()).toMatchObject({ channelId: movedChannel, videos: [{ id: 'pastClip001', title: 'Recorded channel upload', alreadyPosted: false }] });
-    const sendPast = (mode: 'test' | 'post', videoId = 'pastClip001', expectedChannelId = movedChannel, extra: { resendId?: string; replacePrevious?: boolean } = {}) => handler.fetch(new Request(uploadsPath, {
+    const sendPast = (mode: 'test' | 'post', videoId = 'pastClip001', expectedChannelId = movedChannel, extra: { resendId?: string; replacePrevious?: boolean; pingRoles?: boolean } = {}) => handler.fetch(new Request(uploadsPath, {
       method: 'POST', headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
         'X-CSRF-Token': alice.csrfToken, 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode, videoId, expectedChannelId, pingRoles: mode === 'test', ...extra }),
@@ -2620,15 +2624,62 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('Recorded channel upload');
     expect(lastPostedChannelMessageBody).toMatchObject({ components: [{ type: 17, components: expect.arrayContaining([{ type: 12, items: [{ media: { url: 'https://i.ytimg.com/vi/pastClip001/hqdefault.jpg' }, description: 'YouTube thumbnail: Recorded channel upload', spoiler: false }] }]) }] });
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [] } });
-    const firstPast = await sendPast('post');
+    const firstPast = await sendPast('post', 'pastClip001', movedChannel, { pingRoles: true });
     expect(firstPast.status, await firstPast.clone().text()).toBe(200);
     expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('https://i.ytimg.com/vi/pastClip001/hqdefault.jpg');
-    expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [] } });
+    expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [ALDER_ID.slice(0, 15) + '101'] } });
     const repeatPast = await sendPast('post');
     expect(await repeatPast.json()).toMatchObject({ ok: true, alreadyPosted: true });
     expect(channelMessagePostCount).toBe(beforePast + 2);
 
     const firstPostDelivery = (await firstPast.json() as YouTubeUploadSendResult).deliveries.find((item) => !item.isTest && item.eventTitle === 'Recorded channel upload')!;
+
+    expect(firstPostDelivery.canEdit).toBe(true);
+    const editPath = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/deliveries/' + firstPostDelivery.id + '/message';
+    const requestOldAlert = (url = editPath) => handler.fetch(new Request(url, { headers: { Cookie: alice.sessionCookie } }), env);
+    const original = await requestOldAlert();
+    expect(original.status, await original.clone().text()).toBe(200);
+    const originalAlert = await original.json() as {
+      message: import('../shared/types').SocialAlertMessage; previewVariables: Record<string, string>;
+    };
+    expect(originalAlert.previewVariables).toMatchObject({
+      'event.title': 'Recorded channel upload',
+      'media.thumbnail_url': 'https://i.ytimg.com/vi/pastClip001/hqdefault.jpg',
+    });
+    const proposed = { ...originalAlert.message, title: 'Updated once: {{event.title}}', introText: 'A correction' };
+    const patchOldAlert = (csrf?: string) => handler.fetch(new Request(editPath, {
+      method: 'PATCH', headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
+        'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
+      body: JSON.stringify({ message: proposed }),
+    }), env);
+    expect((await requestOldAlert(editPath.replace(ALDER_ID, BIRCH_ID))).status).toBe(403);
+    expect((await patchOldAlert()).status).toBe(403);
+    const beforeHistoricalEditCount = channelMessageEditCount;
+    const editedAlert = await patchOldAlert(alice.csrfToken);
+    expect(editedAlert.status, await editedAlert.clone().text()).toBe(200);
+    expect(channelMessageEditCount).toBe(beforeHistoricalEditCount + 1);
+    expect(channelMessagePostCount).toBe(beforePast + 2);
+    expect(lastChannelMessageEdit).toMatchObject({
+      channel: movedChannel,
+      id: firstPostDelivery.discordMessageId,
+      payload: {
+        allowed_mentions: { parse: [], roles: [] },
+        components: [
+          { type: 10, content: 'A correction' },
+          { type: 10, content: '<@&' + ALDER_ID.slice(0, 15) + '101>' },
+          expect.objectContaining({ type: 17, components: expect.arrayContaining([
+            expect.objectContaining({ type: 10, content: expect.stringContaining('Updated once: Recorded channel upload') }),
+            expect.objectContaining({ type: 12 }),
+          ]) }),
+        ],
+      },
+    });
+    expect(await (await requestOldAlert()).json()).toMatchObject({ message: proposed });
+    const originalRule = await handler.fetch(new Request('https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social', {
+      headers: { Cookie: alice.sessionCookie },
+    }), env);
+    expect((await originalRule.json() as Pick<YouTubeUploadSendResult,'rules'>).rules.find((item) => item.id === ytCreated.rule.id)?.message?.title)
+      .toBe(originalAlert.message.title);
     const resendId = crypto.randomUUID();
     const resendOptions = { resendId, replacePrevious: true };
     channelMessageStatusOverride = 400;
@@ -2734,5 +2785,50 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(await fresh.json()).toMatchObject({ ok: true, alreadyPosted: false });
     expect(await (await sendPast('post')).json()).toMatchObject({ ok: true, alreadyPosted: true });
     expect(channelMessagePostCount).toBe(beforeFresh + 1);
-  }, 75000);
+
+    const webhookHeaders = { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
+      'X-CSRF-Token': alice.csrfToken, 'Content-Type': 'application/json' };
+    const hook = await handler.fetch(new Request('https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/webhooks/managed', {
+      method: 'POST', headers: webhookHeaders, body: JSON.stringify({ channelId: alderChannel, name: 'Managed Alert Relay' }),
+    }), env);
+    expect(hook.status, await hook.clone().text()).toBe(201);
+    const { webhook } = await hook.json() as { webhook: { id: string } };
+    const rulePath = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/rules/' + ytCreated.rule.id;
+    const updateBranding = (body: Record<string, unknown>) => handler.fetch(new Request(rulePath, {
+      method: 'PATCH', headers: webhookHeaders, body: JSON.stringify(body),
+    }), env);
+    const message = { layout: 'card', introText: 'New: {{event.title}}', title: 'From {{author.name}}',
+      body: '**{{event.title}}**', linkLabel: 'Watch', accentColor: '#52525b' };
+    const youtubeSender = await updateBranding({ channelId: alderChannel, senderMode: 'managed_webhook',
+      webhookId: webhook.id, youtubeSenderName: 'provider', message });
+    expect(youtubeSender.status, await youtubeSender.clone().text()).toBe(200);
+    expect(await youtubeSender.json()).toMatchObject({ rule: { youtubeSenderName: 'provider', message } });
+    const brandedPost = await sendPast('post', 'pastClip001', alderChannel, { resendId: crypto.randomUUID(), pingRoles: true });
+    expect(brandedPost.status, await brandedPost.clone().text()).toBe(200);
+    const roleId = ALDER_ID.slice(0, 15) + '101';
+    const avatarUrl = 'https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s96-c-k-c0x00ffffff-no-rj';
+    expect(lastPostedWebhookBody).toMatchObject({
+      username: 'YouTube', avatar_url: avatarUrl, allowed_mentions: { roles: [roleId] },
+      components: [{ type: 10, content: 'New: Recorded channel upload' }, { type: 10, content: '<@&' + roleId + '>' }, { type: 17 }],
+    });
+    expect((await updateBranding({ youtubeSenderName: 'channel' })).status).toBe(200);
+    const brandedTest = await sendPast('test', 'pastClip001', alderChannel);
+    expect(brandedTest.status, await brandedTest.clone().text()).toBe(200);
+    expect(lastPostedWebhookBody).toMatchObject({
+      username: 'Alder Creator', avatar_url: avatarUrl, allowed_mentions: { roles: [] },
+      components: [{ type: 10, content: 'New: Recorded channel upload' }, { type: 17 }],
+    });
+    const branded = await brandedPost.json() as YouTubeUploadSendResult;
+    const sentWebhook = branded.deliveries.find((item) => !item.isTest && item.eventTitle === 'Recorded channel upload' && !item.messageRemoved)!;
+    const webhookEditPath = historyPath + '/' + sentWebhook.id + '/message';
+    const editsBefore = webhookEditCount;
+    const postsBefore = webhookPostCount;
+    const webhookEdited = await handler.fetch(new Request(webhookEditPath, {
+      method: 'PATCH', headers: webhookHeaders, body: JSON.stringify({ message: { ...message, introText: 'Updated: {{event.title}}' } }),
+    }), env);
+    expect(webhookEdited.status, await webhookEdited.clone().text()).toBe(200);
+    expect(webhookEditCount).toBe(editsBefore + 1);
+    expect(webhookPostCount).toBe(postsBefore);
+    expect(await (await bulk([sentWebhook.id], alice.csrfToken)).json()).toMatchObject({ removedIds: [sentWebhook.id], failed: [] });
+  }, 95000);
 });

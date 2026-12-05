@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import {
   IconAlertCircle as AlertCircle,
   IconAlertTriangle as AlertTriangle,
@@ -52,6 +53,7 @@ interface EmbedPreviewProps {
   previewWidth: 'desktop' | 'mobile';
   onPreviewWidthChange: (width: 'desktop' | 'mobile') => void;
   socialComposer?: boolean;
+  previewSocialRoles?: Array<{ id: string; name: string }>;
 }
 
 function resolveDisplayUrl(
@@ -208,9 +210,16 @@ export function EmbedPreview({
   previewWidth,
   onPreviewWidthChange,
   socialComposer,
+  previewSocialRoles = [],
 }: EmbedPreviewProps) {
   const { rendered, stats, errors, warnings } = validation;
   const resolvedAvatar = resolveDisplayUrl(senderAvatarUrl ?? undefined, mediaAssets);
+  const rolePreview = socialComposer && previewSocialRoles.length > 0 ? (
+    <div className="flex min-w-0 flex-wrap gap-1" aria-label="Preview of selected Discord roles">
+      {previewSocialRoles.map((role) => <span className="min-w-0 break-words rounded bg-indigo-500/20 px-1 text-sm text-indigo-200" key={role.id}>@{role.name}</span>)}
+    </div>
+  ) : null;
+  const includesIntro = rendered.componentsV2.some((block) => block.id === 'social-intro');
 
   return (
     <div className="space-y-3">
@@ -448,8 +457,12 @@ export function EmbedPreview({
 
             {messageMode === 'components_v2' ? (
               <div className="space-y-2.5">
+                {!includesIntro ? rolePreview : null}
                 {rendered.componentsV2.map((blk) => (
-                  <V2BlockPreview key={blk.id} block={blk} mediaAssets={mediaAssets} socialComposer={socialComposer} />
+                  <Fragment key={blk.id}>
+                    <V2BlockPreview block={blk} mediaAssets={mediaAssets} socialComposer={socialComposer} />
+                    {blk.id === 'social-intro' ? rolePreview : null}
+                  </Fragment>
                 ))}
               </div>
             ) : null}
