@@ -1,3 +1,5 @@
+import type { YouTubeUploadSendInput } from '../../shared/types';
+import { eventForPastYouTubeUpload, getYouTubeRecentUploads } from '../lib/youtube-uploads';
 import { readSocialAlertMessage, socialMessagePreset } from '../../shared/social-alert-message';
 import { prepareSocialAlertMessage, saveSocialMessageSnapshot } from '../lib/social-message-store';
 import type {
@@ -623,6 +625,67 @@ export async function handleTestOrCheckSocialRule(
     rules: await listGuildSocialRules(env.DB, guildId),
     deliveries: await listGuildSocialDeliveries(env.DB, guildId),
   });
+}
+
+export async function handleYouTubeUploads(
+  request: Request, env: Env, guildId: string, ruleId: string, fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  if (request.method === 'POST') {
+    if (!verifySameOrigin(request, env)) return errorResponse(403, 'Cross-origin mutation rejected.', 'ORIGIN_MISMATCH');
+    if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
+      return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
+    }
+  }
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authz.ok) return authz.response;
+  const rule = (await listGuildSocialRules(env.DB, guildId)).find((candidate) => candidate.id === ruleId);
+  if (!rule || rule.provider !== 'youtube') return errorResponse(404, 'YouTube alert rule not found.', 'NOT_FOUND');
+
+  let input: Partial<YouTubeUploadSendInput> | undefined;
+  if (request.method === 'POST') {
+    try { input = await request.json() as Partial<YouTubeUploadSendInput>; }
+    catch { return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON'); }
+    if (!input || !['test', 'post'].includes(input.mode ?? '') || typeof input.videoId !== 'string' ||
+        !/^[A-Za-z0-9_-]{11}$/.test(input.videoId)) {
+      return errorResponse(400, 'Choose a video and select test or post.', 'INVALID_UPLOAD_SELECTION');
+    }
+    if (input.expectedChannelId !== rule.channelId) {
+      return errorResponse(409, 'The alert destination changed. Reopen recent uploads to review the new channel.', 'ALERT_DESTINATION_CHANGED');
+    }
+    const destinationDenied = await checkSocialDestination(env, guildId, auth.session.user_id, authz.guild, rule.channelId, fetcher);
+    if (destinationDenied) return destinationDenied;
+  }
+  const videos = await getYouTubeRecentUploads(rule.source.externalId, fetcher);
+  if (!videos) return errorResponse(503, 'YouTube’s public feed is unavailable right now. Try again shortly.', 'YOUTUBE_FEED_UNAVAILABLE');
+
+  if (!input) {
+    if (videos.length) {
+      const keys = videos.map((video) => 'social:' + rule.id + ':youtube:upload:' + video.id);
+      const posted = await env.DB.prepare(
+        'SELECT idempotency_key FROM embed_publications WHERE guild_id = ? AND status IN (\'sent\', \'edited\') AND idempotency_key IN (' +
+        keys.map(() => '?').join(',') + ')',
+      ).bind(guildId, ...keys).all<{ idempotency_key: string }>();
+      const seen = new Set(posted.results.map((row) => row.idempotency_key));
+      videos.forEach((video, i) => { video.alreadyPosted = seen.has(keys[i]); });
+    }
+    return jsonResponse({ videos, channelId: rule.channelId, channelName: rule.channelName, roleCount: rule.allowRoleMentions.length });
+  }
+  const video = videos.find((option) => option.id === input.videoId);
+  if (!video) return errorResponse(404, 'That video is no longer in this channel’s recent public feed.', 'VIDEO_NOT_IN_FEED');
+  const result = await dispatchNormalizedSocialEvent({
+    env, fetcher, appOrigin: resolveWorkerAppOrigin(request.url, env), sourceId: rule.sourceId,
+    event: eventForPastYouTubeUpload(video, rule.source.externalId, rule.source.handle),
+    isTest: input.mode === 'test', targetRuleId: rule.id,
+    manualPost: input.mode === 'post' ? { pingRoles: input.pingRoles === true, actorLabel: auth.session.global_name ?? auth.session.username } : undefined,
+  });
+  const first = result.results[0];
+  if (first?.status !== 'sent' && first?.status !== 'edited') {
+    return errorResponse(409, first?.error ?? 'The upload was not sent. Check the alert’s delivery history before trying again.', 'UPLOAD_NOT_SENT');
+  }
+  return jsonResponse({ ok: true, alreadyPosted: first.deduplicated === true, rules: await listGuildSocialRules(env.DB, guildId), deliveries: await listGuildSocialDeliveries(env.DB, guildId) });
 }
 
 // --- Public Signed Provider Webhook Handlers ---

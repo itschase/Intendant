@@ -103,6 +103,7 @@ export async function safeFetchBounded(
     allowHttp?: boolean;
     maxBytes?: number;
     timeoutMs?: number;
+    maxRedirects?: number;
     headers?: Record<string, string>;
     fetcher?: FetchLike;
   } = {},
@@ -120,8 +121,9 @@ export async function safeFetchBounded(
   const maxBytes = options.maxBytes ?? MAX_UPLOAD_BYTES;
   const timeoutMs = options.timeoutMs ?? 5000;
 
+  const maxRedirects = Math.min(options.maxRedirects ?? MAX_REDIRECTS, MAX_REDIRECTS);
   let currentUrl = rawUrl;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
     const checked = validateOutboundUrl(currentUrl, { allowHttp: options.allowHttp });
     if (!checked.ok) {
       return { ok: false, status: 400, error: checked.error };
@@ -144,7 +146,7 @@ export async function safeFetchBounded(
       if (!location) {
         return { ok: false, status: 502, error: 'Upstream returned redirect without Location header.' };
       }
-      if (hop === MAX_REDIRECTS) {
+      if (hop === maxRedirects) {
         return { ok: false, status: 502, error: 'Too many HTTP redirects.' };
       }
       try {

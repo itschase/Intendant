@@ -1,3 +1,4 @@
+import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -980,6 +981,20 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     );
     if (!resp.ok) throw await parseError(resp);
     return (await resp.json()) as { ok: boolean; rules: SocialAlertRuleRecord[] };
+  }
+
+  async getYouTubeUploads(guildId: string, ruleId: string): Promise<YouTubeUploadList> {
+    const resp = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/social/rules/' + encodeURIComponent(ruleId) + '/uploads', { credentials: 'same-origin' });
+    if (!resp.ok) throw await parseError(resp);
+    return await resp.json() as YouTubeUploadList;
+  }
+
+  async sendYouTubeUpload(guildId: string, ruleId: string, input: YouTubeUploadSendInput): Promise<YouTubeUploadSendResult> {
+    const resp = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/social/rules/' + encodeURIComponent(ruleId) + '/uploads', {
+      method: 'POST', credentials: 'same-origin', headers: this.jsonHeaders(true), body: JSON.stringify(input),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return await resp.json() as YouTubeUploadSendResult;
   }
 
   async testSocialRule(

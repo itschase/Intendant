@@ -753,13 +753,16 @@ export async function dispatchNormalizedSocialEvent(params: {
   event: NormalizedSocialEvent;
   isTest?: boolean;
   targetRuleId?: string;
+  manualPost?: { pingRoles: boolean; actorLabel: string };
 }): Promise<{
   providerEventId: string;
-  results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string }>;
+  results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string; deduplicated?: boolean }>;
 }> {
   const { env, fetcher, appOrigin, sourceId, event } = params;
   const nowIso = new Date().toISOString();
   const isTest = params.isTest === true;
+  const manual = params.targetRuleId ? params.manualPost : undefined;
+  const automated = !isTest && !manual;
 
   // Store normalized provider event (or deduplicate live event globally per source event)
   let providerEventId = `sevt_${crypto.randomUUID()}`;
@@ -809,7 +812,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       .first<{ id: string }>();
     if (storedEvent) providerEventId = storedEvent.id;
 
-    await env.DB.prepare(
+    if (automated) await env.DB.prepare(
       `UPDATE social_sources SET last_event_at = ?, subscription_status = 'active', last_error = NULL, updated_at = ? WHERE id = ?`,
     )
       .bind(nowIso, nowIso, sourceId)
@@ -869,7 +872,7 @@ export async function dispatchNormalizedSocialEvent(params: {
     .bind(params.targetRuleId ?? sourceId)
     .all<RawSocialRuleJoinedRow>();
 
-  const results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string }> = [];
+  const results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string; deduplicated?: boolean }> = [];
 
   for (const rule of rulesRes.results) {
     const ruleDedupeKey = isTest
@@ -882,13 +885,13 @@ export async function dispatchNormalizedSocialEvent(params: {
       )
         .bind(ruleDedupeKey)
         .first<{ id: string; status: SocialAlertDeliveryRecord['status'] }>();
-      if (existingDelivery) {
-        results.push({ guildId: rule.guild_id, ruleId: rule.id, status: existingDelivery.status });
+      if (existingDelivery && (!manual || ['sent', 'edited', 'ambiguous', 'pending'].includes(existingDelivery.status))) {
+        results.push({ guildId: rule.guild_id, ruleId: rule.id, status: existingDelivery.status, deduplicated: true });
         continue;
       }
     }
 
-    if (!isTest) await env.DB.prepare(
+    if (automated) await env.DB.prepare(
       `UPDATE social_alert_rules SET last_received_at = ? WHERE id = ?`,
     )
       .bind(nowIso, rule.id)
@@ -902,10 +905,14 @@ export async function dispatchNormalizedSocialEvent(params: {
     }) => {
       const delId = `sdel_${crypto.randomUUID()}`;
       await env.DB.prepare(
-        `INSERT OR IGNORE INTO social_alert_deliveries (
+        `INSERT INTO social_alert_deliveries (
            id, guild_id, rule_id, provider_event_id, publication_id,
            dedupe_key, status, discord_message_id, error_message, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(dedupe_key) DO UPDATE SET publication_id = excluded.publication_id,
+           status = excluded.status, discord_message_id = excluded.discord_message_id,
+           error_message = excluded.error_message, updated_at = excluded.updated_at
+         WHERE ? = 1 AND social_alert_deliveries.status NOT IN ('sent', 'edited', 'ambiguous', 'pending')`,
       )
         .bind(
           delId,
@@ -919,6 +926,7 @@ export async function dispatchNormalizedSocialEvent(params: {
           opts.errorMessage ?? null,
           nowIso,
           nowIso,
+          manual ? 1 : 0,
         )
         .run();
       results.push({
@@ -929,7 +937,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       });
     };
 
-    if (!isTest && rule.enabled !== 1) {
+    if (automated && rule.enabled !== 1) {
       await recordDelivery({ status: 'paused', errorMessage: 'Alert rule is paused for this server.' });
       continue;
     }
@@ -962,7 +970,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       continue;
     }
 
-    if (!isTest && eventTypes.length > 0 && !eventTypes.includes(event.eventType)) {
+    if (automated && eventTypes.length > 0 && !eventTypes.includes(event.eventType)) {
       await recordDelivery({
         status: 'skipped_filter',
         errorMessage: `Event type "${event.eventType}" is not enabled on this rule.`,
@@ -970,7 +978,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       continue;
     }
 
-    if (!isTest && rule.author_filter && rule.author_filter.trim()) {
+    if (automated && rule.author_filter && rule.author_filter.trim()) {
       const needle = rule.author_filter.trim().toLowerCase();
       if (
         !event.authorName.toLowerCase().includes(needle) &&
@@ -982,7 +990,7 @@ export async function dispatchNormalizedSocialEvent(params: {
     }
 
     const keywords = JSON.parse(rule.keyword_filters_json) as string[];
-    if (!isTest && keywords.length > 0) {
+    if (automated && keywords.length > 0) {
       const haystack = `${event.title}\n${event.summary}\n${event.category}`.toLowerCase();
       const matched = keywords.some((kw) => kw.trim() && haystack.includes(kw.trim().toLowerCase()));
       if (!matched) {
@@ -991,7 +999,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       }
     }
 
-    if (!isTest && rule.cooldown_seconds > 0 && rule.last_delivered_at) {
+    if (automated && rule.cooldown_seconds > 0 && rule.last_delivered_at) {
       const elapsed = (Date.now() - Date.parse(rule.last_delivered_at)) / 1000;
       if (elapsed >= 0 && elapsed < rule.cooldown_seconds) {
         await recordDelivery({
@@ -1002,7 +1010,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       }
     }
 
-    const allowedRoles = JSON.parse(rule.allow_role_mentions_json) as string[];
+    const allowedRoles = manual && !manual.pingRoles ? [] : JSON.parse(rule.allow_role_mentions_json) as string[];
     const pubOut = await publishTemplateRevisionToDiscord({
       env,
       fetcher,
@@ -1010,7 +1018,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       guildId: rule.guild_id,
       guildName: rule.guild_name,
       actorUserId: 'system_social',
-      actorLabel: `Social Alert (${event.provider})`,
+      actorLabel: manual ? 'Manual YouTube post by ' + manual.actorLabel : `Social Alert (${event.provider})`,
       templateId: rule.template_id,
       revisionId: rule.revision_id,
       channelId: rule.channel_id,
@@ -1027,8 +1035,16 @@ export async function dispatchNormalizedSocialEvent(params: {
       auditAction: isTest ? 'social.test_send' : 'social.deliver',
     });
 
+    if (!pubOut.ok && pubOut.code === 'DELIVERY_IN_PROGRESS') {
+      results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'pending', error: pubOut.error });
+      continue;
+    }
     if (pubOut.ok) {
-      if (!isTest) await env.DB.prepare(
+      if (pubOut.deduplicated && manual) {
+        results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'sent', deduplicated: true });
+        continue;
+      }
+      if (automated) await env.DB.prepare(
         `UPDATE social_alert_rules
          SET last_delivered_at = ?,
              last_live_publication_id = CASE WHEN ? = 'live' AND offline_edit_enabled = 1 THEN ? ELSE last_live_publication_id END,
@@ -1056,7 +1072,7 @@ export async function dispatchNormalizedSocialEvent(params: {
               ? 'blocked_permissions'
               : 'failed';
 
-      if (!isTest) await env.DB.prepare(
+      if (automated) await env.DB.prepare(
         `UPDATE social_alert_rules SET last_error = ?, updated_at = ? WHERE id = ?`,
       )
         .bind(pubOut.error, nowIso, rule.id)

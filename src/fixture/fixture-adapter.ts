@@ -1,3 +1,4 @@
+import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { socialMessagePreset } from '../../shared/social-alert-message';
 import type {
   AuditRecord,
@@ -1648,6 +1649,36 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     if (!social) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
     social.rules = social.rules.filter((r) => r.id !== ruleId);
     return { ok: true, rules: deepClone(social.rules) };
+  }
+
+  private readonly postedFixtureUploads = new Set<string>();
+
+  async getYouTubeUploads(guildId: string, ruleId: string): Promise<YouTubeUploadList> {
+    this.assertGuildAllowed(guildId);
+    const rule = this.socialByGuild[guildId]?.rules.find((r) => r.id === ruleId && r.provider === 'youtube');
+    if (!rule) throw new AdapterError(404, 'UNKNOWN', 'YouTube alert rule not found.');
+    const videos = ['Behind the scenes', 'Last week’s highlight'].map((title, index) => ({
+      id: 'fixturevid' + index, title, authorName: rule.source.displayName,
+      url: 'https://www.youtube.com/watch?v=fixturevid' + index, thumbnailUrl: '',
+      publishedAt: new Date(Date.now() - (index + 1) * 86_400_000).toISOString(),
+      alreadyPosted: this.postedFixtureUploads.has(ruleId + ':fixturevid' + index),
+    }));
+    return { videos, channelId: rule.channelId, channelName: rule.channelName, roleCount: rule.allowRoleMentions.length };
+  }
+
+  async sendYouTubeUpload(guildId: string, ruleId: string, input: YouTubeUploadSendInput): Promise<YouTubeUploadSendResult> {
+    const list = await this.getYouTubeUploads(guildId, ruleId);
+    const video = list.videos.find((option) => option.id === input.videoId);
+    if (!video || input.expectedChannelId !== list.channelId) throw new AdapterError(409, 'UNKNOWN', 'Video or channel changed.');
+    if (input.mode === 'post' && video.alreadyPosted) {
+      const social = this.socialByGuild[guildId];
+      return { ok: true, alreadyPosted: true, rules: deepClone(social.rules), deliveries: deepClone(social.deliveries) };
+    }
+    const result = await this.testSocialRule(guildId, ruleId);
+    const social = this.socialByGuild[guildId];
+    if (social.deliveries[0]) social.deliveries[0].eventTitle = video.title;
+    if (input.mode === 'post') this.postedFixtureUploads.add(ruleId + ':' + video.id);
+    return { ...result, deliveries: deepClone(social.deliveries) };
   }
 
   async testSocialRule(

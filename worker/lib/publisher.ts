@@ -206,6 +206,9 @@ export async function publishTemplateRevisionToDiscord(
       if (mapped.status === 'sent' || mapped.status === 'edited') {
         return { ok: true, deduplicated: true, publication: mapped };
       }
+      if (mapped.status === 'pending') {
+        return { ok: false, status: 409, code: 'DELIVERY_IN_PROGRESS', error: 'This message is already being sent. Check delivery history before retrying.', publication: mapped };
+      }
       if (mapped.status === 'ambiguous' && params.reconcileAction !== 'retry_after_reconcile') {
         return {
           ok: false,
@@ -495,7 +498,7 @@ export async function publishTemplateRevisionToDiscord(
     messageMode: revision.messageMode,
   });
 
-  await env.DB.prepare(
+  const claim = await env.DB.prepare(
     `INSERT INTO embed_publications (
        id, guild_id, template_id, revision_id, revision_version, message_mode,
        is_test, channel_id, channel_name, thread_id, thread_name,
@@ -507,7 +510,9 @@ export async function publishTemplateRevisionToDiscord(
      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(guild_id, idempotency_key) WHERE idempotency_key IS NOT NULL DO UPDATE SET
        status = 'pending',
-       updated_at = excluded.updated_at`,
+       updated_at = excluded.updated_at
+     WHERE embed_publications.status NOT IN ('pending', 'sent', 'edited')
+       AND (embed_publications.status <> 'ambiguous' OR ? = 1)`,
   )
     .bind(
       publicationId,
@@ -534,8 +539,13 @@ export async function publishTemplateRevisionToDiscord(
       params.actorLabel,
       nowIso,
       nowIso,
+      params.reconcileAction === 'retry_after_reconcile' ? 1 : 0,
     )
     .run();
+
+  if (claim.meta.changes === 0) {
+    return { ok: false, status: 409, code: 'DELIVERY_IN_PROGRESS', error: 'A send with this key already exists. Check delivery history.' };
+  }
 
   let sendResult: DiscordSendResult;
   if (params.senderMode === 'bot') {

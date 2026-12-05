@@ -52,6 +52,7 @@ import {
 import {
   handleCreateSocialRule,
   handleGetSocialWorkspace,
+  handleYouTubeUploads,
   handleTestOrCheckSocialRule,
   handleTwitchEventSubWebhook,
   handleUpdateOrDeleteSocialRule,
@@ -348,6 +349,11 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const socialRuleMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)$/);
       if (socialRuleMatch && (request.method === 'PATCH' || request.method === 'DELETE')) {
         return handleUpdateOrDeleteSocialRule(request, env, socialRuleMatch[1], decodeURIComponent(socialRuleMatch[2]), fetcher);
+      }
+
+      const socialUploadMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)\/uploads$/);
+      if (socialUploadMatch && (request.method === 'GET' || request.method === 'POST')) {
+        return handleYouTubeUploads(request, env, socialUploadMatch[1], decodeURIComponent(socialUploadMatch[2]), fetcher);
       }
 
       const socialRuleTestMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)\/test$/);

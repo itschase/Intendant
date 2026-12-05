@@ -893,6 +893,37 @@ export interface SocialAlertDeliveryRecord {
   updatedAt: string;
 }
 
+export interface YouTubeUploadOption {
+  id: string;
+  title: string;
+  authorName: string;
+  url: string;
+  thumbnailUrl: string;
+  publishedAt: string;
+  alreadyPosted?: boolean;
+}
+
+export interface YouTubeUploadList {
+  videos: YouTubeUploadOption[];
+  channelId: string;
+  channelName: string;
+  roleCount: number;
+}
+
+export interface YouTubeUploadSendResult {
+  ok: boolean;
+  alreadyPosted?: boolean;
+  rules: SocialAlertRuleRecord[];
+  deliveries: SocialAlertDeliveryRecord[];
+}
+
+export interface YouTubeUploadSendInput {
+  videoId: string;
+  mode: 'test' | 'post';
+  expectedChannelId: string;
+  pingRoles?: boolean;
+}
+
 export interface SocialWorkspaceResponse {
   guild: GuildSummary;
   capabilities: SocialProviderCapability[];

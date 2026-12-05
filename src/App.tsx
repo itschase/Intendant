@@ -2235,6 +2235,17 @@ export default function App({
               setMutatingSocial(false);
             }
           }}
+          onLoadUploads={async (ruleId) => {
+            if (!adapter.getYouTubeUploads) throw new Error('Recent uploads are unavailable.');
+            return adapter.getYouTubeUploads(selectedGuildId, ruleId);
+          }}
+          onSendUpload={async (ruleId, input) => {
+            if (!adapter.sendYouTubeUpload) throw new Error('Upload delivery is unavailable.');
+            const res = await adapter.sendYouTubeUpload(selectedGuildId, ruleId, input);
+            setSocialData((prev) => prev && prev.guild.id === selectedGuildId
+              ? { ...prev, rules: res.rules, deliveries: res.deliveries } : prev);
+            return res;
+          }}
           onTestRule={async (ruleId) => {
             setMutatingSocial(true);
             try {

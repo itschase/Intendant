@@ -1,5 +1,6 @@
+import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { AdapterError } from '@/lib/data-adapter';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
   IconBroadcast as BroadcastIcon,
@@ -111,6 +112,8 @@ interface SocialAlertsViewProps {
   ) => Promise<void>;
   onDeleteRule: (ruleId: string) => Promise<void>;
   onTestRule: (ruleId: string) => Promise<void>;
+  onLoadUploads?: (ruleId: string) => Promise<YouTubeUploadList>;
+  onSendUpload?: (ruleId: string, input: YouTubeUploadSendInput) => Promise<YouTubeUploadSendResult>;
   onCheckRuleNow: (ruleId: string) => Promise<{ ok: boolean; message: string } | null>;
 }
 
@@ -187,9 +190,15 @@ function SocialAlertsBody({
   onUpdateRule,
   onDeleteRule,
   onTestRule,
+  onLoadUploads,
+  onSendUpload,
   onCheckRuleNow,
 }: SocialAlertsViewProps & { workspace: SocialWorkspaceResponse }) {
   const [createOpen, setCreateOpen] = useState(false);
+  const [guide, setGuide] = useState<SocialProviderId | null>(null);
+  const [uploadsRule, setUploadsRule] = useState<SocialAlertRuleRecord | null>(null);
+  const providers = [...workspace.capabilities].sort((a, b) => Number(b.ready) - Number(a.ready));
+  const initialProvider = providers.find((item) => item.ready)?.provider ?? ('youtube' as const);
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<SocialAlertRuleRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
@@ -199,11 +208,11 @@ function SocialAlertsBody({
   const [editError, setEditError] = useState<string | null>(null);
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
 
-  const [provider, setProvider] = useState<SocialProviderId>('twitch');
+  const [provider, setProvider] = useState<SocialProviderId>(initialProvider);
   const [sourceInput, setSourceInput] = useState('');
   const [ruleName, setRuleName] = useState('');
   const [channelId, setChannelId] = useState(primaryChannels[0]?.id ?? '');
-  const [message, setMessage] = useState<SocialAlertMessage>(() => socialMessagePreset('twitch'));
+  const [message, setMessage] = useState<SocialAlertMessage>(() => socialMessagePreset(initialProvider));
   const [senderMode, setSenderMode] = useState<PublishSenderMode>('bot');
   const [webhookId, setWebhookId] = useState(workspace.webhooks[0]?.id ?? 'none');
   const [senderProfileId, setSenderProfileId] = useState('none');
@@ -318,60 +327,6 @@ function SocialAlertsBody({
         </Alert>
       ) : null}
 
-      {/* Provider readiness overview */}
-      <Card>
-        <CardHeader>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle className="text-[18px] font-semibold">
-                Provider readiness
-              </CardTitle>
-              <CardDescription className="text-sm">
-                Provider setup readiness is separate from pausing or resuming individual server rules.
-              </CardDescription>
-            </div>
-            <Select
-              value={providerFilter ?? 'all'}
-              onValueChange={(v) =>
-                onProviderFilterChange(v === 'all' ? undefined : (v as SocialProviderId))
-              }
-            >
-              <SelectTrigger aria-label="Filter by provider" className="h-8 w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All providers</SelectItem>
-                {workspace.capabilities.map((cap) => (
-                  <SelectItem key={cap.provider} value={cap.provider}>
-                    {cap.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </CardHeader>
-        <CardContent>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {workspace.capabilities.map((cap) => (
-              <div
-                key={cap.provider}
-                className="space-y-2 rounded-md border border-border bg-card p-3"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-semibold text-foreground">{cap.label}</span>
-                  <StatusBadge
-                    tone={cap.ready ? 'success' : 'warning'}
-                    label={cap.ready ? 'Ready' : 'Setup required'}
-                  />
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">{cap.setupNote}</p>
-                <p className="break-words text-xs text-muted-foreground">{cap.freshnessNote}</p>
-              </div>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
       {/* Active Server Rules */}
       <Card>
         <CardHeader>
@@ -381,6 +336,13 @@ function SocialAlertsBody({
           <CardDescription className="text-sm">
             Each rule has its own message and destination in {workspace.guild.name}.
           </CardDescription>
+          <Select value={providerFilter ?? 'all'} onValueChange={(v) => onProviderFilterChange(v === 'all' ? undefined : v as SocialProviderId)}>
+            <SelectTrigger aria-label="Filter by provider" className="max-w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All providers</SelectItem>
+              {providers.map((cap) => <SelectItem key={cap.provider} value={cap.provider}>{cap.label}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </CardHeader>
         <CardContent className="space-y-3">
           {filteredRules.length === 0 ? (
@@ -488,6 +450,9 @@ function SocialAlertsBody({
                         <Send className="size-3.5" aria-hidden="true" />
                         <span>Send test</span>
                       </Button>
+                      {rule.provider === 'youtube' && onLoadUploads && onSendUpload ? (
+                        <Button type="button" size="sm" variant="outline" onClick={() => setUploadsRule(rule)}>Recent uploads</Button>
+                      ) : null}
                       {isPollProvider ? (
                         <Button
                           type="button"
@@ -578,6 +543,32 @@ function SocialAlertsBody({
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-lg">Provider readiness</CardTitle>
+          <CardDescription>Setup status and instructions for each provider.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {providers.map((cap) => (
+              <div key={cap.provider} className="min-w-0 space-y-2 rounded-md border border-border p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-medium">{cap.label}</span>
+                  <StatusBadge tone={cap.ready ? 'success' : 'warning'} label={cap.ready ? 'Ready' : cap.provider === 'kick' ? 'Not available' : 'Setup required'} />
+                </div>
+                <p className="break-words text-xs text-muted-foreground">{cap.freshnessNote}</p>
+                <Button variant="outline" size="sm" onClick={() => setGuide(cap.provider)}>Setup guide</Button>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      {guide ? <ProviderHelp provider={guide} cap={providers.find((cap) => cap.provider === guide)} onClose={() => setGuide(null)} /> : null}
+      {uploadsRule && onLoadUploads && onSendUpload ? (
+        <RecentYouTubeUploads rule={uploadsRule} onClose={() => setUploadsRule(null)} onLoad={onLoadUploads} onSend={onSendUpload} />
+      ) : null}
+
       {/* Create Alert Rule Wizard */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="min-w-0 overflow-y-auto p-4 sm:p-6" style={{ width: "min(42rem, calc(100vw - 2rem))", maxWidth: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}>
@@ -611,8 +602,8 @@ function SocialAlertsBody({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {workspace.capabilities.map((c) => (
-                      <SelectItem key={c.provider} value={c.provider}>
+                    {providers.map((c) => (
+                      <SelectItem key={c.provider} value={c.provider} disabled={c.provider === 'kick' && !c.ready}>
                         {c.label} {!c.ready ? '(setup required)' : ''}
                       </SelectItem>
                     ))}
@@ -995,6 +986,157 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave }: {
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>Cancel</Button>
           <Button disabled={mutating || !valid} onClick={() => void save()}>Save delivery</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const providerSteps: Record<SocialProviderId, string[]> = {
+  youtube: [
+    'In Cloudflare, add YOUTUBE_PUBSUB_SECRET as a runtime secret on Intendant. No YouTube API key or Google login is needed for this feed.',
+    'Create a YouTube rule with the channel link or @handle, then choose a Discord channel. Save the rule before registering its feed.',
+    'For automatic push alerts, open the Google PubSubHubbub hub. Use the feed URL shown on the saved rule as Topic URL, set Mode to Subscribe, and enter the same HMAC secret. Use the callback below.',
+    'Use Subscriber Diagnostics in Google’s hub to confirm the subscription and check when it expires. Renew it before expiration.',
+    'Recent uploads can be tested or manually posted from a saved rule without waiting for push setup. Tests do not ping roles.',
+  ],
+  twitch: [
+    'Create a Confidential app in the Twitch Developer Console. Stream alerts do not use a Twitch login redirect.',
+    'Add TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, and TWITCH_EVENTSUB_SECRET to Intendant’s Worker. Create a rule for the broadcaster’s Twitch login.',
+    'Register stream.online using Twitch EventSub with webhook transport and the same signing secret. Add stream.offline too if you want the live message updated when the stream ends.',
+  ],
+  rss: ['Paste the public RSS or Atom feed URL and choose a Discord channel. No credentials needed.', 'Save, then use Send test to verify Discord or Check now to look for feed items. Check now can post matching real items.'],
+  github: ['Enter owner/repository or paste a public GitHub repository link. The rule watches published releases, not every commit.', 'Save and use Send test to check Discord. Check now can post matching releases.'],
+  bluesky: ['Enter a public Bluesky handle, such as creator.bsky.social.', 'Save and use Send test to check Discord. Check now can post matching updates.'],
+  kick: ['Kick does not currently deliver alerts in Intendant. It is disabled for new rules until webhook delivery is implemented.'],
+};
+
+function ProviderHelp({ provider, cap, onClose }: {
+  provider: SocialProviderId;
+  cap?: SocialWorkspaceResponse['capabilities'][number];
+  onClose: () => void;
+}) {
+  const callback = provider === 'youtube' || provider === 'twitch'
+    ? 'https://intendant.itschase.workers.dev/api/webhooks/' + provider : null;
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="min-w-0 overflow-y-auto sm:max-w-xl" style={{ maxHeight: 'calc(100dvh - 2rem)' }}>
+        <DialogHeader>
+          <DialogTitle>{cap?.label ?? provider} setup and usage</DialogTitle>
+          <DialogDescription>{cap?.setupNote}</DialogDescription>
+        </DialogHeader>
+        <ol className="list-decimal space-y-2 pl-5 text-sm">
+          {providerSteps[provider].map((step) => <li key={step}>{step}</li>)}
+        </ol>
+        {callback ? <p className="break-all text-sm"><span className="font-medium">Webhook callback: </span><code>{callback}</code></p> : null}
+        {provider === 'youtube' ? (
+          <a className="text-sm underline underline-offset-2" href="https://pubsubhubbub.appspot.com/subscribe" target="_blank" rel="noreferrer">Open Google subscription hub</a>
+        ) : provider === 'twitch' ? (
+          <a className="text-sm underline underline-offset-2" href="https://dev.twitch.tv/docs/eventsub/manage-subscriptions/" target="_blank" rel="noreferrer">Open Twitch EventSub instructions</a>
+        ) : null}
+        <DialogFooter><Button onClick={onClose}>Done</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RecentYouTubeUploads({ rule, onClose, onLoad, onSend }: {
+  rule: SocialAlertRuleRecord;
+  onClose: () => void;
+  onLoad: NonNullable<SocialAlertsViewProps['onLoadUploads']>;
+  onSend: NonNullable<SocialAlertsViewProps['onSendUpload']>;
+}) {
+  const [list, setList] = useState<YouTubeUploadList | null>(null);
+  const [selected, setSelected] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [confirmPost, setConfirmPost] = useState(false);
+  const [ping, setPing] = useState(false);
+  const [generation, setGeneration] = useState(0);
+  // Keep callbacks stable across delivery-history refreshes.
+  const loader = useRef(onLoad);
+  useEffect(() => {
+    let active = true;
+    void loader.current(rule.id).then((data) => {
+      if (!active) return;
+      setList(data);
+      setSelected(data.videos[0]?.id ?? '');
+    }).catch((err: unknown) => {
+      if (active) setError(err instanceof Error ? err.message : 'Could not load recent uploads.');
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [rule.id, generation]);
+  const video = list?.videos.find((item) => item.id === selected);
+  async function send(mode: YouTubeUploadSendInput['mode']) {
+    if (!video || !list || busy || (mode === 'post' && video.alreadyPosted)) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await onSend(rule.id, { videoId: video.id, mode, expectedChannelId: list.channelId, pingRoles: mode === 'post' && ping });
+      if (!result.ok) throw new Error('The alert was not sent. Check delivery history.');
+      setNotice(mode === 'test' ? 'Test sent without role pings.' : result.alreadyPosted ? 'This upload had already been posted.' : 'Video posted to #' + list.channelName + '.');
+      if (mode === 'post') {
+        setList((previous) => previous ? { ...previous, videos: previous.videos.map((item) => item.id === video.id ? { ...item, alreadyPosted: true } : item) } : previous);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send this video.');
+    } finally {
+      setBusy(false);
+      setConfirmPost(false);
+      setPing(false);
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open && !busy) onClose(); }}>
+      <DialogContent className="min-w-0 overflow-y-auto sm:max-w-xl" style={{ maxHeight: 'calc(100dvh - 2rem)' }}>
+        <DialogHeader>
+          <DialogTitle>Recent YouTube uploads</DialogTitle>
+          <DialogDescription>Choose a public upload from {rule.source.displayName}. The alert uses your saved layout and goes to #{list?.channelName ?? rule.channelName}.</DialogDescription>
+        </DialogHeader>
+        {loading ? <p role="status">Loading the channel’s public feed…</p> : null}
+        {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        {notice ? <p role="status" className="text-sm">{notice}</p> : null}
+        {!loading && !list ? <Button variant="outline" onClick={() => { setLoading(true); setError(''); setGeneration((n) => n + 1); }}>Try again</Button> : null}
+        {list?.videos.length === 0 ? <p className="text-sm text-muted-foreground">No public uploads are available in the channel’s recent feed.</p> : null}
+        {list && list.videos.length > 0 ? (
+          <div className="min-w-0 space-y-3">
+            <Label htmlFor="recent-youtube-video">Video</Label>
+            <Select value={selected} onValueChange={(id) => { setSelected(id); setConfirmPost(false); setPing(false); setNotice(''); setError(''); }}>
+              <SelectTrigger id="recent-youtube-video" className="w-full"><SelectValue /></SelectTrigger>
+              <SelectContent className="max-w-[min(30rem,calc(100vw-2rem))]">
+                {list.videos.map((item) => <SelectItem key={item.id} value={item.id}>{item.title}{item.alreadyPosted ? ' (posted)' : ''}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {video ? (
+              <div className="flex flex-wrap items-start gap-3 rounded-md border border-border p-3">
+                {video.thumbnailUrl ? <img className="h-16 w-28 rounded object-cover" src={video.thumbnailUrl} alt="" loading="lazy" /> : null}
+                <div className="min-w-0 flex-1 text-sm">
+                  <a href={video.url} target="_blank" rel="noreferrer" className="break-words font-medium underline">{video.title}</a>
+                  <p className="text-xs text-muted-foreground">Published {formatLocalTime(video.publishedAt)}{video.alreadyPosted ? ' · Already posted for this rule' : ''}</p>
+                </div>
+              </div>
+            ) : null}
+            {confirmPost ? (
+              <div className="space-y-2 rounded-md border border-border p-3 text-sm">
+                <p>Post this video in <strong>#{list.channelName}</strong> now?</p>
+                {list.roleCount > 0 ? <label className="flex items-center gap-2"><Checkbox checked={ping} onCheckedChange={(checked) => setPing(checked === true)} />Ping the roles configured on this alert</label> : null}
+              </div>
+            ) : <p className="text-xs text-muted-foreground">Send test posts a sample using this video without pinging roles. Manual posting also defaults to no pings.</p>}
+          </div>
+        ) : null}
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={() => confirmPost ? setConfirmPost(false) : onClose()}>{confirmPost ? 'Back' : 'Close'}</Button>
+          {confirmPost ? <Button disabled={!video || busy} onClick={() => void send('post')}>Confirm post</Button> : (
+            <>
+              <Button variant="outline" disabled={!video || busy} onClick={() => void send('test')}>Send test with video</Button>
+              <Button disabled={!video || video.alreadyPosted || busy} onClick={() => setConfirmPost(true)}>Post video</Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>

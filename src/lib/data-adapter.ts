@@ -1,3 +1,4 @@
+import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -342,6 +343,8 @@ export interface IntendantAdapter {
     guildId: string,
     ruleId: string,
   ): Promise<{ ok: boolean; rules: SocialAlertRuleRecord[] }>;
+  getYouTubeUploads?(guildId: string, ruleId: string): Promise<YouTubeUploadList>;
+  sendYouTubeUpload?(guildId: string, ruleId: string, input: YouTubeUploadSendInput): Promise<YouTubeUploadSendResult>;
   testSocialRule(
     guildId: string,
     ruleId: string,

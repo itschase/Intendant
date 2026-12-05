@@ -526,6 +526,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       return new Response(null, { status: 204 });
     }
 
+    if (url === 'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890abcdefghijkl') {
+      return new Response('<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015"><entry><yt:videoId>pastClip001</yt:videoId><yt:channelId>UC1234567890abcdefghijkl</yt:channelId><title>Recorded channel upload</title><author><name>Alder Creator</name></author><published>2026-11-01T00:00:00Z</published></entry></feed>', { headers: { 'Content-Type': 'application/atom+xml' } });
+    }
     if (url === 'https://www.youtube.com/@AlderCreator') {
       return new Response('<head><link rel="canonical" href="https://www.youtube.com/channel/UC1234567890abcdefghijkl"><meta property="og:title" content="Alder Creator"></head>', { headers: { 'Content-Type': 'text/html' } });
     }
@@ -2591,5 +2594,25 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(testResp.status).toBe(200);
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { parse: [], roles: [] } });
     expect(JSON.stringify(lastPostedChannelMessageBody)).not.toContain('<@&');
-  });
+    const uploadsPath = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/rules/' + ytCreated.rule.id + '/uploads';
+    const listing = await handler.fetch(new Request(uploadsPath, { headers: { Cookie: alice.sessionCookie } }), env);
+    expect(await listing.json()).toMatchObject({ channelId: movedChannel, videos: [{ id: 'pastClip001', title: 'Recorded channel upload', alreadyPosted: false }] });
+    const sendPast = (mode: 'test' | 'post', videoId = 'pastClip001', expectedChannelId = movedChannel) => handler.fetch(new Request(uploadsPath, {
+      method: 'POST', headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
+        'X-CSRF-Token': alice.csrfToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode, videoId, expectedChannelId, pingRoles: mode === 'test' }),
+    }), env);
+    expect((await sendPast('test', 'otherClip01')).status).toBe(404);
+    expect((await sendPast('post', 'pastClip001', alderChannel)).status).toBe(409);
+    const beforePast = channelMessagePostCount;
+    expect((await sendPast('test')).status).toBe(200);
+    expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('Recorded channel upload');
+    expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [] } });
+    const firstPast = await sendPast('post');
+    expect(firstPast.status, await firstPast.clone().text()).toBe(200);
+    expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [] } });
+    const repeatPast = await sendPast('post');
+    expect(await repeatPast.json()).toMatchObject({ ok: true, alreadyPosted: true });
+    expect(channelMessagePostCount).toBe(beforePast + 2);
+  }, 35000);
 });
