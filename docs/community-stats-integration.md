@@ -2,7 +2,7 @@
 
 ## Dashboard
 
-Mount `CommunityStatsView` for **Stats** and `StatisticsChannelsView` for **Statistics Channels** in the explicit guild workspace. Both take `{ guildId, client }`. Supply a stable client from `createCommunityStatsClient(() => currentCsrfToken)` in live mode and a fixture client in fixture mode. The token is the current authenticated session’s CSRF token. Scope both views to the current server owner. The API also checks current authority on every request.
+`CommunityStatsView` (**Stats**) and `StatisticsChannelsView` (**Statistics Channels**) are mounted in the explicit guild workspace; both are owner-only. Both take `{ guildId, client }`. The app supplies a stable authenticated client in live mode and an in-memory client in fixtures; fixture mode never contacts the production API. The token is the current authenticated session’s CSRF token. Scope both views to the current server owner. The API also checks current authority on every request.
 
 The client targets `/api/guilds/:guildId/stats`. GET accepts `days` or explicit UTC hour boundaries. GET with `counter=1` returns the saved counter configuration, or null. Each metric has its own opt-in. PATCH changes one metric, saves up to 50 excluded channel IDs, or performs a counter preview/apply. DELETE requires the exact guild ID and disables private collection and removes private history. The separate public counter binding is outside that purge.
 

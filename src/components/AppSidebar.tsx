@@ -2,6 +2,8 @@ import {
   IconActivity as Activity,
   IconBell as Bell,
   IconBroadcast as Broadcast,
+  IconChartBar as ChartBar,
+  IconHash as Hash,
   IconSpeakerphone as Speakerphone,
   IconInbox as Inbox,
   IconLayoutDashboard as LayoutDashboard,
@@ -72,6 +74,8 @@ const NAV_ITEMS: Array<{
   { id: 'members', label: 'Members', icon: Users },
   { id: 'embeds', label: 'Embed Studio', icon: MessageCode },
   { id: 'announcements', label: 'Announcements', icon: Speakerphone },
+  { id: 'stats', label: 'Stats', icon: ChartBar },
+  { id: 'statistics-channels', label: 'Statistics Channels', icon: Hash },
   { id: 'social', label: 'Social Alerts', icon: Broadcast },
   { id: 'appearance', label: 'Appearance', icon: Palette },
 ];

@@ -1,3 +1,4 @@
+import { statsDayMs } from '../../shared/community-stats';
 import type { CommunityStatsResponse, CounterPreview, StatsCounterBinding, StatsModule } from '../../shared/community-stats';
 import { parseError, readGuildWithRetry } from './guild-read-retry';
 
@@ -36,6 +37,43 @@ export function createCommunityStatsClient(csrfToken: () => string | null): Comm
     },
     applyCounter: async (guildId, template, preview) => {
       await write(guildId, 'PATCH', { action: 'applyCounter', template, ...preview });
+    },
+  };
+}
+
+/** Never uses the production API. Fixture counters and opt-ins are in memory. */
+export function createFixtureCommunityStatsClient(): CommunityStatsClient {
+  const metrics = new Map<string, Partial<Record<StatsModule, number>>>();
+  const exclusions = new Map<string, string[]>();
+  const bindings = new Map<string, StatsCounterBinding>();
+  return {
+    async read(guildId, days) {
+      const now = Date.now();
+      const flags = metrics.get(guildId) ?? {};
+      return {
+        from: now - days * statsDayMs, until: now, collectingSince: flags.membership ?? null,
+        lastMembershipObservation: null, intakeEnabled: false, buckets: [],
+        activity: { messages: [], voice: [], messagesSince: flags.messages ?? null,
+          voiceSince: flags.voice ?? null, excludedChannels: exclusions.get(guildId) ?? [], lastReceivedAt: null },
+      };
+    },
+    async setEnabled(id, metric, enabled) {
+      const next = { ...metrics.get(id) };
+      if (enabled) next[metric] = next[metric] ?? Date.now();
+      else delete next[metric];
+      metrics.set(id, next);
+    },
+    async setExclusions(id, channels) { exclusions.set(id, [...channels]); },
+    async purge(id) { metrics.delete(id); exclusions.delete(id); },
+    async readCounter(id) { return bindings.get(id) ?? null; },
+    async previewCounter(id, channelId, template) {
+      if (!/^\d{17,20}$/.test(channelId) || !template.includes('{count}')) throw new Error('Enter a channel ID and include {count} in the name.');
+      return { channelId, currentName: bindings.get(id)?.expectedName ?? 'Fixture counter',
+        proposedName: template.replaceAll('{count}', '123'), approximateMembers: 123 };
+    },
+    async applyCounter(id, template, preview) {
+      bindings.set(id, { channelId: preview.channelId, template, expectedName: preview.proposedName,
+        nextAttemptAt: Date.now(), outcome: 'ready' });
     },
   };
 }

@@ -44,6 +44,8 @@ export type NavTab =
   | 'appearance'
   | 'embeds'
   | 'announcements'
+  | 'stats'
+  | 'statistics-channels'
   | 'social';
 
 export interface PermissionDiagnosticItem {

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell as Bell,
   IconLogout as LogOut,
@@ -26,6 +26,9 @@ import type {
 } from '../shared/types';
 import { ActivityView } from '@/components/ActivityView';
 import { AnnouncementsView } from '@/components/AnnouncementsView';
+import { CommunityStatsView } from '@/components/CommunityStatsView';
+import { StatisticsChannelsView } from '@/components/StatisticsChannelsView';
+import { createCommunityStatsClient, createFixtureCommunityStatsClient } from '@/lib/community-stats-client';
 import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
 import { AppearanceView } from '@/components/AppearanceView';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
@@ -104,6 +107,8 @@ const SECTION_LABELS: Record<NavTab, string> = {
   members: 'Members',
   embeds: 'Embed Studio',
   announcements: 'Announcements',
+  stats: 'Stats',
+  'statistics-channels': 'Statistics Channels',
   social: 'Social Alerts',
   appearance: 'Appearance',
 };
@@ -154,6 +159,8 @@ export default function App({
   const [notFoundRoute, setNotFoundRoute] = useState<boolean>(initialRoute.kind === 'not_found');
 
   const [session, setSession] = useState<SessionResponse | null>(null);
+  const statsClient = useMemo(() => adapter.mode === 'fixture' ? createFixtureCommunityStatsClient()
+    : createCommunityStatsClient(() => session?.csrfToken ?? null), [adapter, session?.csrfToken]);
   const [serverLookupError, setServerLookupError] = useState<string | null>(null);
   const recoveredServer = useRef<string | undefined>(undefined);
   const [guilds, setGuilds] = useState<GuildSummary[]>([]);
@@ -1796,6 +1803,15 @@ export default function App({
           onSelectAudit={(record) => setSelectedAudit(record)}
         />
       );
+    }
+
+    if ((activeTab === 'stats' || activeTab === 'statistics-channels') && selectedGuildId) {
+      if (guildDetail?.guild.id !== selectedGuildId || guildDetail.userAuthority.reason !== 'owner') {
+        return <section className="p-6"><h1 className="text-2xl font-semibold">{SECTION_LABELS[activeTab]}</h1>
+          <p className="mt-3">Only the server owner can manage community statistics.</p></section>;
+      }
+      return activeTab === 'stats' ? <CommunityStatsView guildId={selectedGuildId} client={statsClient} />
+        : <StatisticsChannelsView guildId={selectedGuildId} client={statsClient} />;
     }
 
     if (activeTab === 'announcements' && selectedGuildId) {
