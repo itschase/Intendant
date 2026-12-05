@@ -1,6 +1,7 @@
-import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
+import { DISCORD_LIMITS, validateAndRenderEmbedDraft, type EmbedValidationResult } from '../../shared/embed-validation';
 import type {
   DestinationChannelOption,
+  EmbedMessageMode,
   EmbedPublicationRecord,
   EmbedPublicationStatus,
   PublishSenderMode,
@@ -162,6 +163,21 @@ export type PublishOutcome =
       error: string;
       publication?: EmbedPublicationRecord;
     };
+
+function withSocialRolePreamble(rendered: EmbedValidationResult, mode: EmbedMessageMode, roles: string[]) {
+  if (!roles.length) return rendered.discordPayload;
+  const preamble = roles.map((id) => '<@&' + id + '>').join(' ');
+  if (mode === 'components_v2') {
+    if (rendered.stats.componentCount >= DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX ||
+        rendered.stats.v2TextLength + preamble.length > 4000) return null;
+    return {
+      ...rendered.discordPayload,
+      components: [{ type: 10, content: preamble }, ...(rendered.discordPayload.components as unknown[])],
+    };
+  }
+  const content = [preamble, rendered.rendered.content].filter(Boolean).join('\n');
+  return content.length <= 2000 ? { ...rendered.discordPayload, content } : null;
+}
 
 export async function publishTemplateRevisionToDiscord(
   params: PublishRevisionParams,
@@ -358,9 +374,9 @@ export async function publishTemplateRevisionToDiscord(
     }
 
     const validGuildRoleIds = new Set(context.guild.roles.map((r) => r.id));
-    resolvedAllowedRoles = rawRoles.filter(
+    resolvedAllowedRoles = params.isTest ? [] : [...new Set(rawRoles.filter(
       (id) => isValidSnowflake(id) && id !== guildId && validGuildRoleIds.has(id),
-    );
+    ))].slice(0, 10);
   }
 
   // Verify webhook if webhook mode is selected
@@ -469,8 +485,12 @@ export async function publishTemplateRevisionToDiscord(
     renderedResult.rendered.content.slice(0, 120) ||
     `${template.name} (v${revision.version})`;
 
+  const discordPayload = params.auditAction === 'social.deliver'
+    ? withSocialRolePreamble(renderedResult, revision.messageMode, resolvedAllowedRoles)
+    : renderedResult.discordPayload;
+  if (!discordPayload) return { ok: false, status: 400, code: 'ALERT_MENTION_LIMIT', error: 'Shorten the alert to leave room for the role ping above it.' };
   const payloadSnapshotJson = JSON.stringify({
-    discordPayload: renderedResult.discordPayload,
+    discordPayload,
     senderMode: params.senderMode,
     messageMode: revision.messageMode,
   });
@@ -523,7 +543,7 @@ export async function publishTemplateRevisionToDiscord(
       env,
       {
         targetChannelOrThreadId: targetChannelOrThread,
-        payload: renderedResult.discordPayload,
+        payload: discordPayload,
         allowedRoleIds: resolvedAllowedRoles,
         attachments: uploadAttachments,
       },
@@ -535,7 +555,7 @@ export async function publishTemplateRevisionToDiscord(
         discordWebhookId: webhookData!.record.discordWebhookId,
         decryptedToken: webhookData!.decryptedToken,
         threadId: params.threadId,
-        payload: renderedResult.discordPayload,
+        payload: discordPayload,
         username: senderNameSnapshot,
         avatarUrl: senderAvatarUrl,
         allowedRoleIds: resolvedAllowedRoles,
@@ -740,6 +760,11 @@ export async function editPublishedDiscordMessage(params: {
     };
   }
 
+  const socialEdit = existing.actorUserId === 'system_social';
+  const editPayload = socialEdit
+    ? withSocialRolePreamble(rendered, revision.messageMode, existing.allowedRoleIds.filter((id) => isValidSnowflake(id) && id !== guildId).slice(0, 10))
+    : rendered.discordPayload;
+  if (!editPayload) return { ok: false, status: 400, code: 'ALERT_MENTION_LIMIT', error: 'The edited alert has no room for its role preamble.' };
   let editResult: DiscordSendResult;
   if (existing.senderMode === 'bot') {
     const botAccess = await inspectBotInstallation(env, guildId, fetcher);
@@ -756,8 +781,8 @@ export async function editPublishedDiscordMessage(params: {
       {
         targetChannelOrThreadId: existing.threadId ?? existing.channelId,
         messageId: existing.discordMessageId,
-        payload: rendered.discordPayload,
-        allowedRoleIds: existing.allowedRoleIds,
+        payload: editPayload,
+        allowedRoleIds: socialEdit ? [] : existing.allowedRoleIds,
       },
       fetcher,
     );
@@ -785,8 +810,8 @@ export async function editPublishedDiscordMessage(params: {
         decryptedToken: wh.decryptedToken,
         threadId: existing.threadId,
         messageId: existing.discordMessageId,
-        payload: rendered.discordPayload,
-        allowedRoleIds: existing.allowedRoleIds,
+        payload: editPayload,
+        allowedRoleIds: socialEdit ? [] : existing.allowedRoleIds,
       },
       fetcher,
     );

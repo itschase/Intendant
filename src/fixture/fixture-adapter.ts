@@ -1621,6 +1621,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     if (!social || !embeds) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
     const target = social.rules.find((r) => r.id === ruleId);
     if (!target) throw new AdapterError(404, 'UNKNOWN', 'Rule not found.');
+    if (patch.channelId && patch.channelId !== target.channelId) target.threadId = null;
     Object.assign(target, patch);
     if (patch.message) {
       target.revisionId = 'alert_rev_' + crypto.randomUUID();

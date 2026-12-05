@@ -1464,6 +1464,17 @@ describe('Intendant UI flows and state isolation', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(within(card).getByRole('button', { name: 'Edit message' }));
     expect(await screen.findByDisplayValue('Custom alert heading')).toBeInTheDocument();
+    fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Edit alert message' }), { key: 'Escape' });
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit delivery' }));
+    const delivery = await screen.findByRole('dialog', { name: 'Edit alert delivery' });
+    fireEvent.keyDown(within(delivery).getByLabelText('Discord destination channel'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: '#event-stage-prep' }));
+    const role = within(delivery).getAllByRole('checkbox')[0];
+    fireEvent.click(role);
+    fireEvent.click(within(delivery).getByRole('button', { name: 'Save delivery' }));
+    expect(await within(card).findByText('#event-stage-prep')).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit delivery' }));
+    expect(within(await screen.findByRole('dialog', { name: 'Edit alert delivery' })).getAllByRole('checkbox')[0]).toBeChecked();
 
     // Confirm zero .uppercase classes and zero prohibited copy-link / shortcut hints
     expect(document.querySelectorAll('.uppercase').length).toBe(0);

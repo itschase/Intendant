@@ -888,7 +888,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       }
     }
 
-    await env.DB.prepare(
+    if (!isTest) await env.DB.prepare(
       `UPDATE social_alert_rules SET last_received_at = ? WHERE id = ?`,
     )
       .bind(nowIso, rule.id)
@@ -1028,7 +1028,7 @@ export async function dispatchNormalizedSocialEvent(params: {
     });
 
     if (pubOut.ok) {
-      await env.DB.prepare(
+      if (!isTest) await env.DB.prepare(
         `UPDATE social_alert_rules
          SET last_delivered_at = ?,
              last_live_publication_id = CASE WHEN ? = 'live' AND offline_edit_enabled = 1 THEN ? ELSE last_live_publication_id END,
@@ -1056,7 +1056,7 @@ export async function dispatchNormalizedSocialEvent(params: {
               ? 'blocked_permissions'
               : 'failed';
 
-      await env.DB.prepare(
+      if (!isTest) await env.DB.prepare(
         `UPDATE social_alert_rules SET last_error = ?, updated_at = ? WHERE id = ?`,
       )
         .bind(pubOut.error, nowIso, rule.id)

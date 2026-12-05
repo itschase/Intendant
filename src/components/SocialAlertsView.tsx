@@ -102,6 +102,11 @@ interface SocialAlertsViewProps {
       name: string;
       enabled: boolean;
       message: SocialAlertMessage;
+      channelId: string;
+      channelName: string;
+      allowRoleMentions: string[];
+      senderMode: PublishSenderMode;
+      webhookId: string | null;
     }>,
   ) => Promise<void>;
   onDeleteRule: (ruleId: string) => Promise<void>;
@@ -188,6 +193,7 @@ function SocialAlertsBody({
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<SocialAlertRuleRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
+  const [deliveryRule, setDeliveryRule] = useState<SocialAlertRuleRecord | null>(null);
   const [editingRule, setEditingRule] = useState<SocialAlertRuleRecord | null>(null);
   const [editMessage, setEditMessage] = useState<SocialAlertMessage>(socialMessagePreset('youtube'));
   const [editError, setEditError] = useState<string | null>(null);
@@ -450,6 +456,7 @@ function SocialAlertsBody({
                         }}>
                         Edit message
                       </Button>
+                      <Button type="button" variant="outline" size="sm" disabled={mutating} onClick={() => setDeliveryRule(rule)}>Edit delivery</Button>
                       <Button
                         type="button"
                         variant="outline"
@@ -659,6 +666,7 @@ function SocialAlertsBody({
             </div>
 
             <AlertMessageEditor provider={provider} value={message} onChange={setMessage} />
+            <AlertRolePicker roles={workspace.roles} selected={allowRoleMentions} onChange={setAllowRoleMentions} />
             <details className="space-y-3 rounded-md border border-border p-3">
               <summary className="cursor-pointer text-sm font-medium">Advanced delivery settings</summary>
               <div className="min-w-0 space-y-1">
@@ -750,31 +758,6 @@ function SocialAlertsBody({
               </label>
             ) : null}
 
-            {workspace.roles.length > 0 ? (
-              <div className="min-w-0 space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">Allowed role pings</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {workspace.roles.map((r) => (
-                    <label
-                      key={r.id}
-                      className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-0.5 text-xs cursor-pointer"
-                    >
-                      <Checkbox
-                        checked={allowRoleMentions.includes(r.id)}
-                        onCheckedChange={(c) =>
-                          setAllowRoleMentions((prev) =>
-                            c === true
-                              ? [...prev, r.id]
-                              : prev.filter((id) => id !== r.id),
-                          )
-                        }
-                      />
-                      <span>@{r.name}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            ) : null}
             </details>
           </div>
 
@@ -788,6 +771,11 @@ function SocialAlertsBody({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {deliveryRule ? (
+        <EditAlertDelivery rule={deliveryRule} workspace={workspace} mutating={mutating}
+          onClose={() => setDeliveryRule(null)} onSave={onUpdateRule} />
+      ) : null}
 
       <Dialog open={Boolean(editingRule)} onOpenChange={(open) => { if (!open) setEditingRule(null); }}>
         <DialogContent className="min-w-0 overflow-y-auto p-4 sm:p-6" style={{ width: "min(42rem, calc(100vw - 2rem))", maxWidth: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}>
@@ -905,5 +893,110 @@ function AlertMessageEditor({ provider, value, onChange }: {
       <EmbedPreview messageMode="components_v2" validation={validation} senderName="Intendant"
         previewWidth={width} onPreviewWidthChange={setWidth} />
     </fieldset>
+  );
+}
+
+function AlertRolePicker({ roles, selected, onChange }: {
+  roles: SocialWorkspaceResponse['roles']; selected: string[]; onChange: (ids: string[]) => void;
+}) {
+  if (!roles.length) return null;
+  return (
+    <fieldset className="min-w-0 space-y-2 rounded-md border border-border p-3">
+      <legend className="px-1 text-sm font-medium">Roles to ping</legend>
+      <p className="text-xs text-muted-foreground">Selected roles are mentioned above the card on live alerts. Tests do not ping. Up to 10 roles.</p>
+      <div className="flex flex-wrap gap-2">
+        {roles.map((role) => (
+          <label key={role.id} className="inline-flex max-w-full items-center gap-2 rounded border border-border px-2 py-1 text-xs">
+            <Checkbox checked={selected.includes(role.id)}
+              disabled={selected.length >= 10 && !selected.includes(role.id)}
+              onCheckedChange={(checked) => onChange(checked === true ? [...selected, role.id] : selected.filter((id) => id !== role.id))} />
+            <span className="min-w-0 break-words">@{role.name}</span>
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave }: {
+  rule: SocialAlertRuleRecord;
+  workspace: SocialWorkspaceResponse;
+  mutating: boolean;
+  onClose: () => void;
+  onSave: SocialAlertsViewProps['onUpdateRule'];
+}) {
+  const [channelId, setChannelId] = useState(rule.channelId);
+  const [roles, setRoles] = useState(rule.allowRoleMentions.slice(0, 10));
+  const [sender, setSender] = useState(rule.senderMode === 'bot' ? 'bot' : rule.webhookId ?? 'bot');
+  const [error, setError] = useState<string | null>(null);
+  const channels = workspace.availableChannels.filter((channel) => !channel.isThread);
+  const webhooks = workspace.webhooks.filter((hook) => hook.status === 'active' && hook.channelId === channelId);
+  const selectedHook = webhooks.find((hook) => hook.id === sender);
+  const selectedChannel = channels.find((channel) => channel.id === channelId);
+  const currentMissing = !channels.some((channel) => channel.id === rule.channelId);
+  const valid = (channelId === rule.channelId || !!selectedChannel) && (sender === 'bot' || !!selectedHook || (sender === rule.webhookId && channelId === rule.channelId));
+  async function save() {
+    if (!valid) return;
+    setError(null);
+    try {
+      const patch: Parameters<SocialAlertsViewProps['onUpdateRule']>[1] = { allowRoleMentions: roles };
+      if (channelId !== rule.channelId && selectedChannel) {
+        patch.channelId = selectedChannel.id;
+        patch.channelName = selectedChannel.name;
+      }
+      if (sender !== rule.webhookId && (sender !== 'bot' || rule.senderMode !== 'bot')) {
+        patch.senderMode = sender === 'bot' ? 'bot' : selectedHook?.managedByIntendant ? 'managed_webhook' : 'existing_webhook';
+        patch.webhookId = sender === 'bot' ? null : sender;
+      }
+      await onSave(rule.id, patch);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save alert delivery.');
+    }
+  }
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="min-w-0 overflow-y-auto" style={{ width: 'min(28rem, calc(100vw - 2rem))', maxWidth: 'calc(100vw - 2rem)', maxHeight: 'calc(100dvh - 2rem)' }}>
+        <DialogHeader>
+          <DialogTitle>Edit alert delivery</DialogTitle>
+          <DialogDescription>Change where future alerts for {rule.name} go and who gets pinged. Already posted messages stay where they are.</DialogDescription>
+        </DialogHeader>
+        <div className="min-w-0 space-y-3">
+          <div className="min-w-0 space-y-1">
+            <Label htmlFor="edit-alert-channel">Discord destination channel</Label>
+            <Select value={channelId} onValueChange={(next) => { setChannelId(next); setError(null); }}>
+              <SelectTrigger className="w-full" id="edit-alert-channel"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {currentMissing ? <SelectItem value={rule.channelId}>#{rule.channelName} (current)</SelectItem> : null}
+                {channels.map((channel) => <SelectItem key={channel.id} value={channel.id}>#{channel.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="min-w-0 space-y-1">
+            <Label htmlFor="edit-alert-sender">Sender</Label>
+            <Select value={sender} onValueChange={setSender}>
+              <SelectTrigger className="w-full" id="edit-alert-sender"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="bot">Send as Intendant (bot)</SelectItem>
+                {sender !== 'bot' && !selectedHook ? <SelectItem value={sender} disabled>Previous webhook</SelectItem> : null}
+                {webhooks.map((hook) => <SelectItem key={hook.id} value={hook.id}>{hook.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            {sender !== 'bot' && !selectedHook && channelId !== rule.channelId ? (
+              <p className="text-xs text-muted-foreground">Choose a webhook for this channel or send as Intendant.</p>
+            ) : null}
+            {sender !== 'bot' && roles.length ? (
+              <p className="text-xs text-muted-foreground">For reliable pings to roles that aren’t mentionable by everyone, use Intendant as the sender.</p>
+            ) : null}
+          </div>
+          <AlertRolePicker roles={workspace.roles} selected={roles} onChange={setRoles} />
+          {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button disabled={mutating || !valid} onClick={() => void save()}>Save delivery</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

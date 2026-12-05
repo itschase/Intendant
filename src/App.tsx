@@ -2212,7 +2212,7 @@ export default function App({
                 setActionError(msg);
                 toast.error(msg);
               }
-              if (patch.message) throw err;
+              if (patch.message || patch.channelId || patch.allowRoleMentions) throw err;
             } finally {
               setMutatingSocial(false);
             }

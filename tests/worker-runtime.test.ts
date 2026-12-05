@@ -2208,6 +2208,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
           channelId: alderChannel,
           channelName: 'general',
           message: { layout: 'card', title: '{{author.name}} live', body: '{{event.title}}', linkLabel: 'Watch now', accentColor: '#52525b' },
+          allowRoleMentions: [ALDER_ID.slice(0, 15) + '101'],
           senderMode: 'bot',
           eventTypes: ['live', 'offline'],
           offlineEditEnabled: true,
@@ -2329,6 +2330,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     ).bind(BIRCH_ID).first();
     expect(webhookPostCount, JSON.stringify(birchDelivery)).toBe(1);
     expect(JSON.stringify(lastPostedChannelMessageBody)).not.toContain('@everyone');
+    expect(lastPostedChannelMessageBody).toMatchObject({ flags: 32768, allowed_mentions: { parse: [], roles: [ALDER_ID.slice(0, 15) + '101'] } });
+    expect((lastPostedChannelMessageBody?.components as Array<Record<string, unknown>>)[0]).toEqual({ type: 10, content: '<@&' + ALDER_ID.slice(0, 15) + '101>' });
+    expect((lastPostedChannelMessageBody?.components as Array<Record<string, unknown>>)[1].type).toBe(17);
     expect(JSON.stringify(lastPostedWebhookBody)).not.toContain('@everyone');
 
     // Replay same EventSub message -> deduplicated (0 extra Discord posts!)
@@ -2490,7 +2494,21 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       env,
     );
     expect(ytRuleResp.status).toBe(201);
-    expect(await ytRuleResp.json()).toMatchObject({ rule: { source: { externalId: 'UC1234567890abcdefghijkl', displayName: 'Alder Creator' } } });
+    const ytCreated = await ytRuleResp.json() as { rule: { id: string } };
+    expect(ytCreated).toMatchObject({ rule: { source: { externalId: 'UC1234567890abcdefghijkl', displayName: 'Alder Creator' } } });
+    const movedChannel = ALDER_ID.slice(0, 15) + '902';
+    const moveResponse = await handler.fetch(new Request(
+      'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/rules/' + ytCreated.rule.id,
+      {
+        method: 'PATCH', headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
+          'X-CSRF-Token': alice.csrfToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ channelId: movedChannel, channelName: 'secret-staff-lounge',
+          allowRoleMentions: [ALDER_ID.slice(0, 15) + '101'] }),
+      },
+    ), env);
+    const moved = await moveResponse.json();
+    expect(moveResponse.status, JSON.stringify(moved)).toBe(200);
+    expect(moved).toMatchObject({ rule: { id: ytCreated.rule.id, channelId: movedChannel } });
     const ytChallengeResp = await handler.fetch(
       new Request(
         'https://staging.example.workers.dev/api/webhooks/youtube?hub.mode=subscribe&hub.topic=https%3A%2F%2Fwww.youtube.com%2Fxml%2Ffeeds%2Fvideos.xml%3Fchannel_id%3DUC1234567890abcdefghijkl&hub.challenge=yt_ok_challenge',
@@ -2564,5 +2582,14 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       env,
     );
     expect(channelMessagePostCount).toBe(3); // Fresh upload delivered!
+    expect(await db.prepare('SELECT channel_id FROM embed_publications WHERE guild_id = ? ORDER BY rowid DESC LIMIT 1').bind(ALDER_ID).first()).toMatchObject({ channel_id: movedChannel });
+    const testResp = await handler.fetch(new Request(
+      'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/rules/' + ytCreated.rule.id + '/test',
+      { method: 'POST', headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
+        'X-CSRF-Token': alice.csrfToken } },
+    ), env);
+    expect(testResp.status).toBe(200);
+    expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { parse: [], roles: [] } });
+    expect(JSON.stringify(lastPostedChannelMessageBody)).not.toContain('<@&');
   });
 });

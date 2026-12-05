@@ -459,6 +459,9 @@ export async function handleUpdateOrDeleteSocialRule(
 
   const nextEnabled = typeof body.enabled === 'boolean' ? (body.enabled ? 1 : 0) : existing.enabled;
   const nextName = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : existing.name;
+  if (body.channelId !== undefined && (typeof body.channelId !== 'string' || !isValidSnowflake(body.channelId))) {
+    return errorResponse(400, 'Choose a valid destination channel.', 'INVALID_RULE_CONFIG');
+  }
   const nextChannelId = typeof body.channelId === 'string' && isValidSnowflake(body.channelId) ? body.channelId : existing.channel_id;
   if (nextChannelId !== existing.channel_id || (nextEnabled && !existing.enabled)) {
     const destinationError = await checkSocialDestination(env, guildId, auth.session.user_id, authz.guild, nextChannelId, fetcher);
@@ -483,6 +486,15 @@ export async function handleUpdateOrDeleteSocialRule(
     typeof body.senderMode === 'string' && VALID_SENDER_MODES.has(body.senderMode as PublishSenderMode)
       ? (body.senderMode as PublishSenderMode)
       : existing.sender_mode;
+  const channelChanged = nextChannelId !== existing.channel_id;
+  const nextWebhookId = body.webhookId === undefined ? existing.webhook_id : typeof body.webhookId === 'string' ? body.webhookId : null;
+  if (nextSenderMode !== 'bot' && (channelChanged || nextWebhookId !== existing.webhook_id || nextSenderMode !== existing.sender_mode)) {
+    const hooks = await listGuildWebhooks(env.DB, guildId);
+    if (!hooks.some((hook) => hook.id === nextWebhookId && hook.status === 'active' &&
+      hook.channelId === nextChannelId && hook.managedByIntendant === (nextSenderMode === 'managed_webhook'))) {
+      return errorResponse(400, 'Choose an active webhook for the new channel or send as Intendant.', 'INVALID_RULE_WEBHOOK');
+    }
+  }
   const nextCooldown =
     typeof body.cooldownSeconds === 'number' && Number.isFinite(body.cooldownSeconds)
       ? Math.min(Math.max(Math.round(body.cooldownSeconds), 0), 86400)
@@ -495,6 +507,8 @@ export async function handleUpdateOrDeleteSocialRule(
   await env.DB.prepare(
     `UPDATE social_alert_rules
      SET name = ?, enabled = ?, channel_id = ?, channel_name = ?,
+         thread_id = CASE WHEN ? THEN NULL ELSE thread_id END,
+         last_live_publication_id = CASE WHEN ? THEN NULL ELSE last_live_publication_id END,
          template_id = ?, revision_id = ?, sender_mode = ?,
          webhook_id = ?, sender_profile_id = ?, cooldown_seconds = ?,
          offline_edit_enabled = ?, author_filter = ?, keyword_filters_json = ?,
@@ -506,12 +520,12 @@ export async function handleUpdateOrDeleteSocialRule(
       nextEnabled,
       nextChannelId,
       nextChannelName,
+      channelChanged ? 1 : 0,
+      channelChanged ? 1 : 0,
       nextTemplateId,
       nextRevisionId,
       nextSenderMode,
-      Object.prototype.hasOwnProperty.call(body, 'webhookId')
-        ? (typeof body.webhookId === 'string' ? body.webhookId : null)
-        : existing.webhook_id,
+      nextSenderMode === 'bot' ? null : nextWebhookId,
       Object.prototype.hasOwnProperty.call(body, 'senderProfileId')
         ? (typeof body.senderProfileId === 'string' ? body.senderProfileId : null)
         : existing.sender_profile_id,
