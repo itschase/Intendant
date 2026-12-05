@@ -822,6 +822,7 @@ export interface SocialSourceRecord {
   handle: string;
   displayName: string;
   canonicalUrl: string;
+  avatarUrl?: string;
   subscriptionStatus: SocialSubscriptionStatus;
   leaseExpiresAt: string | null;
   lastEventAt: string | null;
@@ -868,7 +869,6 @@ export interface SocialAlertRuleRecord {
   lastDeliveredAt: string | null;
   lastError: string | null;
   source: SocialSourceRecord;
-  previewImageUrl?: string;
   updatedAt: string;
 }
 

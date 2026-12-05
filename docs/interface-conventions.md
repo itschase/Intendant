@@ -7,3 +7,4 @@
 - Review linked operations end to end: server state, history and refresh, alternate entry points, reloading after changes, and partial failures. Discord message deletion should preserve audit records while reflecting the current delivery state. Test bulk selection across history pages and keep unrelated messages untouched.
 - Use only profile fields Discord exposes through the application's authorized API. Missing banners or decoration are optional; never imitate decorations or effects Discord does not expose.
 
+- Social rule cards identify the creator with the channel avatar, never a video cover. Keep video artwork inside the upload picker or Discord preview. Group maintenance and destructive commands separately from the day-to-day editing and publishing controls.

@@ -8,6 +8,21 @@ const RESERVED = new Set(['watch', 'shorts', 'live', 'playlist', 'results', 'fee
 const TABS = new Set(['featured', 'videos', 'shorts', 'streams', 'playlists', 'community', 'posts', 'about', 'releases', 'live', 'channels']);
 const MAX_HTML_BYTES = 2 * 1024 * 1024;
 
+type ChannelIdentity = { id: string; title?: string; avatarUrl?: string };
+
+export function safeYouTubeChannelAvatar(input: unknown): string | undefined {
+  if (typeof input !== 'string' || input.length > 500) return;
+  try {
+    const url = new URL(input.replaceAll('&amp;', '&'));
+    if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+        !['yt3.googleusercontent.com', 'yt3.ggpht.com'].includes(url.hostname) ||
+        !/^\/[A-Za-z0-9_-]{16,}(?:=[A-Za-z0-9_-]+)?$/.test(url.pathname) || url.search || url.hash) return;
+    // Channel OG images can be 900px. Request a small square for the dashboard.
+    url.pathname = url.pathname.replace(/=.*$/, '') + '=s96-c-k-c0x00ffffff-no-rj';
+    return url.toString();
+  } catch { return; }
+}
+
 type ChannelReference = { id: string } | { path: string; fallback?: string; display: string };
 
 function parseChannelPath(pathname: string): ChannelReference | null {
@@ -60,9 +75,10 @@ function channelIdFromMetadata(urlText: string, feed: boolean): string | undefin
   } catch { return; }
 }
 
-function channelFromMarkup(head: string): { id: string; title?: string } | null {
+function channelFromMarkup(head: string): ChannelIdentity | null {
   // Read page identity only. Recommendation, featured channel and video IDs are not channel identity.
   let title: string | undefined;
+  let avatarUrl: string | undefined;
   const identity = new Set<string>();
   const withoutScripts = head.replace(/<(?:script|style)\b[\s\S]*?<\/(?:script|style)\s*>/gi, '');
   for (const match of withoutScripts.matchAll(/<(link|meta)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi)) {
@@ -74,41 +90,50 @@ function channelFromMarkup(head: string): { id: string; title?: string } | null 
         const id = channelIdFromMetadata(href, rel === 'alternate');
         if (id) identity.add(id);
       }
+    } else if (readAttr(tag, 'property')?.toLowerCase() === 'og:image') {
+      avatarUrl ??= safeYouTubeChannelAvatar(readAttr(tag, 'content'));
     } else if (readAttr(tag, 'property')?.toLowerCase() === 'og:title') {
       title = readAttr(tag, 'content')?.replace(/&(?:amp|quot|#39|lt|gt);/g, (entity) =>
         ({ '&amp;': '&', '&quot;': '"', '&#39;': "'", '&lt;': '<', '&gt;': '>' }[entity] ?? entity)).trim().slice(0, 120);
     }
   }
-  return identity.size === 1 ? { id: [...identity][0], title } : null;
+  return identity.size === 1 ? { id: [...identity][0], title, avatarUrl } : null;
 }
 
 async function readIdentityMarkup(response: Response) {
   if (!response.body) return null;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
-  let head = '', length = 0;
+  let head = '', tail = '', length = 0;
+  let identity: ChannelIdentity | null = null;
+  let identityBytes = 0;
   try {
     while (length < MAX_HTML_BYTES) {
       const next = await reader.read();
       if (next.done) break;
       const bytes = next.value.subarray(0, MAX_HTML_BYTES - length);
-      const offset = Math.max(0, head.length - 512);
       length += bytes.byteLength;
-      head += decoder.decode(bytes, { stream: true });
-      // YouTube sometimes moves the canonical/feed tags into the early body.
-      // Stop once the page's channel metadata has arrived instead of buffering its videos.
-      const titleStart = head.indexOf('og:title', offset);
-      if (titleStart !== -1) {
-        const tagEnd = head.indexOf('>', titleStart);
-        const resolved = tagEnd === -1 ? null : channelFromMarkup(head.slice(0, tagEnd + 1));
-        if (resolved) return resolved;
+      const chunk = decoder.decode(bytes, { stream: true });
+      const nearby = tail + chunk;
+      tail = nearby.slice(-512);
+      head += chunk;
+      // YouTube sometimes puts metadata past its initial scripts. Scan only
+      // this chunk (and its boundary) for new tags; don't repeatedly scan the page.
+      if (nearby.includes('og:title') || nearby.includes('og:image')) {
+        const found = channelFromMarkup(head);
+        if (found?.avatarUrl) return found;
+        if (found && !identity) { identity = found; identityBytes = length; }
       }
+      if (identity && length - identityBytes >= 24 * 1024) return channelFromMarkup(head);
     }
     return channelFromMarkup(head);
+  } catch (error) {
+    if (identity) return identity;
+    throw error;
   } finally { void reader.cancel().catch(() => undefined); }
 }
 
-async function lookupChannel(path: string, fetcher: FetchLike, signal: AbortSignal): Promise<{ id: string; title?: string } | null> {
+async function lookupChannel(path: string, fetcher: FetchLike, signal: AbortSignal, followCanonicalRedirect = false): Promise<ChannelIdentity | null> {
   for (let redirects = 0; redirects <= 3; redirects++) {
     const response = await fetcher(YOUTUBE_ORIGIN + path, {
       redirect: 'manual', headers: { Accept: 'text/html', 'Accept-Language': 'en-US,en;q=0.8' }, signal,
@@ -121,8 +146,8 @@ async function lookupChannel(path: string, fetcher: FetchLike, signal: AbortSign
       if (url.protocol !== 'https:' || !HOST.test(url.hostname) || url.port || url.username || url.password) return null;
       const ref = parseChannelPath(url.pathname);
       if (!ref) return null;
-      if ('id' in ref) return { id: ref.id };
-      path = ref.path;
+      if ('id' in ref && !followCanonicalRedirect) return { id: ref.id };
+      path = 'id' in ref ? '/channel/' + ref.id : ref.path;
       continue;
     }
     if (!response.ok || !/^text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
@@ -135,10 +160,18 @@ async function lookupChannel(path: string, fetcher: FetchLike, signal: AbortSign
   return null;
 }
 
+export async function fetchYouTubeChannelAvatar(channelId: string, fetcher: FetchLike): Promise<string | undefined> {
+  if (!CHANNEL_ID.test(channelId)) return;
+  try {
+    const match = await lookupChannel('/channel/' + channelId, fetcher, AbortSignal.timeout(2300), true);
+    return match?.id === channelId ? match.avatarUrl : undefined;
+  } catch { return; }
+}
+
 export async function resolveYouTubeChannel(input: string, fetcher: FetchLike = fetch) {
   const ref = parseYouTubeReference(input);
   if (!ref) return { ok: false as const, error: 'Enter a YouTube channel link or @handle, not a video or playlist.' };
-  let match: { id: string; title?: string } | null;
+  let match: ChannelIdentity | null;
   try {
     const signal = AbortSignal.timeout(6500);
     match = 'id' in ref ? { id: ref.id } : await lookupChannel(ref.path, fetcher, signal);
@@ -151,6 +184,7 @@ export async function resolveYouTubeChannel(input: string, fetcher: FetchLike = 
   return {
     ok: true as const, externalId: match.id, handle,
     displayName: match.title || handle,
+    avatarUrl: match.avatarUrl,
     canonicalUrl: YOUTUBE_ORIGIN + '/channel/' + match.id,
   };
 }

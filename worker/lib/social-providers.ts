@@ -1,4 +1,4 @@
-import { resolveYouTubeChannel } from './youtube-channel';
+import { resolveYouTubeChannel, safeYouTubeChannelAvatar } from './youtube-channel';
 import { readSocialAlertMessage } from '../../shared/social-alert-message';
 import { insertAuditEventIdempotent } from './db';
 import { constantTimeEqual } from './crypto';
@@ -62,7 +62,7 @@ export interface RawSocialSourceRow {
 }
 
 export interface RawSocialRuleJoinedRow {
-  preview_image_url?: string | null;
+  src_avatar_url?: string | null;
   id: string;
   guild_id: string;
   guild_name: string;
@@ -200,6 +200,7 @@ export async function resolveSocialSourceInput(
       handle: string;
       displayName: string;
       canonicalUrl: string;
+      avatarUrl?: string;
     }
   | { ok: false; error: string; retryable?: boolean }> {
   const trimmed = rawInput.trim();
@@ -363,7 +364,6 @@ export function mapSocialRuleRow(row: RawSocialRuleJoinedRow): SocialAlertRuleRe
     lastReceivedAt: row.last_received_at,
     lastDeliveredAt: row.last_delivered_at,
     lastError: row.last_error,
-    previewImageUrl: safeYouTubePreview(row.preview_image_url),
     source: {
       id: row.source_id,
       provider: row.provider,
@@ -371,6 +371,7 @@ export function mapSocialRuleRow(row: RawSocialRuleJoinedRow): SocialAlertRuleRe
       handle: row.src_handle,
       displayName: row.src_display_name,
       canonicalUrl: row.src_canonical_url,
+      avatarUrl: safeYouTubeChannelAvatar(row.src_avatar_url),
       subscriptionStatus: row.src_subscription_status,
       leaseExpiresAt: row.src_lease_expires_at,
       lastEventAt: row.src_last_event_at,
@@ -379,10 +380,6 @@ export function mapSocialRuleRow(row: RawSocialRuleJoinedRow): SocialAlertRuleRe
     },
     updatedAt: row.updated_at,
   };
-}
-
-function safeYouTubePreview(value: string | null | undefined): string | undefined {
-  return value && /^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/.test(value) ? value : undefined;
 }
 
 export async function listGuildSocialRules(
@@ -396,16 +393,8 @@ export async function listGuildSocialRules(
               r.channel_id, r.channel_name, r.thread_id, r.template_id, r.revision_id,
               COALESCE(rev.version, 1) AS pinned_version,
               json_extract(rev.payload_json, '$.socialMessage') AS message_json,
-              CASE WHEN r.provider = 'youtube' THEN COALESCE((
-                SELECT json_extract(e.normalized_payload_json, '$.thumbnailUrl')
-                FROM (
-                  SELECT provider_event_id FROM social_alert_deliveries
-                  WHERE rule_id = r.id AND guild_id = r.guild_id ORDER BY created_at DESC LIMIT 20
-                ) AS recent
-                JOIN social_provider_events e ON e.id = recent.provider_event_id AND e.source_id = r.source_id
-                WHERE json_extract(e.normalized_payload_json, '$.thumbnailUrl') <> ''
-                ORDER BY e.occurred_at DESC, e.created_at DESC LIMIT 1
-              ), json_extract(s.metadata_json, '$.latestPreviewImageUrl')) END AS preview_image_url,
+              CASE WHEN r.provider = 'youtube' AND json_valid(s.metadata_json)
+                THEN json_extract(s.metadata_json, '$.channelAvatarUrl') END AS src_avatar_url,
               COALESCE(tpl.published_version, 1) AS latest_published_version,
               r.sender_mode, r.webhook_id, r.sender_profile_id,
               r.sender_name_override, r.sender_avatar_override,

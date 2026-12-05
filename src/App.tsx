@@ -2661,12 +2661,13 @@ export default function App({
                 {themeToggleButton}
 
                 {session?.authenticated && session.user ? (
-                  <DropdownMenu>
+                  <DropdownMenu modal={false}>
                     <DropdownMenuTrigger asChild>
                       <Button
-                        variant="outline"
+                        type="button"
+                        variant="ghost"
                         size="sm"
-                        className="h-8 max-w-[140px] sm:max-w-[180px]"
+                        className="h-8 max-w-36 border-0 px-1.5 transition-none sm:max-w-44"
                       >
                         <DiscordAccountAvatar user={session.user} />
                         <span className="sr-only sm:not-sr-only sm:truncate">
@@ -2674,17 +2675,22 @@ export default function App({
                         </span>
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-60 max-w-[calc(100vw-1rem)]">
-                      <DropdownMenuLabel className="p-1 font-normal">
+                    <DropdownMenuContent
+                      align="end"
+                      sideOffset={8}
+                      collisionPadding={8}
+                      className="w-64 max-w-[calc(100vw-1rem)] border-0 bg-popover p-0 shadow-lg ring-0 transition-none before:hidden dark:ring-0"
+                    >
+                      <DropdownMenuLabel className="p-0 font-normal">
                         <DiscordAccountProfile user={session.user} />
                       </DropdownMenuLabel>
-                      <DropdownMenuSeparator />
+                      <DropdownMenuSeparator className="mx-0 my-0" />
                       {isFixture ? (
-                        <DropdownMenuItem disabled>
+                        <DropdownMenuItem className="m-1" disabled>
                           Sign out (disabled in demo)
                         </DropdownMenuItem>
                       ) : (
-                        <DropdownMenuItem onClick={() => void handleSignOut()}>
+                        <DropdownMenuItem className="m-1" onSelect={() => void handleSignOut()}>
                           <LogOut className="size-4" aria-hidden="true" />
                           <span>Sign out or switch account</span>
                         </DropdownMenuItem>

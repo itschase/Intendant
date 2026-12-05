@@ -19,6 +19,30 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
+function previewInline(text: string) {
+  const markup = /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_)/g;
+  return text.split(markup).map((part, i) => {
+    if (i % 2 === 0) return part;
+    if (part.startsWith('`')) return <code key={i} className="rounded bg-zinc-800 px-1 text-xs">{part.slice(1, -1)}</code>;
+    if (part.startsWith('**')) return <strong key={i}>{part.slice(2, -2)}</strong>;
+    if (part.startsWith('~~')) return <s key={i}>{part.slice(2, -2)}</s>;
+    return <em key={i}>{part.slice(1, -1)}</em>;
+  });
+}
+
+function DiscordPreviewText({ text }: { text: string }) {
+  return <div className="min-w-0 whitespace-pre-wrap break-words text-sm leading-relaxed">
+    {text.split('\n').map((line, i) => {
+      const heading = /^(#{1,3})\s+(.+)$/.exec(line);
+      return heading ? (
+        <div key={i} role="heading" aria-level={heading[1].length + 2} className="text-base leading-snug font-semibold">
+          {previewInline(heading[2])}
+        </div>
+      ) : <div key={i}>{line ? previewInline(line) : <br />}</div>;
+    })}
+  </div>;
+}
+
 interface EmbedPreviewProps {
   messageMode: EmbedMessageMode;
   validation: EmbedValidationResult;
@@ -27,6 +51,7 @@ interface EmbedPreviewProps {
   mediaAssets?: GuildMediaAsset[];
   previewWidth: 'desktop' | 'mobile';
   onPreviewWidthChange: (width: 'desktop' | 'mobile') => void;
+  socialComposer?: boolean;
 }
 
 function resolveDisplayUrl(
@@ -60,14 +85,16 @@ function formatPreviewTimestamp(iso: string | undefined): string {
 function V2BlockPreview({
   block,
   mediaAssets,
+  socialComposer,
 }: {
   block: ComponentsV2Block;
   mediaAssets: GuildMediaAsset[];
+  socialComposer?: boolean;
 }) {
   if (block.type === 'text_display') {
     return (
       <div className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
-        {block.content}
+        {socialComposer ? <DiscordPreviewText text={block.content} /> : block.content}
       </div>
     );
   }
@@ -82,7 +109,7 @@ function V2BlockPreview({
   }
   if (block.type === 'media_gallery') {
     return (
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className={block.items.length === 1 && socialComposer ? "grid gap-2" : "grid gap-2 sm:grid-cols-2"}>
         {block.items.map((item) => {
           const src = resolveDisplayUrl(item.url, mediaAssets);
           return (
@@ -94,11 +121,11 @@ function V2BlockPreview({
                 <img
                   src={src}
                   alt={item.description || 'Gallery media'}
-                  className="h-32 w-full object-cover"
+                  className={socialComposer ? "aspect-video w-full object-contain" : "h-32 w-full object-cover"}
                   referrerPolicy="no-referrer"
                 />
               ) : null}
-              {item.description ? (
+              {item.description && !socialComposer ? (
                 <p className="px-2 py-1 text-xs text-zinc-400">{item.description}</p>
               ) : null}
             </div>
@@ -164,7 +191,7 @@ function V2BlockPreview({
         style={{ borderLeftWidth: '4px', borderLeftColor: validHex }}
       >
         {block.blocks.map((child) => (
-          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} />
+          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} socialComposer={socialComposer} />
         ))}
       </div>
     );
@@ -180,13 +207,14 @@ export function EmbedPreview({
   mediaAssets = [],
   previewWidth,
   onPreviewWidthChange,
+  socialComposer,
 }: EmbedPreviewProps) {
   const { rendered, stats, errors, warnings } = validation;
   const resolvedAvatar = resolveDisplayUrl(senderAvatarUrl ?? undefined, mediaAssets);
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {!socialComposer ? <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <p className="text-sm font-medium text-foreground">Discord preview</p>
           <Badge variant="outline" className="text-xs">
@@ -214,10 +242,10 @@ export function EmbedPreview({
             <span>Mobile</span>
           </Button>
         </div>
-      </div>
+      </div> : null}
 
       {/* Live Discord Character & Budget Counters */}
-      <div className="flex flex-wrap gap-3 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground tabular-nums">
+      {!socialComposer ? <div className="flex flex-wrap gap-3 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground tabular-nums">
         {messageMode === 'classic' ? (
           <>
             <span>
@@ -244,7 +272,7 @@ export function EmbedPreview({
         <span>
           Attachments: {stats.attachmentCount}/{DISCORD_LIMITS.ATTACHMENTS_MAX}
         </span>
-      </div>
+      </div> : null}
 
       {errors.length > 0 ? (
         <div
@@ -421,7 +449,7 @@ export function EmbedPreview({
             {messageMode === 'components_v2' ? (
               <div className="space-y-2.5">
                 {rendered.componentsV2.map((blk) => (
-                  <V2BlockPreview key={blk.id} block={blk} mediaAssets={mediaAssets} />
+                  <V2BlockPreview key={blk.id} block={blk} mediaAssets={mediaAssets} socialComposer={socialComposer} />
                 ))}
               </div>
             ) : null}

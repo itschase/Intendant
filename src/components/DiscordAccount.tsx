@@ -1,6 +1,5 @@
 import type { SessionUser } from '../../shared/types';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
-import { cn } from '@/lib/utils';
 
 const safeId = /^\d{17,20}$/;
 const safeHash = /^(?:a_)?[a-f0-9]{16,64}$/i;
@@ -37,11 +36,15 @@ export function DiscordAccountProfile({ user }: { user: SessionUser }) {
   return (
     <div className="min-w-0">
       {(banner || accent) ? (
-        <div className="h-14 overflow-hidden bg-muted" style={accent ? { backgroundColor: accent } : undefined} aria-hidden="true">
-          {banner ? <img src={banner} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" draggable={false} onError={(event) => { event.currentTarget.hidden = true; }} /> : null}
+        <div className="relative aspect-[5/2] w-full overflow-hidden bg-muted" style={accent ? { backgroundColor: accent } : undefined} aria-hidden="true" data-account-banner>
+          {banner ? (
+            <img src={banner} alt="" width={600} height={240} className="absolute inset-0 h-full w-full object-cover object-center"
+              referrerPolicy="no-referrer" draggable={false}
+              onError={(event) => { event.currentTarget.hidden = true; }} />
+          ) : null}
         </div>
       ) : null}
-      <div className={cn('flex min-w-0 items-center gap-2 px-1.5 pb-1', (banner || accent) ? 'pt-2' : 'pt-1')}>
+      <div className="flex min-w-0 items-center gap-2.5 px-3 py-3">
         <DiscordAccountAvatar user={user} large />
         <div className="min-w-0 space-y-0.5">
           <p className="truncate text-sm font-medium text-foreground">{user.globalName ?? user.username}</p>

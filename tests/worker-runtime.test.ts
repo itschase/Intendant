@@ -536,8 +536,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     if (url === 'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890abcdefghijkl') {
       return new Response('<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015"><entry><yt:videoId>pastClip001</yt:videoId><yt:channelId>UC1234567890abcdefghijkl</yt:channelId><title>Recorded channel upload</title><author><name>Alder Creator</name></author><published>2026-11-01T00:00:00Z</published></entry></feed>', { headers: { 'Content-Type': 'application/atom+xml' } });
     }
-    if (url === 'https://www.youtube.com/@AlderCreator') {
-      return new Response('<head><link rel="canonical" href="https://www.youtube.com/channel/UC1234567890abcdefghijkl"><meta property="og:title" content="Alder Creator"></head>', { headers: { 'Content-Type': 'text/html' } });
+    if (url === 'https://www.youtube.com/@AlderCreator' || url === 'https://www.youtube.com/channel/UC1234567890abcdefghijkl') {
+      return new Response('<head><link rel="canonical" href="https://www.youtube.com/channel/UC1234567890abcdefghijkl"><meta property="og:title" content="Alder Creator"><meta property="og:image" content="https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s900-c"></head>', { headers: { 'Content-Type': 'text/html' } });
     }
     if (url === 'https://feeds.example.org/alder.xml') {
       return new Response(
@@ -2678,8 +2678,19 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(secondCopy.status).toBe(200);
     const secondCopyBody = await secondCopy.json() as YouTubeUploadSendResult;
     const newestPost = secondCopyBody.deliveries.find((item) => !item.isTest && item.status === 'sent' && item.eventTitle === 'Recorded channel upload' && !item.messageRemoved)!;
-    expect(secondCopyBody.rules.find((item) => item.id === ytCreated.rule.id)?.previewImageUrl)
-      .toMatch(/^https:\/\/i\.ytimg\.com\/vi\//);
+    expect(secondCopyBody.rules.find((item) => item.id === ytCreated.rule.id)?.source.avatarUrl)
+      .toBe('https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s96-c-k-c0x00ffffff-no-rj');
+
+    // Previously saved rules may only have the old video cover cached.
+    await db.prepare("UPDATE social_sources SET metadata_json = json_object('latestPreviewImageUrl', ?) WHERE provider = 'youtube'")
+      .bind('https://i.ytimg.com/vi/pastClip001/hqdefault.jpg').run();
+    const workspace = await handler.fetch(new Request('https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social', {
+      headers: { Cookie: alice.sessionCookie },
+    }), env);
+    expect(workspace.status).toBe(200);
+    const workspaceData = await workspace.json() as Pick<YouTubeUploadSendResult, 'rules'>;
+    expect(workspaceData.rules.find((item) => item.id === ytCreated.rule.id)?.source.avatarUrl)
+      .toBe('https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s96-c-k-c0x00ffffff-no-rj');
     const historyPath = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/social/deliveries';
     const history = (page: number, includeRemoved = false) => handler.fetch(new Request(
       historyPath + '?provider=youtube&page=' + page + (includeRemoved ? '&includeRemoved=1' : ''), { headers: { Cookie: alice.sessionCookie } },

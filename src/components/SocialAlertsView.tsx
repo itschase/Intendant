@@ -1,9 +1,11 @@
 import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { AdapterError } from '@/lib/data-adapter';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
   IconBroadcast as BroadcastIcon,
+  IconDots as MoreIcon,
+  IconExternalLink as ExternalLink,
   IconPlayerPause as PauseIcon,
   IconPlayerPlay as PlayIcon,
   IconPlus as Plus,
@@ -11,10 +13,8 @@ import {
   IconSend as Send,
   IconTrash as Trash2,
 } from '@tabler/icons-react';
-import { buildSocialAlertDraft, readSocialAlertMessage, socialAlertPreviewVars, socialMessagePreset, withYouTubeAlertThumbnail } from '../../shared/social-alert-message';
-import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
-import { EmbedPreview } from '@/components/EmbedPreview';
-import { Textarea } from '@/components/ui/textarea';
+import { readSocialAlertMessage, socialMessagePreset } from '../../shared/social-alert-message';
+import { SocialAlertComposer } from '@/components/SocialAlertComposer';
 import type {
   PublishSenderMode,
   SocialAlertMessage,
@@ -37,7 +37,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
+import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -49,6 +49,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
@@ -186,6 +187,15 @@ function SocialAlertsBody({
   const [deliveryRule, setDeliveryRule] = useState<SocialAlertRuleRecord | null>(null);
   const [editingRule, setEditingRule] = useState<SocialAlertRuleRecord | null>(null);
   const [editMessage, setEditMessage] = useState<SocialAlertMessage>(socialMessagePreset('youtube'));
+  const senderForPreview = (mode: PublishSenderMode, webhookId: string | null, profileId: string | null, name?: string | null, avatar?: string | null) => {
+    if (mode === 'bot') return { senderName: 'Intendant' };
+    const webhook = workspace.webhooks.find((item) => item.id === webhookId);
+    const profile = workspace.senderProfiles.find((item) => item.id === profileId);
+    return {
+      senderName: name || profile?.name || webhook?.name || 'Webhook',
+      senderAvatarUrl: avatar || (profile ? profile.avatarUrl : webhook?.avatarUrl),
+    };
+  };
   const [editError, setEditError] = useState<string | null>(null);
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
 
@@ -306,13 +316,11 @@ function SocialAlertsBody({
 
       {/* Active Server Rules */}
       <Card>
-        <CardHeader>
-          <CardTitle className="text-[18px] font-semibold">
-            Server alert rules ({filteredRules.length})
-          </CardTitle>
-          <CardDescription className="text-sm">
-            Each rule has its own message and destination in {workspace.guild.name}.
-          </CardDescription>
+        <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <CardTitle className="text-lg font-semibold">Server alert rules ({filteredRules.length})</CardTitle>
+            <CardDescription>Each rule has its own message and destination in {workspace.guild.name}.</CardDescription>
+          </div>
           <Select value={providerFilter ?? 'all'} onValueChange={(v) => onProviderFilterChange(v === 'all' ? undefined : v as SocialProviderId)}>
             <SelectTrigger aria-label="Filter by provider" className="max-w-full"><SelectValue /></SelectTrigger>
             <SelectContent>
@@ -328,142 +336,136 @@ function SocialAlertsBody({
             </p>
           ) : (
             filteredRules.map((rule) => {
-              const isPollProvider =
-                rule.provider === 'rss' ||
-                rule.provider === 'github' ||
-                rule.provider === 'bluesky';
+              const isPollProvider = rule.provider === 'rss' || rule.provider === 'github' || rule.provider === 'bluesky';
               const selected = selectedRuleId === rule.id;
+              const sourceName = rule.source.displayName || rule.source.handle || rule.name;
+              const providerName = providers.find((cap) => cap.provider === rule.provider)?.label ?? rule.provider;
+              const showUploads = rule.provider === 'youtube' && onLoadUploads && onSendUpload;
+              const feedUrl = rule.provider === 'youtube'
+                ? 'https://www.youtube.com/xml/feeds/videos.xml?channel_id=' + encodeURIComponent(rule.source.externalId) : null;
+              const sender = rule.senderNameOverride || (rule.senderMode === 'bot' ? 'Intendant bot' : 'Webhook');
+              const layout = rule.message?.layout === 'card' ? 'Alert card' : rule.message?.layout === 'compact' ? 'Compact update' : 'Saved layout';
+              const subscription = rule.source.subscriptionStatus;
 
               return (
-                <div
+                <article
                   key={rule.id}
-                  onClick={() => onSelectRule(rule.id)}
-                  className={`space-y-3 rounded-md border p-4 transition-colors cursor-pointer ${
-                    selected ? 'border-foreground bg-muted/40' : 'border-border bg-card'
-                  }`}
+                  aria-label={rule.name}
+                  className={selected ? 'min-w-0 rounded-md border border-ring bg-muted/20' : 'min-w-0 rounded-md border border-border bg-card'}
                 >
-                  <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(0,1fr)_auto]">
-                    <div className="flex min-w-0 items-start gap-3">
-                      {rule.provider === 'youtube' ? <RuleVideoPreview url={rule.previewImageUrl} /> : null}
-                      <div className="min-w-0 flex-1 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <BroadcastIcon className="size-4 text-muted-foreground" aria-hidden="true" />
-                          <span className="min-w-0 break-words text-sm font-semibold text-foreground">{rule.name}</span>
-                          <Badge variant="outline" className="text-xs">
-                            {rule.provider}
-                          </Badge>
-                          <StatusBadge
-                            tone={rule.enabled ? 'success' : 'warning'}
-                            label={rule.enabled ? 'Active' : 'Paused'}
-                          />
-                          {rule.source.subscriptionStatus !== 'active' ? (
-                            <StatusBadge
-                              tone="warning"
-                              label={rule.source.subscriptionStatus.replace('_', ' ')}
-                            />
-                          ) : null}
+                  <div className="space-y-4 px-3 py-3 sm:px-4">
+                    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2.5">
+                      <div className="flex min-w-0 flex-1 items-start gap-3">
+                        <Avatar size="lg" aria-hidden="true">
+                          {rule.source.avatarUrl ? <AvatarImage src={rule.source.avatarUrl} alt="" referrerPolicy="no-referrer" /> : null}
+                          <AvatarFallback>
+                            {rule.provider === 'youtube' ? sourceName.trim().slice(0, 2).toUpperCase() : <BroadcastIcon className="size-4" />}
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0 space-y-0.5">
+                          <h3 className="text-pretty text-sm leading-5 font-semibold text-foreground">
+                            <button type="button" aria-pressed={selected} onClick={() => onSelectRule(rule.id)}
+                              className="break-words rounded-sm text-left select-none hover:underline hover:underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+                              {rule.name}
+                            </button>
+                          </h3>
+                          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                            <span className="select-none">{providerName}</span>
+                            {sourceName !== rule.name || (rule.provider === 'youtube' && rule.source.canonicalUrl) ? (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                {rule.provider === 'youtube' && rule.source.canonicalUrl ? (
+                                  <a className="min-w-0 break-words underline-offset-2 hover:text-foreground hover:underline"
+                                    href={rule.source.canonicalUrl} target="_blank" rel="noreferrer">
+                                    {sourceName}<ExternalLink className="ml-1 inline size-3 align-text-bottom" aria-hidden="true" />
+                                  </a>
+                                ) : <span className="min-w-0 break-words">{sourceName}</span>}
+                              </>
+                            ) : null}
+                          </div>
                         </div>
-                        <p className="break-words text-xs text-muted-foreground">
-                          Source: {rule.provider === 'youtube' && rule.source.canonicalUrl ? (
-                            <a className="break-words font-medium text-foreground underline underline-offset-2"
-                              href={rule.source.canonicalUrl} target="_blank" rel="noreferrer">{rule.source.displayName}</a>
-                          ) : <span className="break-all font-mono">{rule.source.handle}</span>} · Channel:{' '}
-                          <span className="font-medium text-foreground">#{rule.channelName}</span> ·
-                          Message: {rule.message ? (rule.message.layout === 'card' ? 'Alert card' : 'Compact') : 'Existing layout'} · Sender:{' '}
-                          {rule.senderMode.replace('_', ' ')}
-                        </p>
-                        {rule.provider === 'youtube' && rule.source.subscriptionStatus === 'pending' ? (
-                          <a className="break-words text-xs text-muted-foreground underline underline-offset-2"
-                            href={'https://www.youtube.com/xml/feeds/videos.xml?channel_id=' + encodeURIComponent(rule.source.externalId)}
-                            target="_blank" rel="noreferrer">Open resolved YouTube feed URL</a>
+                      </div>
+
+                      <div className="flex max-w-full basis-full flex-wrap items-center gap-1.5 pl-13 sm:shrink-0 sm:basis-auto sm:pl-0">
+                        <StatusBadge tone={rule.enabled ? 'success' : 'warning'} label={rule.enabled ? 'Active' : 'Paused'} />
+                        {subscription !== 'active' ? (
+                          <StatusBadge tone={subscription === 'revoked' || subscription === 'disconnected' ? 'danger' : 'warning'}
+                            label={subscription === 'pending' ? (isPollProvider ? 'First check pending' : 'Subscription pending') : ({
+                              setup_required: 'Setup required', degraded: 'Connection issue', revoked: 'Access revoked',
+                              disconnected: 'Disconnected', rate_limited: 'Rate limited',
+                            } as const)[subscription]} />
                         ) : null}
-                        <p className="text-xs text-muted-foreground tabular-nums">
-                          Last received:{' '}
-                          {rule.lastReceivedAt ? formatLocalTime(rule.lastReceivedAt) : 'None yet'} ·
-                          Last delivered:{' '}
-                          {rule.lastDeliveredAt ? formatLocalTime(rule.lastDeliveredAt) : 'None yet'}
-                        </p>
                       </div>
                     </div>
 
-                    <div
-                      className="flex min-w-0 flex-wrap items-start gap-1.5"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Button type="button" variant="outline" size="sm" disabled={mutating}
+                    <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-xs sm:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)]">
+                      <div className="col-span-2 min-w-0 sm:col-span-1">
+                        <dt className="mb-0.5 text-muted-foreground select-none">Discord destination</dt>
+                        <dd className="min-w-0 break-words font-medium">#{rule.channelName}</dd>
+                        <dd className="mt-0.5 break-words text-muted-foreground">{layout} · {sender}</dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="mb-0.5 text-muted-foreground select-none">Last received</dt>
+                        <dd className="break-words tabular-nums">{rule.lastReceivedAt ? formatLocalTime(rule.lastReceivedAt) : 'Not yet'}</dd>
+                      </div>
+                      <div className="min-w-0">
+                        <dt className="mb-0.5 text-muted-foreground select-none">Last delivered</dt>
+                        <dd className="break-words tabular-nums">{rule.lastDeliveredAt ? formatLocalTime(rule.lastDeliveredAt) : 'Not yet'}</dd>
+                      </div>
+                    </dl>
+
+                    {rule.lastError ? <p className="break-words text-xs text-[var(--status-danger-fg)]">{rule.lastError}</p> : null}
+                  </div>
+
+                  <div className="grid grid-cols-2 items-center gap-2 border-t border-border px-3 py-2.5 sm:flex sm:flex-wrap sm:justify-between sm:px-4">
+                    <div className="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-2">
+                      <Button type="button" variant="outline" size="sm" className="max-sm:px-1.5 max-sm:text-xs" disabled={mutating}
                         onClick={() => {
                           setEditingRule(rule);
                           setEditMessage(rule.message ?? socialMessagePreset(rule.provider));
                           setEditError(null);
-                        }}>
-                        Edit message
-                      </Button>
-                      <Button type="button" variant="outline" size="sm" disabled={mutating} onClick={() => setDeliveryRule(rule)}>Edit delivery</Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={mutating}
-                        onClick={() =>
-                          void onUpdateRule(rule.id, { enabled: !rule.enabled })
-                        }
-                      >
-                        {rule.enabled ? (
-                          <>
-                            <PauseIcon className="size-3.5" aria-hidden="true" />
-                            <span>Pause</span>
-                          </>
-                        ) : (
-                          <>
-                            <PlayIcon className="size-3.5" aria-hidden="true" />
-                            <span>Resume</span>
-                          </>
-                        )}
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={mutating}
-                        onClick={() => void onTestRule(rule.id)}
-                      >
-                        <Send className="size-3.5" aria-hidden="true" />
-                        <span>Send test</span>
-                      </Button>
-                      {rule.provider === 'youtube' && onLoadUploads && onSendUpload ? (
-                        <Button type="button" size="sm" variant="outline" onClick={() => setUploadsRule(rule)}>Recent uploads</Button>
+                        }}>Edit message</Button>
+                      <Button type="button" variant="outline" size="sm" className="max-sm:px-1.5 max-sm:text-xs" disabled={mutating} onClick={() => setDeliveryRule(rule)}>Edit delivery</Button>
+                      {showUploads ? (
+                        <Button type="button" size="sm" variant="outline" className="max-sm:px-1.5 max-sm:text-xs" onClick={() => setUploadsRule(rule)}>Recent uploads</Button>
                       ) : null}
-                      {isPollProvider ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={mutating}
-                          onClick={async () => {
-                            const res = await onCheckRuleNow(rule.id);
-                            if (res?.message) setStatusNotice(res.message);
-                          }}
-                        >
-                          <RefreshCw className="size-3.5" aria-hidden="true" />
-                          <span>Check now</span>
-                        </Button>
-                      ) : null}
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        aria-label={`Delete rule ${rule.name}`}
-                        onClick={() => setConfirmDeleteRule(rule)}
-                      >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                      </Button>
                     </div>
-                  </div>
 
-                  {rule.lastError ? (
-                    <p className="text-xs text-[var(--status-danger-fg)]">{rule.lastError}</p>
-                  ) : null}
-                </div>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button type="button" variant="ghost" size="sm" className="shrink-0 select-none max-sm:px-1.5 max-sm:text-xs" aria-label={'More actions for ' + rule.name}>
+                          <MoreIcon className="size-4" aria-hidden="true" />
+                          More actions
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" className="w-52">
+                        <DropdownMenuItem disabled={mutating} onSelect={() => { void onTestRule(rule.id); }}>
+                          <Send aria-hidden="true" /> Send test
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={mutating} onSelect={() => { void onUpdateRule(rule.id, { enabled: !rule.enabled }); }}>
+                          {rule.enabled ? <PauseIcon aria-hidden="true" /> : <PlayIcon aria-hidden="true" />}
+                          {rule.enabled ? 'Pause rule' : 'Resume rule'}
+                        </DropdownMenuItem>
+                        {isPollProvider ? (
+                          <DropdownMenuItem disabled={mutating} onSelect={() => {
+                            void onCheckRuleNow(rule.id).then((res) => { if (res?.message) setStatusNotice(res.message); });
+                          }}>
+                            <RefreshCw aria-hidden="true" /> Check now
+                          </DropdownMenuItem>
+                        ) : null}
+                        {feedUrl ? (
+                          <DropdownMenuItem asChild>
+                            <a href={feedUrl} target="_blank" rel="noreferrer"><ExternalLink aria-hidden="true" /> Open YouTube feed</a>
+                          </DropdownMenuItem>
+                        ) : null}
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem variant="destructive" disabled={mutating} onSelect={() => setConfirmDeleteRule(rule)}>
+                          <Trash2 aria-hidden="true" /> Delete rule
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </div>
+                </article>
               );
             })
           )}
@@ -501,7 +503,7 @@ function SocialAlertsBody({
 
       {/* Create Alert Rule Wizard */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="min-w-0 overflow-y-auto p-4 sm:p-6" style={{ width: "min(42rem, calc(100vw - 2rem))", maxWidth: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}>
+        <DialogContent className="min-w-0 overflow-y-auto p-4 sm:p-6" style={{ width: "min(65rem, calc(100vw - 2rem))", maxWidth: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}>
           <DialogHeader>
             <DialogTitle>Create social alert rule</DialogTitle>
             <DialogDescription>
@@ -586,7 +588,8 @@ function SocialAlertsBody({
               </div>
             </div>
 
-            <AlertMessageEditor provider={provider} value={message} onChange={setMessage} />
+            <SocialAlertComposer key={provider} provider={provider} value={message} onChange={setMessage}
+              {...senderForPreview(senderMode, webhookId, senderProfileId)} />
             <AlertRolePicker roles={workspace.roles} selected={allowRoleMentions} onChange={setAllowRoleMentions} />
             <details className="space-y-3 rounded-md border border-border p-3">
               <summary className="cursor-pointer text-sm font-medium">Advanced delivery settings</summary>
@@ -699,7 +702,7 @@ function SocialAlertsBody({
       ) : null}
 
       <Dialog open={Boolean(editingRule)} onOpenChange={(open) => { if (!open) setEditingRule(null); }}>
-        <DialogContent className="min-w-0 overflow-y-auto p-4 sm:p-6" style={{ width: "min(42rem, calc(100vw - 2rem))", maxWidth: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}>
+        <DialogContent className="min-w-0 overflow-y-auto p-4 sm:p-6" style={{ width: "min(65rem, calc(100vw - 2rem))", maxWidth: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}>
           <DialogHeader>
             <DialogTitle>Edit alert message</DialogTitle>
             <DialogDescription>
@@ -707,7 +710,9 @@ function SocialAlertsBody({
               {!editingRule?.message ? ' Saving will replace the older layout with the one shown below.' : ''}
             </DialogDescription>
           </DialogHeader>
-          {editingRule ? <AlertMessageEditor provider={editingRule.provider} value={editMessage} onChange={setEditMessage} /> : null}
+          {editingRule ? <SocialAlertComposer key={editingRule.id} provider={editingRule.provider} value={editMessage} onChange={setEditMessage}
+            ruleId={editingRule.id} sourceName={editingRule.source.displayName} sourceHandle={editingRule.source.handle} onLoadUploads={onLoadUploads}
+            {...senderForPreview(editingRule.senderMode, editingRule.webhookId, editingRule.senderProfileId, editingRule.senderNameOverride, editingRule.senderAvatarOverride)} /> : null}
           {editError ? <p role="alert" className="text-sm text-destructive">{editError}</p> : null}
           <DialogFooter>
             <Button variant="outline" onClick={() => setEditingRule(null)}>Cancel</Button>
@@ -754,89 +759,6 @@ function SocialAlertsBody({
         </AlertDialogContent>
       </AlertDialog>
     </div>
-  );
-}
-
-function RuleVideoPreview({ url }: { url?: string }) {
-  const [unavailable, setUnavailable] = useState<string | null>(null);
-  const safeThumbnail = url && /^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/.test(url) ? url : null;
-  if (safeThumbnail && unavailable !== safeThumbnail) {
-    return <img className="aspect-video w-24 shrink-0 rounded-sm bg-muted object-cover sm:w-28" width={112} height={63}
-      src={safeThumbnail} alt="Latest YouTube video thumbnail" loading="lazy" decoding="async"
-      onError={() => setUnavailable(safeThumbnail)} />;
-  }
-  return <div className="grid aspect-video w-24 shrink-0 place-items-center rounded-sm border border-border bg-muted/40 px-1 text-center text-[11px] text-muted-foreground sm:w-28">
-    No video preview
-  </div>;
-}
-
-function AlertMessageEditor({ provider, value, onChange }: {
-  provider: SocialProviderId;
-  value: SocialAlertMessage;
-  onChange: (next: SocialAlertMessage) => void;
-}) {
-  const editorId = useId();
-  const [width, setWidth] = useState<'desktop' | 'mobile'>('desktop');
-  const variables = socialAlertPreviewVars(provider);
-  const draft = buildSocialAlertDraft(value);
-  const validation = validateAndRenderEmbedDraft({
-    messageMode: 'components_v2', draft: provider === 'youtube'
-      ? withYouTubeAlertThumbnail(draft, variables['media.thumbnail_url'], variables['event.title']) : draft,
-    variables,
-  });
-  const set = (patch: Partial<SocialAlertMessage>) => onChange({ ...value, ...patch });
-
-  return (
-    <fieldset className="min-w-0 space-y-3 rounded-md border border-border p-3">
-      <legend className="px-1 text-sm font-medium">Alert message</legend>
-      <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
-        <div className="min-w-0 space-y-1.5">
-          <Label htmlFor={editorId + '-layout'}>Layout preset</Label>
-          <Select value={value.layout} onValueChange={(layout) => set({ layout: layout === 'compact' ? 'compact' : 'card' })}>
-            <SelectTrigger id={editorId + '-layout'} className="w-full"><SelectValue /></SelectTrigger>
-            <SelectContent position="popper" align="start">
-              <SelectItem value="card">Alert card</SelectItem>
-              <SelectItem value="compact">Compact update</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-        <Button className="justify-self-start" type="button" variant="outline"
-          onClick={() => onChange(socialMessagePreset(provider, value.layout))}>Reset to provider preset</Button>
-      </div>
-      <div className="min-w-0 space-y-1.5">
-        <Label htmlFor={editorId + '-heading'}>Heading</Label>
-        <Input id={editorId + '-heading'} value={value.title} maxLength={250} onChange={(e) => set({ title: e.target.value })} />
-      </div>
-      <div className="min-w-0 space-y-1.5">
-        <Label htmlFor={editorId + '-body'}>Message text</Label>
-        <Textarea id={editorId + '-body'} aria-describedby={editorId + '-variables'} value={value.body} maxLength={3000} rows={3}
-          onChange={(e) => set({ body: e.target.value })} />
-        <p id={editorId + '-variables'} className="break-words text-xs text-muted-foreground">
-          {'Use {{author.name}}, {{source.name}}, or {{event.title}} to fill in each alert automatically.'}
-        </p>
-      </div>
-      <div className="grid items-start gap-3 sm:grid-cols-[minmax(0,1fr)_8rem]">
-        <div className="min-w-0 space-y-1.5">
-          <Label htmlFor={editorId + '-link'}>Link button label (optional)</Label>
-          <Input id={editorId + '-link'} maxLength={80} value={value.linkLabel} onChange={(e) => set({ linkLabel: e.target.value })} />
-        </div>
-        {value.layout === 'card' ? (
-          <div className="min-w-0 space-y-1.5">
-            <Label htmlFor={editorId + '-accent'}>Card accent</Label>
-            <Input id={editorId + '-accent'} type="color" className="block w-full cursor-pointer px-2 py-1" value={value.accentColor}
-              onChange={(e) => set({ accentColor: e.target.value })} />
-          </div>
-        ) : null}
-      </div>
-      {provider === 'youtube' ? (
-        <label className="flex items-center gap-2 text-sm">
-          <Checkbox checked={value.showThumbnail ?? value.layout === 'card'} onCheckedChange={(checked) => set({ showThumbnail: checked === true })} />
-          Show video thumbnail
-        </label>
-      ) : null}
-      <EmbedPreview messageMode="components_v2" validation={validation} senderName="Intendant"
-        previewWidth={width} onPreviewWidthChange={setWidth} />
-    </fieldset>
   );
 }
 
@@ -949,7 +871,7 @@ const providerSteps: Record<SocialProviderId, string[]> = {
   youtube: [
     'In Cloudflare, add YOUTUBE_PUBSUB_SECRET as a runtime secret on Intendant. No YouTube API key or Google login is needed for this feed.',
     'Create a YouTube rule with the channel link or @handle, then choose a Discord channel. Save the rule before registering its feed.',
-    'For automatic push alerts, open the Google PubSubHubbub hub. Use the feed URL shown on the saved rule as Topic URL, set Mode to Subscribe, and enter the same HMAC secret. Use the callback below.',
+    'For automatic push alerts, open the Google PubSubHubbub hub. On the saved rule, use More actions → Open YouTube feed to get the Topic URL, set Mode to Subscribe, and enter the same HMAC secret. Use the callback below.',
     'Use Subscriber Diagnostics in Google’s hub to confirm the subscription and check when it expires. Renew it before expiration.',
     'Recent uploads can be tested or manually posted from a saved rule without waiting for push setup. Tests do not ping roles.',
   ],

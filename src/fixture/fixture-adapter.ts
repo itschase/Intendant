@@ -1584,6 +1584,9 @@ export class FixturePreviewAdapter implements IntendantAdapter {
         handle: handleClean,
         displayName: handleClean,
         canonicalUrl: rawSource.startsWith('http') ? rawSource : `https://example.com/${handleClean}`,
+        avatarUrl: input.provider === 'youtube' && !handleClean.toLowerCase().includes('noavatar')
+          ? 'https://yt3.googleusercontent.com/dM4aclyhVTRnaIeN8NJRlhr26-_mNzS2NE0ucg2TuT67zThP3p1XZxDRTXG0XF4OdKAJFlfusQ=s96-c-k-c0x00ffffff-no-rj'
+          : undefined,
         subscriptionStatus: cap?.ready ? 'active' : 'setup_required',
         leaseExpiresAt: null,
         lastEventAt: null,
@@ -1720,8 +1723,6 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       social.deliveries[0].eventTitle = video.title;
       social.deliveries[0].isTest = input.mode === 'test';
       this.fixtureUploadByDelivery.set(social.deliveries[0].id, video.id);
-      const rule = social.rules.find((item) => item.id === ruleId);
-      if (rule && video.thumbnailUrl) rule.previewImageUrl = video.thumbnailUrl;
     }
     if (result.ok && input.mode === 'post' && input.resendId) this.fixtureResendAttempts.add(attemptKey);
     if (result.ok && previous) previous.messageRemoved = true;

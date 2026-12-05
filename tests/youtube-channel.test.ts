@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { resolveYouTubeChannel } from '../worker/lib/youtube-channel';
+import { fetchYouTubeChannelAvatar, resolveYouTubeChannel, safeYouTubeChannelAvatar } from '../worker/lib/youtube-channel';
 
 const ID = 'UC1234567890abcdefghijkl';
 const html = () => new Response(
@@ -23,6 +23,20 @@ describe('YouTube alert channel resolution', () => {
     });
     expect(fetcher).toHaveBeenCalledWith('https://www.youtube.com' + path,
       expect.objectContaining({ redirect: 'manual' }));
+  });
+
+  it('reads a channel identity image, not the video cover, and requests a small square', async () => {
+    const avatar = 'https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s900-c-k';
+    const page = (id = ID) => new Response('<link rel="canonical" href="https://www.youtube.com/channel/' + id +
+      '"><meta property="og:title" content="Example"><meta property="og:image" content="' + avatar + '">', {
+      headers: { 'Content-Type': 'text/html' },
+    });
+    const expected = 'https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s96-c-k-c0x00ffffff-no-rj';
+    expect((await resolveYouTubeChannel('@Example', async () => page()))).toMatchObject({ ok: true, avatarUrl: expected });
+    expect(await fetchYouTubeChannelAvatar(ID, async () => page())).toBe(expected);
+    expect(await fetchYouTubeChannelAvatar(ID, async () => page('UC1111111111111111111111'))).toBeUndefined();
+    expect(safeYouTubeChannelAvatar('https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg')).toBeUndefined();
+    expect(safeYouTubeChannelAvatar('https://yt3.googleusercontent.com.evil.example/ExampleChannelAvatarKey')).toBeUndefined();
   });
 
   it('takes a direct ID or channel URL without a network lookup', async () => {

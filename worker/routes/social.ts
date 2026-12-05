@@ -1,10 +1,12 @@
 import type { YouTubeUploadSendInput } from '../../shared/types';
+import { fetchYouTubeChannelAvatar } from '../lib/youtube-channel';
 import { eventForPastYouTubeUpload, getYouTubeRecentUploads } from '../lib/youtube-uploads';
 import { readSocialAlertMessage, socialMessagePreset } from '../../shared/social-alert-message';
 import { prepareSocialAlertMessage, saveSocialMessageSnapshot } from '../lib/social-message-store';
 import type {
   PublishSenderMode,
   SocialProviderId,
+  SocialAlertRuleRecord,
   SocialDeliveryRemoveResult,
   SocialWorkspaceResponse,
 } from '../../shared/types';
@@ -90,6 +92,42 @@ async function checkSocialDestination(
   return null;
 }
 
+async function storeYouTubeAvatar(env: Env, sourceId: string, avatarUrl: string | undefined) {
+  await env.DB.prepare(
+    "UPDATE social_sources SET metadata_json = json_set(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, " +
+    "'$.channelAvatarUrl', ?, '$.channelAvatarRetryAfter', ?) WHERE id = ? AND provider = 'youtube' " +
+    "AND (? IS NOT NULL OR NOT json_valid(metadata_json) OR json_extract(metadata_json, '$.channelAvatarUrl') IS NULL)",
+  ).bind(avatarUrl ?? null, Date.now() + 3_600_000, sourceId, avatarUrl ?? null).run();
+}
+
+async function loadRulesWithChannelAvatars(env: Env, guildId: string, fetcher: FetchLike): Promise<SocialAlertRuleRecord[]> {
+  const rules = await listGuildSocialRules(env.DB, guildId);
+  if (!rules.some((rule) => rule.provider === 'youtube' && !rule.source.avatarUrl)) return rules;
+  try {
+    // Existing rules self-populate on their next visit; only uncached, eligible sources can make a lookup.
+    const pending = await env.DB.prepare(
+      "SELECT s.id, s.external_id FROM social_alert_rules r JOIN social_sources s ON s.id = r.source_id " +
+      "WHERE r.guild_id = ? AND s.provider = 'youtube' AND CASE WHEN json_valid(s.metadata_json) " +
+      "THEN json_extract(s.metadata_json, '$.channelAvatarUrl') IS NULL " +
+      "AND COALESCE(json_extract(s.metadata_json, '$.channelAvatarRetryAfter'), 0) <= ? ELSE 1 END " +
+      "GROUP BY s.id, s.external_id LIMIT 3",
+    ).bind(guildId, Date.now()).all<{ id: string; external_id: string }>();
+    const loaded = new Map<string, string>();
+    await Promise.all(pending.results.map(async ({ id, external_id }) => {
+      const avatarUrl = await fetchYouTubeChannelAvatar(external_id, fetcher);
+      if (avatarUrl) loaded.set(id, avatarUrl);
+      await storeYouTubeAvatar(env, id, avatarUrl).catch(() => undefined);
+    }));
+    return rules.map((rule) => {
+      const avatarUrl = loaded.get(rule.sourceId);
+      return avatarUrl ? { ...rule, source: { ...rule.source, avatarUrl } } : rule;
+    });
+  } catch {
+    // Rule actions remain usable; avatar metadata is optional.
+    return rules;
+  }
+}
+
 async function buildSocialWorkspace(params: {
   request: Request;
   env: Env;
@@ -114,7 +152,7 @@ async function buildSocialWorkspace(params: {
     inspectBotInstallation(env, guildId, fetcher),
     fetchDiscordGuildLiveContext(env, guildId, viewerUserId, viewerGuild, fetcher),
     fetchGuildActiveThreads(env, guildId, fetcher),
-    listGuildSocialRules(env.DB, guildId),
+    loadRulesWithChannelAvatars(env, guildId, fetcher),
     listGuildSocialDeliveries(env.DB, guildId),
     listGuildWebhooks(env.DB, guildId),
     listSenderProfiles(env.DB, guildId),
@@ -307,10 +345,6 @@ export async function handleCreateSocialRule(
     .bind(provider, resolved.externalId)
     .first<RawSocialSourceRow>();
 
-  // An initial rule can show a real upload before it has any deliveries.
-  const initialPreview = provider === 'youtube' && !savedSource?.metadata_json
-    ? getYouTubeRecentUploads(resolved.externalId, fetcher, 1400).then((uploads) => uploads?.[0]?.thumbnailUrl, () => undefined)
-    : Promise.resolve(undefined);
   const ruleId = `srule_${crypto.randomUUID()}`;
   const snapshot = await saveSocialMessageSnapshot(env.DB, {
     guildId, ruleId, draft: legacy?.payload ?? prepared.draft, vars: legacy?.sampleVars ?? prepared.vars,
@@ -376,11 +410,8 @@ export async function handleCreateSocialRule(
     )
     .run();
 
-  const previewImageUrl = await initialPreview;
-  if (previewImageUrl) {
-    await env.DB.prepare(
-      "UPDATE social_sources SET metadata_json = json_set(COALESCE(metadata_json, '{}'), '$.latestPreviewImageUrl', ?) WHERE id = ? AND metadata_json IS NULL",
-    ).bind(previewImageUrl, savedSource!.id).run();
+  if (provider === 'youtube' && resolved.avatarUrl && savedSource) {
+    await storeYouTubeAvatar(env, savedSource.id, resolved.avatarUrl).catch(() => undefined);
   }
   const actorLabel = auth.session.global_name ?? auth.session.username;
   await insertAuditEventIdempotent(env.DB, {

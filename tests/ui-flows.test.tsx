@@ -1512,12 +1512,14 @@ describe('Intendant UI flows and state isolation', () => {
     expect(screen.getByText('Provider readiness')).toBeInTheDocument();
     expect(screen.getAllByText('AlderStreamer Twitch Live Alerts').length).toBeGreaterThan(0);
 
-    const pauseButtons = screen.getAllByRole('button', { name: /^Pause$/i });
-    fireEvent.click(pauseButtons[0]);
-    expect(await screen.findByRole('button', { name: /^Resume$/i })).toBeInTheDocument();
+    const ruleActions = screen.getByRole('button', { name: 'More actions for AlderStreamer Twitch Live Alerts' });
+    fireEvent.keyDown(ruleActions, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pause rule' }));
+    expect(await within(screen.getByRole('article', { name: 'AlderStreamer Twitch Live Alerts' })).findByText('Paused')).toBeInTheDocument();
 
-    const sendTestButtons = screen.getAllByRole('button', { name: /^Send test$/i });
-    fireEvent.click(sendTestButtons[0]);
+    fireEvent.keyDown(ruleActions, { key: 'Enter' });
+    expect(await screen.findByRole('menuitem', { name: 'Resume rule' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Send test' }));
     await waitFor(() => {
       expect(screen.getAllByText(/Test event/i).length).toBeGreaterThan(0);
     });
@@ -1534,7 +1536,7 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(within(ruleDialog).getByRole('button', { name: /Save alert rule/i }));
     expect(await screen.findByText('QA Stream Relay')).toBeInTheDocument();
 
-    const card = screen.getByText('QA Stream Relay').closest('div.space-y-3') as HTMLElement;
+    const card = screen.getByRole('article', { name: 'QA Stream Relay' });
     fireEvent.click(within(card).getByRole('button', { name: 'Edit message' }));
     const messageDialog = await screen.findByRole('dialog', { name: 'Edit alert message' });
     fireEvent.change(within(messageDialog).getByLabelText('Heading'), { target: { value: 'Custom alert heading' } });
