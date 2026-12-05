@@ -1,5 +1,6 @@
 import {
   Activity,
+  Bell,
   LayoutDashboard,
   Plus,
   RefreshCw,
@@ -31,7 +32,7 @@ import {
   useSidebar,
 } from '@/components/ui/sidebar';
 
-export type NavTab = 'overview' | 'setup' | 'roles' | 'activity';
+export type NavTab = 'overview' | 'setup' | 'roles' | 'issues' | 'activity';
 
 interface AppSidebarProps {
   guilds: GuildSummary[];
@@ -54,6 +55,7 @@ const NAV_ITEMS: Array<{
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'setup', label: 'Setup', icon: SlidersHorizontal },
   { id: 'roles', label: 'Roles & Permissions', icon: Shield },
+  { id: 'issues', label: 'Issues', icon: Bell },
   { id: 'activity', label: 'Activity', icon: Activity },
 ];
 
@@ -151,7 +153,7 @@ export function AppSidebar({
                     >
                       <span className="flex min-w-0 items-center justify-between gap-2">
                         <span className="flex min-w-0 items-center gap-2">
-                          <GuildAvatar name={guild.name} size="sm" />
+                          <GuildAvatar name={guild.name} guildId={guild.id} iconHash={guild.iconHash} size="sm" />
                           <span className="truncate">{guild.name}</span>
                         </span>
                         {hint ? (

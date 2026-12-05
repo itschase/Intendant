@@ -208,9 +208,9 @@ describe('Intendant UI flows and state isolation', () => {
   it('renders contrasting fixture servers (Alder & Birch), switches servers, opens audit dialog, and filters activity', async () => {
     render(<FixtureAppRoot />);
 
-    // Starts on Alder Community (healthy)
+    // Alder has Administrator but still needs a role placement change.
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
-    expect(screen.getByText(/No server issues flagged/i)).toBeInTheDocument();
+    expect(screen.getByText(/Move Intendant to the top of the role list/i)).toBeInTheDocument();
     expect(screen.getByText(/Fixture preview — not connected to Discord or Cloudflare/i)).toBeInTheDocument();
 
     // No uppercase utility classes on headings or section labels
@@ -248,6 +248,24 @@ describe('Intendant UI flows and state isolation', () => {
       /Birch Administrator permission is missing/i,
     );
     expect(activityMatches.length).toBeGreaterThan(0);
+  });
+
+  it('shows only the selected server’s issues and links to its audit activity', async () => {
+    render(<FixtureAppRoot />);
+    await screen.findByRole('heading', { name: 'Alder Community' });
+    fireEvent.click(screen.getByRole('button', { name: 'Server issues (1)' }));
+    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    expect(screen.getByText('Suggested fix')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('Server'));
+    fireEvent.click(await screen.findByRole('option', { name: /Birch Workshop/i }));
+    expect(await screen.findByRole('heading', { name: /Bot channel access could not be verified/i })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Move Intendant to the top/i })).not.toBeInTheDocument();
+    expect(screen.getByText(/Restore Administrator for Intendant in Birch Workshop/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'View audit activity' }));
+    expect(await screen.findByRole('heading', { name: 'Example Activity' })).toBeInTheDocument();
   });
 
   it('shows Setup actionable checklist, invite-to-recheck flow, and missing-permission remediation', async () => {

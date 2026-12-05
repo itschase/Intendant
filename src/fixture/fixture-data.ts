@@ -152,7 +152,17 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
       description:
         'Read-only installation, access, and permission checks run from Discord (/intendant check) or the dashboard.',
     },
-    attention: [],
+    attention: [
+      {
+        id: 'bot-role-not-first',
+        severity: 'warning',
+        title: 'Move Intendant to the top of the role list',
+        affectedTarget: 'Role hierarchy',
+        checkedAt: '2026-12-04T19:42:00Z (simulated)',
+        reason: 'Community Admin ranks above Intendant in this example.',
+        nextStep: 'Ask the server owner to move Intendant above Community Admin in Server Settings → Roles.',
+      },
+    ],
     auditEvents: [
       {
         id: 'fixture-alder-1',
@@ -259,7 +269,7 @@ export const FIXTURE_GUILD_DETAILS: Record<string, GuildDetail> = {
         reason:
           'The bot role lacks View Channel at the server baseline, so channel visibility cannot be inspected.',
         nextStep:
-          'Open Server Settings → Roles → Intendant in Birch Workshop and grant View Channel without adding Administrator.',
+          'Restore Administrator for Intendant in Birch Workshop, then run a check.',
       },
     ],
     auditEvents: [

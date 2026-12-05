@@ -42,18 +42,6 @@ function buildAttentionNotices(params: {
 }): AttentionNotice[] {
   const notices: AttentionNotice[] = [];
 
-  if (!params.diagnosticsEnabled) {
-    notices.push({
-      id: 'diagnostics-disabled',
-      severity: 'warning',
-      title: 'Diagnostics are turned off for this server',
-      affectedTarget: 'Diagnostics',
-      checkedAt: params.checkedAt,
-      reason: 'Server managers disabled Diagnostics. Running /intendant check records disabled without inspecting permissions.',
-      nextStep: 'Enable Diagnostics in Setup & Permissions if you want /intendant check to inspect bot permissions.',
-    });
-  }
-
   if (params.botAccess.installationStatus === 'not_installed') {
     notices.push({
       id: 'bot-not-installed',
@@ -107,6 +95,28 @@ function buildAttentionNotices(params: {
       checkedAt: params.checkedAt,
       reason: `${count} server ${count === 1 ? 'role ranks' : 'roles rank'} above ${hierarchy.highestBotRoleName}. Discord limits role and member management at or above Intendant’s highest role.`,
       nextStep: 'In Discord, open Server Settings → Roles, move Intendant above the other roles, and save.',
+    });
+  } else if (params.botAccess.hasAdministratorGrant === true && !hierarchy) {
+    notices.push({
+      id: 'bot-role-unverified',
+      severity: 'unknown',
+      title: 'Intendant’s role placement could not be verified',
+      affectedTarget: 'Role hierarchy',
+      checkedAt: params.checkedAt,
+      reason: 'Discord returned incomplete role information for Intendant.',
+      nextStep: 'Run a check again, or ask the server owner to confirm Intendant is at the top under Server Settings → Roles.',
+    });
+  }
+
+  if (!params.diagnosticsEnabled) {
+    notices.push({
+      id: 'diagnostics-disabled',
+      severity: 'warning',
+      title: 'Diagnostics are turned off for this server',
+      affectedTarget: 'Diagnostics',
+      checkedAt: params.checkedAt,
+      reason: 'Server managers disabled Diagnostics. Running /intendant check records disabled without inspecting permissions.',
+      nextStep: 'Enable Diagnostics in Setup if you want /intendant check to inspect bot permissions.',
     });
   }
 

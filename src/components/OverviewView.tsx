@@ -190,6 +190,9 @@ export function OverviewView({
                 Open Setup
               </Button>
             ) : null}
+            <Button variant="ghost" size="sm" onClick={() => onNavigate('issues')}>
+              View all server issues
+            </Button>
           </AlertDescription>
         </Alert>
       ) : (
