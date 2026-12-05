@@ -912,8 +912,13 @@ export interface SocialDeliveryMessageDetails {
   eventTitle: string;
   channelName: string;
   previewVariables?: TemplateSampleVariables;
+  updatedAt?: string;
   senderName?: string;
   senderAvatarUrl?: string | null;
+}
+
+export interface SocialDeliveryRefreshResult {
+  updatedAt: string;
 }
 
 export interface SocialDeliveryPage {

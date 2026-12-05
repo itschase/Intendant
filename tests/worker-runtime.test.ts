@@ -2861,7 +2861,11 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(refreshWithoutCsrf.status).toBe(403);
     const refreshed = await handler.fetch(new Request(webhookEditPath, { method: 'POST', headers: webhookHeaders }), env);
     expect(refreshed.status, await refreshed.clone().text()).toBe(200);
-    expect(await refreshed.json()).toMatchObject({ message: { introText: 'Updated: {{event.title}}' } });
+    const refreshResult = await refreshed.json() as { updatedAt: string };
+    expect(refreshResult).toMatchObject({ message: { introText: 'Updated: {{event.title}}' }, updatedAt: expect.any(String) });
+    expect(await (await history(1)).json()).toMatchObject({ deliveries: expect.arrayContaining([
+      expect.objectContaining({ id: sentWebhook.id, status: 'edited', updatedAt: refreshResult.updatedAt }),
+    ]) });
     expect(webhookEditCount).toBe(editsBefore + 2);
     expect(webhookPostCount).toBe(postsBefore);
     expect(await (await bulk([sentWebhook.id], alice.csrfToken)).json()).toMatchObject({ removedIds: [sentWebhook.id], failed: [] });

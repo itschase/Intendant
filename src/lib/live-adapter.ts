@@ -1,4 +1,4 @@
-import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRefreshResult, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -990,10 +990,11 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     return await resp.json() as SocialDeliveryMessageDetails;
   }
 
-  async refreshSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<void> {
+  async refreshSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<SocialDeliveryRefreshResult> {
     const path = '/api/guilds/' + encodeURIComponent(guildId) + '/social/deliveries/' + encodeURIComponent(deliveryId) + '/message';
     const resp = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: this.jsonHeaders() });
     if (!resp.ok) throw await parseError(resp);
+    return await resp.json() as SocialDeliveryRefreshResult;
   }
 
   async updateSocialDeliveryMessage(guildId: string, deliveryId: string, message: SocialAlertMessage): Promise<SocialDeliveryMessageDetails> {

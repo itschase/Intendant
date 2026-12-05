@@ -20,6 +20,7 @@ import type {
   PublishSenderMode,
   SocialAlertMessage,
   SocialDeliveryMessageDetails,
+  SocialDeliveryRefreshResult,
   SocialDeliveryPage,
   SocialDeliveryRemoveResult,
   SocialAlertRuleRecord,
@@ -116,7 +117,7 @@ interface SocialAlertsViewProps {
   onTestRule: (ruleId: string) => Promise<void>;
   onLoadUploads?: (ruleId: string) => Promise<YouTubeUploadList>;
   onLoadDeliveryMessage?: (deliveryId: string) => Promise<SocialDeliveryMessageDetails>;
-  onRefreshDeliveryMessage?: (deliveryId: string) => Promise<void>;
+  onRefreshDeliveryMessage?: (deliveryId: string) => Promise<SocialDeliveryRefreshResult>;
   onSaveDeliveryMessage?: (deliveryId: string, message: SocialAlertMessage) => Promise<SocialDeliveryMessageDetails>;
   onRemoveDeliveryMessage?: (deliveryId: string) => Promise<void>;
   onLoadDeliveries?: (page: number, provider?: SocialProviderId, includeRemoved?: boolean) => Promise<SocialDeliveryPage>;

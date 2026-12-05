@@ -1,4 +1,4 @@
-import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRefreshResult, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { readSocialAlertMessage, socialAlertPreviewVars, socialMessagePreset } from '../../shared/social-alert-message';
 import type {
   AuditRecord,
@@ -1731,9 +1731,10 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     return deepClone(snapshot);
   }
 
-  async refreshSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<void> {
+  async refreshSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<SocialDeliveryRefreshResult> {
     const details = await this.getSocialDeliveryMessage(guildId, deliveryId);
-    await this.updateSocialDeliveryMessage(guildId, deliveryId, details.message);
+    const result = await this.updateSocialDeliveryMessage(guildId, deliveryId, details.message);
+    return { updatedAt: result.updatedAt! };
   }
 
   async updateSocialDeliveryMessage(guildId: string, deliveryId: string, message: SocialAlertMessage): Promise<SocialDeliveryMessageDetails> {
@@ -1742,10 +1743,10 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     if (!normalized) throw new AdapterError(400, 'UNKNOWN', 'Enter a heading and valid message settings.');
     const delivery = this.socialByGuild[guildId].deliveries.find((item) => item.id === deliveryId)!;
     if (delivery.messageRemoved) throw new AdapterError(404, 'UNKNOWN', 'This Discord message is no longer editable.');
-    const result = { ...snapshot, message: normalized };
+    const result = { ...snapshot, message: normalized, updatedAt: new Date().toISOString() };
     this.fixtureMessageSnapshots.set(deliveryId, result);
     delivery.status = 'edited';
-    delivery.updatedAt = new Date().toISOString();
+    delivery.updatedAt = result.updatedAt;
     return deepClone(result);
   }
 

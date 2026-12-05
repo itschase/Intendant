@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { SocialAlertDeliveryRecord, SocialAlertMessage } from '../shared/types';
+import { AdapterError } from '../src/lib/data-adapter';
 import { SocialDeliveryHistory } from '../src/components/SocialDeliveryHistory';
 
 const makeDelivery = (number: number): SocialAlertDeliveryRecord => ({
@@ -78,15 +79,43 @@ describe('Social alert delivery history', () => {
   });
 
   it('refreshes eligible posts in place without an editor or repost', async () => {
-    const refresh = vi.fn(async () => {});
-    render(<SocialDeliveryHistory guildName="Example guild" latest={[
-      { ...makeDelivery(1), canEdit: true }, { ...makeDelivery(2), canEdit: true, messageRemoved: true },
-    ]} onRefreshMessage={refresh} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh Discord message: Upload 1' }));
-    expect(await screen.findByText('Discord message refreshed in place.')).toBeVisible();
+    const data = [{ ...makeDelivery(1), canEdit: true }, makeDelivery(2)];
+    let finish!: (result: { updatedAt: string }) => void;
+    const refresh = vi.fn(() => new Promise<{ updatedAt: string }>(resolve => { finish = resolve; }));
+    const loadPage = vi.fn(async () => ({ page: 1, pageSize: 5, total: 2, deliveries: data }));
+    render(<SocialDeliveryHistory guildName="Example guild" latest={data} onLoadPage={loadPage} onRefreshMessage={refresh} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh Discord message: Upload 1' }));
+    expect(screen.getByText('Refreshing…')).toBeVisible();
+    expect(screen.getByText('Upload 2')).toBeVisible();
+    expect(screen.queryByText('Loading delivery history')).toBeNull();
+    finish({ updatedAt: '2026-12-05T22:00:00Z' });
+    expect(await screen.findByText('Refreshed')).toBeVisible();
+    expect(loadPage).toHaveBeenCalledTimes(1);
     expect(refresh).toHaveBeenCalledExactlyOnceWith('delivery-1');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Refresh Discord message: Upload 2' })).toBeNull();
+  });
+
+  it('refreshes across pages in order and retains failed or unattempted rows for retry', async () => {
+    const rows = Array.from({ length: 7 }, (_, i) => ({ ...makeDelivery(i + 1), canEdit: true }));
+    const load = vi.fn(async (page: number) => ({ page, pageSize: 5, total: rows.length, deliveries: rows.slice((page - 1) * 5, page * 5) }));
+    const refresh = vi.fn(async (id: string) => {
+      if (id === 'delivery-6') throw new AdapterError(429, 'UNKNOWN', 'Discord rate limited the refresh.');
+      return { updatedAt: '2026-12-05T22:00:00Z' };
+    });
+    render(<SocialDeliveryHistory guildName="Example guild" latest={rows} onLoadPage={load} onRefreshMessage={refresh} />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select Upload 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select refreshable messages on this page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh selected' }));
+    expect(await screen.findByText('Refresh failed')).toBeVisible();
+    expect(screen.getByText('Not refreshed')).toBeVisible();
+    expect(screen.getByText('2 selected')).toBeVisible();
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(refresh.mock.calls).toEqual([['delivery-1'], ['delivery-6']]);
+    expect(load).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Previous' }));
+    expect(await screen.findByText('Refreshed')).toBeVisible();
   });
 
   it('updates a selected delivery without posting again or leaving its history page', async () => {

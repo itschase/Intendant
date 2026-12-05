@@ -1,4 +1,4 @@
-import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRefreshResult, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -349,7 +349,7 @@ export interface IntendantAdapter {
   getYouTubeUploads?(guildId: string, ruleId: string): Promise<YouTubeUploadList>;
   getSocialDeliveries?(guildId: string, page: number, provider?: SocialProviderId, includeRemoved?: boolean): Promise<SocialDeliveryPage>;
   getSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<SocialDeliveryMessageDetails>;
-  refreshSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<void>;
+  refreshSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<SocialDeliveryRefreshResult>;
   updateSocialDeliveryMessage?(guildId: string, deliveryId: string, message: SocialAlertMessage): Promise<SocialDeliveryMessageDetails>;
   removeSocialDeliveryMessages?(guildId: string, ids: string[]): Promise<SocialDeliveryRemoveResult>;
   deleteSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }>;

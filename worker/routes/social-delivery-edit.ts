@@ -162,6 +162,6 @@ export async function handleSocialDeliveryMessageEdit(
     },
   });
   if (!result.ok) return errorResponse(result.status, result.error, result.code);
-  return jsonResponse({ ...response, message: proposed });
+  return jsonResponse({ ...response, message: proposed, updatedAt: result.publication.updatedAt });
 }
 
