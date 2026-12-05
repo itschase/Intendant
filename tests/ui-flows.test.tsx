@@ -1539,7 +1539,7 @@ describe('Intendant UI flows and state isolation', () => {
     const card = screen.getByRole('article', { name: 'QA Stream Relay' });
     fireEvent.click(within(card).getByRole('button', { name: 'Edit message' }));
     const messageDialog = await screen.findByRole('dialog', { name: 'Edit alert message' });
-    fireEvent.change(within(messageDialog).getByLabelText('Heading'), { target: { value: 'Custom alert heading' } });
+    fireEvent.change(within(messageDialog).getByLabelText('Heading (optional)'), { target: { value: 'Custom alert heading' } });
     fireEvent.click(within(messageDialog).getByRole('button', { name: 'Save message' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.click(within(card).getByRole('button', { name: 'Edit message' }));

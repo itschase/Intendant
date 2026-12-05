@@ -973,7 +973,7 @@ export async function deletePublishedDiscordMessage(params: {
     return { ok: false, status: 409, code: 'NO_DISCORD_MESSAGE', error: 'No Discord message ID recorded for this publication.' };
   }
 
-  let delRes: { ok: true } | { ok: false; status: number; error: string };
+  let delRes: { ok: true; alreadyMissing?: true } | { ok: false; status: number; error: string };
   if (existing.senderMode === 'bot') {
     if (!params.botAdministratorVerified) {
       const botAccess = await inspectBotInstallation(env, guildId, fetcher);
@@ -1032,8 +1032,10 @@ export async function deletePublishedDiscordMessage(params: {
     actorUserId: params.actorUserId,
     actorLabel: params.actorLabel,
     outcome: 'ok',
-    summary: `Deleted Discord message ${existing.discordMessageId} in #${existing.channelName}.`,
-    detail: { publicationId, discordMessageId: existing.discordMessageId, channelId: existing.channelId },
+    summary: delRes.alreadyMissing
+      ? `Discord message ${existing.discordMessageId} in #${existing.channelName} was already gone.`
+      : `Deleted Discord message ${existing.discordMessageId} in #${existing.channelName}.`,
+    detail: { publicationId, discordMessageId: existing.discordMessageId, channelId: existing.channelId, alreadyMissing: delRes.alreadyMissing === true },
     createdAt: nowIso,
   });
 

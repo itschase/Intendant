@@ -243,7 +243,7 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
             <AlertDialogTitle>{confirm?.size === 1 ? 'Remove this Discord message?' : 'Remove ' + confirm?.size + ' Discord messages?'}</AlertDialogTitle>
             <AlertDialogDescription>
               {confirm?.size === 1 ? '“' + [...confirm.values()][0] + '” will be removed from Discord.' : 'All selected messages across pages will be removed from Discord.'}
-              {' '}The delivery history is kept for reference.
+              {' '}If already gone, it’s marked removed. The delivery record is kept for reference.
             </AlertDialogDescription>
           </AlertDialogHeader>
           {dialogError ? <p role="alert" className="text-sm text-destructive">{dialogError}</p> : null}

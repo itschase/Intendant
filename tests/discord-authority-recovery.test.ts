@@ -64,10 +64,14 @@ describe('Discord authority recovery', () => {
 describe('Discord alert message removal', () => {
   it('treats Unknown Message as removed without masking a lost channel or webhook', async () => {
     const absent = vi.fn<FetchLike>().mockResolvedValueOnce(Response.json({ code: 10008 }, { status: 404 }));
+    const webhookMessageGone = vi.fn<FetchLike>().mockResolvedValueOnce(Response.json({ code: 10008 }, { status: 404 }));
     const channelGone = vi.fn<FetchLike>().mockResolvedValueOnce(Response.json({ code: 10003 }, { status: 404 }));
     const webhookGone = vi.fn<FetchLike>().mockResolvedValueOnce(Response.json({ code: 10015 }, { status: 404 }));
     const target = { targetChannelOrThreadId: guild.id, messageId: '400000000000000010' };
-    expect(await deleteDiscordBotMessage(botEnv, target, absent)).toMatchObject({ ok: true });
+    expect(await deleteDiscordBotMessage(botEnv, target, absent)).toMatchObject({ ok: true, alreadyMissing: true });
+    expect(await deleteDiscordWebhookMessage({
+      discordWebhookId: guild.id, decryptedToken: 'test-fixture-token', messageId: target.messageId,
+    }, webhookMessageGone)).toMatchObject({ ok: true, alreadyMissing: true });
     expect(await deleteDiscordBotMessage(botEnv, target, channelGone)).toMatchObject({ ok: false, status: 404 });
     expect(await deleteDiscordWebhookMessage({
       discordWebhookId: guild.id, decryptedToken: 'test-fixture-token', messageId: target.messageId,

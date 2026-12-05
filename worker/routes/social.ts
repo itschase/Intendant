@@ -704,7 +704,7 @@ export async function handleDeleteSocialDeliveryMessage(
   if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
     return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
   }
-  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher, { recoverWhenGuildListUnavailable: true });
   if (!authz.ok) return authz.response;
   const publication = await env.DB.prepare(
     "SELECT p.id, p.channel_id, p.status FROM social_alert_deliveries d " +
@@ -736,7 +736,7 @@ export async function handleSocialDeliveryHistory(
       return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
     }
   }
-  const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
+  const authz = await authorizeGuildLive(auth, env, guildId, fetcher, { recoverWhenGuildListUnavailable: true });
   if (!authz.ok) return authz.response;
 
   if (request.method === 'GET') {

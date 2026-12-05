@@ -1810,7 +1810,7 @@ export async function deleteDiscordBotMessage(
   env: Env,
   params: { targetChannelOrThreadId: string; messageId: string },
   fetcher: FetchLike = fetch,
-): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+): Promise<{ ok: true; alreadyMissing?: true } | { ok: false; status: number; error: string }> {
   if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
     return { ok: false, status: 503, error: 'Bot token is unconfigured.' };
   }
@@ -1828,7 +1828,7 @@ export async function deleteDiscordBotMessage(
     // Message proves the target is already gone.
     if (resp.status === 404) {
       const detail = await resp.json<{ code?: number }>().catch(() => null);
-      if (detail?.code === 10008) return { ok: true };
+      if (detail?.code === 10008) return { ok: true, alreadyMissing: true };
     }
     return {
       ok: false,
@@ -2169,7 +2169,7 @@ export async function deleteDiscordWebhookMessage(
     messageId: string;
   },
   fetcher: FetchLike = fetch,
-): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+): Promise<{ ok: true; alreadyMissing?: true } | { ok: false; status: number; error: string }> {
   const url = new URL(
     `${DISCORD_API_BASE}/webhooks/${params.discordWebhookId}/${params.decryptedToken}/messages/${params.messageId}`,
   );
@@ -2186,7 +2186,7 @@ export async function deleteDiscordWebhookMessage(
     // Message proves the target is already gone.
     if (resp.status === 404) {
       const detail = await resp.json<{ code?: number }>().catch(() => null);
-      if (detail?.code === 10008) return { ok: true };
+      if (detail?.code === 10008) return { ok: true, alreadyMissing: true };
     }
     return { ok: false, status: resp.status, error: `Discord refused deleting webhook message (HTTP ${resp.status}).` };
   } catch {

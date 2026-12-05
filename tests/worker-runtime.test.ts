@@ -102,6 +102,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
   let channelMessageStatusOverride: number | null;
   let channelMessagePostCount: number;
   let deletedChannelMessages: string[];
+  let channelMessageDeleteErrorCode: number | null;
   let channelMessageEditCount: number;
   let lastChannelMessageEdit: { channel: string; id: string; payload: Record<string, unknown> } | null;
   let webhookPostCount: number;
@@ -533,6 +534,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     }
     if (editOrDeleteMsgMatch && init?.method === 'DELETE') {
       deletedChannelMessages.push(editOrDeleteMsgMatch[2]);
+      if (channelMessageDeleteErrorCode !== null) return Response.json({ code: channelMessageDeleteErrorCode }, { status: 404 });
       return new Response(null, { status: 204 });
     }
 
@@ -680,6 +682,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     channelMessageStatusOverride = null;
     channelMessagePostCount = 0;
     deletedChannelMessages = [];
+    channelMessageDeleteErrorCode = null;
     channelMessageEditCount = 0;
     lastChannelMessageEdit = null;
     webhookPostCount = 0;
@@ -2716,8 +2719,15 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
         ...(csrf ? { 'X-CSRF-Token': csrf } : {}) },
     }), env);
     expect((await deleteTest()).status).toBe(403);
+    discordGuildsStatus = 401;
+    expect((await deleteTest(alice.csrfToken)).status).toBe(401);
+    expect(deletedChannelMessages).not.toContain(newTestDelivery.discordMessageId);
+    discordGuildsStatus = 503;
+    channelMessageDeleteErrorCode = 10008; // A moderator already deleted it in Discord.
     const removed = await deleteTest(alice.csrfToken);
-    expect(removed.status).toBe(200);
+    expect(removed.status, await removed.clone().text()).toBe(200);
+    discordGuildsStatus = 200;
+    channelMessageDeleteErrorCode = null;
     expect((await removed.json() as Pick<YouTubeUploadSendResult, 'deliveries'>).deliveries).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: newTestDelivery.id, messageRemoved: true }),
     ]));
@@ -2767,7 +2777,19 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       .toMatchObject({ videos: [{ alreadyPosted: true }] });
 
     const olderCopy = resend.deliveries.find((item) => !item.isTest && item.eventTitle === 'Recorded channel upload' && item.status === 'sent' && !item.messageRemoved)!;
+    channelMessageDeleteErrorCode = 10003;
+    expect(await (await bulk([olderCopy.id], alice.csrfToken)).json()).toMatchObject({ removedIds: [], failed: [{ id: olderCopy.id }] });
+    expect(await (await history(1)).json()).toMatchObject({ deliveries: expect.arrayContaining([
+      expect.objectContaining({ id: olderCopy.id, messageRemoved: false }),
+    ]) });
+    discordGuildsStatus = 503;
+    channelMessageDeleteErrorCode = 10008;
     expect(await (await bulk([olderCopy.id], alice.csrfToken)).json()).toMatchObject({ removedIds: [olderCopy.id], failed: [] });
+    const recoveredHistory = await history(1);
+    expect(recoveredHistory.status, await recoveredHistory.clone().text()).toBe(200);
+    expect((await recoveredHistory.json() as SocialDeliveryPage).deliveries.some((item) => item.id === olderCopy.id)).toBe(false);
+    discordGuildsStatus = 200;
+    channelMessageDeleteErrorCode = null;
     expect(await (await handler.fetch(new Request(uploadsPath, { headers: { Cookie: alice.sessionCookie } }), env)).json())
       .toMatchObject({ videos: [{ alreadyPosted: false }] });
     const cleaned = await (await history(1)).json() as SocialDeliveryPage;

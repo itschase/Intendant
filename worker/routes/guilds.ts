@@ -163,6 +163,7 @@ export async function authorizeGuildLive(
   env: Env,
   guildId: string,
   fetcher: FetchLike,
+  options?: { recoverWhenGuildListUnavailable?: boolean },
 ): Promise<
   | { ok: true; guild: DiscordPartialGuild; reason: UserAuthorityReason }
   | { ok: false; response: Response }
@@ -180,6 +181,16 @@ export async function authorizeGuildLive(
           'DISCORD_SESSION_REVOKED',
         ),
       };
+    }
+    // For delivery history, a transient list failure can be recovered by checking
+    // this user's current membership and roles in the exact server via Discord.
+    // Do not use cached permissions or fall back on explicit denial or rate limits.
+    if (options?.recoverWhenGuildListUnavailable && (!(err instanceof DiscordApiError) || err.status >= 500)) {
+      const verified = await fetchManageableGuildViaBot(env, guildId, auth.session.user_id, fetcher).catch(() => null);
+      if (verified) {
+        const authority = evaluateUserGuildAuthority(verified);
+        if (authority.authorized) return { ok: true, guild: verified, reason: authority.reason };
+      }
     }
     return { ok: false, response: discordAuthorityUnavailable(err, 'Could not verify access with Discord. Try again in a moment.') };
   }
