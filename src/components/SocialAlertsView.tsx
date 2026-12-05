@@ -11,7 +11,7 @@ import {
   IconSend as Send,
   IconTrash as Trash2,
 } from '@tabler/icons-react';
-import { buildSocialAlertDraft, readSocialAlertMessage, socialAlertPreviewVars, socialMessagePreset } from '../../shared/social-alert-message';
+import { buildSocialAlertDraft, readSocialAlertMessage, socialAlertPreviewVars, socialMessagePreset, withYouTubeAlertThumbnail } from '../../shared/social-alert-message';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { EmbedPreview } from '@/components/EmbedPreview';
 import { Textarea } from '@/components/ui/textarea';
@@ -833,9 +833,12 @@ function AlertMessageEditor({ provider, value, onChange }: {
   onChange: (next: SocialAlertMessage) => void;
 }) {
   const [width, setWidth] = useState<'desktop' | 'mobile'>('desktop');
+  const variables = socialAlertPreviewVars(provider);
+  const draft = buildSocialAlertDraft(value);
   const validation = validateAndRenderEmbedDraft({
-    messageMode: 'components_v2', draft: buildSocialAlertDraft(value),
-    variables: socialAlertPreviewVars(provider),
+    messageMode: 'components_v2', draft: provider === 'youtube'
+      ? withYouTubeAlertThumbnail(draft, variables['media.thumbnail_url'], variables['event.title']) : draft,
+    variables,
   });
   const set = (patch: Partial<SocialAlertMessage>) => onChange({ ...value, ...patch });
 
@@ -881,6 +884,12 @@ function AlertMessageEditor({ provider, value, onChange }: {
           </label>
         ) : null}
       </div>
+      {provider === 'youtube' ? (
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={value.showThumbnail ?? value.layout === 'card'} onCheckedChange={(checked) => set({ showThumbnail: checked === true })} />
+          Show video thumbnail
+        </label>
+      ) : null}
       <EmbedPreview messageMode="components_v2" validation={validation} senderName="Intendant"
         previewWidth={width} onPreviewWidthChange={setWidth} />
     </fieldset>

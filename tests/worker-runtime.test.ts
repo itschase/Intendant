@@ -2607,9 +2607,11 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const beforePast = channelMessagePostCount;
     expect((await sendPast('test')).status).toBe(200);
     expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('Recorded channel upload');
+    expect(lastPostedChannelMessageBody).toMatchObject({ components: [{ type: 17, components: expect.arrayContaining([{ type: 12, items: [{ media: { url: 'https://i.ytimg.com/vi/pastClip001/hqdefault.jpg' }, description: 'YouTube thumbnail: Recorded channel upload', spoiler: false }] }]) }] });
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [] } });
     const firstPast = await sendPast('post');
     expect(firstPast.status, await firstPast.clone().text()).toBe(200);
+    expect(JSON.stringify(lastPostedChannelMessageBody)).toContain('https://i.ytimg.com/vi/pastClip001/hqdefault.jpg');
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { roles: [] } });
     const repeatPast = await sendPast('post');
     expect(await repeatPast.json()).toMatchObject({ ok: true, alreadyPosted: true });

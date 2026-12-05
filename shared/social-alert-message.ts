@@ -21,7 +21,9 @@ export function readSocialAlertMessage(value: unknown): SocialAlertMessage | nul
       typeof v.body !== 'string' || v.body.length > 3000 ||
       typeof v.linkLabel !== 'string' || v.linkLabel.length > 80 ||
       typeof v.accentColor !== 'string' || !/^#[0-9a-f]{6}$/i.test(v.accentColor)) return null;
-  return { layout: v.layout, title: v.title.trim(), body: v.body.trim(), linkLabel: v.linkLabel.trim(), accentColor: v.accentColor };
+  if (v.showThumbnail !== undefined && typeof v.showThumbnail !== 'boolean') return null;
+  return { layout: v.layout, title: v.title.trim(), body: v.body.trim(), linkLabel: v.linkLabel.trim(), accentColor: v.accentColor,
+    ...(typeof v.showThumbnail === 'boolean' ? { showThumbnail: v.showThumbnail } : {}) };
 }
 
 export function buildSocialAlertDraft(message: SocialAlertMessage): EmbedMessageDraft & { socialMessage: SocialAlertMessage } {
@@ -41,6 +43,29 @@ export function buildSocialAlertDraft(message: SocialAlertMessage): EmbedMessage
   };
 }
 
+// Older YouTube card snapshots did not carry a media block. Add the event's
+// artwork at render time so no saved rule has to be recreated or migrated.
+export function withYouTubeAlertThumbnail(draft: EmbedMessageDraft, url: string, title?: string): EmbedMessageDraft {
+  const message = readSocialAlertMessage((draft as EmbedMessageDraft & { socialMessage?: unknown }).socialMessage);
+  if (!message || !(message.showThumbnail ?? message.layout === 'card')) return draft;
+  if (!/^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/.test(url)) return draft;
+  const gallery: EmbedMessageDraft['componentsV2'][number] = {
+    id: 'social-video-cover', type: 'media_gallery',
+    items: [{ id: 'social-video-cover-image', url, description: title ? ('YouTube thumbnail: ' + title).slice(0, 160) : 'YouTube video thumbnail' }],
+  };
+  const insert = (blocks: EmbedMessageDraft['componentsV2']) => {
+    if (blocks.some((block) => block.type === 'media_gallery')) return blocks;
+    const action = blocks.findIndex((block) => block.type === 'action_row');
+    const pos = action === -1 ? blocks.length : action;
+    return [...blocks.slice(0, pos), gallery, ...blocks.slice(pos)];
+  };
+  if (message.layout === 'card') {
+    return { ...draft, componentsV2: draft.componentsV2.map((block) =>
+      block.type === 'container' && block.id === 'social-card' ? { ...block, blocks: insert(block.blocks) } : block) };
+  }
+  return { ...draft, componentsV2: insert(draft.componentsV2) };
+}
+
 export function socialAlertPreviewVars(provider: SocialProviderId): TemplateSampleVariables {
   const data: Record<SocialProviderId, [string, string, string]> = {
     youtube: ['Example Creator', 'Behind the scenes: our latest update', 'https://www.youtube.com/watch?v=jNQXAC9IVRw'],
@@ -51,5 +76,6 @@ export function socialAlertPreviewVars(provider: SocialProviderId): TemplateSamp
     bluesky: ['Example Creator', 'A new post is available', 'https://bsky.app/'],
   };
   const [name, title, url] = data[provider];
-  return { 'event.title': title, 'event.url': url, 'author.name': name, 'source.name': name };
+  return { 'event.title': title, 'event.url': url, 'author.name': name, 'source.name': name,
+    ...(provider === 'youtube' ? { 'media.thumbnail_url': 'https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg' } : {}) };
 }

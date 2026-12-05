@@ -832,6 +832,7 @@ export interface SocialAlertMessage {
   body: string;
   linkLabel: string;
   accentColor: string;
+  showThumbnail?: boolean;
 }
 
 export interface SocialAlertRuleRecord {

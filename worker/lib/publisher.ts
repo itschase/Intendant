@@ -1,3 +1,4 @@
+import { withYouTubeAlertThumbnail } from '../../shared/social-alert-message';
 import { DISCORD_LIMITS, validateAndRenderEmbedDraft, type EmbedValidationResult } from '../../shared/embed-validation';
 import type {
   DestinationChannelOption,
@@ -152,6 +153,7 @@ export interface PublishRevisionParams {
   idempotencyKey?: string | null;
   reconcileAction?: 'retry_after_reconcile' | null;
   auditAction?: string;
+  youtubeThumbnailUrl?: string;
 }
 
 export type PublishOutcome =
@@ -266,7 +268,9 @@ export async function publishTemplateRevisionToDiscord(
 
   const renderedResult = validateAndRenderEmbedDraft({
     messageMode: revision.messageMode,
-    draft: revision.payload,
+    draft: revision.messageMode === 'components_v2' && params.youtubeThumbnailUrl
+      ? withYouTubeAlertThumbnail(revision.payload, params.youtubeThumbnailUrl, mergedVariables['event.title'])
+      : revision.payload,
     variables: mergedVariables,
     senderMode: params.senderMode,
     mediaAssets,

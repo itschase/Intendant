@@ -590,7 +590,10 @@ export async function handleTestOrCheckSocialRule(
   }
 
   const nowIso = new Date().toISOString();
-  const syntheticEvent: NormalizedSocialEvent = {
+  const latestUpload = rule.provider === 'youtube' ? (await getYouTubeRecentUploads(rule.source.externalId, fetcher))?.[0] : undefined;
+  const syntheticEvent: NormalizedSocialEvent = latestUpload
+    ? eventForPastYouTubeUpload(latestUpload, rule.source.externalId, rule.source.handle)
+    : {
     provider: rule.provider,
     externalSourceId: rule.source.externalId,
     sourceHandle: rule.source.handle,

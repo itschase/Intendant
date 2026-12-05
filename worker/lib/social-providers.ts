@@ -1030,6 +1030,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       senderAvatarOverride: rule.sender_avatar_override,
       allowedRoleIds: allowedRoles,
       variables: buildSocialEventVariables(event),
+      youtubeThumbnailUrl: event.provider === 'youtube' ? event.thumbnailUrl : undefined,
       isTest,
       idempotencyKey: isTest ? null : `social:${rule.id}:${event.dedupeKey}`,
       auditAction: isTest ? 'social.test_send' : 'social.deliver',
