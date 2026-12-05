@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { IconChevronLeft, IconChevronRight, IconPencil, IconTrash } from '@tabler/icons-react';
+import { IconChevronLeft, IconChevronRight, IconPencil, IconRefresh, IconTrash } from '@tabler/icons-react';
 import type { SocialAlertDeliveryRecord, SocialDeliveryPage, SocialDeliveryRemoveResult, SocialProviderId } from '../../shared/types';
 import { SocialDeliveryEditor, type LoadSocialDeliveryMessage, type SaveSocialDeliveryMessage } from '@/components/SocialDeliveryEditor';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
@@ -25,7 +25,7 @@ function canRemove(row: SocialAlertDeliveryRecord) {
   return !row.messageRemoved && Boolean(row.discordMessageId) && (row.status === 'sent' || row.status === 'edited');
 }
 
-export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage, onRemove, onRemoveOne, onLoadMessage, onSaveMessage }: {
+export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage, onRemove, onRemoveOne, onLoadMessage, onSaveMessage, onRefreshMessage }: {
   guildName: string;
   latest: SocialAlertDeliveryRecord[];
   provider?: SocialProviderId;
@@ -34,6 +34,7 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
   onRemoveOne?: (id: string) => Promise<void>;
   onLoadMessage?: LoadSocialDeliveryMessage;
   onSaveMessage?: SaveSocialDeliveryMessage;
+  onRefreshMessage?: (id: string) => Promise<void>;
 }) {
   const [nav, setNav] = useState<{ provider?: SocialProviderId; page: number }>({ provider, page: 1 });
   const page = nav.provider === provider ? nav.page : 1;
@@ -44,6 +45,7 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
   const [selection, setSelection] = useState<Map<string, string>>(new Map());
   const [confirm, setConfirm] = useState<Map<string, string> | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [refreshing, setRefreshing] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [failure, setFailure] = useState('');
   const [dialogError, setDialogError] = useState('');
@@ -91,6 +93,22 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
     });
   };
 
+  async function refreshMessage(id: string) {
+    if (!onRefreshMessage || refreshing || removing || editing) return;
+    setRefreshing(id);
+    setNotice('');
+    setFailure('');
+    try {
+      await onRefreshMessage(id);
+      setNotice('Discord message refreshed in place.');
+      setReload((n) => n + 1);
+    } catch (error) {
+      setFailure(error instanceof Error ? error.message : 'Could not refresh the Discord message.');
+    } finally {
+      setRefreshing(null);
+    }
+  }
+
   async function removeConfirmed() {
     if (!confirm || removing || (!onRemove && !onRemoveOne)) return;
     const ids = [...confirm.keys()];
@@ -127,7 +145,7 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
       <CardContent className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <label className="inline-flex items-center gap-2 text-sm select-none">
-            <Checkbox checked={includeRemoved} disabled={removing} onCheckedChange={(checked) => {
+            <Checkbox checked={includeRemoved} disabled={removing || Boolean(refreshing)} onCheckedChange={(checked) => {
               setIncludeRemoved(checked === true);
               setNav({ provider, page: 1 });
             }} />
@@ -136,8 +154,8 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
           {hasBulk && selection.size > 0 ? (
             <div className="flex flex-wrap items-center gap-2">
               <span className="whitespace-nowrap text-xs tabular-nums text-muted-foreground" role="status">{selection.size} selected</span>
-              <Button size="sm" variant="ghost" disabled={removing} onClick={() => setSelection(new Map())}>Clear selection</Button>
-              <Button size="sm" variant="destructive" disabled={removing}
+              <Button size="sm" variant="ghost" disabled={removing || Boolean(refreshing)} onClick={() => setSelection(new Map())}>Clear selection</Button>
+              <Button size="sm" variant="destructive" disabled={removing || Boolean(refreshing)}
                 onClick={() => { setDialogError(''); setConfirm(new Map(selection)); }}>Remove selected</Button>
             </div>
           ) : null}
@@ -183,13 +201,20 @@ export function SocialDeliveryHistory({ guildName, latest, provider, onLoadPage,
                     <StatusBadge className="px-1.5 text-xs" tone={statusTone(row)} label={row.messageRemoved ? 'Removed' : row.status.replaceAll('_', ' ')} />
                     <time className="hidden text-xs tabular-nums text-muted-foreground sm:block" dateTime={row.createdAt}>{formatLocalTime(row.createdAt)}</time>
                   </div>
-                  {canRemove(row) && (onLoadMessage && onSaveMessage && row.canEdit || hasBulk || onRemoveOne) ? (
+                  {canRemove(row) && (row.canEdit && (onLoadMessage && onSaveMessage || onRefreshMessage) || hasBulk || onRemoveOne) ? (
                     <div className="flex shrink-0 gap-0.5">
                       {onLoadMessage && onSaveMessage && row.canEdit ? (
-                        <Button type="button" size="icon-sm" variant="ghost" disabled={removing}
+                        <Button type="button" size="icon-sm" variant="ghost" disabled={removing || Boolean(refreshing)}
                           aria-label={'Edit Discord message: ' + row.eventTitle} title="Edit sent message"
                           onClick={(event) => { editingTrigger.current = event.currentTarget; setEditing(row); }}>
                           <IconPencil aria-hidden="true" />
+                        </Button>
+                      ) : null}
+                      {onRefreshMessage && row.canEdit ? (
+                        <Button type="button" size="icon-sm" variant="ghost" disabled={removing || Boolean(refreshing)}
+                          aria-label={'Refresh Discord message: ' + row.eventTitle} title="Refresh sent message"
+                          aria-busy={refreshing === row.id} onClick={() => { void refreshMessage(row.id); }}>
+                          <IconRefresh aria-hidden="true" className={refreshing === row.id ? 'animate-spin' : undefined} />
                         </Button>
                       ) : null}
                       {hasBulk || onRemoveOne ? (

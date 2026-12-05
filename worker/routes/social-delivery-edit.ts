@@ -68,7 +68,8 @@ export async function handleSocialDeliveryMessageEdit(
   if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
   const auth = await resolveAuthenticatedSession(request, env);
   if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
-  const shouldEdit = request.method === 'PATCH';
+  const shouldRefresh = request.method === 'POST';
+  const shouldEdit = request.method === 'PATCH' || shouldRefresh;
   if (shouldEdit) {
     if (!verifySameOrigin(request, env)) return errorResponse(403, 'Cross-origin mutation rejected.', 'ORIGIN_MISMATCH');
     if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
@@ -97,9 +98,6 @@ export async function handleSocialDeliveryMessageEdit(
   if (!row) return errorResponse(404, 'This sent alert is not available to edit.', 'NOT_FOUND');
 
   const historicalEvent = readHistoricalEvent(row);
-  if (historicalEvent?.provider === 'youtube' && historicalEvent.thumbnailUrl) {
-    historicalEvent.thumbnailUrl = await resolveYouTubeThumbnail(historicalEvent.externalEventId, fetcher);
-  }
   const message = readSocialAlertMessage(parseObject(row.payload_snapshot_json)?.socialMessage)
     ?? readSocialAlertMessage(parseObject(row.revision_payload_json)?.socialMessage);
   if (!message || !historicalEvent) {
@@ -128,6 +126,9 @@ export async function handleSocialDeliveryMessageEdit(
     }
   }
 
+  if (historicalEvent.provider === 'youtube' && historicalEvent.thumbnailUrl) {
+    historicalEvent.thumbnailUrl = await resolveYouTubeThumbnail(historicalEvent.externalEventId, fetcher);
+  }
   const variables = { 'server.id': guildId, 'server.name': authz.guild.name, ...buildSocialEventVariables(historicalEvent) };
   const response: SocialDeliveryMessageDetails = {
     deliveryId, message, provider: row.provider, eventTitle: historicalEvent.title,
@@ -136,11 +137,15 @@ export async function handleSocialDeliveryMessageEdit(
   };
   if (!shouldEdit) return jsonResponse(response);
 
-  let input: unknown;
-  try { input = await request.json(); }
-  catch { return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON'); }
-  const proposed = readSocialAlertMessage(input && typeof input === 'object' && 'message' in input ? input.message : null);
-  if (!proposed) return errorResponse(400, 'Check the alert message settings and accent color.', 'INVALID_ALERT_MESSAGE');
+  let proposed = message;
+  if (!shouldRefresh) {
+    let input: unknown;
+    try { input = await request.json(); }
+    catch { return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON'); }
+    const draft = readSocialAlertMessage(input && typeof input === 'object' && 'message' in input ? input.message : null);
+    if (!draft) return errorResponse(400, 'Check the alert message settings and accent color.', 'INVALID_ALERT_MESSAGE');
+    proposed = draft;
+  }
 
   const result = await editPublishedDiscordMessage({
     env, fetcher, guildId, guildName: authz.guild.name, publicationId: row.publication_id,

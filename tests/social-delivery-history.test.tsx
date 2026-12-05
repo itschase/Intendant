@@ -77,6 +77,18 @@ describe('Social alert delivery history', () => {
     await waitFor(() => expect(onLoadPage).toHaveBeenLastCalledWith(1, undefined, true));
   });
 
+  it('refreshes eligible posts in place without an editor or repost', async () => {
+    const refresh = vi.fn(async () => {});
+    render(<SocialDeliveryHistory guildName="Example guild" latest={[
+      { ...makeDelivery(1), canEdit: true }, { ...makeDelivery(2), canEdit: true, messageRemoved: true },
+    ]} onRefreshMessage={refresh} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Discord message: Upload 1' }));
+    expect(await screen.findByText('Discord message refreshed in place.')).toBeVisible();
+    expect(refresh).toHaveBeenCalledExactlyOnceWith('delivery-1');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Refresh Discord message: Upload 2' })).toBeNull();
+  });
+
   it('updates a selected delivery without posting again or leaving its history page', async () => {
     const snapshot = Array.from({ length: 6 }, (_, index) => makeDelivery(index + 1));
     snapshot[5].canEdit = true;

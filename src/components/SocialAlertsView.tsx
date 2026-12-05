@@ -116,6 +116,7 @@ interface SocialAlertsViewProps {
   onTestRule: (ruleId: string) => Promise<void>;
   onLoadUploads?: (ruleId: string) => Promise<YouTubeUploadList>;
   onLoadDeliveryMessage?: (deliveryId: string) => Promise<SocialDeliveryMessageDetails>;
+  onRefreshDeliveryMessage?: (deliveryId: string) => Promise<void>;
   onSaveDeliveryMessage?: (deliveryId: string, message: SocialAlertMessage) => Promise<SocialDeliveryMessageDetails>;
   onRemoveDeliveryMessage?: (deliveryId: string) => Promise<void>;
   onLoadDeliveries?: (page: number, provider?: SocialProviderId, includeRemoved?: boolean) => Promise<SocialDeliveryPage>;
@@ -181,6 +182,7 @@ function SocialAlertsBody({
   onTestRule,
   onLoadUploads,
   onLoadDeliveryMessage,
+  onRefreshDeliveryMessage,
   onSaveDeliveryMessage,
   onRemoveDeliveryMessage,
   onRemoveDeliveryMessages,
@@ -483,7 +485,7 @@ function SocialAlertsBody({
 
       <SocialDeliveryHistory guildName={workspace.guild.name} latest={workspace.deliveries} provider={providerFilter}
         onLoadPage={onLoadDeliveries} onRemove={onRemoveDeliveryMessages} onRemoveOne={onRemoveDeliveryMessage}
-        onLoadMessage={onLoadDeliveryMessage} onSaveMessage={onSaveDeliveryMessage} />
+        onLoadMessage={onLoadDeliveryMessage} onSaveMessage={onSaveDeliveryMessage} onRefreshMessage={onRefreshDeliveryMessage} />
 
       <Card>
         <CardHeader>

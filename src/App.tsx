@@ -2272,6 +2272,8 @@ export default function App({
             adapter.getSocialDeliveries!(selectedGuildId, page, provider, includeRemoved) : undefined}
           onLoadDeliveryMessage={adapter.getSocialDeliveryMessage ? (id) =>
             adapter.getSocialDeliveryMessage!(selectedGuildId, id) : undefined}
+          onRefreshDeliveryMessage={adapter.refreshSocialDeliveryMessage ? (id) =>
+            adapter.refreshSocialDeliveryMessage!(selectedGuildId, id) : undefined}
           onSaveDeliveryMessage={adapter.updateSocialDeliveryMessage ? (id, message) =>
             adapter.updateSocialDeliveryMessage!(selectedGuildId, id, message) : undefined}
           onRemoveDeliveryMessages={adapter.removeSocialDeliveryMessages ? (ids) =>

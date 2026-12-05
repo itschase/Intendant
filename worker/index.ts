@@ -367,7 +367,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       }
 
       const socialDeliveryMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/deliveries\/([^/]+)\/message$/);
-      if (socialDeliveryMatch && (request.method === 'GET' || request.method === 'PATCH')) {
+      if (socialDeliveryMatch && (request.method === 'GET' || request.method === 'PATCH' || request.method === 'POST')) {
         return handleSocialDeliveryMessageEdit(request, env, socialDeliveryMatch[1], decodeURIComponent(socialDeliveryMatch[2]), fetcher);
       }
       if (socialDeliveryMatch && request.method === 'DELETE') {

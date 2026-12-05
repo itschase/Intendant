@@ -70,7 +70,9 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
   const outcomes: string[] = [];
   let deferred = false;
   for (const row of results) {
-    const result = await repair(row).catch(() => 'retry unexpected repair failure');
+    let step = 'opening saved message';
+    const result = await repair(row, stage => { step = stage; }).catch((error: unknown) =>
+      'retry ' + step + (error instanceof Error ? ' (' + (['Error', 'TypeError', 'SyntaxError', 'OperationError', 'TimeoutError', 'AbortError'].includes(error.name) ? error.name : 'runtime error') + ')' : ''));
     if (result.startsWith('retry')) { outcomes.push(result); deferred = true; break; }
     outcomes.push(result);
     await insertAuditEventIdempotent(env.DB, {
@@ -84,31 +86,37 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
 
   return { outcomes, deferred };
 
-  async function repair(row: Candidate): Promise<string> {
+  async function repair(row: Candidate, step: (label: string) => void): Promise<string> {
     if (!/^\d{17,20}$/.test(row.discord_message_id)) return 'invalid message';
     const snapshot = object(JSON.parse(row.payload_snapshot_json));
     const payload = object(snapshot?.discordPayload);
     if (!snapshot || !payload || !Array.isArray(payload.components)) return 'no saved components';
+    step('finding artwork');
     const newUrl = await resolveYouTubeThumbnail(row.event_id, fetcher);
     const updated = upgradeVideoGallery(payload.components, row.event_id, newUrl);
     if (!updated) return 'no matching older thumbnail';
+    step('opening original webhook');
     const webhook = await getGuildWebhookWithToken(env.DB, GUILD, row.webhook_id, env.TOKEN_ENCRYPTION_KEY);
     if (!webhook || webhook.record.status !== 'active' || webhook.record.channelId !== CHANNEL) return 'original webhook unavailable';
     const webhookId = webhook.record.discordWebhookId;
     const url = 'https://discord.com/api/v10/webhooks/' + webhookId + '/' + encodeURIComponent(webhook.decryptedToken) + '/messages/' + row.discord_message_id;
+    step('reading from Discord');
     const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(4000) });
     if (response.status === 429 || response.status >= 500) return 'retry Discord read ' + response.status;
     if (!response.ok) {
       const errorBody = await response.json<{ code?: number }>().catch(() => null);
       return response.status === 404 && errorBody?.code === 10008 ? 'deleted' : 'Discord read failed ' + response.status;
     }
+    step('reading Discord response');
     const live = await response.json<{ id?: string; webhook_id?: string; channel_id?: string; components?: unknown }>();
     if (live.id !== row.discord_message_id || live.webhook_id !== webhookId || live.channel_id !== CHANNEL) return 'destination mismatch';
     if (!matchesAuthoredComponents(live.components, updated)) {
       if (!matchesAuthoredComponents(live.components, payload.components)) return 'Discord message differs from saved version';
+    step('rechecking publication');
       const current = await env.DB.prepare("SELECT 1 FROM embed_publications WHERE id=? AND guild_id=? AND channel_id=? " +
         "AND status IN ('sent','edited') AND payload_snapshot_json=?").bind(row.id, GUILD, CHANNEL, row.payload_snapshot_json).first();
       if (!current) return 'retry';
+    step('editing in Discord');
       const edit = await fetcher(url + '?with_components=true', {
         method: 'PATCH', redirect: 'error', signal: AbortSignal.timeout(4000),
         headers: { 'Content-Type': 'application/json' },
@@ -119,11 +127,13 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
         const errorBody = await edit.json<{ code?: number }>().catch(() => null);
         return edit.status === 404 && errorBody?.code === 10008 ? 'deleted' : 'Discord edit failed ' + edit.status;
       }
+    step('confirming Discord edit');
       const verified = await edit.json<{ id?: string; components?: unknown }>();
       if (verified.id !== row.discord_message_id || !matchesAuthoredComponents(verified.components, updated)) {
         return 'Discord did not confirm the new thumbnail';
       }
     }
+    step('recording verified edit');
     const result = await env.DB.prepare("UPDATE embed_publications SET payload_snapshot_json=?, updated_at=? " +
       "WHERE id=? AND guild_id=? AND status IN ('sent','edited') AND payload_snapshot_json=?")
       .bind(JSON.stringify({ ...snapshot, discordPayload: { ...payload, components: updated } }), new Date().toISOString(),

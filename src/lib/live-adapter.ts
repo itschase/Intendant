@@ -990,6 +990,12 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     return await resp.json() as SocialDeliveryMessageDetails;
   }
 
+  async refreshSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<void> {
+    const path = '/api/guilds/' + encodeURIComponent(guildId) + '/social/deliveries/' + encodeURIComponent(deliveryId) + '/message';
+    const resp = await fetch(path, { method: 'POST', credentials: 'same-origin', headers: this.jsonHeaders() });
+    if (!resp.ok) throw await parseError(resp);
+  }
+
   async updateSocialDeliveryMessage(guildId: string, deliveryId: string, message: SocialAlertMessage): Promise<SocialDeliveryMessageDetails> {
     const path = '/api/guilds/' + encodeURIComponent(guildId) + '/social/deliveries/' + encodeURIComponent(deliveryId) + '/message';
     const resp = await fetch(path, {

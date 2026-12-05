@@ -1731,6 +1731,11 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     return deepClone(snapshot);
   }
 
+  async refreshSocialDeliveryMessage(guildId: string, deliveryId: string): Promise<void> {
+    const details = await this.getSocialDeliveryMessage(guildId, deliveryId);
+    await this.updateSocialDeliveryMessage(guildId, deliveryId, details.message);
+  }
+
   async updateSocialDeliveryMessage(guildId: string, deliveryId: string, message: SocialAlertMessage): Promise<SocialDeliveryMessageDetails> {
     const snapshot = await this.getSocialDeliveryMessage(guildId, deliveryId);
     const normalized = readSocialAlertMessage(message);

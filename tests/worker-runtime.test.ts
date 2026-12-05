@@ -2854,6 +2854,15 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(webhookEdited.status, await webhookEdited.clone().text()).toBe(200);
     expect(webhookEditCount).toBe(editsBefore + 1);
     expect(webhookPostCount).toBe(postsBefore);
+    const refreshWithoutCsrf = await handler.fetch(new Request(webhookEditPath, {
+      method: 'POST', headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev' },
+    }), env);
+    expect(refreshWithoutCsrf.status).toBe(403);
+    const refreshed = await handler.fetch(new Request(webhookEditPath, { method: 'POST', headers: webhookHeaders }), env);
+    expect(refreshed.status, await refreshed.clone().text()).toBe(200);
+    expect(await refreshed.json()).toMatchObject({ message: { introText: 'Updated: {{event.title}}' } });
+    expect(webhookEditCount).toBe(editsBefore + 2);
+    expect(webhookPostCount).toBe(postsBefore);
     expect(await (await bulk([sentWebhook.id], alice.csrfToken)).json()).toMatchObject({ removedIds: [sentWebhook.id], failed: [] });
   }, 95000);
 });

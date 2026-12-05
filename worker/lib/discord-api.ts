@@ -2141,6 +2141,7 @@ export async function editDiscordWebhookMessage(
     url.searchParams.set('thread_id', params.threadId);
   }
 
+  if (Array.isArray(params.payload.components)) url.searchParams.set('with_components', 'true');
   try {
     const resp = await fetcher(url.toString(), {
       method: 'PATCH',

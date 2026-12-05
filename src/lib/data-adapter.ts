@@ -349,6 +349,7 @@ export interface IntendantAdapter {
   getYouTubeUploads?(guildId: string, ruleId: string): Promise<YouTubeUploadList>;
   getSocialDeliveries?(guildId: string, page: number, provider?: SocialProviderId, includeRemoved?: boolean): Promise<SocialDeliveryPage>;
   getSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<SocialDeliveryMessageDetails>;
+  refreshSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<void>;
   updateSocialDeliveryMessage?(guildId: string, deliveryId: string, message: SocialAlertMessage): Promise<SocialDeliveryMessageDetails>;
   removeSocialDeliveryMessages?(guildId: string, ids: string[]): Promise<SocialDeliveryRemoveResult>;
   deleteSocialDeliveryMessage?(guildId: string, deliveryId: string): Promise<{ ok: boolean; deliveries: SocialAlertDeliveryRecord[] }>;
