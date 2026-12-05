@@ -209,6 +209,7 @@ export async function publishTemplateRevisionToDiscord(
     guildId,
     params.templateId,
     params.revisionId,
+    params.auditAction === 'social.test_send' || params.auditAction === 'social.deliver',
   );
   if (!tplBundle || !tplBundle.revision) {
     return {
@@ -675,6 +676,9 @@ export async function editPublishedDiscordMessage(params: {
     return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Publication record not found.' };
   }
   const existing = mapPublicationRow(pubRow);
+  if (existing.actorUserId === 'system_social' && params.actorUserId !== 'system_social') {
+    return { ok: false, status: 404, code: 'NOT_FOUND', error: 'Manual publication not found.' };
+  }
   if (!existing.discordMessageId || existing.status === 'deleted') {
     return {
       ok: false,
@@ -690,6 +694,7 @@ export async function editPublishedDiscordMessage(params: {
     guildId,
     existing.templateId,
     targetRevisionId,
+    params.actorUserId === 'system_social',
   );
   if (!tplBundle || !tplBundle.revision) {
     return {

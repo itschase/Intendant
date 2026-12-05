@@ -407,17 +407,31 @@ function EmbedStudioBody({
         selectedWebhook?.avatarUrl ||
         undefined;
 
+  // Keep both builders available in the draft, but only validate/publish the selected format.
+  const activePayload = useMemo(() => messageMode === 'components_v2'
+    ? { ...draftPayload, content: '', embeds: [], linkButtons: [] }
+    : { ...draftPayload, componentsV2: [] }, [draftPayload, messageMode]);
+  const publishedSelection = activeTemplate?.revisions.find((revision) =>
+    revision.id === (selectedRevisionId === 'draft' ? activeTemplate.publishedRevisionId : selectedRevisionId));
+  const sendValidation = publishedSelection ? validateAndRenderEmbedDraft({
+    messageMode: publishedSelection.messageMode,
+    draft: publishedSelection.payload,
+    variables: { ...publishedSelection.sampleVars, ...sampleVars },
+    senderMode,
+    mediaAssets: workspace.mediaAssets,
+  }) : null;
+
   // Use the exact same validation + rendering module as the Worker publisher!
   const previewValidation = useMemo(
     () =>
       validateAndRenderEmbedDraft({
         messageMode,
-        draft: draftPayload,
+        draft: activePayload,
         variables: sampleVars,
         senderMode,
         mediaAssets: workspace.mediaAssets,
       }),
-    [messageMode, draftPayload, sampleVars, senderMode, workspace.mediaAssets],
+    [messageMode, activePayload, sampleVars, senderMode, workspace.mediaAssets],
   );
 
   const templateHasSentPubs = Boolean(
@@ -586,7 +600,7 @@ function EmbedStudioBody({
     await onPublishRevision(activeTemplate.id, {
       changeNote: changeNote.trim() || undefined,
       messageMode,
-      draftPayload,
+      draftPayload: activePayload,
       draftSampleVars: sampleVars,
     });
     setChangeNote('');
@@ -706,14 +720,13 @@ function EmbedStudioBody({
   const handlePublishInvoke = async (isTest: boolean) => {
     if (!activeTemplate || !selectedChannelId) return;
     setLocalError(null);
-    const revId = selectedRevisionId === 'draft' ? null : selectedRevisionId;
-    if (!revId && activeTemplate.revisions.length === 0) {
+    if (!publishedSelection) {
       setLocalError('Publish Revision #1 first before sending a live or test Discord message.');
       return;
     }
     const res = await onPublishToDiscord({
       templateId: activeTemplate.id,
-      revisionId: revId ?? activeTemplate.publishedRevisionId,
+      revisionId: publishedSelection.id,
       channelId: selectedChannelId,
       threadId: selectedThreadId === 'none' ? null : selectedThreadId,
       senderMode,
@@ -795,7 +808,7 @@ function EmbedStudioBody({
                 placeholder="Search templates..."
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                className="h-8 w-52"
+                className="h-8 w-52 max-w-full"
               />
               <Button
                 type="button"
@@ -815,7 +828,7 @@ function EmbedStudioBody({
               No templates match the current filter. Create a template or toggle archived view.
             </p>
           ) : (
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {filteredTemplates.map((tpl) => {
                 const selected = activeTemplate?.id === tpl.id;
                 return (
@@ -823,14 +836,14 @@ function EmbedStudioBody({
                     key={tpl.id}
                     type="button"
                     onClick={() => onSelectTemplate(tpl.id)}
-                    className={`flex flex-col items-start gap-1.5 rounded-md border p-3 text-left transition-colors ${
+                    className={`flex min-w-0 flex-col items-start gap-1.5 rounded-md border p-3 text-left transition-colors ${
                       selected
                         ? 'border-foreground bg-muted/60'
                         : 'border-border bg-card hover:bg-muted/30'
                     }`}
                   >
                     <div className="flex w-full items-center justify-between gap-2">
-                      <span className="truncate text-sm font-medium text-foreground">
+                      <span className="min-w-0 truncate text-sm font-medium text-foreground">
                         {tpl.name}
                       </span>
                       <Badge variant="outline" className="shrink-0 text-xs tabular-nums">
@@ -855,7 +868,7 @@ function EmbedStudioBody({
       {activeTemplate ? (
         <div className="grid gap-6 xl:grid-cols-12">
           {/* Left 7 columns: Editor & Media */}
-          <div className="space-y-6 xl:col-span-7">
+          <div className="min-w-0 space-y-6 xl:col-span-7">
             <Card>
               <CardHeader>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -915,7 +928,7 @@ function EmbedStudioBody({
 
               <CardContent className="space-y-5">
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="tpl-name-input">Template name</Label>
                     <Input
                       id="tpl-name-input"
@@ -923,25 +936,41 @@ function EmbedStudioBody({
                       onChange={(e) => setName(e.target.value)}
                     />
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="tpl-mode-select">Discord message mode</Label>
                     <Select
                       value={messageMode}
-                      onValueChange={(v) => setMessageMode(v as EmbedMessageMode)}
+                      onValueChange={(v) => {
+                        setMessageMode(v as EmbedMessageMode);
+                        if (v === 'components_v2') {
+                          setDraftPayload((prev) => {
+                            if (prev.componentsV2.length) return prev;
+                            const embed = prev.embeds[0];
+                            const migrated = [prev.content, embed?.title ? '**' + embed.title + '**' : '', embed?.description]
+                              .filter((part): part is string => Boolean(part?.trim())).join('\n');
+                            return migrated ? { ...prev, componentsV2: [
+                              { id: makeUid('v2_txt'), type: 'text_display', content: migrated },
+                            ] } : prev;
+                          });
+                        }
+                      }}
                     >
-                      <SelectTrigger id="tpl-mode-select">
+                      <SelectTrigger className="max-w-full" id="tpl-mode-select">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="classic">Classic message &amp; embeds</SelectItem>
-                        <SelectItem value="components_v2">
-                          Components V2 (IS_COMPONENTS_V2)
-                        </SelectItem>
+                        <SelectItem value="components_v2">Components V2</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
                 </div>
 
+                {messageMode === 'components_v2' && (draftPayload.content.trim() || draftPayload.embeds.length || draftPayload.linkButtons.length) ? (
+                  <p className="text-xs text-muted-foreground">
+                    Only the blocks in Content will be published in this V2 revision. Previous Classic revisions are unchanged.
+                  </p>
+                ) : null}
                 {templateHasSentPubs ? (
                   <p className="text-xs text-muted-foreground">
                     Discord keeps Classic embeds and Components V2 permanent per posted message. Changing modes affects new sends; editing an earlier sent message across modes requires posting a new message.
@@ -949,13 +978,13 @@ function EmbedStudioBody({
                 ) : null}
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="tpl-cat-select">Category</Label>
                     <Select
                       value={category}
                       onValueChange={(v) => setCategory(v as EmbedTemplateCategory)}
                     >
-                      <SelectTrigger id="tpl-cat-select">
+                      <SelectTrigger className="max-w-full" id="tpl-cat-select">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -965,7 +994,7 @@ function EmbedStudioBody({
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="tpl-desc-input">Description</Label>
                     <Input
                       id="tpl-desc-input"
@@ -991,7 +1020,7 @@ function EmbedStudioBody({
                   <TabsContent value="builder" className="mt-4 space-y-5">
                     {messageMode === 'classic' ? (
                       <>
-                        <div className="space-y-1.5">
+                        <div className="min-w-0 space-y-1.5">
                           <Label htmlFor="classic-content-input">
                             Message content above embeds
                           </Label>
@@ -1156,7 +1185,7 @@ function EmbedStudioBody({
                                       })
                                     }
                                   >
-                                    <SelectTrigger id={`emb-ts-${eIdx}`}>
+                                    <SelectTrigger className="max-w-full" id={`emb-ts-${eIdx}`}>
                                       <SelectValue />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -1835,7 +1864,7 @@ function EmbedStudioBody({
           </div>
 
           {/* Right 5 columns: Live Preview + Publish + History + Schedule */}
-          <div className="space-y-6 xl:col-span-5">
+          <div className="min-w-0 space-y-6 xl:col-span-5">
             <Card>
               <CardContent className="pt-6">
                 <EmbedPreview
@@ -1860,10 +1889,10 @@ function EmbedStudioBody({
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <Label htmlFor="pub-channel-select">Channel</Label>
                   <Select value={selectedChannelId} onValueChange={setSelectedChannelId}>
-                    <SelectTrigger id="pub-channel-select">
+                    <SelectTrigger className="max-w-full" id="pub-channel-select">
                       <SelectValue placeholder="Select Discord channel" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1883,10 +1912,10 @@ function EmbedStudioBody({
                 </div>
 
                 {threads.length > 0 ? (
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="pub-thread-select">Optional active thread</Label>
                     <Select value={selectedThreadId} onValueChange={setSelectedThreadId}>
-                      <SelectTrigger id="pub-thread-select">
+                      <SelectTrigger className="max-w-full" id="pub-thread-select">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1901,13 +1930,13 @@ function EmbedStudioBody({
                   </div>
                 ) : null}
 
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <Label htmlFor="pub-sender-mode">Sender identity</Label>
                   <Select
                     value={senderMode}
                     onValueChange={(v) => setSenderMode(v as PublishSenderMode)}
                   >
-                    <SelectTrigger id="pub-sender-mode">
+                    <SelectTrigger className="max-w-full" id="pub-sender-mode">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -1947,7 +1976,7 @@ function EmbedStudioBody({
                       </div>
                     </div>
                     <Select value={selectedWebhookId} onValueChange={setSelectedWebhookId}>
-                      <SelectTrigger id="pub-webhook-select">
+                      <SelectTrigger className="max-w-full" id="pub-webhook-select">
                         <SelectValue placeholder="Choose webhook" />
                       </SelectTrigger>
                       <SelectContent>
@@ -1966,7 +1995,7 @@ function EmbedStudioBody({
                         value={selectedSenderProfileId}
                         onValueChange={setSelectedSenderProfileId}
                       >
-                        <SelectTrigger id="pub-sender-profile">
+                        <SelectTrigger className="max-w-full" id="pub-sender-profile">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -1995,10 +2024,10 @@ function EmbedStudioBody({
                   </div>
                 ) : null}
 
-                <div className="space-y-1.5">
+                <div className="min-w-0 space-y-1.5">
                   <Label htmlFor="pub-revision-select">Revision to send</Label>
                   <Select value={selectedRevisionId} onValueChange={setSelectedRevisionId}>
-                    <SelectTrigger id="pub-revision-select">
+                    <SelectTrigger className="max-w-full" id="pub-revision-select">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -2015,7 +2044,7 @@ function EmbedStudioBody({
                 </div>
 
                 {workspace.roles.length > 0 ? (
-                  <div className="space-y-1.5">
+                  <div className="min-w-0 space-y-1.5">
                     <p className="text-xs font-medium text-muted-foreground">
                       Allowed role pings (@everyone and @here are blocked)
                     </p>
@@ -2050,7 +2079,7 @@ function EmbedStudioBody({
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={mutating || !previewValidation.valid}
+                    disabled={mutating || !sendValidation?.valid || !selectedChannelId}
                     onClick={() => void handlePublishInvoke(true)}
                   >
                     <Send className="size-3.5" aria-hidden="true" />
@@ -2059,13 +2088,15 @@ function EmbedStudioBody({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={mutating || !previewValidation.valid}
+                    disabled={mutating || !sendValidation?.valid || !selectedChannelId}
                     onClick={() => setConfirmLivePublishOpen(true)}
                   >
                     <Send className="size-3.5" aria-hidden="true" />
                     <span>Publish to Discord</span>
                   </Button>
                 </div>
+                {!publishedSelection ? <p className="text-xs text-muted-foreground">Publish a revision before sending.</p> : null}
+                {sendValidation && !sendValidation.valid ? <p role="alert" className="break-words text-xs text-destructive">{sendValidation.errors[0]?.message}</p> : null}
               </CardContent>
             </Card>
 
@@ -2192,7 +2223,10 @@ function EmbedStudioBody({
                     No messages sent from Embed Studio yet.
                   </p>
                 ) : (
-                  workspace.publications.slice(0, 12).map((pub) => (
+                  workspace.publications.slice(0, 12).map((pub) => {
+                    const compatibleRevision = workspace.templates.find((template) => template.id === pub.templateId)
+                      ?.revisions.find((revision) => revision.messageMode === pub.messageMode);
+                    return (
                     <div
                       key={pub.id}
                       className="space-y-2 rounded-md border border-border bg-card p-3"
@@ -2246,12 +2280,11 @@ function EmbedStudioBody({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={mutating}
+                              disabled={mutating || !compatibleRevision}
+                              title={compatibleRevision ? undefined : "Publish a matching message format or send a new message."}
                               onClick={async () => {
-                                const res = await onEditPublication(
-                                  pub.id,
-                                  activeTemplate.publishedRevisionId ?? undefined,
-                                );
+                                if (!compatibleRevision) return;
+                                const res = await onEditPublication(pub.id, compatibleRevision.id);
                                 if (!res.ok && res.error) setLocalError(res.error);
                               }}
                             >
@@ -2283,7 +2316,8 @@ function EmbedStudioBody({
                         ) : null}
                       </div>
                     </div>
-                  ))
+                    );
+                  })
                 )}
               </CardContent>
             </Card>
@@ -2301,7 +2335,7 @@ function EmbedStudioBody({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="new-tpl-name">Template name</Label>
               <Input
                 id="new-tpl-name"
@@ -2310,7 +2344,7 @@ function EmbedStudioBody({
                 onChange={(e) => setNewTplName(e.target.value)}
               />
             </div>
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               <Label htmlFor="new-tpl-starter">Starter layout</Label>
               <Select
                 value={newTplStarter}
@@ -2324,7 +2358,7 @@ function EmbedStudioBody({
                   )
                 }
               >
-                <SelectTrigger id="new-tpl-starter">
+                <SelectTrigger className="max-w-full" id="new-tpl-starter">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -2423,7 +2457,7 @@ function EmbedStudioBody({
                 value={managedHookChannelId}
                 onValueChange={setManagedHookChannelId}
               >
-                <SelectTrigger id="mhook-channel">
+                <SelectTrigger className="max-w-full" id="mhook-channel">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

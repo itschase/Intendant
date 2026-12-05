@@ -2204,7 +2204,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
           sourceInput: 'alderstreamer',
           channelId: alderChannel,
           channelName: 'general',
-          templateId: alderTpl.id,
+          message: { layout: 'card', title: '{{author.name}} live', body: '{{event.title}}', linkLabel: 'Watch now', accentColor: '#52525b' },
           senderMode: 'bot',
           eventTypes: ['live', 'offline'],
           offlineEditEnabled: true,
@@ -2213,7 +2213,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       env,
     );
     expect(ruleAResp.status).toBe(201);
-    const ruleA = ((await ruleAResp.json()) as { rule: { id: string } }).rule;
+    const ruleA = ((await ruleAResp.json()) as { rule: { id: string; templateId: string; message: { linkLabel: string } } }).rule;
+    expect(ruleA.message.linkLabel).toBe('Watch now');
+    expect(ruleA.templateId).toBe('alert_tpl_' + ruleA.id);
 
     const ruleBResp = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${BIRCH_ID}/social/rules`, {
@@ -2479,7 +2481,6 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
           provider: 'youtube',
           sourceInput: 'UC1234567890abcdefghij',
           channelId: alderChannel,
-          templateId: alderTpl.id,
           senderMode: 'bot',
         }),
       }),

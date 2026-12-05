@@ -826,7 +826,16 @@ export interface SocialSourceRecord {
   lastError: string | null;
 }
 
+export interface SocialAlertMessage {
+  layout: 'card' | 'compact';
+  title: string;
+  body: string;
+  linkLabel: string;
+  accentColor: string;
+}
+
 export interface SocialAlertRuleRecord {
+  message?: SocialAlertMessage | null;
   id: string;
   guildId: string;
   sourceId: string;

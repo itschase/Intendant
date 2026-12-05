@@ -1,3 +1,4 @@
+import { readSocialAlertMessage } from '../../shared/social-alert-message';
 import { insertAuditEventIdempotent } from './db';
 import { constantTimeEqual } from './crypto';
 import type { FetchLike } from './discord-api';
@@ -73,6 +74,7 @@ export interface RawSocialRuleJoinedRow {
   template_id: string;
   revision_id: string;
   pinned_version: number;
+  message_json?: string | null;
   latest_published_version: number;
   sender_mode: PublishSenderMode;
   webhook_id: string | null;
@@ -372,6 +374,7 @@ export function mapSocialRuleRow(row: RawSocialRuleJoinedRow): SocialAlertRuleRe
     templateId: row.template_id,
     revisionId: row.revision_id,
     pinnedVersion: row.pinned_version,
+    message: row.message_json ? readSocialAlertMessage(JSON.parse(row.message_json)) : null,
     latestPublishedVersion: row.latest_published_version,
     senderMode: row.sender_mode,
     webhookId: row.webhook_id,
@@ -413,6 +416,7 @@ export async function listGuildSocialRules(
               r.source_id, r.provider, r.name, r.enabled, r.event_types_json,
               r.channel_id, r.channel_name, r.thread_id, r.template_id, r.revision_id,
               COALESCE(rev.version, 1) AS pinned_version,
+              json_extract(rev.payload_json, '$.socialMessage') AS message_json,
               COALESCE(tpl.published_version, 1) AS latest_published_version,
               r.sender_mode, r.webhook_id, r.sender_profile_id,
               r.sender_name_override, r.sender_avatar_override,
@@ -968,7 +972,6 @@ export async function dispatchNormalizedSocialEvent(params: {
         guildId: rule.guild_id,
         guildName: rule.guild_name,
         publicationId: rule.last_live_publication_id,
-        revisionId: rule.revision_id,
         variables: buildSocialEventVariables(event),
         actorUserId: 'system_social',
         actorLabel: 'Social Alert Automation',

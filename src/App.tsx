@@ -2198,8 +2198,8 @@ export default function App({
                   : prev,
               );
               toast.success(
-                patch.revisionId
-                  ? 'Rule upgraded to latest template revision'
+                patch.message
+                  ? 'Alert message saved'
                   : patch.enabled !== undefined
                     ? patch.enabled
                       ? 'Alert rule resumed'
@@ -2212,6 +2212,7 @@ export default function App({
                 setActionError(msg);
                 toast.error(msg);
               }
+              if (patch.message) throw err;
             } finally {
               setMutatingSocial(false);
             }
@@ -2550,7 +2551,7 @@ export default function App({
             }
           />
 
-          <SidebarInset>
+          <SidebarInset className="min-w-0">
             <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/85">
               <div className="flex min-w-0 items-center gap-2">
                 <SidebarTrigger className="-ml-1 shrink-0" />
@@ -2662,7 +2663,7 @@ export default function App({
             <main
               id="main-content"
               data-appearance-preset={activeAppearanceSettings?.presetId ?? 'neutral_graphite'}
-              className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 space-y-4"
+              className="mx-auto w-full min-w-0 max-w-5xl flex-1 px-4 py-6 sm:px-6 space-y-4"
             >
               {installReturnNotice ? (
                 <Alert className="bg-card pr-10 relative">

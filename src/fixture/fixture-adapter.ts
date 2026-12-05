@@ -1,3 +1,4 @@
+import { socialMessagePreset } from '../../shared/social-alert-message';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -125,7 +126,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       app.senderProfiles = deepClone(embeds.senderProfiles);
     }
     if (embeds && social) {
-      social.templates = deepClone(embeds.templates);
+      social.templates = [];
       social.webhooks = deepClone(embeds.webhooks);
       social.senderProfiles = deepClone(embeds.senderProfiles);
     }
@@ -1513,8 +1514,9 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       channelId: string;
       channelName?: string;
       threadId?: string | null;
-      templateId: string;
+      templateId?: string;
       revisionId?: string | null;
+      message?: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId?: string | null;
       senderProfileId?: string | null;
@@ -1538,13 +1540,6 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     if (input.provider === 'rss' && !isValidSafeExternalUrl(rawSource, true)) {
       throw new AdapterError(400, 'INVALID_SOCIAL_SOURCE', 'Blocked unsafe or local feed URL.');
     }
-    const tpl = embeds.templates.find((t) => t.id === input.templateId);
-    if (!tpl) throw new AdapterError(400, 'EMBED_VALIDATION_FAILED', 'Select a published template.');
-    const rev =
-      (input.revisionId ? tpl.revisions.find((r) => r.id === input.revisionId) : tpl.revisions[0]) ?? null;
-    if (!rev) {
-      throw new AdapterError(400, 'EMBED_VALIDATION_FAILED', 'Publish at least one revision of this template first.');
-    }
     const ch = embeds.availableChannels.find((c) => c.id === input.channelId);
     if (!ch) throw new AdapterError(403, 'CHANNEL_ACCESS_DENIED', 'Select a verified visible channel.');
 
@@ -1562,10 +1557,11 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       channelId: ch.id,
       channelName: input.channelName ?? ch.name,
       threadId: input.threadId ?? null,
-      templateId: tpl.id,
-      revisionId: rev.id,
-      pinnedVersion: rev.version,
-      latestPublishedVersion: tpl.publishedVersion,
+      templateId: 'alert_tpl_' + crypto.randomUUID(),
+      revisionId: 'alert_rev_' + crypto.randomUUID(),
+      pinnedVersion: 1,
+      latestPublishedVersion: 1,
+      message: input.message ?? socialMessagePreset(input.provider),
       senderMode: input.senderMode,
       webhookId: input.webhookId ?? null,
       senderProfileId: input.senderProfileId ?? null,
@@ -1608,6 +1604,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       channelName: string;
       templateId: string;
       revisionId: string;
+      message: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId: string | null;
       senderProfileId: string | null;
@@ -1625,6 +1622,10 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     const target = social.rules.find((r) => r.id === ruleId);
     if (!target) throw new AdapterError(404, 'UNKNOWN', 'Rule not found.');
     Object.assign(target, patch);
+    if (patch.message) {
+      target.revisionId = 'alert_rev_' + crypto.randomUUID();
+      target.latestPublishedVersion = ++target.pinnedVersion;
+    }
     if (patch.revisionId) {
       const tpl = embeds.templates.find((t) => t.id === target.templateId);
       const rev = tpl?.revisions.find((r) => r.id === patch.revisionId);

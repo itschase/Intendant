@@ -907,8 +907,9 @@ export class LiveWorkerAdapter implements IntendantAdapter {
       channelId: string;
       channelName?: string;
       threadId?: string | null;
-      templateId: string;
+      templateId?: string;
       revisionId?: string | null;
+      message?: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId?: string | null;
       senderProfileId?: string | null;
@@ -941,6 +942,7 @@ export class LiveWorkerAdapter implements IntendantAdapter {
       channelName: string;
       templateId: string;
       revisionId: string;
+      message: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId: string | null;
       senderProfileId: string | null;

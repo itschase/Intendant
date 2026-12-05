@@ -1,3 +1,5 @@
+import { readSocialAlertMessage, socialMessagePreset } from '../../shared/social-alert-message';
+import { prepareSocialAlertMessage, saveSocialMessageSnapshot } from '../lib/social-message-store';
 import type {
   PublishSenderMode,
   SocialProviderId,
@@ -13,7 +15,6 @@ import {
 import {
   ensureGuildParentRow,
   getGuildTemplateAndRevision,
-  listGuildTemplates,
   listGuildWebhooks,
   listSenderProfiles,
 } from '../lib/embeds-store';
@@ -100,7 +101,6 @@ async function buildSocialWorkspace(params: {
     threads,
     rules,
     deliveries,
-    templates,
     webhooks,
     senderProfiles,
   ] = await Promise.all([
@@ -110,7 +110,6 @@ async function buildSocialWorkspace(params: {
     fetchGuildActiveThreads(env, guildId, fetcher),
     listGuildSocialRules(env.DB, guildId),
     listGuildSocialDeliveries(env.DB, guildId),
-    listGuildTemplates(env.DB, guildId),
     listGuildWebhooks(env.DB, guildId),
     listSenderProfiles(env.DB, guildId),
   ]);
@@ -164,7 +163,7 @@ async function buildSocialWorkspace(params: {
     capabilities: getSocialProviderCapabilities(env),
     rules,
     deliveries,
-    templates,
+    templates: [],
     webhooks,
     senderProfiles,
     availableChannels,
@@ -238,21 +237,24 @@ export async function handleCreateSocialRule(
     typeof body.senderMode === 'string' && VALID_SENDER_MODES.has(body.senderMode as PublishSenderMode)
       ? (body.senderMode as PublishSenderMode)
       : 'bot';
-  if (!isValidSnowflake(channelId) || !templateId) {
-    return errorResponse(400, 'Select a valid destination channel and message template.', 'INVALID_RULE_CONFIG');
+  if (!isValidSnowflake(channelId)) {
+    return errorResponse(400, 'Select a valid destination channel.', 'INVALID_RULE_CONFIG');
   }
   const destinationError = await checkSocialDestination(env, guildId, auth.session.user_id, authz.guild, channelId, fetcher);
   if (destinationError) return destinationError;
 
-  const tplBundle = await getGuildTemplateAndRevision(
-    env.DB,
-    guildId,
-    templateId,
-    typeof body.revisionId === 'string' ? body.revisionId : null,
-  );
-  if (!tplBundle || !tplBundle.revision) {
-    return errorResponse(400, 'Publish a template revision before connecting it to a social alert.', 'REVISION_NOT_FOUND');
+  // Older clients can copy a manual revision, but the rule never follows it.
+  const legacy = templateId && body.message === undefined
+    ? (await getGuildTemplateAndRevision(env.DB, guildId, templateId,
+        typeof body.revisionId === 'string' ? body.revisionId : null))?.revision
+    : undefined;
+  if (templateId && body.message === undefined && !legacy) {
+    return errorResponse(400, 'That message revision is not available.', 'REVISION_NOT_FOUND');
   }
+  const message = body.message === undefined ? socialMessagePreset(provider) : readSocialAlertMessage(body.message);
+  if (!message) return errorResponse(400, 'Enter an alert title and a valid accent color.', 'INVALID_ALERT_MESSAGE');
+  const prepared = prepareSocialAlertMessage(message, provider);
+  if (!legacy && prepared.error) return errorResponse(400, prepared.error, 'INVALID_ALERT_MESSAGE');
 
   const rawRoles = Array.isArray(body.allowRoleMentions)
     ? body.allowRoleMentions.filter((r): r is string => typeof r === 'string')
@@ -298,6 +300,10 @@ export async function handleCreateSocialRule(
     .first<RawSocialSourceRow>();
 
   const ruleId = `srule_${crypto.randomUUID()}`;
+  const snapshot = await saveSocialMessageSnapshot(env.DB, {
+    guildId, ruleId, draft: legacy?.payload ?? prepared.draft, vars: legacy?.sampleVars ?? prepared.vars,
+    mode: legacy?.messageMode ?? 'components_v2', actorId: auth.session.user_id, now: nowIso,
+  });
   const name =
     typeof body.name === 'string' && body.name.trim()
       ? body.name.trim().slice(0, 80)
@@ -333,8 +339,8 @@ export async function handleCreateSocialRule(
       channelId,
       channelName.replace(/^#/, ''),
       typeof body.threadId === 'string' && isValidSnowflake(body.threadId) ? body.threadId : null,
-      tplBundle.template.id,
-      tplBundle.revision.id,
+      snapshot.templateId,
+      snapshot.revisionId,
       senderMode,
       typeof body.webhookId === 'string' ? body.webhookId : null,
       typeof body.senderProfileId === 'string' ? body.senderProfileId : null,
@@ -400,6 +406,7 @@ export async function handleUpdateOrDeleteSocialRule(
     .bind(guildId, ruleId)
     .first<{
       id: string;
+      provider: SocialProviderId;
       name: string;
       enabled: number;
       channel_id: string;
@@ -456,8 +463,20 @@ export async function handleUpdateOrDeleteSocialRule(
     if (destinationError) return destinationError;
   }
   const nextChannelName = typeof body.channelName === 'string' && body.channelName.trim() ? body.channelName.trim().slice(0, 64).replace(/^#/, '') : existing.channel_name;
-  const nextTemplateId = typeof body.templateId === 'string' && body.templateId.trim() ? body.templateId : existing.template_id;
-  const nextRevisionId = typeof body.revisionId === 'string' && body.revisionId.trim() ? body.revisionId : existing.revision_id;
+  let nextTemplateId = existing.template_id;
+  let nextRevisionId = existing.revision_id;
+  if (body.message !== undefined) {
+    const message = readSocialAlertMessage(body.message);
+    if (!message) return errorResponse(400, 'Enter an alert title and a valid accent color.', 'INVALID_ALERT_MESSAGE');
+    const prepared = prepareSocialAlertMessage(message, existing.provider);
+    if (prepared.error) return errorResponse(400, prepared.error, 'INVALID_ALERT_MESSAGE');
+    const snapshot = await saveSocialMessageSnapshot(env.DB, {
+      guildId, ruleId, draft: prepared.draft, vars: prepared.vars, mode: 'components_v2',
+      actorId: auth.session.user_id, now: nowIso,
+    });
+    nextTemplateId = snapshot.templateId;
+    nextRevisionId = snapshot.revisionId;
+  }
   const nextSenderMode =
     typeof body.senderMode === 'string' && VALID_SENDER_MODES.has(body.senderMode as PublishSenderMode)
       ? (body.senderMode as PublishSenderMode)

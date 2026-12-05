@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
-  IconArrowUpRight as UpgradeIcon,
   IconBroadcast as BroadcastIcon,
   IconPlayerPause as PauseIcon,
   IconPlayerPlay as PlayIcon,
@@ -10,8 +9,13 @@ import {
   IconSend as Send,
   IconTrash as Trash2,
 } from '@tabler/icons-react';
+import { buildSocialAlertDraft, readSocialAlertMessage, socialAlertPreviewVars, socialMessagePreset } from '../../shared/social-alert-message';
+import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
+import { EmbedPreview } from '@/components/EmbedPreview';
+import { Textarea } from '@/components/ui/textarea';
 import type {
   PublishSenderMode,
+  SocialAlertMessage,
   SocialAlertDeliveryRecord,
   SocialAlertRuleRecord,
   SocialProviderId,
@@ -81,8 +85,7 @@ interface SocialAlertsViewProps {
     channelId: string;
     channelName?: string;
     threadId?: string | null;
-    templateId: string;
-    revisionId?: string | null;
+    message: SocialAlertMessage;
     senderMode: PublishSenderMode;
     webhookId?: string | null;
     senderProfileId?: string | null;
@@ -97,8 +100,7 @@ interface SocialAlertsViewProps {
     patch: Partial<{
       name: string;
       enabled: boolean;
-      templateId: string;
-      revisionId: string;
+      message: SocialAlertMessage;
     }>,
   ) => Promise<void>;
   onDeleteRule: (ruleId: string) => Promise<void>;
@@ -185,14 +187,16 @@ function SocialAlertsBody({
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<SocialAlertRuleRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-  const publishedTemplates = workspace.templates.filter((t) => t.revisions.length > 0 && !t.archivedAt);
+  const [editingRule, setEditingRule] = useState<SocialAlertRuleRecord | null>(null);
+  const [editMessage, setEditMessage] = useState<SocialAlertMessage>(socialMessagePreset('youtube'));
+  const [editError, setEditError] = useState<string | null>(null);
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
 
   const [provider, setProvider] = useState<SocialProviderId>('twitch');
   const [sourceInput, setSourceInput] = useState('');
   const [ruleName, setRuleName] = useState('');
   const [channelId, setChannelId] = useState(primaryChannels[0]?.id ?? '');
-  const [templateId, setTemplateId] = useState(publishedTemplates[0]?.id ?? '');
+  const [message, setMessage] = useState<SocialAlertMessage>(() => socialMessagePreset('twitch'));
   const [senderMode, setSenderMode] = useState<PublishSenderMode>('bot');
   const [webhookId, setWebhookId] = useState(workspace.webhooks[0]?.id ?? 'none');
   const [senderProfileId, setSenderProfileId] = useState('none');
@@ -204,7 +208,6 @@ function SocialAlertsBody({
   const [wizardError, setWizardError] = useState<string | null>(null);
 
   const selectedCapability = workspace.capabilities.find((c) => c.provider === provider);
-  const selectedTemplate = publishedTemplates.find((t) => t.id === templateId);
 
   const filteredRules = providerFilter
     ? workspace.rules.filter((r) => r.provider === providerFilter)
@@ -224,8 +227,9 @@ function SocialAlertsBody({
       setWizardError('Select a Discord destination channel.');
       return;
     }
-    if (!templateId || !selectedTemplate?.publishedRevisionId) {
-      setWizardError('Publish at least one Embed Studio template revision first.');
+    const normalized = readSocialAlertMessage(message);
+    if (!normalized) {
+      setWizardError('Enter a message title and a valid accent color.');
       return;
     }
     try {
@@ -236,8 +240,7 @@ function SocialAlertsBody({
         name: ruleName.trim() || undefined,
         channelId,
         channelName: ch?.name,
-        templateId,
-        revisionId: selectedTemplate.publishedRevisionId,
+        message: normalized,
         senderMode,
         webhookId: senderMode === 'bot' || webhookId === 'none' ? null : webhookId,
         senderProfileId: senderProfileId === 'none' ? null : senderProfileId,
@@ -262,14 +265,14 @@ function SocialAlertsBody({
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-1">
           <h1 className="text-[28px] leading-[1.2] font-semibold text-foreground sm:text-[32px]">
             Social Alerts
           </h1>
           <p className="text-sm font-normal leading-relaxed text-muted-foreground">
             {isFixture
-              ? `Creator & feed alert rules for ${workspace.guild.name}, isolated per server and backed by Embed Studio revisions (simulated).`
-              : `Connect Twitch, YouTube, RSS, GitHub, and Bluesky sources to published Embed Studio templates in ${workspace.guild.name}.`}
+              ? `Creator & feed alert rules for ${workspace.guild.name}, isolated per server (simulated).`
+              : `Follow creators and feeds, then design and send automatic Discord alerts in ${workspace.guild.name}.`}
           </p>
         </div>
 
@@ -346,7 +349,7 @@ function SocialAlertsBody({
                   />
                 </div>
                 <p className="text-xs leading-relaxed text-muted-foreground">{cap.setupNote}</p>
-                <p className="text-xs text-muted-foreground">{cap.freshnessNote}</p>
+                <p className="break-words text-xs text-muted-foreground">{cap.freshnessNote}</p>
               </div>
             ))}
           </div>
@@ -360,7 +363,7 @@ function SocialAlertsBody({
             Server alert rules ({filteredRules.length})
           </CardTitle>
           <CardDescription className="text-sm">
-            Each rule pins a published Embed Studio template revision and delivers independently for {workspace.guild.name}.
+            Each rule has its own message and destination in {workspace.guild.name}.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -370,8 +373,6 @@ function SocialAlertsBody({
             </p>
           ) : (
             filteredRules.map((rule) => {
-              const hasNewerRevision = rule.latestPublishedVersion > rule.pinnedVersion;
-              const tpl = workspace.templates.find((t) => t.id === rule.templateId);
               const isPollProvider =
                 rule.provider === 'rss' ||
                 rule.provider === 'github' ||
@@ -387,7 +388,7 @@ function SocialAlertsBody({
                   }`}
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
+                    <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <BroadcastIcon className="size-4 text-muted-foreground" aria-hidden="true" />
                         <span className="text-sm font-semibold text-foreground">{rule.name}</span>
@@ -405,10 +406,10 @@ function SocialAlertsBody({
                           />
                         ) : null}
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        Source: <span className="font-mono">{rule.source.handle}</span> · Channel:{' '}
+                      <p className="break-words text-xs text-muted-foreground">
+                        Source: <span className="break-all font-mono">{rule.source.handle}</span> · Channel:{' '}
                         <span className="font-medium text-foreground">#{rule.channelName}</span> ·
-                        Template: {tpl?.name ?? 'Template'} v{rule.pinnedVersion} · Sender:{' '}
+                        Message: {rule.message ? (rule.message.layout === 'card' ? 'Alert card' : 'Compact') : 'Existing layout'} · Sender:{' '}
                         {rule.senderMode.replace('_', ' ')}
                       </p>
                       <p className="text-xs text-muted-foreground tabular-nums">
@@ -423,22 +424,14 @@ function SocialAlertsBody({
                       className="flex flex-wrap items-center gap-1.5"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {hasNewerRevision && tpl?.publishedRevisionId ? (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          disabled={mutating}
-                          onClick={() =>
-                            void onUpdateRule(rule.id, {
-                              revisionId: tpl.publishedRevisionId ?? undefined,
-                            })
-                          }
-                        >
-                          <UpgradeIcon className="size-3.5" aria-hidden="true" />
-                          <span>Upgrade to v{rule.latestPublishedVersion}</span>
-                        </Button>
-                      ) : null}
+                      <Button type="button" variant="outline" size="sm" disabled={mutating}
+                        onClick={() => {
+                          setEditingRule(rule);
+                          setEditMessage(rule.message ?? socialMessagePreset(rule.provider));
+                          setEditError(null);
+                        }}>
+                        Edit message
+                      </Button>
                       <Button
                         type="button"
                         variant="outline"
@@ -521,13 +514,13 @@ function SocialAlertsBody({
           {filteredDeliveries.length === 0 ? (
             <p className="text-sm text-muted-foreground">No alert deliveries recorded yet.</p>
           ) : (
-            <Table>
+            <Table className="table-fixed">
               <TableHeader>
                 <TableRow>
-                  <TableHead>Status</TableHead>
+                  <TableHead className="w-32">Status</TableHead>
                   <TableHead>Rule</TableHead>
                   <TableHead>Event</TableHead>
-                  <TableHead>Time</TableHead>
+                  <TableHead className="w-36">Time</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -539,14 +532,14 @@ function SocialAlertsBody({
                         label={del.status.replace('_', ' ')}
                       />
                     </TableCell>
-                    <TableCell className="text-sm">
+                    <TableCell className="whitespace-normal break-words text-sm">
                       <span className="font-medium">{del.ruleName}</span>{' '}
-                      <span className="text-xs text-muted-foreground">({del.provider})</span>
+                      <span className="break-words text-xs text-muted-foreground">({del.provider})</span>
                     </TableCell>
-                    <TableCell className="text-sm">
+                    <TableCell className="whitespace-normal break-words text-sm">
                       <p>{del.eventTitle}</p>
                       {del.errorMessage ? (
-                        <p className="text-xs text-muted-foreground">{del.errorMessage}</p>
+                        <p className="break-words text-xs text-muted-foreground">{del.errorMessage}</p>
                       ) : null}
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground tabular-nums">
@@ -562,7 +555,7 @@ function SocialAlertsBody({
 
       {/* Create Alert Rule Wizard */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="max-w-xl">
+        <DialogContent className="min-w-0 overflow-y-auto p-4 sm:p-6" style={{ width: "min(42rem, calc(100vw - 2rem))", maxWidth: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}>
           <DialogHeader>
             <DialogTitle>Create social alert rule</DialogTitle>
             <DialogDescription>
@@ -578,13 +571,17 @@ function SocialAlertsBody({
             ) : null}
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-provider">Provider</Label>
                 <Select
                   value={provider}
-                  onValueChange={(v) => setProvider(v as SocialProviderId)}
+                  onValueChange={(v) => {
+                    const next = v as SocialProviderId;
+                    setProvider(next);
+                    setMessage(socialMessagePreset(next));
+                  }}
                 >
-                  <SelectTrigger id="rule-provider">
+                  <SelectTrigger className="w-full" id="rule-provider">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -596,7 +593,7 @@ function SocialAlertsBody({
                   </SelectContent>
                 </Select>
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-source">Creator handle / ID / URL</Label>
                 <Input
                   id="rule-source"
@@ -608,11 +605,11 @@ function SocialAlertsBody({
             </div>
 
             {selectedCapability ? (
-              <p className="text-xs text-muted-foreground">{selectedCapability.setupNote}</p>
+              <p className="break-words text-xs text-muted-foreground">{selectedCapability.setupNote}</p>
             ) : null}
 
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-name">Rule label (optional)</Label>
                 <Input
                   id="rule-name"
@@ -621,10 +618,10 @@ function SocialAlertsBody({
                   onChange={(e) => setRuleName(e.target.value)}
                 />
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-channel">Discord destination channel</Label>
                 <Select value={channelId} onValueChange={setChannelId}>
-                  <SelectTrigger id="rule-channel">
+                  <SelectTrigger className="w-full" id="rule-channel">
                     <SelectValue placeholder="Choose channel" />
                   </SelectTrigger>
                   <SelectContent>
@@ -638,29 +635,16 @@ function SocialAlertsBody({
               </div>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <Label htmlFor="rule-template">Published message template</Label>
-                <Select value={templateId} onValueChange={setTemplateId}>
-                  <SelectTrigger id="rule-template">
-                    <SelectValue placeholder="Select published template" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {publishedTemplates.map((t) => (
-                      <SelectItem key={t.id} value={t.id}>
-                        {t.name} (v{t.publishedVersion})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1">
+            <AlertMessageEditor provider={provider} value={message} onChange={setMessage} />
+            <details className="space-y-3 rounded-md border border-border p-3">
+              <summary className="cursor-pointer text-sm font-medium">Advanced delivery settings</summary>
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-sender-mode">Sender identity</Label>
                 <Select
                   value={senderMode}
                   onValueChange={(v) => setSenderMode(v as PublishSenderMode)}
                 >
-                  <SelectTrigger id="rule-sender-mode">
+                  <SelectTrigger className="w-full" id="rule-sender-mode">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -670,12 +654,11 @@ function SocialAlertsBody({
                   </SelectContent>
                 </Select>
               </div>
-            </div>
 
             {senderMode !== 'bot' ? (
               <div className="grid gap-3 sm:grid-cols-2">
                 <Select value={webhookId} onValueChange={setWebhookId}>
-                  <SelectTrigger aria-label="Webhook">
+                  <SelectTrigger className="w-full" aria-label="Webhook">
                     <SelectValue placeholder="Select webhook" />
                   </SelectTrigger>
                   <SelectContent>
@@ -688,7 +671,7 @@ function SocialAlertsBody({
                   </SelectContent>
                 </Select>
                 <Select value={senderProfileId} onValueChange={setSenderProfileId}>
-                  <SelectTrigger aria-label="Sender profile">
+                  <SelectTrigger className="w-full" aria-label="Sender profile">
                     <SelectValue placeholder="Default sender profile" />
                   </SelectTrigger>
                   <SelectContent>
@@ -704,7 +687,7 @@ function SocialAlertsBody({
             ) : null}
 
             <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-author-filter">Author filter</Label>
                 <Input
                   id="rule-author-filter"
@@ -713,7 +696,7 @@ function SocialAlertsBody({
                   onChange={(e) => setAuthorFilter(e.target.value)}
                 />
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-keywords">Keyword filters</Label>
                 <Input
                   id="rule-keywords"
@@ -722,7 +705,7 @@ function SocialAlertsBody({
                   onChange={(e) => setKeywordInput(e.target.value)}
                 />
               </div>
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-cooldown">Cooldown (sec)</Label>
                 <Input
                   id="rule-cooldown"
@@ -745,7 +728,7 @@ function SocialAlertsBody({
             ) : null}
 
             {workspace.roles.length > 0 ? (
-              <div className="space-y-1">
+              <div className="min-w-0 space-y-1">
                 <p className="text-xs font-medium text-muted-foreground">Allowed role pings</p>
                 <div className="flex flex-wrap gap-1.5">
                   {workspace.roles.map((r) => (
@@ -769,6 +752,7 @@ function SocialAlertsBody({
                 </div>
               </div>
             ) : null}
+            </details>
           </div>
 
           <DialogFooter>
@@ -778,6 +762,34 @@ function SocialAlertsBody({
             <Button disabled={mutating} onClick={() => void handleCreateSubmit()}>
               Save alert rule
             </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(editingRule)} onOpenChange={(open) => { if (!open) setEditingRule(null); }}>
+        <DialogContent className="min-w-0 overflow-y-auto p-4 sm:p-6" style={{ width: "min(42rem, calc(100vw - 2rem))", maxWidth: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}>
+          <DialogHeader>
+            <DialogTitle>Edit alert message</DialogTitle>
+            <DialogDescription>
+              Changes apply to future alerts for {editingRule?.name}. Nothing is posted when you save.
+              {!editingRule?.message ? ' Saving will replace the older layout with the one shown below.' : ''}
+            </DialogDescription>
+          </DialogHeader>
+          {editingRule ? <AlertMessageEditor provider={editingRule.provider} value={editMessage} onChange={setEditMessage} /> : null}
+          {editError ? <p role="alert" className="text-sm text-destructive">{editError}</p> : null}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditingRule(null)}>Cancel</Button>
+            <Button disabled={mutating || !readSocialAlertMessage(editMessage)} onClick={async () => {
+              const normalized = readSocialAlertMessage(editMessage);
+              if (!editingRule || !normalized) return;
+              setEditError(null);
+              try {
+                await onUpdateRule(editingRule.id, { message: normalized });
+                setEditingRule(null);
+              } catch (err) {
+                setEditError(err instanceof Error ? err.message : 'Could not save the alert message.');
+              }
+            }}>Save message</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -810,5 +822,65 @@ function SocialAlertsBody({
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function AlertMessageEditor({ provider, value, onChange }: {
+  provider: SocialProviderId;
+  value: SocialAlertMessage;
+  onChange: (next: SocialAlertMessage) => void;
+}) {
+  const [width, setWidth] = useState<'desktop' | 'mobile'>('desktop');
+  const validation = validateAndRenderEmbedDraft({
+    messageMode: 'components_v2', draft: buildSocialAlertDraft(value),
+    variables: socialAlertPreviewVars(provider),
+  });
+  const set = (patch: Partial<SocialAlertMessage>) => onChange({ ...value, ...patch });
+
+  return (
+    <fieldset className="min-w-0 space-y-3 rounded-md border border-border p-3">
+      <legend className="px-1 text-sm font-medium">Alert message</legend>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="min-w-0 space-y-1 text-sm">
+          <span>Layout preset</span>
+          <select className="block h-8 w-full rounded-md bg-input/50 px-2" value={value.layout}
+            onChange={(e) => {
+              const layout = e.target.value === 'compact' ? 'compact' : 'card';
+              set({ layout });
+            }}>
+            <option value="card">Alert card</option>
+            <option value="compact">Compact update</option>
+          </select>
+        </label>
+        <Button className="self-end sm:justify-self-end" type="button" variant="outline" size="sm"
+          onClick={() => onChange(socialMessagePreset(provider, value.layout))}>Reset to provider preset</Button>
+      </div>
+      <label className="block min-w-0 space-y-1 text-sm">
+        <span>Heading</span>
+        <Input value={value.title} maxLength={250} onChange={(e) => set({ title: e.target.value })} />
+      </label>
+      <label className="block min-w-0 space-y-1 text-sm">
+        <span>Message text</span>
+        <Textarea value={value.body} maxLength={3000} rows={3} onChange={(e) => set({ body: e.target.value })} />
+      </label>
+      <p className="break-words text-xs text-muted-foreground">
+        {'Use {{author.name}}, {{source.name}}, or {{event.title}} to fill in each alert automatically.'}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="min-w-0 space-y-1 text-sm">
+          <span>Link button label (optional)</span>
+          <Input maxLength={80} value={value.linkLabel} onChange={(e) => set({ linkLabel: e.target.value })} />
+        </label>
+        {value.layout === 'card' ? (
+          <label className="min-w-0 space-y-1 text-sm">
+            <span>Card accent</span>
+            <Input type="color" className="w-16 cursor-pointer p-1" value={value.accentColor}
+              onChange={(e) => set({ accentColor: e.target.value })} />
+          </label>
+        ) : null}
+      </div>
+      <EmbedPreview messageMode="components_v2" validation={validation} senderName="Intendant"
+        previewWidth={width} onPreviewWidthChange={setWidth} />
+    </fieldset>
   );
 }

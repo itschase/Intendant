@@ -1396,6 +1396,14 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(moveDownBtn);
     expect(document.querySelectorAll('.uppercase').length).toBe(0);
 
+    // Switching a mixed Classic draft to V2 must allow a clean revision.
+    fireEvent.keyDown(screen.getByLabelText('Discord message mode'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: /^Components V2$/ }));
+    const publishRevision = screen.getByRole('button', { name: /Publish revision v2/i });
+    expect(publishRevision).toBeEnabled();
+    fireEvent.click(publishRevision);
+    expect(await screen.findByText('Latest published revision: v2')).toBeInTheDocument();
+
     // Switch to Components V2 starter template and verify preview updates
     fireEvent.click(screen.getByRole('button', { name: /Weekly Ops Briefing \(Components V2\)/i }));
     expect(await screen.findByText(/Operations Weekly Briefing/i)).toBeInTheDocument();
@@ -1447,6 +1455,15 @@ describe('Intendant UI flows and state isolation', () => {
     });
     fireEvent.click(within(ruleDialog).getByRole('button', { name: /Save alert rule/i }));
     expect(await screen.findByText('QA Stream Relay')).toBeInTheDocument();
+
+    const card = screen.getByText('QA Stream Relay').closest('div.space-y-3') as HTMLElement;
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit message' }));
+    const messageDialog = await screen.findByRole('dialog', { name: 'Edit alert message' });
+    fireEvent.change(within(messageDialog).getByLabelText('Heading'), { target: { value: 'Custom alert heading' } });
+    fireEvent.click(within(messageDialog).getByRole('button', { name: 'Save message' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(within(card).getByRole('button', { name: 'Edit message' }));
+    expect(await screen.findByDisplayValue('Custom alert heading')).toBeInTheDocument();
 
     // Confirm zero .uppercase classes and zero prohibited copy-link / shortcut hints
     expect(document.querySelectorAll('.uppercase').length).toBe(0);

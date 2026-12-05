@@ -178,7 +178,7 @@ export async function ensureStarterTemplatesForGuild(
   },
 ): Promise<void> {
   const existing = await db
-    .prepare('SELECT id FROM embed_templates WHERE guild_id = ? LIMIT 1')
+    .prepare("SELECT id FROM embed_templates WHERE guild_id = ? AND id NOT GLOB 'alert_tpl_*' LIMIT 1")
     .bind(params.guildId)
     .first<{ id: string }>();
 
@@ -274,7 +274,7 @@ export async function listGuildTemplates(
                 published_version, archived_at, created_by_user_id, updated_by_user_id,
                 created_at, updated_at
          FROM embed_templates
-         WHERE guild_id = ?
+         WHERE guild_id = ? AND id NOT GLOB 'alert_tpl_*'
          ORDER BY (archived_at IS NOT NULL) ASC, updated_at DESC`,
       )
       .bind(guildId)
@@ -284,7 +284,7 @@ export async function listGuildTemplates(
         `SELECT id, guild_id, template_id, version, message_mode, payload_json,
                 sample_vars_json, change_note, created_by_user_id, created_at
          FROM embed_template_revisions
-         WHERE guild_id = ?
+         WHERE guild_id = ? AND template_id NOT GLOB 'alert_tpl_*'
          ORDER BY version DESC`,
       )
       .bind(guildId)
@@ -324,10 +324,12 @@ export async function getGuildTemplateAndRevision(
   guildId: string,
   templateId: string,
   revisionId?: string | null,
+  allowAlertSnapshot = false,
 ): Promise<{
   template: EmbedTemplateRecord;
   revision: EmbedTemplateRevision | null;
 } | null> {
+  if (!allowAlertSnapshot && templateId.startsWith('alert_tpl_')) return null;
   const tplRow = await db
     .prepare(
       `SELECT id, guild_id, name, description, category, message_mode,
@@ -619,7 +621,7 @@ export async function listGuildPublications(
               error_message, actionable_hint, rendered_summary,
               payload_snapshot_json, actor_user_id, actor_label, created_at, updated_at
        FROM embed_publications
-       WHERE guild_id = ?
+       WHERE guild_id = ? AND template_id NOT GLOB 'alert_tpl_*' AND actor_user_id <> 'system_social'
        ORDER BY created_at DESC
        LIMIT ?`,
     )

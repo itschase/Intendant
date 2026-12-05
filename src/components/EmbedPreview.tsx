@@ -66,7 +66,7 @@ function V2BlockPreview({
 }) {
   if (block.type === 'text_display') {
     return (
-      <div className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
+      <div className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
         {block.content}
       </div>
     );
@@ -116,7 +116,7 @@ function V2BlockPreview({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           {block.texts.map((t, i) => (
-            <p key={i} className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
+            <p key={i} className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
               {t}
             </p>
           ))}
@@ -309,7 +309,7 @@ export function EmbedPreview({
             </div>
 
             {messageMode === 'classic' && rendered.content ? (
-              <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
+              <p className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
                 {rendered.content}
               </p>
             ) : null}
@@ -355,7 +355,7 @@ export function EmbedPreview({
                           ) : null}
 
                           {embed.description ? (
-                            <p className="whitespace-pre-wrap text-sm leading-relaxed text-zinc-300">
+                            <p className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-300">
                               {embed.description}
                             </p>
                           ) : null}
@@ -370,7 +370,7 @@ export function EmbedPreview({
                                   <p className="text-xs font-semibold text-zinc-200">
                                     {field.name}
                                   </p>
-                                  <p className="whitespace-pre-wrap text-xs text-zinc-300">
+                                  <p className="break-words whitespace-pre-wrap text-xs text-zinc-300">
                                     {field.value}
                                   </p>
                                 </div>

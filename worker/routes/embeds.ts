@@ -721,7 +721,7 @@ export async function handlePublishEmbedToDiscord(
       ? (body.senderMode as PublishSenderMode)
       : 'bot';
 
-  if (!templateId || !isValidSnowflake(channelId)) {
+  if (!templateId || templateId.startsWith('alert_tpl_') || !isValidSnowflake(channelId)) {
     return errorResponse(400, 'Select a template and valid Discord channel before publishing.', 'INVALID_PUBLISH_TARGET');
   }
 
@@ -846,6 +846,11 @@ export async function handleDeleteEmbedPublication(
   const authz = await authorizeGuildLive(auth, env, guildId, fetcher);
   if (!authz.ok) return authz.response;
 
+  const manualPublication = await env.DB.prepare(
+    "SELECT id FROM embed_publications WHERE guild_id = ? AND id = ? AND template_id NOT GLOB 'alert_tpl_*' AND actor_user_id <> 'system_social'",
+  ).bind(guildId, publicationId).first();
+  if (!manualPublication) return errorResponse(404, 'Manual publication not found.', 'NOT_FOUND');
+
   const outcome = await deletePublishedDiscordMessage({
     env,
     fetcher,
@@ -888,7 +893,8 @@ export async function handleReconcileEmbedPublication(
   const res = await env.DB.prepare(
     `UPDATE embed_publications
      SET status = 'sent', error_code = NULL, error_message = NULL, actionable_hint = NULL, updated_at = ?
-     WHERE guild_id = ? AND id = ? AND status = 'ambiguous'`,
+     WHERE guild_id = ? AND id = ? AND status = 'ambiguous'
+       AND template_id NOT GLOB 'alert_tpl_*' AND actor_user_id <> 'system_social'`,
   )
     .bind(nowIso, guildId, publicationId)
     .run();

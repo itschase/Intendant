@@ -302,8 +302,9 @@ export interface IntendantAdapter {
       channelId: string;
       channelName?: string;
       threadId?: string | null;
-      templateId: string;
+      templateId?: string;
       revisionId?: string | null;
+      message?: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId?: string | null;
       senderProfileId?: string | null;
@@ -326,6 +327,7 @@ export interface IntendantAdapter {
       channelName: string;
       templateId: string;
       revisionId: string;
+      message: import('../../shared/types').SocialAlertMessage;
       senderMode: PublishSenderMode;
       webhookId: string | null;
       senderProfileId: string | null;
