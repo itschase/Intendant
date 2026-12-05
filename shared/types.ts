@@ -43,6 +43,7 @@ export type NavTab =
   | 'members'
   | 'appearance'
   | 'embeds'
+  | 'announcements'
   | 'social';
 
 export interface PermissionDiagnosticItem {

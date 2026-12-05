@@ -102,6 +102,14 @@ export const TEMPLATE_VARIABLE_CATALOG: readonly TemplateVariableSpec[] = [
     description: 'Verified HTTPS author avatar URL.',
   },
   {
+    key: 'member.name',
+    group: 'event',
+    label: 'Server member name',
+    valueType: 'string',
+    example: 'Aster Lin',
+    description: 'Name of the member in a server announcement, when available.',
+  },
+  {
     key: 'event.title',
     group: 'event',
     label: 'Event title',

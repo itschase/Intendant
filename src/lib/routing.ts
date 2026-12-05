@@ -16,6 +16,7 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'members',
   'appearance',
   'embeds',
+  'announcements',
   'social',
 ] as const;
 

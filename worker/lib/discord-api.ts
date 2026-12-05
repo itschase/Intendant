@@ -1624,6 +1624,7 @@ export type DiscordSendResult =
       errorCode: string;
       error: string;
       hint: string;
+      retryAfterSeconds?: number;
     };
 
 async function interpretDiscordMessageResponse(
@@ -1631,12 +1632,13 @@ async function interpretDiscordMessageResponse(
   targetLabel: string,
 ): Promise<DiscordSendResult> {
   if (resp.status === 429) {
-    const retry = parseRetryAfterSeconds(resp.headers);
+    const retry = await discordRetryAfterSeconds(resp);
     return {
       ok: false,
       kind: 'rate_limited',
       statusCode: 429,
       errorCode: 'DISCORD_RATE_LIMITED',
+      retryAfterSeconds: retry ?? undefined,
       error: retry
         ? `Discord rate-limited delivery to ${targetLabel} (retry in ~${retry}s).`
         : `Discord rate-limited delivery to ${targetLabel}.`,
@@ -1689,8 +1691,8 @@ async function interpretDiscordMessageResponse(
     };
   }
 
-  const msg = (await resp.json()) as { id?: string; channel_id?: string };
-  if (!msg.id) {
+  const msg = (await resp.json().catch(() => null)) as { id?: string; channel_id?: string } | null;
+  if (!msg?.id) {
     return {
       ok: false,
       kind: 'ambiguous',
@@ -1742,7 +1744,7 @@ export async function createDiscordBotMessage(
         signal: AbortSignal.timeout(5000),
       },
     );
-    return interpretDiscordMessageResponse(resp, `#${params.targetChannelOrThreadId}`);
+    return await interpretDiscordMessageResponse(resp, `#${params.targetChannelOrThreadId}`);
   } catch {
     return {
       ok: false,

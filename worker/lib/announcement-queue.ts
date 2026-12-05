@@ -1,0 +1,52 @@
+import { classifyAnnouncement, type AnnouncementEventKind } from '../../shared/announcement-events';
+import type { CommunityEvent } from '../../shared/community-events';
+
+type Observation = Pick<CommunityEvent, 'guildId' | 'subjectId' | 'kind' | 'observedAt' | 'member'>;
+
+/** Plan one subject at a time. The caller must revisit held departures after the correlation window. */
+export async function enqueueSubjectAnnouncements(db: D1Database, guildId: string, subjectId: string, now: number) {
+  const { results } = await db.prepare(`SELECT event_key, kind, observed_at, member_json
+    FROM community_event_inbox WHERE guild_id = ? AND subject_id = ?
+    ORDER BY observed_at DESC, event_key DESC LIMIT 120`).bind(guildId, subjectId).all<{
+      event_key: string;
+      kind: CommunityEvent['kind'];
+      observed_at: number;
+      member_json: string | null;
+    }>();
+
+  // Fail closed if the context might be truncated. In particular, a missing ban
+  // or screening observation must not turn into an eligible announcement.
+  if (results.length === 120) return { queued: 0, truncated: true };
+  const observations: Observation[] = results.map((row) => ({
+    guildId, subjectId, kind: row.kind, observedAt: row.observed_at,
+    member: row.member_json ? JSON.parse(row.member_json) as CommunityEvent['member'] : null,
+  }));
+
+  const statements: D1PreparedStatement[] = [];
+  for (const [index, event] of observations.entries()) {
+    const immediate = classifyAnnouncement(event, observations, now, false);
+    if (!immediate) continue;
+    const screened = immediate !== 'join' || classifyAnnouncement(event, observations, now, true) === 'join';
+    statements.push(insertDelivery(db, guildId, subjectId, results[index].event_key, event.observedAt, immediate, screened, now));
+  }
+  let queued = 0;
+  for (let offset = 0; offset < statements.length; offset += 25) {
+    const batch = await db.batch(statements.slice(offset, offset + 25));
+    queued += batch.reduce((total, result) => total + (result.meta.changes ?? 0), 0);
+  }
+  return { queued, truncated: false };
+}
+
+function insertDelivery(db: D1Database, guildId: string, subjectId: string, eventKey: string, observedAt: number,
+  kind: AnnouncementEventKind, screened: boolean, now: number) {
+  return db.prepare(`INSERT INTO announcement_deliveries
+    (guild_id, rule_id, event_key, subject_id, channel_id, template_id, revision_id, queued_at, artwork_json)
+    SELECT r.guild_id, r.id, ?, ?, r.channel_id, r.template_id, r.revision_id, ?, r.artwork_json
+      FROM announcement_rules r
+      JOIN embed_templates t ON t.id = r.template_id AND t.guild_id = r.guild_id AND t.archived_at IS NULL
+      JOIN embed_template_revisions v ON v.id = r.revision_id AND v.guild_id = r.guild_id AND v.template_id = t.id
+      WHERE r.guild_id = ? AND r.kind = ? AND r.enabled = 1 AND r.published_at <= ?
+        AND (r.wait_for_screening = 0 OR ? = 1)
+    ON CONFLICT(guild_id, rule_id, event_key) DO NOTHING`)
+    .bind(eventKey, subjectId, now, guildId, kind, observedAt, Number(screened));
+}

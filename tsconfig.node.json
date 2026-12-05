@@ -17,8 +17,10 @@
     "noUncheckedSideEffectImports": true
   },
   "include": [
+    "shared/compiled-wasm.d.ts",
     "vite.config.ts",
     "vite.fixture.config.ts",
+    "vite.gateway.config.ts",
     "vitest.config.ts",
     "scripts",
     "tests/**/*.ts",

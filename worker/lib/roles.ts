@@ -183,6 +183,12 @@ export function parseRawBits(raw: string | undefined): bigint {
   return BigInt(raw);
 }
 
+export function explicitlyHidesChannelFromEveryone(channel: DiscordChannel, guildId: string): boolean {
+  const overwrite = channel.permission_overwrites?.find((entry) => entry.type === 0 && entry.id === guildId);
+  return !!overwrite && (parseRawBits(overwrite.deny) & FULL_DISCORD_PERMISSIONS.VIEW_CHANNEL) !== 0n &&
+    (parseRawBits(overwrite.allow) & FULL_DISCORD_PERMISSIONS.VIEW_CHANNEL) === 0n;
+}
+
 /**
  * Discord orders roles descending by `position`.
  * When two roles share the same `position`, the lower snowflake ID is higher in hierarchy.

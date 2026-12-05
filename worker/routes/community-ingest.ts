@@ -1,0 +1,94 @@
+import { departureCorrelationMs } from '../../shared/announcement-events';
+import { communityEventKey, isCommunityEvent } from '../../shared/community-events';
+import {
+  communityClockWindowMs as clockWindow, communityInboxRetentionMs as retention,
+  deriveCommunityGuildKey, verifyCommunitySignature,
+} from '../../shared/community-ingest-auth';
+import { collectMembershipStats } from '../lib/community-stats';
+import { ingestActivityMinute, validActivityMinute, type ActivityMinute } from '../lib/stats-activity';
+import type { Env } from '../types';
+
+export async function handleCommunityIngest(request: Request, env: Env, now = Date.now()): Promise<Response> {
+  const keyring = [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT].filter(
+    (key): key is string => typeof key === 'string' && key.length >= 32,
+  );
+  if (!keyring.length) return new Response(null, { status: 404 });
+
+  const guild = request.headers.get('X-Intendant-Guild') ?? '';
+  const timestamp = request.headers.get('X-Intendant-Timestamp') ?? '';
+  const signature = request.headers.get('X-Intendant-Signature') ?? '';
+  if (!/^\d{17,20}$/.test(guild) || !/^\d{13}$/.test(timestamp) ||
+      Math.abs(now - Number(timestamp)) > clockWindow || !/^[a-f0-9]{64}$/.test(signature)) {
+    return new Response(null, { status: 401 });
+  }
+
+  const reader = request.body?.getReader();
+  if (!reader) return new Response(null, { status: 400 });
+  const bytes = new Uint8Array(4096);
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (size + value.length > bytes.length) {
+      await reader.cancel();
+      return new Response(null, { status: 413 });
+    }
+    bytes.set(value, size);
+    size += value.length;
+  }
+
+  const body = bytes.subarray(0, size);
+  const mac = Uint8Array.from(signature.match(/../g) ?? [], (byte) => parseInt(byte, 16));
+  let verified = false;
+  for (const root of keyring) {
+    const scoped = await deriveCommunityGuildKey(root, guild);
+    if (await verifyCommunitySignature(scoped, guild, timestamp, body, mac)) {
+      verified = true;
+      break;
+    }
+  }
+  if (!verified) return new Response(null, { status: 401 });
+
+  let event: unknown;
+  try {
+    event = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body));
+  } catch {
+    return new Response(null, { status: 400 });
+  }
+  // Activity envelopes share signature verification but never enter the member-event inbox.
+  if (event && typeof event === 'object' && 'version' in event && event.version === 1 &&
+      'type' in event && event.type === 'stats_minute') {
+    if (!('guildId' in event) || event.guildId !== guild || !('kind' in event) ||
+        (event.kind !== 'messages' && event.kind !== 'voice') || !('minute' in event) ||
+        !('channels' in event) || !validActivityMinute(event as ActivityMinute, now)) return new Response(null, { status: 400 });
+    await ingestActivityMinute(env.DB, event as ActivityMinute, now);
+    return new Response(null, { status: 204 });
+  }
+  if (!isCommunityEvent(event) || event.guildId !== guild || event.observedAt > now + clockWindow ||
+      event.observedAt <= now - retention) return new Response(null, { status: 400 });
+
+  // Persist only the validated member fields. This inbox never issues Discord writes.
+  const member = event.member && {
+    displayName: event.member.displayName, bot: event.member.bot, pending: event.member.pending, joinedAt: event.member.joinedAt,
+    premiumSince: event.member.premiumSince, boostKnown: event.member.boostKnown,
+  };
+  const eventKey = communityEventKey(event);
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO community_event_inbox
+      (guild_id, event_key, kind, subject_id, observed_at, received_at, member_json)
+      SELECT guild_id, ?, ?, ?, ?, ?, ? FROM community_event_intake WHERE guild_id = ? AND enabled = 1
+      ON CONFLICT(guild_id, event_key) DO NOTHING`)
+      .bind(eventKey, event.kind, event.subjectId, event.observedAt, now, member ? JSON.stringify(member) : null, guild),
+    env.DB.prepare(`INSERT INTO announcement_work (guild_id, event_key, subject_id, due_at)
+      SELECT guild_id, event_key, subject_id, ? FROM community_event_inbox
+      WHERE guild_id = ? AND event_key = ? AND changes() = 1
+        AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND enabled = 1)
+      ON CONFLICT(guild_id, event_key) DO NOTHING`)
+      .bind(Math.max(now, event.observedAt + (event.kind === 'member_leave' ? departureCorrelationMs : 0)), guild, eventKey, guild),
+    env.DB.prepare(`DELETE FROM community_event_inbox WHERE guild_id = ? AND event_key IN (
+      SELECT event_key FROM community_event_inbox WHERE guild_id = ? AND received_at <= ? LIMIT 100
+    )`).bind(guild, guild, now - retention),
+  ]);
+  await collectMembershipStats(env.DB, event, now, true);
+  return new Response(null, { status: 204 });
+}

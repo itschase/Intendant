@@ -1,0 +1,81 @@
+// @vitest-environment node
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath, URL } from 'node:url';
+import { Miniflare } from 'miniflare';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import type { CommunityEvent } from '../shared/community-events';
+import { getAutoRole, previewAutoRole, processAutoRoleJoin, setAutoRole, type AutoRoleDiscord } from '../worker/lib/community-auto-roles';
+
+const guild = '100000000000000001', other = '100000000000000002', member = '200000000000000001';
+const role = '300000000000000001', botRole = '300000000000000002', bot = '400000000000000001';
+const now = 1_800_000_000_000;
+function event(id = guild): CommunityEvent {
+  return { version: 1, guildId: id, subjectId: member, kind: 'member_join', observedAt: now, sessionId: 'session', sequence: 1,
+    member: { bot: false, pending: false, joinedAt: new Date(now).toISOString(), premiumSince: null, boostKnown: false } };
+}
+function discord(): AutoRoleDiscord {
+  return { load: vi.fn(async (guildId, memberId) => ({
+    guild: { id: guildId, name: 'Guild', icon: null, owner_id: '500000000000000001', roles: [
+      { id: guildId, name: '@everyone', position: 0, permissions: '1024' },
+      { id: role, name: 'Role', position: 1, permissions: '0' },
+      { id: botRole, name: 'Bot', position: 2, permissions: '268435456', managed: true },
+    ] }, channels: [{ id: '600000000000000001', type: 0, permission_overwrites: [] }],
+    bot: { user: { id: bot, username: 'bot' }, roles: [botRole] },
+    member: { user: { id: memberId, username: 'member' }, roles: [] },
+  })), add: vi.fn().mockResolvedValue('accepted') };
+}
+
+describe('auto roles with durable D1 receipts', () => {
+  let mf: Miniflare, db: D1Database;
+  beforeAll(async () => {
+    mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'roles-test' } });
+    db = await mf.getD1Database('DB') as unknown as D1Database;
+    for (const file of ['0001_initial.sql', '0010_community_auto_roles.sql']) {
+      const sql = await readFile(fileURLToPath(new URL(`../migrations/${file}`, import.meta.url)), 'utf8');
+      for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter((s) => s.trim())) await db.prepare(statement).run();
+    }
+    for (const id of [guild, other]) await db.prepare('INSERT INTO guilds (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').bind(id, 'Test', 'x', 'x').run();
+  });
+  afterAll(async () => { await mf?.dispose(); });
+
+  it('previews, claims a join once, and isolates a second guild', async () => {
+    const api = discord();
+    await setAutoRole(db, guild, role, true, member, now - 1);
+    expect(await previewAutoRole(db, api, guild, member)).toMatchObject({ ok: true, changeRequired: true });
+    expect(await processAutoRoleJoin(db, api, event(other), now)).toMatchObject({ status: 'skipped' });
+    const results = await Promise.all([processAutoRoleJoin(db, api, event(), now), processAutoRoleJoin(db, api, event(), now)]);
+    expect(results.map((result) => result.status).sort()).toEqual(['accepted', 'duplicate_or_changed']);
+    expect(api.add).toHaveBeenCalledTimes(1);
+    expect(await db.prepare('SELECT status FROM community_auto_role_receipts WHERE guild_id = ?').bind(guild).first()).toEqual({ status: 'accepted' });
+  });
+
+  it('never removes an existing manually granted role when settings change', async () => {
+    const api = discord();
+    const originalLoad = api.load;
+    api.load = async (...args) => { const state = await originalLoad(...args); if (state?.member) state.member.roles = [role]; return state; };
+    await setAutoRole(db, other, role, true, member, now - 1);
+    expect(await previewAutoRole(db, api, other, member)).toMatchObject({ ok: true, changeRequired: false });
+    expect(await processAutoRoleJoin(db, api, event(other), now)).toMatchObject({ status: 'skipped' });
+    await setAutoRole(db, other, role, false, member, now + 1);
+    expect((await getAutoRole(db, other))?.enabled).toBe(0);
+    expect(api.add).not.toHaveBeenCalled();
+  });
+
+  it('persists uncertainty on a timeout and does not replay', async () => {
+    const api = discord();
+    vi.mocked(api.add).mockRejectedValue(new Error('timeout'));
+    const next = { ...event(), sequence: 2, member: { ...event().member!, joinedAt: new Date(now - 1).toISOString() } };
+    await expect(processAutoRoleJoin(db, api, next, now)).rejects.toThrow('timeout');
+    expect(await processAutoRoleJoin(db, api, next, now)).toMatchObject({ status: 'duplicate_or_changed' });
+    expect(await db.prepare("SELECT status FROM community_auto_role_receipts WHERE guild_id = ? AND status = 'uncertain'").bind(guild).first()).toEqual({ status: 'uncertain' });
+  });
+
+  it('stops when the owner disables the feature while Discord state is loading', async () => {
+    const api = discord();
+    const load = api.load;
+    api.load = async (...args) => { const state = await load(...args); await setAutoRole(db, guild, role, false, member, now); return state; };
+    const next = { ...event(), member: { ...event().member!, joinedAt: new Date(now - 2).toISOString() } };
+    expect(await processAutoRoleJoin(db, api, next, now)).toMatchObject({ status: 'skipped' });
+    expect(api.add).not.toHaveBeenCalled();
+  });
+});

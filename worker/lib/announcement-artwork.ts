@@ -1,0 +1,142 @@
+import { parseAnnouncementArtwork } from '../../shared/announcement-artwork';
+import { encodeAnnouncementWebp } from './announcement-webp';
+
+// Each glyph stores five columns of pixels per row, from the top row to the bottom.
+const glyphs: Record<string, number[]> = {
+  A: [14,17,17,31,17,17,17], B: [30,17,17,30,17,17,30], C: [14,17,16,16,16,17,14],
+  D: [30,17,17,17,17,17,30], E: [31,16,16,30,16,16,31], F: [31,16,16,30,16,16,16],
+  G: [14,17,16,23,17,17,14], H: [17,17,17,31,17,17,17], I: [31,4,4,4,4,4,31],
+  J: [7,2,2,2,18,18,12], K: [17,18,20,24,20,18,17], L: [16,16,16,16,16,16,31],
+  M: [17,27,21,21,17,17,17], N: [17,25,21,19,17,17,17], O: [14,17,17,17,17,17,14],
+  P: [30,17,17,30,16,16,16], Q: [14,17,17,17,21,18,13], R: [30,17,17,30,20,18,17],
+  S: [15,16,16,14,1,1,30], T: [31,4,4,4,4,4,4], U: [17,17,17,17,17,17,14],
+  V: [17,17,17,17,17,10,4], W: [17,17,17,21,21,27,17], X: [17,17,10,4,10,17,17],
+  Y: [17,17,10,4,4,4,4], Z: [31,1,2,4,8,16,31],
+  0: [14,17,19,21,25,17,14], 1: [4,12,4,4,4,4,14], 2: [14,17,1,2,4,8,31],
+  3: [30,1,1,14,1,1,30], 4: [2,6,10,18,31,2,2], 5: [31,16,16,30,1,1,30],
+  6: [14,16,16,30,17,17,14], 7: [31,1,2,4,8,8,8], 8: [14,17,17,14,17,17,14],
+  9: [14,17,17,15,1,1,14], ' ': [0,0,0,0,0,0,0], '.': [0,0,0,0,0,0,4],
+  ',': [0,0,0,0,0,4,8], '!': [4,4,4,4,4,0,4], '?': [14,17,1,2,4,0,4],
+  '-': [0,0,0,14,0,0,0], '_': [0,0,0,0,0,0,31], "'": [4,4,8,0,0,0,0],
+  ':': [0,4,0,0,4,0,0], '#': [10,10,31,10,31,10,10], '/': [1,2,2,4,8,8,16],
+  '…': [0,0,0,0,0,0,21],
+};
+
+function cardText(value: string) {
+  return Array.from(value.slice(0, 160).normalize('NFKD').replace(/\p{Mark}/gu, '').toUpperCase().replace(/\s+/gu, ' ').trim(),
+    (char) => Object.hasOwn(glyphs, char) ? char : '?');
+}
+
+function fitText(chars: string[], available: number, preferred: number, minimum: number) {
+  const scale = Math.max(minimum, Math.min(preferred, Math.floor(available / Math.max(1, chars.length * 6 - 1))));
+  const max = Math.max(1, Math.floor((available / scale + 1) / 6));
+  const text = chars.length > max ? [...chars.slice(0, max - 1), '…'] : chars;
+  return { text, scale, width: Math.max(0, text.length * 6 - 1) * scale };
+}
+
+function rgb(hex: string): [number, number, number] {
+  const value = Number.parseInt(hex.slice(1), 16);
+  return [value >> 16, (value >> 8) & 255, value & 255];
+}
+
+function crc32(bytes: Uint8Array) {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return ~crc >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array) {
+  const result = new Uint8Array(12 + data.length);
+  const view = new DataView(result.buffer);
+  view.setUint32(0, data.length);
+  result.set(new TextEncoder().encode(type), 4);
+  result.set(data, 8);
+  view.setUint32(8 + data.length, crc32(result.subarray(4, 8 + data.length)));
+  return result;
+}
+
+export async function renderAnnouncementArtwork(settings: unknown, input: { title: string; subtitle?: string; initials?: string },
+  encodeWebp = encodeAnnouncementWebp) {
+  const card = parseAnnouncementArtwork(settings);
+  if (!card) throw new Error('Invalid announcement artwork settings.');
+  const { width, height, layout } = card;
+  const foreground = rgb(card.foreground);
+  const accent = rgb(card.accent);
+  const background = rgb(card.background);
+  const stride = width * 3 + 1;
+  const rows = new Uint8Array(stride * height);
+  for (let x = 0; x < width; x += 1) rows.set(background, 1 + x * 3);
+  for (let y = 1; y < height; y += 1) rows.copyWithin(y * stride, 0, stride);
+
+  function rectangle(x: number, y: number, w: number, h: number, color: number[]) {
+    for (let row = Math.max(0, y); row < Math.min(height, y + h); row += 1) {
+      for (let col = Math.max(0, x); col < Math.min(width, x + w); col += 1) rows.set(color, row * stride + 1 + col * 3);
+    }
+  }
+
+  function draw(text: ReturnType<typeof fitText>, x: number, y: number) {
+    for (const [index, char] of text.text.entries()) {
+      for (const [row, bits] of glyphs[char].entries()) {
+        for (let col = 0; col < 5; col += 1) {
+          if (bits & (1 << (4 - col))) rectangle(x + (index * 6 + col) * text.scale, y + row * text.scale,
+            text.scale, text.scale, foreground);
+        }
+      }
+    }
+  }
+
+  const side = layout === 'left' || layout === 'right';
+  const padding = Math.max(18, Math.floor(width / 20));
+  const radius = Math.floor(Math.min(height * (side ? 0.25 : 0.15), width * 0.12));
+  const gap = Math.max(10, Math.floor(height / 16));
+  const available = width - padding * 2 - (side ? radius * 2 + gap : 0);
+  const title = fitText(cardText(input.title), available, Math.max(3, Math.floor(height / 36)), 2);
+  const subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height / 63)), 2);
+  const textHeight = title.scale * 7 + (subtitle.width ? gap + subtitle.scale * 7 : 0);
+  const centeredHeight = radius * 2 + gap + textHeight;
+  const startY = layout === 'centered' ? Math.floor((height - centeredHeight) / 2) + radius * 2 + gap : Math.floor((height - textHeight) / 2);
+  const left = layout === 'left' ? padding + radius * 2 + gap : padding;
+  draw(title, side ? left : Math.floor((width - title.width) / 2), startY);
+  draw(subtitle, side ? left : Math.floor((width - subtitle.width) / 2), startY + title.scale * 7 + gap);
+  rectangle(0, height - 3, width, 3, accent);
+
+  if (layout !== 'text-only') {
+    const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
+    const y = layout === 'centered' ? startY - gap - radius : Math.floor(height / 2);
+    for (let dy = -radius; dy <= radius; dy += 1) {
+      const halfWidth = Math.floor(Math.sqrt(radius * radius - dy * dy));
+      rectangle(x - halfWidth, y + dy, halfWidth * 2 + 1, 1, accent);
+    }
+    const initials = fitText(cardText(input.initials ?? '').slice(0, 2), Math.floor(radius * 1.35), Math.floor(radius / 5), 2);
+    draw(initials, x - Math.floor(initials.width / 2), y - Math.floor(initials.scale * 7 / 2));
+  }
+
+  if (card.format === 'webp') {
+    try {
+      const bytes = await encodeWebp(rows, width, height);
+      return { filename: 'welcome-card.webp', contentType: 'image/webp', bytes } as const;
+    } catch {
+      // Fall back in memory before making any Discord write.
+    }
+  }
+
+  const header = new Uint8Array(13);
+  const dimensions = new DataView(header.buffer);
+  dimensions.setUint32(0, width);
+  dimensions.setUint32(4, height);
+  header.set([8, 2], 8);
+  const stream = new Response(rows).body!.pipeThrough(new CompressionStream('deflate'));
+  const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
+  const parts = [Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), pngChunk('IHDR', header), pngChunk('IDAT', compressed),
+    pngChunk('IEND', new Uint8Array())];
+  const bytes = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+  let position = 0;
+  for (const part of parts) {
+    bytes.set(part, position);
+    position += part.length;
+  }
+  return { filename: 'welcome-card.png', contentType: 'image/png', bytes } as const;
+}

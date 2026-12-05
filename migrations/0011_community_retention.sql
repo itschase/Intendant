@@ -1,0 +1,4 @@
+CREATE INDEX community_event_inbox_expiration ON community_event_inbox(received_at);
+CREATE INDEX community_stats_receipts_expiration ON community_stats_receipts(observed_at);
+CREATE INDEX community_stats_membership_expiration ON community_stats_membership_hours(bucket_start);
+CREATE INDEX community_stats_activity_expiration ON community_stats_activity_hours(bucket_start);

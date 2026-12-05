@@ -2,8 +2,18 @@ import type { SocialDeliveryPage, YouTubeUploadSendResult } from '../shared/type
 import fs from 'node:fs';
 import path from 'node:path';
 import { Miniflare } from 'miniflare';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { createWorkerHandler } from '../worker/index';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { communityAnnouncementCron, communityMaintenanceCron, createWorkerHandler } from '../worker/index';
+import { communityInboxRetentionMs, deriveCommunityGuildKey } from '../shared/community-ingest-auth';
+import { createCommunityIntakeDelivery } from '../shared/community-gateway-adapters';
+import { runGatewayCompanion } from '../shared/community-gateway-companion';
+import type { GatewayCheckpoint } from '../shared/community-gateway';
+import { statsDayMs, statsHourMs, statsRetentionDays } from '../shared/community-stats';
+import { normalizeCommunityDispatch } from '../shared/community-events';
+import { enqueueSubjectAnnouncements } from '../worker/lib/announcement-queue';
+import { runAnnouncementTick } from '../worker/lib/announcement-tick';
+import { createDiscordBotMessage } from '../worker/lib/discord-api';
+import { ensureStarterTemplatesForGuild } from '../worker/lib/embeds-store';
 import type { Env } from '../worker/types';
 
 const ALDER_ID = '100000000000000001';
@@ -109,6 +119,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
   let webhookEditCount: number;
   let webhookGuildOverride: string | null;
   let lastPostedChannelMessageBody: Record<string, unknown> | null;
+  let lastPostedChannelAttachment: File | null;
   let lastPostedWebhookBody: Record<string, unknown> | null;
   let mockBotProfileByGuild: Record<
     string,
@@ -506,9 +517,11 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     );
     if (postChannelMsgMatch && init?.method === 'POST') {
       channelMessagePostCount += 1;
+      const form = init.body instanceof FormData ? init.body : null;
       lastPostedChannelMessageBody = JSON.parse(
-        typeof init.body === 'string' ? init.body : '{}',
+        typeof init.body === 'string' ? init.body : String(form?.get('payload_json') ?? '{}'),
       ) as Record<string, unknown>;
+      lastPostedChannelAttachment = form?.get('files[0]') as File | null;
       if (channelMessageStatusOverride !== null) {
         return new Response(JSON.stringify({ message: 'Mock channel delivery status' }), {
           status: channelMessageStatusOverride,
@@ -692,6 +705,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     webhookEditCount = 0;
     webhookGuildOverride = null;
     lastPostedChannelMessageBody = null;
+    lastPostedChannelAttachment = null;
     lastPostedWebhookBody = null;
     mockBotProfileByGuild = {};
     botInstalledGuildIds = new Set([ALDER_ID, BIRCH_ID]);
@@ -720,6 +734,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     await db.prepare('DELETE FROM social_sources').run();
     await db.prepare('DELETE FROM scheduled_publications').run();
     await db.prepare('DELETE FROM embed_publications').run();
+    await db.prepare('DELETE FROM announcement_rules').run();
     await db.prepare('DELETE FROM embed_template_revisions').run();
     await db.prepare('DELETE FROM embed_templates').run();
     await db.prepare('DELETE FROM sender_profiles').run();
@@ -736,6 +751,306 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     await db.prepare('DELETE FROM guilds').run();
     await db.prepare('DELETE FROM sessions').run();
     await db.prepare('DELETE FROM oauth_states').run();
+  });
+
+  it('prunes expired idle guild rows only on an explicitly enabled maintenance tick', async () => {
+    const time = new Date(nowMs).toISOString();
+    await db.prepare('INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)')
+      .bind(BIRCH_ID, 'Idle Birch', time, time).run();
+    const expired = nowMs - communityInboxRetentionMs;
+    for (const [key, received] of [['expired', expired], ['fresh', expired + 1]] as const) {
+      await db.prepare(`INSERT INTO community_event_inbox
+        (guild_id,event_key,kind,subject_id,observed_at,received_at)
+        VALUES (?,?,'member_leave','900000000000000001',?,?)`).bind(BIRCH_ID, key, received, received).run();
+    }
+    const oldestBucket = Math.floor((nowMs - statsRetentionDays * statsDayMs) / statsHourMs) * statsHourMs;
+    for (const bucket of [oldestBucket - statsHourMs, oldestBucket]) {
+      await db.prepare('INSERT INTO community_stats_membership_hours (guild_id,bucket_start) VALUES (?,?)')
+        .bind(BIRCH_ID, bucket).run();
+      await db.prepare(`INSERT INTO community_stats_activity_hours
+        (guild_id,kind,bucket_start,total,coverage_mask,covered_minutes,received_at)
+        VALUES (?,'messages',?,1,1,1,?)`).bind(BIRCH_ID, bucket, bucket).run();
+    }
+    await db.prepare(`INSERT INTO community_stats_receipts (guild_id,event_digest,kind,observed_at)
+      VALUES (?,?,'member_leave',?),(?,?,'member_leave',?)`)
+      .bind(BIRCH_ID, 'old', expired - 1, BIRCH_ID, 'cutoff', expired).run();
+    const jobs = () => db.prepare('SELECT event_key FROM community_event_inbox ORDER BY event_key').all();
+    const scheduled = (cron: string) => ({ cron, type: 'scheduled', scheduledTime: nowMs });
+    const failExternal = async () => { throw new Error('Unexpected network call'); };
+    const handler = createWorkerHandler({ fetcher: failExternal, nowMs });
+    await handler.scheduled(scheduled(communityMaintenanceCron), env);
+    const activeEnv = { ...env, COMMUNITY_MAINTENANCE_ENABLED: 'true' };
+    await handler.scheduled(scheduled(communityAnnouncementCron), activeEnv);
+    expect((await jobs()).results).toEqual([{ event_key: 'expired' }, { event_key: 'fresh' }]);
+    await handler.scheduled(scheduled(communityMaintenanceCron), activeEnv);
+    expect((await jobs()).results).toEqual([{ event_key: 'fresh' }]);
+    expect((await db.prepare('SELECT event_digest FROM community_stats_receipts').all()).results)
+      .toEqual([{ event_digest: 'cutoff' }]);
+    expect((await db.prepare('SELECT bucket_start FROM community_stats_membership_hours').all()).results)
+      .toEqual([{ bucket_start: oldestBucket }]);
+    expect((await db.prepare('SELECT bucket_start FROM community_stats_activity_hours').all()).results)
+      .toEqual([{ bucket_start: oldestBucket }]);
+  });
+
+  it('reconnects through signed intake and stores one receipt per mocked Discord outcome', async () => {
+    const root = 'synthetic-bridge-key-for-local-fixtures-only';
+    const eventEnv = { ...env, COMMUNITY_INGEST_ROOT: root, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true' };
+    const joinedAt = new Date(nowMs).toISOString();
+    await db.prepare('INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)')
+      .bind(ALDER_ID, 'Alder', joinedAt, joinedAt).run();
+    await db.prepare('INSERT INTO community_event_intake (guild_id,enabled) VALUES (?,1)').bind(ALDER_ID).run();
+    await ensureStarterTemplatesForGuild(db, { guildId: ALDER_ID, guildName: 'Alder', iconHash: null, actorUserId: 'fixture' });
+    const revision = (await db.prepare('SELECT id, template_id FROM embed_template_revisions WHERE guild_id = ? LIMIT 1')
+      .bind(ALDER_ID).first<{ id: string; template_id: string }>())!;
+    await db.prepare('UPDATE embed_template_revisions SET payload_json = ? WHERE id = ?')
+      .bind(JSON.stringify({ content: 'Welcome {{member.name}}', embeds: [], linkButtons: [], attachments: [], componentsV2: [] }), revision.id).run();
+    const channel = `${ALDER_ID.slice(0, 15)}901`;
+    await db.prepare(`INSERT INTO announcement_rules
+      (guild_id,id,name,kind,enabled,channel_id,template_id,revision_id,published_by,published_at,artwork_json)
+      VALUES (?,'welcome','Welcome','join',1,?,?,?,?,?,?)`)
+      .bind(ALDER_ID, channel, revision.template_id, revision.id, '500000000000000001', nowMs - 1,
+        JSON.stringify({ width: 320, height: 180, layout: 'left', background: '#20232b', foreground: '#f6f7fb', accent: '#3f5678' })).run();
+
+    let loseDiscordResponse = false;
+    const handler = createWorkerHandler({ nowMs, fetcher: async (input, init) => {
+      const response = await mockFetcher(input, init);
+      if (init?.method !== 'POST' || !String(input).endsWith(`/channels/${channel}/messages`)) return response;
+      const request = new Request(String(input), init);
+      expect(request.headers.get('Content-Type')).toMatch(/^multipart\/form-data; boundary=/);
+      const form = await request.formData();
+      expect(JSON.parse(String(form.get('payload_json')))).toMatchObject({
+        content: 'Welcome Aster everyone', attachments: [{ id: 0, filename: 'welcome-card.webp' }], allowed_mentions: { parse: [], roles: [] },
+      });
+      expect(form.get('files[0]')).toMatchObject({ name: 'welcome-card.webp', type: 'image/webp' });
+      if (loseDiscordResponse) throw new Error('Discord response lost after acceptance');
+      return response;
+    } });
+    let intakeRequests = 0;
+    const deliver = createCommunityIntakeDelivery('https://staging.example.workers.dev/api/internal/community/events',
+      new Map([[ALDER_ID, await deriveCommunityGuildKey(root, ALDER_ID)]]), async (input, init) => {
+        const response = await handler.fetch(new Request(input, init), eventEnv);
+        if (++intakeRequests === 1) throw new Error('intake response lost after acceptance');
+        return response;
+      }, () => nowMs);
+
+    const controller = new AbortController();
+    const connections: Array<{
+      receive?: (frame: unknown) => void; closed?: (code: number) => void; send: ReturnType<typeof vi.fn<(frame: { op: number; d: unknown }) => void>>;
+    }> = [];
+    let checkpoint: GatewayCheckpoint | null = { sessionId: 'local-session', sequence: 1, resumeUrl: 'wss://gateway.discord.gg' };
+    const run = runGatewayCompanion({
+      url: 'wss://gateway.discord.gg', token: 'local-fixture-only', shard: [0, 1], intents: 3, random: () => 0, now: () => nowMs,
+      connect: async () => {
+        const connection: typeof connections[number] = { send: vi.fn() };
+        connections.push(connection);
+        return { send: connection.send, close: () => {}, listen(receive, closed) {
+          Object.assign(connection, { receive, closed });
+          return () => {};
+        } };
+      },
+      acquireIdentify: async () => { throw new Error('Expected RESUME'); },
+      loadCheckpoint: async () => checkpoint,
+      saveCheckpoint: async (saved) => { checkpoint = saved; },
+      deliver,
+    }, controller.signal);
+    const sendJoin = (sequence: number, userId: string) => ({
+      op: 0, t: 'GUILD_MEMBER_ADD', s: sequence,
+      d: { guild_id: ALDER_ID, user: { id: userId, username: 'Aster' }, nick: 'Aster @everyone', joined_at: joinedAt, pending: false },
+    });
+    const first = sendJoin(2, '900000000000000001');
+    const second = sendJoin(4, '900000000000000002');
+    const connect = async (index: number, sequence: number) => {
+      await vi.waitFor(() => expect(connections[index]?.receive).toBeDefined(), { timeout: 4000 });
+      const connection = connections[index];
+      connection.receive!({ op: 10, d: { heartbeat_interval: 15_000 } });
+      expect(connection.send).toHaveBeenCalledWith({ op: 6, d: expect.objectContaining({ seq: sequence }) });
+      return connection;
+    };
+    const tick = () => handler.scheduled({ cron: communityAnnouncementCron }, eventEnv);
+    const receipts = async () => (await db.prepare(`SELECT status,discord_message_id,error_code FROM announcement_deliveries
+      WHERE guild_id = ? ORDER BY event_key`).bind(ALDER_ID).all()).results;
+    try {
+      (await connect(0, 1)).receive!(first);
+      const resumed = await connect(1, 1);
+      resumed.receive!(first);
+      resumed.receive!({ op: 0, t: 'RESUMED', s: 3, d: {} });
+      await vi.waitFor(() => expect(checkpoint?.sequence).toBe(3), { timeout: 4000 });
+      await Promise.all([tick(), tick()]);
+      expect(channelMessagePostCount).toBe(1);
+      expect(intakeRequests).toBe(2);
+      expect(await db.prepare('SELECT COUNT(*) AS count FROM community_event_inbox').first('count')).toBe(1);
+      expect(await receipts()).toEqual([{ status: 'sent', discord_message_id: '990000000000000001', error_code: null }]);
+
+      loseDiscordResponse = true;
+      resumed.receive!(second);
+      await vi.waitFor(() => expect(checkpoint?.sequence).toBe(4), { timeout: 4000 });
+      await tick();
+      resumed.closed!(1006);
+      const recovered = await connect(2, 4);
+      recovered.receive!(second);
+      recovered.receive!({ op: 0, t: 'RESUMED', s: 5, d: {} });
+      await vi.waitFor(() => expect(checkpoint?.sequence).toBe(5), { timeout: 4000 });
+      await Promise.all([tick(), tick()]);
+      expect(channelMessagePostCount).toBe(2);
+      expect(await receipts()).toEqual([
+        { status: 'sent', discord_message_id: '990000000000000001', error_code: null },
+        { status: 'ambiguous', discord_message_id: null, error_code: 'NETWORK_TIMEOUT' },
+      ]);
+    } finally {
+      controller.abort();
+      await run;
+    }
+  });
+
+  it('reports malformed Discord success as uncertain without retrying the multipart send', async () => {
+    const fetcher = vi.fn(async () => new Response('<incomplete response>', { status: 200 }));
+    const result = await createDiscordBotMessage(env, {
+      targetChannelOrThreadId: '900000000000000010', allowedRoleIds: [], payload: { content: 'Fixture' },
+      attachments: [{ filename: 'fixture.png', contentType: 'image/png', bytes: new Uint8Array([137, 80, 78, 71]) }],
+    }, fetcher);
+    expect(result).toMatchObject({ ok: false, kind: 'ambiguous', errorCode: 'MISSING_MESSAGE_ID' });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it('accepts a normalized join only once across Gateway replay and rejects another guild scope', async () => {
+    const root = 'synthetic-community-ingest-key-for-tests';
+    const scopedEnv = { ...env, COMMUNITY_INGEST_ROOT: root };
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const joinedAt = new Date(nowMs).toISOString();
+    await db.prepare('INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)')
+      .bind(ALDER_ID, 'Alder', joinedAt, joinedAt).run();
+    const frame = { op: 0, t: 'GUILD_MEMBER_ADD', s: 8, d: {
+      guild_id: ALDER_ID, user: { id: '900000000000000001' }, pending: true, joined_at: joinedAt,
+    } };
+    const encoder = new TextEncoder();
+    async function signedRequest(session: string, guild: string, timestamp = nowMs, packet = frame, observedAt = nowMs) {
+      const body = JSON.stringify(normalizeCommunityDispatch(packet, session, observedAt));
+      const hmac = async (key: BufferSource, value: string) => crypto.subtle.sign('HMAC',
+        await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
+        encoder.encode(value),
+      );
+      const scoped = await hmac(encoder.encode(root), `community-guild-v1:${guild}`);
+      const mac = await hmac(scoped, `intendant-community-v1\n${guild}\n${timestamp}\n${body}`);
+      return new Request('https://staging.example.workers.dev/api/internal/community/events', {
+        method: 'POST', body, headers: {
+          'X-Intendant-Guild': guild,
+          'X-Intendant-Timestamp': String(timestamp),
+          'X-Intendant-Signature': Buffer.from(mac).toString('hex'),
+        },
+      });
+    }
+    expect((await handler.fetch(await signedRequest('initial', ALDER_ID), env)).status).toBe(404);
+    expect((await handler.fetch(await signedRequest('initial', ALDER_ID), scopedEnv)).status).toBe(204);
+    expect((await db.prepare('SELECT guild_id FROM community_event_inbox').all()).results).toEqual([]);
+    await db.prepare('INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)').bind(ALDER_ID).run();
+    expect((await handler.fetch(await signedRequest('initial', ALDER_ID), scopedEnv)).status).toBe(204);
+    expect((await handler.fetch(await signedRequest('new_session', ALDER_ID), scopedEnv)).status).toBe(204);
+    expect((await handler.fetch(await signedRequest('initial', BIRCH_ID), scopedEnv)).status).toBe(400);
+    expect((await handler.fetch(await signedRequest('initial', ALDER_ID, nowMs - 301_000), scopedEnv)).status).toBe(401);
+    const inbox = await db.prepare('SELECT guild_id, kind FROM community_event_inbox').all();
+    expect(inbox.results).toEqual([{ guild_id: ALDER_ID, kind: 'member_join' }]);
+
+    await ensureStarterTemplatesForGuild(db, { guildId: ALDER_ID, guildName: 'Alder', iconHash: null, actorUserId: 'fixture' });
+    const revision = await db.prepare('SELECT id, template_id FROM embed_template_revisions WHERE guild_id = ? LIMIT 1')
+      .bind(ALDER_ID).first<{ id: string; template_id: string }>();
+    expect(revision).toBeTruthy();
+    const channel = `${ALDER_ID.slice(0, 15)}901`;
+    await db.prepare(`UPDATE embed_template_revisions SET payload_json = ? WHERE id = ?`).bind(JSON.stringify({
+      content: 'Welcome to {{server.name}}', embeds: [], linkButtons: [], attachments: [], componentsV2: [],
+    }), revision!.id).run();
+    const subject = frame.d.user.id;
+    for (const [id, enabled, publishedAt] of [['active', 1, nowMs - 1], ['off', 0, nowMs - 1], ['later', 1, nowMs + 1]]) {
+      await db.prepare(`INSERT INTO announcement_rules
+        (guild_id,id,name,kind,enabled,channel_id,template_id,revision_id,published_by,published_at)
+        VALUES (?, ?, ?, 'join', ?, ?, ?, ?, ?, ?)`).bind(
+        ALDER_ID, id, id, enabled, channel, revision!.template_id, revision!.id, '500000000000000001', publishedAt,
+      ).run();
+    }
+    await db.prepare('UPDATE announcement_rules SET artwork_json = ? WHERE guild_id = ? AND id = ?')
+      .bind(JSON.stringify({ width: 320, height: 180, layout: 'left', background: '#20232b',
+        foreground: '#f6f7fb', accent: '#3f5678' }), ALDER_ID, 'active').run();
+    expect(await enqueueSubjectAnnouncements(db, ALDER_ID, subject, nowMs)).toEqual({ queued: 0, truncated: false });
+    const screening = { ...frame, t: 'GUILD_MEMBER_UPDATE', s: 9, d: { ...frame.d, pending: false } };
+    expect((await handler.fetch(await signedRequest('initial', ALDER_ID, nowMs, screening, nowMs + 1), scopedEnv)).status).toBe(204);
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM announcement_work').first()).toEqual({ count: 1 });
+    const planned = await Promise.all([
+      enqueueSubjectAnnouncements(db, ALDER_ID, subject, nowMs + 1),
+      enqueueSubjectAnnouncements(db, ALDER_ID, subject, nowMs + 1),
+    ]);
+    expect(planned.reduce((total, result) => total + result.queued, 0)).toBe(1);
+    expect((await db.prepare('SELECT rule_id, channel_id, revision_id, status FROM announcement_deliveries').all()).results)
+      .toEqual([{ rule_id: 'active', channel_id: channel, revision_id: revision!.id, status: 'pending' }]);
+    await db.prepare('UPDATE announcement_rules SET artwork_json = NULL WHERE guild_id = ? AND id = ?')
+      .bind(ALDER_ID, 'active').run();
+    await runAnnouncementTick(scopedEnv, mockFetcher, nowMs + 1);
+    expect(channelMessagePostCount).toBe(0);
+    const activeEnv = { ...scopedEnv, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true' };
+    await Promise.all([runAnnouncementTick(activeEnv, mockFetcher, nowMs + 1),
+      runAnnouncementTick(activeEnv, mockFetcher, nowMs + 1)]);
+    expect(channelMessagePostCount).toBe(1);
+    expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { parse: [] } });
+    expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { parse: [], roles: [] },
+      attachments: [{ id: 0, filename: 'welcome-card.webp' }] });
+    expect(lastPostedChannelAttachment).toMatchObject({ name: 'welcome-card.webp', type: 'image/webp' });
+    const card = Buffer.from(await lastPostedChannelAttachment!.arrayBuffer());
+    expect(card.toString('ascii', 0, 4)).toBe('RIFF');
+    expect(card.toString('ascii', 8, 16)).toBe('WEBPVP8L');
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM guild_media_assets').first()).toEqual({ count: 0 });
+    expect(await db.prepare('SELECT status FROM announcement_deliveries').first()).toEqual({ status: 'sent' });
+    await db.prepare("UPDATE announcement_deliveries SET status = 'sending' WHERE rule_id = 'active'").run();
+    await runAnnouncementTick(activeEnv, mockFetcher, nowMs + 61_000);
+    expect(channelMessagePostCount).toBe(1);
+    expect(await db.prepare('SELECT status, error_code FROM announcement_deliveries').first())
+      .toEqual({ status: 'ambiguous', error_code: 'SEND_INTERRUPTED' });
+    expect(await enqueueSubjectAnnouncements(db, ALDER_ID, subject, nowMs + 61_001))
+      .toEqual({ queued: 0, truncated: false });
+    await runAnnouncementTick(activeEnv, mockFetcher, nowMs + 62_000);
+    expect(channelMessagePostCount).toBe(1);
+    const owner = await signInUser('code-user-a');
+    const announcementsUrl = `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/announcements`;
+    const ownerHeaders = { Cookie: owner.sessionCookie, Origin: 'https://staging.example.workers.dev',
+      'X-CSRF-Token': owner.csrfToken, 'Content-Type': 'application/json' };
+    const history = await handler.fetch(new Request(announcementsUrl, { headers: ownerHeaders }), activeEnv);
+    expect(history.status).toBe(200);
+    expect(await history.json()).toMatchObject({ recentDeliveries: [{ status: 'ambiguous' }] });
+    const preview = await handler.fetch(new Request(announcementsUrl, { method: 'POST', headers: ownerHeaders,
+      body: JSON.stringify({ preview: true, name: 'Welcome', artwork: { width: 320, height: 180, layout: 'left',
+        background: '#20232b', foreground: '#f6f7fb', accent: '#3f5678' } }),
+    }), activeEnv);
+    expect(preview.status).toBe(200);
+    expect(preview.headers.get('Content-Type')).toBe('image/webp');
+    expect(preview.headers.get('Cache-Control')).toBe('no-store');
+    expect(Buffer.from(await preview.arrayBuffer()).toString('ascii', 8, 16)).toBe('WEBPVP8L');
+    expect(channelMessagePostCount).toBe(1);
+    const published = await handler.fetch(new Request(announcementsUrl, { method: 'POST', headers: ownerHeaders,
+      body: JSON.stringify({ kind: 'join', name: 'Welcome', channelId: channel, templateId: revision!.template_id,
+        revisionId: revision!.id, artwork: { width: 320, height: 180, layout: 'left', background: '#20232b',
+          foreground: '#f6f7fb', accent: '#3f5678' } }),
+    }), activeEnv);
+    expect(published.status).toBe(201);
+    const created = await published.json() as { id: string };
+    expect(await db.prepare('SELECT enabled FROM announcement_rules WHERE id = ?').bind(created.id).first()).toEqual({ enabled: 0 });
+    expect(await db.prepare('SELECT artwork_json FROM announcement_rules WHERE id = ?').bind(created.id).first())
+      .toMatchObject({ artwork_json: expect.stringContaining('"width":320') });
+    expect((await handler.fetch(new Request(announcementsUrl, { method: 'PATCH', headers: { Cookie: owner.sessionCookie },
+      body: JSON.stringify({ id: created.id, enabled: false }),
+    }), activeEnv)).status).toBe(403);
+    await db.prepare(`INSERT INTO announcement_deliveries
+      (guild_id,rule_id,event_key,subject_id,channel_id,template_id,revision_id,queued_at)
+      VALUES (?,?,'obsolete',?,?,?,?,?)`).bind(ALDER_ID, created.id, subject, channel,
+        revision!.template_id, revision!.id, nowMs).run();
+    const updatedRule = await handler.fetch(new Request(announcementsUrl, { method: 'PATCH', headers: ownerHeaders,
+      body: JSON.stringify({ id: created.id, kind: 'join', name: 'Welcome back', channelId: channel,
+        templateId: revision!.template_id, revisionId: revision!.id, enabled: true, artwork: {
+          format: 'png', width: 320, height: 180, layout: 'right', background: '#20232b', foreground: '#f6f7fb', accent: '#3f5678' } }),
+    }), activeEnv);
+    expect(updatedRule.status).toBe(200);
+    expect(await updatedRule.json()).toEqual({ id: created.id });
+    expect(await db.prepare('SELECT enabled, name, artwork_json FROM announcement_rules WHERE id = ?').bind(created.id).first())
+      .toMatchObject({ enabled: 1, name: 'Welcome back', artwork_json: expect.stringContaining('"format":"png"') });
+    expect(await db.prepare('SELECT status, error_code FROM announcement_deliveries WHERE rule_id = ?').bind(created.id).first())
+      .toMatchObject({ status: 'cancelled', error_code: 'RULE_UPDATED' });
+    expect(channelMessagePostCount).toBe(1);
   });
 
   it('rejects OAuth state replay, missing nonce binding, CSRF tampering, and revoked sessions', async () => {

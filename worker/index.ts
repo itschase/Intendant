@@ -1,3 +1,9 @@
+import { communityIntakePath } from '../shared/community-ingest-auth';
+import { handleCommunityIngest } from './routes/community-ingest';
+import { handleCommunityStats } from './routes/community-stats';
+import { runCommunityMaintenance } from './lib/community-maintenance';
+import { handleAnnouncements } from './routes/announcements';
+import { runAnnouncementTick } from './lib/announcement-tick';
 import type { FetchLike } from './lib/discord-api';
 import { errorResponse } from './lib/http';
 import { runScheduledTasks } from './lib/social-providers';
@@ -71,6 +77,9 @@ import {
 } from './routes/webhooks';
 import type { Env } from './types';
 
+export const communityAnnouncementCron = '* * * * *';
+export const communityMaintenanceCron = '17 * * * *';
+
 export interface WorkerHandlerDeps {
   fetcher?: FetchLike;
   nowMs?: number;
@@ -80,13 +89,33 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
   const fetcher = deps.fetcher ?? fetch;
 
   return {
-    async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+    async scheduled(event: Pick<ScheduledController, 'cron'>, env: Env): Promise<void> {
+      if (event.cron === communityAnnouncementCron) {
+        await runAnnouncementTick(env, fetcher, deps.nowMs);
+        return;
+      }
+      if (event.cron === communityMaintenanceCron) {
+        await runCommunityMaintenance(env, deps.nowMs);
+        return;
+      }
       await runScheduledTasks(env, fetcher);
     },
 
     async fetch(request: Request, env: Env): Promise<Response> {
       const url = new URL(request.url);
       const { pathname } = url;
+
+      if (pathname === communityIntakePath && request.method === 'POST') {
+        return handleCommunityIngest(request, env, deps.nowMs);
+      }
+
+      const announcements = /^\/api\/guilds\/([^/]+)\/announcements$/.exec(pathname);
+      if (announcements && ['GET', 'POST', 'PATCH'].includes(request.method)) {
+        return handleAnnouncements(request, env, announcements[1], fetcher);
+      }
+
+      const stats = /^\/api\/guilds\/([^/]+)\/stats$/.exec(pathname);
+      if (stats) return handleCommunityStats(request, env, stats[1], fetcher, deps.nowMs);
 
       if (pathname === '/interactions') {
         if (request.method !== 'POST') {

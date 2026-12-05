@@ -25,6 +25,7 @@ import type {
   SocialWorkspaceResponse,
 } from '../shared/types';
 import { ActivityView } from '@/components/ActivityView';
+import { AnnouncementsView } from '@/components/AnnouncementsView';
 import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
 import { AppearanceView } from '@/components/AppearanceView';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
@@ -102,6 +103,7 @@ const SECTION_LABELS: Record<NavTab, string> = {
   notifications: 'Notifications',
   members: 'Members',
   embeds: 'Embed Studio',
+  announcements: 'Announcements',
   social: 'Social Alerts',
   appearance: 'Appearance',
 };
@@ -1794,6 +1796,11 @@ export default function App({
           onSelectAudit={(record) => setSelectedAudit(record)}
         />
       );
+    }
+
+    if (activeTab === 'announcements' && selectedGuildId) {
+      return <AnnouncementsView key={selectedGuildId} guildId={selectedGuildId} adapter={adapter}
+        owner={guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.reason === 'owner'} />;
     }
 
     if (activeTab === 'embeds' && selectedGuildId) {

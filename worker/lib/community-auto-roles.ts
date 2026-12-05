@@ -1,0 +1,70 @@
+import { communityEventKey, isCommunityEvent, type CommunityEvent } from '../../shared/community-events';
+import { previewCommunityRoleAction, type CommunityRoleAction } from './community-role-actions';
+
+export interface AutoRoleSettings { role_id: string; enabled: number; enabled_since: number; revision: number }
+export interface AutoRoleDiscord {
+  /** Fetch fresh guild, all channels, bot and exact member; null means unavailable. */
+  load(guildId: string, memberId: string): Promise<Pick<CommunityRoleAction, 'guild' | 'channels' | 'bot' | 'member'> | null>;
+  add(guildId: string, memberId: string, roleId: string): Promise<'accepted' | 'rejected' | 'uncertain'>;
+}
+
+/** Call only after owner authorization, origin and CSRF checks. Disabling never removes roles. */
+export async function setAutoRole(db: D1Database, guildId: string, roleId: string, enabled: boolean, actorId: string, now: number) {
+  if (![guildId, roleId, actorId].every((id) => /^\d{17,20}$/.test(id)) || !Number.isSafeInteger(now)) throw new RangeError('Invalid auto role settings.');
+  await db.prepare(`INSERT INTO community_auto_role_settings (guild_id, role_id, enabled, enabled_since, updated_by, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id) DO UPDATE SET role_id=excluded.role_id,
+    enabled=excluded.enabled, enabled_since=excluded.enabled_since, updated_by=excluded.updated_by,
+    updated_at=excluded.updated_at, revision=community_auto_role_settings.revision+1`)
+    .bind(guildId, roleId, Number(enabled), now, actorId, now).run();
+}
+
+export async function getAutoRole(db: D1Database, guildId: string) {
+  return db.prepare('SELECT role_id, enabled, enabled_since, revision FROM community_auto_role_settings WHERE guild_id = ?')
+    .bind(guildId).first<AutoRoleSettings>();
+}
+
+/** Preview never writes; the configured role is evaluated against fresh Discord data. */
+export async function previewAutoRole(db: D1Database, discord: AutoRoleDiscord, guildId: string, memberId: string) {
+  const settings = await getAutoRole(db, guildId);
+  if (!settings || !settings.enabled) return { ok: false as const, reason: 'disabled', explanation: 'Auto Roles is disabled.' };
+  const context = await discord.load(guildId, memberId);
+  if (!context || context.guild.id !== guildId || context.member?.user?.id !== memberId) {
+    return { ok: false as const, reason: 'unverified_state', explanation: 'Current server or member data is unavailable.' };
+  }
+  return { ...previewCommunityRoleAction({ ...context, roleId: settings.role_id, protectedRoleIds: new Set(),
+    source: { kind: 'auto', enabled: true, verifiedJoin: true, configuredRoleIds: new Set([settings.role_id]) } }),
+    manualRoleProtection: 'Existing assignments are never removed by Auto Roles.' };
+}
+
+/** Only verified, newly observed, completed human joins may enter. Unknown membership screening is skipped. */
+export async function processAutoRoleJoin(db: D1Database, discord: AutoRoleDiscord, event: CommunityEvent, now: number) {
+  if (!isCommunityEvent(event) || event.kind !== 'member_join' || !event.member || event.member.bot ||
+      event.member.pending !== false || !event.member.joinedAt || event.observedAt > now || now - event.observedAt > 300_000) return { status: 'skipped' as const };
+  const config = await getAutoRole(db, event.guildId);
+  if (!config?.enabled || event.observedAt < config.enabled_since) return { status: 'skipped' as const };
+  const key = communityEventKey(event);
+  const claim = await db.prepare(`INSERT INTO community_auto_role_receipts
+    (guild_id, event_key, member_id, role_id, config_revision, status, created_at, updated_at)
+    SELECT guild_id, ?, ?, role_id, revision, 'claimed', ?, ? FROM community_auto_role_settings
+    WHERE guild_id = ? AND enabled = 1 AND revision = ? AND enabled_since <= ?
+    ON CONFLICT(guild_id, event_key) DO NOTHING`)
+    .bind(key, event.subjectId, now, now, event.guildId, config.revision, event.observedAt).run();
+  if (claim.meta.changes !== 1) return { status: 'duplicate_or_changed' as const };
+  let outcome: 'accepted' | 'rejected' | 'uncertain' | 'skipped' = 'skipped';
+  try {
+    const context = await discord.load(event.guildId, event.subjectId);
+    const latest = await getAutoRole(db, event.guildId);
+    if (!context || context.guild.id !== event.guildId || context.member?.user?.id !== event.subjectId || context.member.pending === true ||
+        !latest?.enabled || latest.revision !== config.revision) return { status: outcome };
+    const decision = previewCommunityRoleAction({ ...context, roleId: config.role_id, protectedRoleIds: new Set(),
+      source: { kind: 'auto', enabled: true, verifiedJoin: true, configuredRoleIds: new Set([config.role_id]) } });
+    if (!decision.ok || !decision.changeRequired) return { status: outcome, preview: decision };
+    // A claimed receipt is intentionally never replayed after a crash. A write may have succeeded.
+    outcome = 'uncertain';
+    outcome = await discord.add(event.guildId, event.subjectId, config.role_id);
+    return { status: outcome, preview: decision };
+  } finally {
+    await db.prepare('UPDATE community_auto_role_receipts SET status = ?, updated_at = ? WHERE guild_id = ? AND event_key = ? AND status = ?')
+      .bind(outcome, now, event.guildId, key, 'claimed').run();
+  }
+}

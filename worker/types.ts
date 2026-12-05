@@ -1,5 +1,9 @@
 export interface Env {
   DB: D1Database;
+  COMMUNITY_INGEST_ROOT?: string;
+  COMMUNITY_INGEST_PREVIOUS_ROOT?: string;
+  COMMUNITY_ANNOUNCEMENTS_ENABLED?: string;
+  COMMUNITY_MAINTENANCE_ENABLED?: string;
   ASSETS?: Fetcher;
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
