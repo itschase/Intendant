@@ -101,7 +101,11 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
     const webhookId = webhook.record.discordWebhookId;
     const url = 'https://discord.com/api/v10/webhooks/' + webhookId + '/' + encodeURIComponent(webhook.decryptedToken) + '/messages/' + row.discord_message_id;
     step('reading from Discord');
-    const response = await fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(4000) });
+    // Read the message through the bot's channel API. The webhook credential
+    // remains confined to the PATCH which only its original sender can perform.
+    const response = await fetcher('https://discord.com/api/v10/channels/' + CHANNEL + '/messages/' + row.discord_message_id, {
+      headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, redirect: 'manual', signal: AbortSignal.timeout(4000),
+    });
     if (response.status === 429 || response.status >= 500) return 'retry Discord read ' + response.status;
     if (!response.ok) {
       const errorBody = await response.json<{ code?: number }>().catch(() => null);
@@ -112,13 +116,13 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
     if (live.id !== row.discord_message_id || live.webhook_id !== webhookId || live.channel_id !== CHANNEL) return 'destination mismatch';
     if (!matchesAuthoredComponents(live.components, updated)) {
       if (!matchesAuthoredComponents(live.components, payload.components)) return 'Discord message differs from saved version';
-    step('rechecking publication');
+      step('rechecking publication');
       const current = await env.DB.prepare("SELECT 1 FROM embed_publications WHERE id=? AND guild_id=? AND channel_id=? " +
         "AND status IN ('sent','edited') AND payload_snapshot_json=?").bind(row.id, GUILD, CHANNEL, row.payload_snapshot_json).first();
       if (!current) return 'retry';
-    step('editing in Discord');
+      step('editing in Discord');
       const edit = await fetcher(url + '?with_components=true', {
-        method: 'PATCH', redirect: 'error', signal: AbortSignal.timeout(4000),
+        method: 'PATCH', redirect: 'manual', signal: AbortSignal.timeout(4000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ components: updated, allowed_mentions: { parse: [], roles: [], users: [], replied_user: false } }),
       });
@@ -127,7 +131,7 @@ export async function runYouTubeThumbnailBackfill(env: Env, fetcher: FetchLike) 
         const errorBody = await edit.json<{ code?: number }>().catch(() => null);
         return edit.status === 404 && errorBody?.code === 10008 ? 'deleted' : 'Discord edit failed ' + edit.status;
       }
-    step('confirming Discord edit');
+      step('confirming Discord edit');
       const verified = await edit.json<{ id?: string; components?: unknown }>();
       if (verified.id !== row.discord_message_id || !matchesAuthoredComponents(verified.components, updated)) {
         return 'Discord did not confirm the new thumbnail';
