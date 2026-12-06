@@ -141,3 +141,24 @@ it('uses English banner labels, smart insertion, a transparent accent, and an ev
   expect(JSON.parse(data.eventRules[0].artwork_json)).toMatchObject({accentOpacity:0,textOrder:'subtitle-first',
     verticalAlign:'top',textAlign:'center',title:'Meet {member.name}',subtitle:'{event.title}',titleStyle:{fontWeight:900}});
 });
+
+it('saves different title and subtitle colors without replacing the authored text',async()=>{
+  const {channel,open,id}=await setup();open();await tabs();
+  await waitFor(()=>expect(destination()).toBeEnabled());
+  await choose('Destination','#'+channel.name);
+  fireEvent.click(banner());
+  show('Text');
+  const title=screen.getByRole('textbox',{name:'Title text'});
+  fireEvent.change(title,{target:{value:'Hello, {member.name}'}});
+  fireEvent.click(screen.getByRole('button',{name:'Warm gold'}));
+  expect(title).toHaveValue('Hello, {member.name}');
+  const hex=screen.getByRole('textbox',{name:'Title color hex'});
+  fireEvent.change(hex,{target:{value:'#45B7FF'}});
+  fireEvent.blur(hex);
+  expect(screen.getByRole('textbox',{name:'Subtitle color hex'})).toHaveValue('#FBBF60');
+  expect(screen.getByText('Hello, Aster Lin')).toHaveStyle({color:'#45B7FF'});
+  fireEvent.click(save());
+  await screen.findByText('Welcome saved. No message was sent.');
+  const data=JSON.parse(localStorage.getItem('intendant:fixture:announcements:'+id)!);
+  expect(JSON.parse(data.eventRules[0].artwork_json)).toMatchObject({titleColor:'#45B7FF',subtitleColor:'#FBBF60',title:'Hello, {member.name}'});
+});

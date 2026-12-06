@@ -40,6 +40,25 @@ export const photoShadowBounds: Record<Exclude<keyof BannerPhotoShadow,'color'>,
 };
 export type PhotoStyle = {fit: 'cover'|'contain'|'stretch'; zoom: number; focalX: number; focalY: number; radius: number; opacity: number; borderWidth: number; borderColor: string; borderOpacity?: number; shadow?: BannerPhotoShadow; rotation: number; corners?: [number,number,number,number]} & Partial<BannerPhotoAdjustments>;
 export type BannerBackground = PhotoStyle & {assetId: string; overlayColor: string; overlayOpacity: number};
+// Photo zoom changes source sampling, not the frame, its corner radius or its
+// border width. Rotation belongs to the fixed frame and is about its center.
+type PhotoPlacement = Pick<PhotoStyle, 'fit'|'zoom'|'focalX'|'focalY'|'rotation'>;
+export function bannerPhotoFitPlacement(style:PhotoPlacement) {
+  const alignment=style.focalX+'% '+style.focalY+'%';
+  return {objectFit:style.fit==='stretch'?'fill' as const:style.fit,objectPosition:alignment,
+    transformOrigin:alignment,scale:style.zoom/100,rotation:style.rotation};
+}
+
+export function bannerPhotoFitGeometry(frameWidth:number,frameHeight:number,sourceWidth:number,sourceHeight:number,
+  style:Pick<PhotoPlacement,'fit'|'zoom'|'focalX'|'focalY'>) {
+  const ratio=style.fit==='contain' ? Math.min(frameWidth/sourceWidth,frameHeight/sourceHeight) :
+    Math.max(frameWidth/sourceWidth,frameHeight/sourceHeight);
+  const zoom=style.zoom/100;
+  const width=(style.fit==='stretch'?frameWidth:sourceWidth*ratio)*zoom;
+  const height=(style.fit==='stretch'?frameHeight:sourceHeight*ratio)*zoom;
+  return {width,height,left:(frameWidth-width)*style.focalX/100,top:(frameHeight-height)*style.focalY/100};
+}
+
 export type BannerTypography = { font: BannerFont; fontSize: number; fontWeight: number; tracking: number; leading: number;
   italic: boolean; casing: 'none'|'uppercase'|'lowercase'; wrap: boolean; outline: number; outlineColor: string;
   shadowColor: string; shadowOpacity: number; shadowX: number; shadowY: number; shadowBlur: number };

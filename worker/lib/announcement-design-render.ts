@@ -16,7 +16,7 @@ import fraunces from './announcement-font-data/fraunces';
 import caveat from './announcement-font-data/caveat';
 import sansBold from './announcement-font-data/sans-bold';
 import sansHeavy from './announcement-font-data/sans-heavy';
-import { bannerShadowFootprint, photoBrightness, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
+import { bannerPhotoFitGeometry, bannerShadowFootprint, photoBrightness, type BannerFont, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
 import type { BannerRaster } from './announcement-png-input';
 
 type Ink = readonly number[];
@@ -185,10 +185,7 @@ export function paintPhoto(paint:Paint,image:BannerRaster,x:number,y:number,w:nu
   const a=style.rotation*Math.PI/180, c=Math.cos(a), s=Math.sin(a);
   const cw=w/2,ch=h/2;
   const mx=Math.abs(c)*cw+Math.abs(s)*ch,my=Math.abs(s)*cw+Math.abs(c)*ch;
-  const divisor=style.fit==='contain'?Math.min(w/image.width,h/image.height):Math.max(w/image.width,h/image.height);
-  const zw=(style.fit==='stretch'?w:image.width*divisor)*style.zoom/100;
-  const zh=(style.fit==='stretch'?h:image.height*divisor)*style.zoom/100;
-  const left=(w-zw)*style.focalX/100, top=(h-zh)*style.focalY/100;
+  const {width:zw,height:zh,left,top}=bannerPhotoFitGeometry(w,h,image.width,image.height,style);
   const borderWidth=style.borderWidth, border=color(style.borderColor), opacity=style.opacity/100, borderOpacity=(style.borderOpacity??100)/100;
   const ink=[0,0,0], adjusted=adjustPhoto(image,style,w,h,zw,zh), source=adjusted.rgba;
   const deltaX=adjusted.width/zw, deltaY=adjusted.height/zh;
@@ -253,67 +250,90 @@ async function loadFont(font:keyof typeof fonts) {
   })());
 }
 
-export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:number;w:number;h:number},foreground:Ink,
-  style:BannerTypography,align:'left'|'center'|'right',opacity=1) {
-  if(box.w<=0||box.h<=0||!input)return;
+// Normalized OpenType line metrics from the bundled WOFF2 faces. These are
+// independent of the displayed string (unlike ink bounds). That keeps e.g.
+// "CHASE", "Chase" and "Chaz" on the same baseline as the browser.
+const typeMetrics:Record<Exclude<BannerFont,'pixel'>,readonly [number,number]>={
+  sans:[1.069,.293], serif:[1.069,.293], mono:[1.069,.293], manrope:[1.066,.3],
+  space:[.984,.292], oswald:[1.193,.289], baskerville:[.97,.27], playfair:[1.082,.251],
+  pacifico:[1.303,.453], anton:[2409/2048,674/2048], archivo:[.878,.21], barlow:[1,.2],
+  bungee:[1.02,.3], saira:[1.135,.439], fraunces:[.978,.255], caveat:[.96,.3],
+};
+
+export async function measureBannerText(input:string,w:number,availableHeight:number,style:BannerTypography) {
   const weight=style.font==='sans'?(style.fontWeight>=825?900:style.fontWeight>=575?700:400):400;
   const fontId=style.font==='pixel'?'mono':style.font==='sans'&&weight!==400?(weight===900?'sansHeavy':'sansBold'):style.font;
   const font=await loadFont(fontId);
   const fallback=await loadFont('sans');
   const scale=style.fontSize/48, step=style.fontSize*style.leading/100;
+  const [asc,desc]=typeMetrics[style.font==='pixel'?'mono':style.font];
+  const baseline=(step+(asc-desc)*style.fontSize)/2;
   const nfd=(c:string)=>c.normalize('NFD')[0];
   const glyphFont=(c:string)=>(font.map[c]||(!fallback.map[c]&&font.map[nfd(c)]))?font:fallback;
   const find=(c:string, face=glyphFont(c))=>face.map[c]??face.map[nfd(c)]??fallback.map['?'];
   const advance=(c:string)=>Math.max(1,find(c)[0]*scale/64+style.tracking);
   const text=(style.casing==='uppercase'?input.toUpperCase():style.casing==='lowercase'?input.toLowerCase():input).normalize('NFC').slice(0,700);
-  const max=Math.max(1,Math.floor((box.h-style.fontSize)/step)+1);
-  const lines: string[][]=[];
-  const widths:number[]=[];
-  let full=false;
+  const max=Math.max(1,Math.floor((availableHeight+.5)/step));
+  const lines: string[][]=[], widths:number[]=[];
+  let clipped=false;
+  function add(line:string[],width:number){
+    if(lines.length===max){clipped=true;return false;}
+    lines.push(line);widths.push(width);return true;
+  }
   for(const paragraph of text.split('\n')) {
-    if(full)break;
+    if(lines.length===max){clipped=true;break;}
     let line:string[]=[], span=0;
     for(const word of paragraph.match(/[^\s]+\s*|\s+/gu) ?? []) {
-      const chars=Array.from(word), w=chars.reduce((sum,c)=>sum+advance(c),0);
-      if(style.wrap && line.length && span+w>box.w) {
-        lines.push(line);widths.push(span);
-        if(lines.length===max){full=true;break;}
+      const chars=Array.from(word), wordWidth=chars.reduce((sum,c)=>sum+advance(c),0);
+      if(style.wrap && line.length && span+wordWidth>w && word.trim()){
+        if(!add(line,span))break;
         line=[];span=0;
       }
-      for(const c of chars) {
+      for(const c of chars){
         const next=advance(c);
-        if(span+next > box.w) {
-          if(!style.wrap){full=true;break;}
-          if(line.length){lines.push(line);widths.push(span);if(lines.length===max){full=true;break;}line=[];span=0;}
+        if(span+next>w){
+          if(!style.wrap){clipped=true;break;}
+          if(line.length){
+            if(!add(line,span))break;
+            line=[];span=0;
+          }
         }
         line.push(c);span+=next;
       }
-      if(full)break;
+      if(clipped)break;
     }
-    if(lines.length<max){lines.push(line);widths.push(span);}
-    if(lines.length===max)full=true;
+    if(lines.length<max)add(line,span);
+    if(clipped)break;
   }
-  if(full && lines.length && widths.at(-1)! > box.w-advance('…')) {
+  if(clipped&&lines.length&&widths.at(-1)!>w-advance('.')){
     const last=lines.length-1;
-    while(lines[last].length && widths[last]+advance('…')>box.w) widths[last]-=advance(lines[last].pop()!);
-    lines[last].push('…');widths[last]+=advance('…');
+    while(lines[last].length&&widths[last]+advance('.')>w)widths[last]-=advance(lines[last].pop()!);
+    lines[last].push('.');widths[last]+=advance('.');
   }
+  const glyphLines=lines.map(line=>line.map(c=>{
+    const face=glyphFont(c), glyph=face.map[c]??face.map[nfd(c)];
+    return {c,info:glyph??fallback.map['?'],ink:(glyph?face:fallback).mask};
+  }));
+  return {step,baseline,scale,weight,glyphLines,widths,advance,height:lines.length*step,ascent:asc*style.fontSize,descent:desc*style.fontSize};
+}
+
+export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:number;w:number;h:number},foreground:Ink,
+  style:BannerTypography,align:'left'|'center'|'right',opacity=1,plan?:Awaited<ReturnType<typeof measureBannerText>>) {
+  if(box.w<=0||box.h<=0||!input)return;
+  const {step,baseline,scale,weight,glyphLines,widths,advance,height,ascent,descent}=
+    plan??await measureBannerText(input,box.w,box.h,style);
+  const y0=(box.h-height)/2+baseline;
+  // CSS ink can overflow the line box at tight leading. We preserve that
+  // coverage (and antialiased effects) without allocating a larger canvas.
+  const above=Math.max(0,Math.ceil(ascent-y0))+style.outline+Math.max(0,style.shadowBlur-style.shadowY)*(style.shadowOpacity?1:0);
+  const below=Math.max(0,Math.ceil(y0+(glyphLines.length-1)*step+descent-box.h))+style.outline+
+    Math.max(0,style.shadowBlur+style.shadowY)*(style.shadowOpacity?1:0);
+  const originalY=box.y;
+  box={...box,y:originalY-above,h:box.h+above+below};
   const stride=box.w, mask=new Uint8Array(stride*box.h);
   const put=(x:number,y:number,alpha:number)=>{
     if(x>=0&&x<box.w&&y>=0&&y<box.h){const p=y*stride+x;if(alpha>mask[p])mask[p]=alpha;}
   };
-  let typeTop=Infinity,typeBottom=-Infinity;
-  const glyphLines=lines.map((line,l)=>line.map(c=>{
-    const face=glyphFont(c), glyph=face.map[c]??face.map[nfd(c)];
-    const info=glyph??fallback.map['?'];
-    if(info[3]&&info[4]){
-      typeTop=Math.min(typeTop,info[2]*scale+l*step);
-      typeBottom=Math.max(typeBottom,(info[2]+info[4])*scale+l*step);
-    }
-    return { c, info, ink:(glyph?face:fallback).mask };
-  }));
-  if(!Number.isFinite(typeTop))return;
-  const baseline=(box.h-(typeBottom-typeTop))/2-typeTop;
   const inverse=1/scale, shear=style.italic?.21:0;
   const fat=Math.max(0,(style.fontWeight-weight)*style.fontSize/12500);
   const thin=Math.max(0,(weight-style.fontWeight)*style.fontSize/16000);
@@ -321,7 +341,7 @@ export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:n
 
   for(let l=0;l<glyphLines.length;l++){
     let x=align==='right'?box.w-widths[l]:align==='center'?(box.w-widths[l])/2:0;
-    const lineBase=baseline+l*step;
+    const lineBase=y0+above+l*step;
     for(const {c,info,ink} of glyphLines[l]){
       const [,lx,ly,w,h,offset]=info;
       if(w&&h){

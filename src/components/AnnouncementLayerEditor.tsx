@@ -9,7 +9,8 @@ import { Input } from '@/components/ui/input';
 import { StudioSelect } from '@/components/ui/studio-select';
 import { Switch } from '@/components/ui/switch';
 import { BannerTextField } from './BannerTextField';
-import { bannerPhotoPreviewStyle, bannerPhotoShadowPreviewStyle, bannerTypePreviewStyle } from '@/lib/banner-preview';
+import { BannerPhotoCanvas } from './BannerPhotoCanvas';
+import { bannerTypePreviewStyle } from '@/lib/banner-preview';
 
 const kinds: Record<ArtworkLayer['kind'], string> = { rectangle: 'Rectangle', ellipse: 'Ellipse', text: 'Text', initials: 'Member initials', avatar: 'Profile picture', image: 'Image', diamond:'Diamond', triangle:'Triangle' };
 const controls = 'grid min-w-0 gap-1 text-sm';
@@ -166,9 +167,7 @@ export function AnnouncementLayerPreview({ layers, variables, avatarUrl, onMove,
           ...bannerTypePreviewStyle(options,canvasWidth),
           textAlign:layer.align??'center',
           justifyContent: layer.align === 'left' ? 'flex-start' : layer.align === 'right' ? 'flex-end' : 'center' }}>
-        {picture?(source?<>{Boolean(photo.shadow?.opacity)&&<span className="pointer-events-none absolute inset-0"
-          style={bannerPhotoShadowPreviewStyle(photo,canvasWidth)}/>}<img alt="" draggable={false} src={source} className="relative h-full w-full"
-          style={bannerPhotoPreviewStyle(photo,canvasWidth)}/></>:<span>{layer.kind==='avatar'?'AL':''}</span>):
+        {picture?(source?<BannerPhotoCanvas src={source} photo={photo} canvasWidth={canvasWidth} className="absolute inset-0 size-full"/>:<span>{layer.kind==='avatar'?'AL':''}</span>):
           layer.kind === 'initials' ? 'AL' : layer.kind === 'text' ? substituteArtworkVariables(layer.text ?? '', variables) : null}
       </div>;
     })}

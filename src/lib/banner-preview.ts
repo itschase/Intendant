@@ -27,18 +27,9 @@ export function bannerPhotoShadowPreviewStyle(photo:PhotoStyle, canvasWidth:numb
     boxShadow:px(x)+' '+px(y)+' '+px(sh.blur)+' '+px(sh.spread)+' '+bannerAlphaColor(sh.color,sh.opacity)};
 }
 
-export function bannerPhotoPreviewStyle(photo: PhotoStyle, canvasWidth: number): CSSProperties {
-  const pixels=(n:number)=>n/Math.max(1,canvasWidth)*100+'cqw';
-  const corner=bannerPhotoCorner(photo,canvasWidth);
-  // CSS blur and the lightweight Worker blur approximate the same design at canvas scale.
-  return {
-    objectFit:photo.fit==='stretch'?'fill':photo.fit, objectPosition:`${photo.focalX}% ${photo.focalY}%`,
-    borderRadius:corner, opacity:photo.opacity/100,
-    transform:`rotate(${photo.rotation}deg) scale(${photo.zoom/100})`,
-    transformOrigin:`${photo.focalX}% ${photo.focalY}%`,
-    border:photo.borderWidth?`${pixels(photo.borderWidth)} solid ${bannerAlphaColor(photo.borderColor,photo.borderOpacity??100)}`:undefined,
-    filter:`saturate(${(photo.saturation??100)/100}) contrast(${(photo.contrast??100)/100}) brightness(${photoBrightness(photo)}) blur(${pixels(photo.blur??0)})`,
-  };
+export function bannerPhotoFilter(photo:PhotoStyle,canvasWidth:number):string {
+  const blur=(photo.blur??0)/Math.max(1,canvasWidth)*100+'cqw';
+  return 'saturate('+((photo.saturation??100)/100)+') contrast('+((photo.contrast??100)/100)+') brightness('+photoBrightness(photo)+') blur('+blur+')';
 }
 
 export function bannerTypePreviewStyle(style: BannerTypography|undefined, canvasWidth:number): CSSProperties {

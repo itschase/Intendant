@@ -19,6 +19,8 @@ export interface AnnouncementArtworkSettings {
   layout: 'centered' | 'left' | 'right' | 'text-only';
   background: string;
   foreground: string;
+  titleColor?: string;
+  subtitleColor?: string;
   accent: string;
   accentOpacity?: number;
   textOrder?: 'title-first' | 'subtitle-first';
@@ -61,13 +63,14 @@ export const defaultAnnouncementArtwork: AnnouncementArtworkSettings = {
 
 export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSettings | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const { format, width, height, layout, background, foreground, accent, accentOpacity, textOrder, verticalAlign, textGap, inset, avatarScale, avatarGap, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, frame, titleStyle, subtitleStyle } = input as Record<string, unknown>;
+  const { format, width, height, layout, background, foreground, titleColor, subtitleColor, accent, accentOpacity, textOrder, verticalAlign, textGap, inset, avatarScale, avatarGap, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, frame, titleStyle, subtitleStyle } = input as Record<string, unknown>;
   if (typeof width !== 'number' || !Number.isInteger(width) || width < 320 || width > 1200 ||
       typeof height !== 'number' || !Number.isInteger(height) || height < 180 || height > 600 ||
       width * height > 600_000 ||
       (layout !== 'centered' && layout !== 'left' && layout !== 'right' && layout !== 'text-only') ||
       (format !== undefined && format !== 'webp' && format !== 'png') ||
-      !isHexColor(background) || !isHexColor(foreground) || !isHexColor(accent)) return null;
+      !isHexColor(background) || !isHexColor(foreground) || !isHexColor(accent) ||
+      (titleColor!==undefined&&!isHexColor(titleColor)) || (subtitleColor!==undefined&&!isHexColor(subtitleColor))) return null;
   if ((gradientEnd !== undefined && !isHexColor(gradientEnd)) ||
       (gradientDirection !== undefined && gradientDirection !== 'down' && gradientDirection !== 'right' && gradientDirection !== 'diagonal') ||
       (pattern !== undefined && pattern !== 'dots' && pattern !== 'grid' && pattern !== 'diagonal') ||
@@ -96,6 +99,7 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
   const custom = layers === undefined ? null : parseArtworkLayers(layers);
   if (layers !== undefined && !custom) return null;
   const settings:AnnouncementArtworkSettings = { format: format === 'png' ? 'png' : 'webp', width, height, layout, background, foreground, accent,
+    ...(titleColor===undefined?{}:{titleColor}), ...(subtitleColor===undefined?{}:{subtitleColor}),
     ...(accentOpacity===undefined ? {} : {accentOpacity}), ...(textGap===undefined ? {} : {textGap}),
     ...(inset===undefined ? {} : {inset}), ...(avatarScale===undefined ? {} : {avatarScale}), ...(avatarGap===undefined ? {} : {avatarGap}), ...(textOrder===undefined ? {} : {textOrder}), ...(verticalAlign===undefined ? {} : {verticalAlign}),
     ...(gradientEnd === undefined ? {} : { gradientEnd }), ...(edge === undefined ? {} : { edge }),
@@ -140,6 +144,10 @@ export function announcementPresetAvatarGeometry(card:AnnouncementArtworkSetting
   const defaultRadius=Math.min(card.height*(card.layout==='centered'?.15:.25),card.width*.12);
   const radius=Math.max(1,Math.floor(Math.min(defaultRadius*(card.avatarScale??100)/100,card.width*.22,(card.width-padding*2)*.25)));
   return {padding,radius};
+}
+
+export function announcementPresetTextColor(card:Pick<AnnouncementArtworkSettings,'titleColor'|'subtitleColor'|'foreground'>,line:'title'|'subtitle') {
+  return (line==='title'?card.titleColor:card.subtitleColor)??card.foreground;
 }
 
 export function announcementTextAlignment(card: AnnouncementArtworkSettings) {

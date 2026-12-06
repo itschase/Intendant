@@ -1,7 +1,7 @@
 import { photoDefaults, bannerTextDefaults, type BannerEvent } from '../../shared/announcement-design';
-import { paintBannerText, paintCanvasFrame, paintPhoto, radiusAlpha } from './announcement-design-render';
+import { measureBannerText, paintBannerText, paintCanvasFrame, paintPhoto, radiusAlpha } from './announcement-design-render';
 import type { BannerRaster } from './announcement-png-input';
-import { announcementPresetAvatarGeometry, announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
+import { announcementPresetAvatarGeometry, announcementPresetTextColor, announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
 import { substituteArtworkVariables, type ArtworkVariables } from '../../shared/announcement-layers';
 import { encodeAnnouncementWebp } from './announcement-webp';
 
@@ -189,8 +189,12 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     const subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height * scale / 63)), 2);
     const titleStyle=card.titleStyle??{...bannerTextDefaults,fontSize:Math.max(24,Math.floor(height*.12*scale))};
     const subtitleStyle=card.subtitleStyle??{...bannerTextDefaults,fontSize:Math.max(16,Math.floor(height*.065*scale)),fontWeight:400};
-    const titleHeight=input.title?(titleStyle.font!=='pixel' ? Math.min(Math.floor(height*.45),Math.max(titleStyle.fontSize,24)*1.25) : title.scale*7):0;
-    const subtitleHeight=input.subtitle?(subtitleStyle.font!=='pixel' ? Math.min(Math.floor(height*.32),Math.max(subtitleStyle.fontSize,16)*1.25) : subtitle.scale*7):0;
+    const [titlePlan,subtitlePlan]=await Promise.all([
+      input.title&&titleStyle.font!=='pixel'?measureBannerText(input.title,available,height*.45,titleStyle):undefined,
+      input.subtitle&&subtitleStyle.font!=='pixel'?measureBannerText(input.subtitle,available,height*.32,subtitleStyle):undefined,
+    ]);
+    const titleHeight=input.title?Math.ceil(titlePlan?.height??title.scale*7):0;
+    const subtitleHeight=input.subtitle?Math.ceil(subtitlePlan?.height??subtitle.scale*7):0;
     const lineGap = titleHeight&&subtitleHeight ? card.textGap??Math.max(10,Math.floor(height/16)) : 0;
     const textHeight = Math.floor(titleHeight+subtitleHeight+lineGap);
     const badgeOffset = hasBadge && layout === 'centered' ? radius * 2 + (textHeight ? gap : 0) : 0;
@@ -204,10 +208,11 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     const alignment = announcementTextAlignment(card);
     const textX = (size: number) => left + (alignment === 'right' ? available - size :
       alignment === 'center' ? Math.floor((available - size) / 2) : 0);
-    if(titleStyle.font!=='pixel')await paintBannerText(paint,input.title,{x:left,y:titleY,w:available,h:Math.floor(titleHeight)},foreground,titleStyle,alignment);
-    else draw(title, textX(title.width), titleY);
-    if(subtitleStyle.font!=='pixel')await paintBannerText(paint,input.subtitle??'',{x:left,y:subtitleY,w:available,h:Math.floor(subtitleHeight)},foreground,subtitleStyle,alignment);
-    else draw(subtitle, textX(subtitle.width), subtitleY);
+    const titleColor=rgb(announcementPresetTextColor(card,'title')),subtitleColor=rgb(announcementPresetTextColor(card,'subtitle'));
+    if(titlePlan)await paintBannerText(paint,input.title,{x:left,y:titleY,w:available,h:titleHeight},titleColor,titleStyle,alignment,1,titlePlan);
+    else if(input.title)draw(title,textX(title.width),titleY,titleColor);
+    if(subtitlePlan)await paintBannerText(paint,input.subtitle??'',{x:left,y:subtitleY,w:available,h:subtitleHeight},subtitleColor,subtitleStyle,alignment,1,subtitlePlan);
+    else if(input.subtitle)draw(subtitle,textX(subtitle.width),subtitleY,subtitleColor);
     if (hasBadge) {
       const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
       const y = layout === 'centered' ? startY - (textHeight ? gap : 0) - radius : Math.floor(height / 2);
@@ -249,7 +254,12 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
   }
   if (card.format === 'webp') {
     try {
-      const bytes = await encodeWebp(rgbaRows??rows, width, height, Boolean(rgbaRows), Boolean(input.background || input.avatar || Object.keys(input.imageLayers??{}).length));
+      const packedLayers=Boolean(Object.keys(input.imageLayers??{}).length);
+      const photographic=Boolean(input.background||input.avatar||packedLayers);
+      const extraPhotos=Boolean(card.layers?.some(layer=>layer.kind==='image'&&layer.assetId&&input.imageLayers?.[layer.assetId]));
+      const preferLossless=width*height<=250_000&&!extraPhotos&&
+        Boolean(input.background?(card.backgroundImage?.blur??0)>=6:input.avatar);
+      const bytes=await encodeWebp(rgbaRows??rows,width,height,Boolean(rgbaRows),photographic,preferLossless);
       return { filename: filename+'.webp', contentType: 'image/webp', bytes } as const;
     } catch {
       // Fall back in memory before making any Discord write.

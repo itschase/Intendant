@@ -37,7 +37,9 @@ it('reuses the viewer photo in exact preview only when the Worker had to use ini
   const renders=mount(true);
   fireEvent.click(await screen.findByRole('switch',{name:'Attach a generated banner'}));
   fireEvent.click(screen.getByRole('button',{name:'Render exact'}));
-  expect(await screen.findByAltText('Rendered announcement banner')).toBeInTheDocument();
+  const image=await screen.findByAltText('Rendered announcement banner');
+  expect(image).toBeInTheDocument();
+  expect(screen.getByRole('link',{name:'Download preview'})).toHaveAttribute('href',image.getAttribute('src'));
   expect(renders).toHaveLength(2);
   expect(renders[0]).not.toHaveProperty('previewAvatarPng');
   expect(renders[1]).toMatchObject({preview:true,previewAvatarPng:'cG5n'});
@@ -49,5 +51,20 @@ it('shows a downloadable render with an honest fallback notice when both photo r
   fireEvent.click(screen.getByRole('button',{name:'Render exact'}));
   expect(await screen.findByText(/this render uses initials/i)).toBeInTheDocument();
   expect(screen.getByRole('link',{name:'Download preview'})).toHaveAttribute('href','blob:test-banner');
+  expect(renders).toHaveLength(1);
+});
+
+it('automatically displays the exact downloadable bytes once the banner is visible',async()=>{
+  class VisibleObserver {
+    callback:(entries:{isIntersecting:boolean}[])=>void;
+    constructor(callback:VisibleObserver['callback']){this.callback=callback;}
+    observe(){this.callback([{isIntersecting:true}]);}
+    disconnect(){}
+  }
+  vi.stubGlobal('IntersectionObserver',VisibleObserver);
+  const renders=mount(false);
+  fireEvent.click(await screen.findByRole('switch',{name:'Attach a generated banner'}));
+  const rendered=await screen.findByAltText('Rendered announcement banner',{}, {timeout:2800});
+  expect(screen.getByRole('link',{name:'Download preview'})).toHaveAttribute('href',rendered.getAttribute('src'));
   expect(renders).toHaveLength(1);
 });
