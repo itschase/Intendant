@@ -22,6 +22,8 @@ jobs:
       - name: Check both lockfiles against the manifest
         run: npm run check:release-lockfiles
       - run: npm ci
+      - name: Check quota guard against unsafe configurations
+        run: node --test scripts/check-cloudflare-quota.test.mjs
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
