@@ -83,7 +83,7 @@ it('forks the exact older revision as a new unpublished draft without touching t
   expect(snapshot.templates.find(item=>item.id===original.id)?.draftPayload).toEqual(savedPayload);
   expect(snapshot.publications.filter(item=>item.templateId===copy.id)).toHaveLength(0);
   expect(snapshot.scheduledJobs.filter(item=>item.templateId===copy.id)).toHaveLength(0);
-  fireEvent.click(screen.getByRole('button',{name:/Source template/}));
+  fireEvent.click(screen.getByRole('button',{name:/^Source template/}));
   expect(classic()).toHaveValue('Keep my unsaved source changes');
   for(const call of [duplicate,update,publish,schedule,send,fetcher]) expect(call).not.toHaveBeenCalled();
 });
@@ -158,7 +158,7 @@ it('copies the whole unsaved editor into a separately named draft without saving
     messageMode:'classic',draftPayload:savedPayload,publishedVersion:2});
   expect(snapshot.publications.some(item=>item.templateId===copied.id)).toBe(false);
   expect(snapshot.scheduledJobs.some(item=>item.templateId===copied.id)).toBe(false);
-  fireEvent.click(screen.getByRole('button',{name:/Source template/}));
+  fireEvent.click(screen.getByRole('button',{name:/^Source template/}));
   expect(screen.getByRole('textbox',{name:'Template name'})).toHaveValue('Local source name');
   expect(screen.getByRole('textbox',{name:'Description'})).toHaveValue('Unsaved editor description');
   expect(screen.getByRole('combobox',{name:'Discord message mode'})).toHaveTextContent('Components V2');

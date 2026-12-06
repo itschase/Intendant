@@ -84,6 +84,7 @@ import { resolveLocalScheduleTime, validateScheduleInstant } from '../../shared/
 
 interface EmbedStudioViewProps {
   workspace: EmbedsWorkspaceResponse | null;
+  onUnsavedDraftsChange?: (guildId: string, count: number) => void;
   loading: boolean;
   error: string | null;
   selectedTemplateId: string | null;
@@ -373,12 +374,70 @@ const sendDiagnostics: Record<string, SendDiagnostic> = {
 };
 type SendFeedback = { isTest: boolean; target: string; version: number; code?: string; error?: string };
 
+type StudioUnsavedDraft = { id: string; scope: string; version: string; name: string };
+
+function savedStudioEditor(template: EmbedTemplateRecord): StudioEditorDraft {
+  return {
+    name: template.name,
+    description: template.description ?? '',
+    category: template.category,
+    messageMode: template.messageMode,
+    draftPayload: template.draftPayload,
+    sampleVars: template.draftSampleVars,
+    changeNote: '',
+  };
+}
+
 export function EmbedStudioView(props: EmbedStudioViewProps) {
   // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
   const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
   const [publicationHistory, setPublicationHistory] = useState(defaultPublicationHistory);
   const [scheduleRevisions, setScheduleRevisions] = useState<Record<string, string>>({});
   const { workspace, loading, error, onRefresh } = props;
+  const [discardDraft, setDiscardDraft] = useState<StudioUnsavedDraft | null>(null);
+  const discardDraftTrigger = useRef<HTMLButtonElement>(null);
+  const draftTrayHeading = useRef<HTMLDivElement>(null);
+  const [resumeTemplateId, setResumeTemplateId] = useState<string | null>(null);
+  const workspaceGuildId = workspace?.guild.id;
+  const workspaceTemplates = workspace?.templates;
+  const unsavedDrafts = useMemo(() => (workspaceTemplates ?? []).flatMap(template => {
+    const scope = `${workspaceGuildId}:${template.id}`;
+    const local = localDrafts[scope];
+    if (!local || local.version !== template.updatedAt ||
+      JSON.stringify(local.draft) === JSON.stringify(savedStudioEditor(template))) return [];
+    return [{ id: template.id, scope, version: local.version, name: local.draft.name.trim() || template.name }];
+  }), [localDrafts, workspaceGuildId, workspaceTemplates]);
+  const hasUnsavedDrafts = unsavedDrafts.length > 0;
+  const reportUnsaved = props.onUnsavedDraftsChange;
+  const unsavedCount = unsavedDrafts.length;
+  useEffect(() => {
+    if (workspaceGuildId && reportUnsaved) reportUnsaved(workspaceGuildId,unsavedCount);
+  }, [reportUnsaved, workspaceGuildId, unsavedCount]);
+  useEffect(() => () => {
+    if (workspaceGuildId && reportUnsaved) reportUnsaved(workspaceGuildId,0);
+  }, [reportUnsaved, workspaceGuildId]);
+  const matchedDiscard = unsavedDrafts.find(item => item.scope === discardDraft?.scope && item.version === discardDraft?.version);
+  useEffect(() => {
+    if (!hasUnsavedDrafts) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true; // Legacy browser fallback; the browser controls the prompt.
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedDrafts]);
+
+  function discardLocalDraft() {
+    if (!matchedDiscard) return;
+    const { scope, version } = matchedDiscard;
+    setLocalDrafts(current => {
+      if (current[scope]?.version !== version) return current;
+      const next = {...current};
+      delete next[scope];
+      return next;
+    });
+    setDiscardDraft(null);
+  }
 
   if (loading && !workspace) {
     return (
@@ -430,14 +489,11 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
 
   const scope = `${workspace.guild.id}:${activeTemplate?.id ?? 'none'}`;
   const version = activeTemplate?.updatedAt ?? '';
-  const savedEditor: StudioEditorDraft = {
-    name: activeTemplate?.name ?? '',
-    description: activeTemplate?.description ?? '',
-    category: activeTemplate?.category ?? 'custom',
-    messageMode: activeTemplate?.messageMode ?? 'classic',
-    draftPayload: activeTemplate?.draftPayload ?? { content:'', embeds:[makeBlankClassicEmbed()], linkButtons:[], attachments:[], componentsV2:[] },
-    sampleVars: activeTemplate?.draftSampleVars ?? { 'server.name':workspace.guild.name, 'server.id':workspace.guild.id, 'timestamp.iso':new Date().toISOString() },
-    changeNote: '',
+  const savedEditor: StudioEditorDraft = activeTemplate ? savedStudioEditor(activeTemplate) : {
+    name:'', description:'', category:'custom', messageMode:'classic',
+    draftPayload: { content:'', embeds:[makeBlankClassicEmbed()], linkButtons:[], attachments:[], componentsV2:[] },
+    sampleVars: { 'server.name':workspace.guild.name, 'server.id':workspace.guild.id, 'timestamp.iso':new Date().toISOString() },
+    changeNote:'',
   };
   const local = localDrafts[scope];
   const editor = local?.version === version ? local.draft : savedEditor;
@@ -449,28 +505,58 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     });
   }
 
-  return (
+  return <>
     <EmbedStudioBody
       key={`${scope}:${version}`}
+      unsavedDrafts={unsavedDrafts}
+      draftTrayHeading={draftTrayHeading}
+      onDiscardDraft={(draft, trigger) => { discardDraftTrigger.current=trigger; setDiscardDraft(draft); }}
+      onResumeDraft={draft => { setResumeTemplateId(draft.id); props.onSelectTemplate(draft.id); }}
+      focusResumedDraft={resumeTemplateId !== null && resumeTemplateId === activeTemplate?.id}
+      onResumeFocused={setResumeTemplateId}
       editor={editor}
       updateEditor={updateEditor}
       publicationHistory={publicationHistory}
       setPublicationHistory={setPublicationHistory}
       scheduleRevisionChoice={scheduleRevisions[scope] ?? 'latest'}
       onScheduleRevisionChange={(choice) => setScheduleRevisions(prev => ({ ...prev, [scope]: choice }))}
-      hasLocalEdits={local?.version === version && JSON.stringify(editor) !== JSON.stringify(savedEditor)}
+      hasLocalEdits={unsavedDrafts.some(item => item.scope === scope)}
       {...props}
       workspace={workspace}
       filteredTemplates={filteredTemplates}
       activeTemplate={activeTemplate}
     />
-  );
+    <AlertDialog open={discardDraft !== null} onOpenChange={open=>{if (!open) setDiscardDraft(null);}}>
+      <AlertDialogContent onCloseAutoFocus={event=>{
+        event.preventDefault();
+        if (discardDraftTrigger.current?.isConnected) discardDraftTrigger.current.focus();
+        else draftTrayHeading.current?.focus();
+      }}>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Discard unsaved draft changes?</AlertDialogTitle>
+          <AlertDialogDescription>{matchedDiscard
+            ? `This removes unsaved edits to “${matchedDiscard.name}” from this editor. The saved draft and published revisions do not change.`
+            : 'These unsaved edits are no longer active.'}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep edits</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" disabled={!matchedDiscard} onClick={discardLocalDraft}>Discard local edits</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  </>;
 }
 
 function EmbedStudioBody({
   workspace,
   filteredTemplates,
   activeTemplate,
+  unsavedDrafts,
+  draftTrayHeading,
+  onDiscardDraft,
+  onResumeDraft,
+  focusResumedDraft,
+  onResumeFocused,
   editor,
   updateEditor,
   publicationHistory,
@@ -510,6 +596,12 @@ function EmbedStudioBody({
   workspace: EmbedsWorkspaceResponse;
   filteredTemplates: EmbedTemplateRecord[];
   activeTemplate: EmbedTemplateRecord | null;
+  unsavedDrafts: StudioUnsavedDraft[];
+  draftTrayHeading: React.RefObject<HTMLDivElement | null>;
+  onDiscardDraft: (draft: StudioUnsavedDraft, trigger: HTMLButtonElement) => void;
+  onResumeDraft: (draft: StudioUnsavedDraft) => void;
+  focusResumedDraft: boolean;
+  onResumeFocused: (id: null) => void;
   editor: StudioEditorDraft;
   updateEditor: (update: (draft: StudioEditorDraft) => StudioEditorDraft) => void;
   publicationHistory: PublicationHistoryView;
@@ -519,6 +611,12 @@ function EmbedStudioBody({
   hasLocalEdits: boolean;
 }) {
   const { name, description, category, messageMode, draftPayload, sampleVars, changeNote } = editor;
+  const templateNameField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!focusResumedDraft) return;
+    templateNameField.current?.focus();
+    onResumeFocused(null);
+  }, [focusResumedDraft, onResumeFocused]);
   function setField<K extends keyof StudioEditorDraft>(key: K, update: SetStateAction<StudioEditorDraft[K]>) {
     updateEditor(draft => ({ ...draft, [key]: typeof update === 'function' ? update(draft[key]) : update }));
   }
@@ -1270,7 +1368,7 @@ function EmbedStudioBody({
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <CardTitle className="text-[17px] font-semibold">Message library</CardTitle>
+              <CardTitle ref={draftTrayHeading} tabIndex={-1} role="heading" aria-level={2} className="text-[17px] font-semibold">Message library</CardTitle>
               <CardDescription className="text-sm">
                 {workspace.templates.length} templates stored for {workspace.guild.name}
               </CardDescription>
@@ -1296,6 +1394,21 @@ function EmbedStudioBody({
           </div>
         </CardHeader>
         <CardContent>
+          {unsavedDrafts.length > 0 && <section aria-label="Unsaved drafts" className="mb-4 grid gap-2 rounded-md border border-border bg-muted/20 p-3">
+            <p role="status" className="text-sm font-medium">{unsavedDrafts.length} unsaved {unsavedDrafts.length===1?'draft':'drafts'} in this Studio</p>
+            <p className="text-xs text-muted-foreground">These edits are only in this open Studio. Save before leaving. Your browser may warn you before a reload or close.</p>
+            <ul className="grid gap-2">
+              {unsavedDrafts.map(draft => <li key={draft.scope} className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                <span className="min-w-0 break-words text-sm">{draft.name}{activeTemplate?.id===draft.id?' (open)':''}</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeTemplate?.id!==draft.id && <Button type="button" size="sm" variant="outline"
+                    aria-label={`Resume draft: ${draft.name}`} onClick={()=>onResumeDraft(draft)}>Resume draft</Button>}
+                  <Button type="button" size="sm" variant="ghost" disabled={mutating}
+                    aria-label={`Discard edits: ${draft.name}`} onClick={event=>onDiscardDraft(draft,event.currentTarget)}>Discard edits</Button>
+                </div>
+              </li>)}
+            </ul>
+          </section>}
           {filteredTemplates.length === 0 ? (
             <p className="text-sm text-muted-foreground">
               No templates match the current filter. Create a template or toggle archived view.
@@ -1410,6 +1523,7 @@ function EmbedStudioBody({
                     <Label htmlFor="tpl-name-input">Template name</Label>
                     <Input
                       id="tpl-name-input"
+                      ref={templateNameField}
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                     />

@@ -357,6 +357,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
               user_id: '500000000000000001',
               target_id: '111111111111111111',
               reason: 'Updated bot role hierarchy',
+              changes: [{ key: 'permissions', old_value: '8192', new_value: '8' }, { key: 'name', old_value: 'Old synthetic role' }],
             },
           ],
           users: [
@@ -2342,7 +2343,12 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       env,
     );
     expect(auditOk.status).toBe(200);
-    expect(await auditOk.json()).toMatchObject({ status: 'available', entries: [expect.objectContaining({ id: '880000000000000001' })] });
+    const auditResult = await auditOk.json() as { status: string; entries: Array<Record<string, unknown>> };
+    expect(auditResult).toMatchObject({ status: 'available', entries: [{
+      id: '880000000000000001',
+      rolePermissionDelta: { granted: ['Administrator'], removed: ['Manage Messages'], otherBitsChanged: false },
+    }] });
+    expect(auditResult.entries[0]).not.toHaveProperty('changes');
 
     discordAuditLogStatusOverride = 403;
     const auditMissing = await handler.fetch(

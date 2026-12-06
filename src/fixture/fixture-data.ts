@@ -928,6 +928,7 @@ export const FIXTURE_DISCORD_AUDIT_LOGS: Record<string, DiscordNativeAuditRespon
         actorLabel: 'Alder Owner (Fixture)',
         targetId: '100000000000000102',
         reason: 'Adjusted Moderator thread permissions (simulated)',
+        rolePermissionDelta: { granted: ['Manage Threads'], removed: ['Manage Messages'], otherBitsChanged: false },
         createdAt: '2026-12-04T17:10:00Z',
       },
       {
