@@ -3071,6 +3071,26 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     // 7. Bot profile update calls PATCH /guilds/{id}/members/@me + read-back verification + blocks without Admin
     const tinyPngDataUri =
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=';
+
+    // Private Studio media must go through current server authorization, even
+    // in a browser that could have loaded the same URL before switching account.
+    const mediaBase = `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/media`;
+    const uploaded = await handler.fetch(new Request(mediaBase, {
+      method: 'POST',
+      headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
+        'X-CSRF-Token': alice.csrfToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Fixture media', kind: 'attachment', dataUri: tinyPngDataUri }),
+    }), env);
+    expect(uploaded.status, await uploaded.clone().text()).toBe(201);
+    const media = await uploaded.json() as { asset: { id: string; publicUrl: string | null } };
+    const privateUrl = mediaBase + '/' + encodeURIComponent(media.asset.id) + '/content';
+    const privateMedia = (cookie?: string) => handler.fetch(new Request(privateUrl, { headers: cookie ? { Cookie: cookie } : {} }), env);
+    const authorizedMedia = await privateMedia(alice.sessionCookie);
+    expect(authorizedMedia.status).toBe(200);
+    expect(authorizedMedia.headers.get('cache-control')).toBe('private, no-store');
+    expect((await privateMedia()).status).toBe(401);
+    expect((await privateMedia(bob.sessionCookie)).status).toBe(403);
+
     const botProfileOk = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/appearance`, {
         method: 'PATCH',
