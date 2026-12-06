@@ -124,6 +124,16 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const url = new URL(request.url);
       const { pathname } = url;
 
+      // URL preserves malformed percent sequences. Reject them before any
+      // route decodes an ID or token, without changing valid route matching.
+      if (pathname.startsWith('/api/') && pathname.includes('%')) {
+        try {
+          decodeURI(pathname);
+        } catch {
+          return errorResponse(400, 'Invalid URL path encoding.', 'INVALID_PATH_ENCODING');
+        }
+      }
+
       if (pathname === communityIntakePath && request.method === 'POST') {
         return handleCommunityIngest(request, env, deps.nowMs, {
           waitUntil: ctx?.waitUntil ? (promise) => ctx.waitUntil(promise) : undefined,

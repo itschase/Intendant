@@ -691,7 +691,7 @@ export async function handleServeGuildMediaContent(
       headers: {
         'Content-Type': row.content_type ?? 'image/png',
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'private, max-age=3600',
+        'Cache-Control': 'private, no-store',
       },
     });
   }

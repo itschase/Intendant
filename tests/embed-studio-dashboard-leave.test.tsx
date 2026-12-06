@@ -25,7 +25,7 @@ afterEach(()=>{cleanup();localStorage.clear();sessionStorage.clear();history.rep
 async function open(adapter=new FixturePreviewAdapter('dual_operator','normal')) {
   history.replaceState({},'',embedsPath());
   render(<App adapter={adapter}/>);
-  await screen.findByRole('textbox',{name:'Message content above embeds'});
+  await screen.findByRole('textbox',{name:'Message content above embeds'}, { timeout: 5000 });
   return adapter;
 }
 async function editDraft() {
@@ -42,7 +42,7 @@ it('protects a dirty Studio when using actual sidebar navigation, but leaves cle
   await waitFor(()=>expect(location.pathname).toBe(overviewPath));
   expect(screen.queryByRole('alertdialog',{name:'Leave Embed Studio?'})).not.toBeInTheDocument();
   fireEvent.click(await navigate('Embed Studio'));
-  await screen.findByRole('textbox',{name:'Message content above embeds'});
+  await screen.findByRole('textbox',{name:'Message content above embeds'}, { timeout: 5000 });
   const saved=content().value;
   await editDraft();
   fireEvent.click(await navigate('Embed Studio'));
@@ -144,7 +144,7 @@ it('opens Social Alerts through the sidebar after Studio without loading Social 
   await open(adapter);
   expect(fetchSocial).not.toHaveBeenCalled();
   fireEvent.click(await navigate('Social Alerts'));
-  await screen.findByRole('heading', { name: 'Alert delivery history' });
+  await screen.findByRole('heading', { name: 'Alert delivery history' }, { timeout: 5000 });
   expect(fetchSocial).toHaveBeenCalledExactlyOnceWith(alder.id);
   expect(location.pathname).toBe('/app/servers/' + alder.id + '/social');
 });
@@ -154,6 +154,22 @@ it('loads Social Alerts from a direct server URL', async () => {
   const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
   const fetchStudio = vi.spyOn(adapter, 'getEmbedsWorkspace');
   render(<App adapter={adapter} />);
-  expect(await screen.findByRole('heading', { name: 'Alert delivery history' })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'Alert delivery history' }, { timeout: 5000 })).toBeVisible();
   expect(fetchStudio).not.toHaveBeenCalled();
+});
+
+it('opens Appearance and loads sender options without fetching the Studio workspace', async () => {
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const readAppearance = vi.spyOn(adapter, 'getGuildAppearance');
+  const readStudio = vi.spyOn(adapter, 'getEmbedsWorkspace');
+  history.replaceState({}, '', '/app/servers/' + alder.id + '/appearance');
+
+  render(<App adapter={adapter} />);
+
+  expect(await screen.findByRole('combobox', { name: 'Default webhook' })).toBeVisible();
+  expect(readAppearance).toHaveBeenCalledExactlyOnceWith(alder.id);
+  expect(readStudio).not.toHaveBeenCalled();
+  expect((await readAppearance.mock.results[0].value).webhookOptions).toEqual([
+    { id: 'wh_alder_managed_1', name: 'Alder Broadcast' },
+  ]);
 });

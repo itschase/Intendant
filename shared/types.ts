@@ -527,6 +527,7 @@ export interface GuildAppearanceResponse {
   };
   senderProfiles: SenderProfileRecord[];
   mediaAssets: GuildMediaAsset[];
+  webhookOptions?: Array<Pick<GuildWebhookRecord, 'id' | 'name'>>;
   discordFieldNotice: string;
 }
 

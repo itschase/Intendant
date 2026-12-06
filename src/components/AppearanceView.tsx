@@ -20,7 +20,6 @@ import type {
   AppearanceSurfaceStyle,
   GuildAppearanceResponse,
   GuildAppearanceSettings,
-  GuildWebhookRecord,
 } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -57,7 +56,6 @@ import { formatLocalTime } from '@/lib/audit-format';
 
 interface AppearanceViewProps {
   appearance: GuildAppearanceResponse | null;
-  webhooks?: GuildWebhookRecord[];
   loading: boolean;
   saving: boolean;
   error: string | null;
@@ -176,7 +174,6 @@ export function AppearanceView(props: AppearanceViewProps) {
 
 function AppearanceViewBody({
   appearance,
-  webhooks = [],
   loading,
   saving,
   actionError,
@@ -656,7 +653,7 @@ function AppearanceViewBody({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Any webhook</SelectItem>
-                    {webhooks.map((w) => (
+                    {(appearance.webhookOptions ?? []).map((w) => (
                       <SelectItem key={w.id} value={w.id}>
                         {w.name}
                       </SelectItem>

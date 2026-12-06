@@ -18,10 +18,10 @@ export async function runAnnouncementTick(env: Env, fetcher: FetchLike = fetch, 
 /** A verified intake event can wake only its own explicitly managed guild. */
 export async function runGuildAnnouncementTick(env: Env, guildId: string, fetcher: FetchLike = fetch, now = Date.now()) {
   if (env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' || !isManagedAnnouncementGuild(env, guildId)) return false;
-  return runScopedAnnouncementTick(env, fetcher, now, [guildId]);
+  return runScopedAnnouncementTick(env, fetcher, now, [guildId], guildId);
 }
 
-async function runScopedAnnouncementTick(env: Env, fetcher: FetchLike, now: number, scopedGuilds: string[]) {
+async function runScopedAnnouncementTick(env: Env, fetcher: FetchLike, now: number, scopedGuilds: string[], liveGuild?: string) {
   const startedAt = performance.now();
   // Use measured elapsed time with the tick's logical wall-clock origin.
   const currentTime = () => now + Math.ceil(Math.max(0, performance.now() - startedAt));
@@ -51,12 +51,29 @@ async function runScopedAnnouncementTick(env: Env, fetcher: FetchLike, now: numb
     JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1 AND r.id = 'announcement-' || r.kind
     WHERE d.status = 'pending' AND d.next_attempt_at <= ? AND d.queued_at >= ? AND ${guildClause('d.guild_id')}
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
+    AND NOT EXISTS (SELECT 1 FROM announcement_deliveries sending WHERE sending.guild_id = d.guild_id AND sending.status = 'sending')
     GROUP BY d.guild_id ORDER BY MIN(d.queued_at) LIMIT ${pendingGuildBatchSize}`)
     .bind(now, now - announcementFreshnessMs, ...guildBinds, now).all<{ guild_id: string }>();
   let saturated = work.results.length === announcementWorkBatchSize || pending.results.length === pendingGuildBatchSize;
+  let attemptedAny = false;
   for (const { guild_id } of pending.results) {
     const attempted = await dispatchGuildAnnouncements(env, guild_id, fetcher, now, currentTime);
+    attemptedAny ||= attempted > 0;
     saturated ||= attempted === announcementDeliveryBatchSize;
+  }
+  if (liveGuild && attemptedAny && !saturated) {
+    // A later request can queue work while this request is awaiting Discord.
+    // Its wake cannot take the guild's send slot. Recheck after releasing it;
+    // the wake coordinator permits at most two passes for backlog alone.
+    const recheckAt = currentTime();
+    const moreReady = await db.prepare(`SELECT 1 FROM announcement_deliveries d
+      JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
+      JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1 AND r.id = 'announcement-' || r.kind
+      WHERE d.guild_id = ? AND d.status = 'pending' AND d.next_attempt_at <= ? AND d.queued_at >= ?
+      AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
+      AND NOT EXISTS (SELECT 1 FROM announcement_deliveries sending WHERE sending.guild_id = d.guild_id AND sending.status = 'sending')
+      LIMIT 1`).bind(liveGuild, recheckAt, recheckAt - announcementFreshnessMs, recheckAt).first();
+    return Boolean(moreReady);
   }
   return saturated;
 }

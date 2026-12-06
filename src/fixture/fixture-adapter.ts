@@ -673,13 +673,18 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     return result;
   }
 
+  private appearanceSnapshot(appearance: GuildAppearanceResponse, guildId: string): GuildAppearanceResponse {
+    const webhookOptions = (this.embedsByGuild[guildId]?.webhooks ?? []).map(({ id, name }) => ({ id, name }));
+    return deepClone({ ...appearance, webhookOptions });
+  }
+
   async getGuildAppearance(guildId: string): Promise<GuildAppearanceResponse> {
     this.assertGuildAllowed(guildId);
     const app = this.appearanceByGuild[guildId];
     if (!app) {
       throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
     }
-    return deepClone(app);
+    return this.appearanceSnapshot(app, guildId);
   }
 
   async updateGuildAppearance(
@@ -783,7 +788,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
         updatedAt: new Date().toISOString(),
       };
     }
-    return deepClone(current);
+    return this.appearanceSnapshot(current, guildId);
   }
 
   async resetGuildAppearance(guildId: string): Promise<GuildAppearanceResponse> {
@@ -805,7 +810,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       updatedByUserId: FIXTURE_PERSONAS[this.personaId].user.id,
       updatedAt: new Date().toISOString(),
     };
-    return deepClone(current);
+    return this.appearanceSnapshot(current, guildId);
   }
 
   // --- Embed Studio, Webhooks, Sender Profiles & Media ---

@@ -126,13 +126,13 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     await persistCommunityMemberEvent(env, replayed ? { ...event, replayed: true } : event, at, true);
   }
 
-  async function signedIntake(event: CommunityEvent, settings: Env, dispatcher = fetcher) {
+  async function signedIntake(event: CommunityEvent, settings: Env, dispatcher = fetcher, at = start) {
     const key = await deriveCommunityGuildKey(intakeRoot, event.guildId);
-    const signed = await signCommunityEvent(event, key, start);
+    const signed = await signCommunityEvent(event, key, at);
     const pending: Promise<unknown>[] = [];
     const response = await handleCommunityIngest(new Request('https://fixture.example/api/internal/community/events', {
       method: 'POST', ...signed,
-    }), settings, start, { fetcher: dispatcher, waitUntil: (promise) => pending.push(promise) });
+    }), settings, at, { fetcher: dispatcher, waitUntil: (promise) => pending.push(promise) });
     expect(response.status).toBe(204);
     await Promise.all(pending);
     return pending.length;
@@ -151,6 +151,47 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       attempt_count: 1, discord_message_id: expect.stringMatching(/^7[0-9]{17}$/),
     };
   }
+
+
+  it('drains work accepted while another request holds the guild send slot', async () => {
+    const active = { ...env, COMMUNITY_INGEST_ROOT: intakeRoot };
+    const makeJoin = (seq: number, at = start) => normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_MEMBER_ADD', s: seq,
+      d: { guild_id: guild, user: { id: member(seq), username: 'FixtureMember' + seq },
+        joined_at: new Date(at).toISOString(), pending: false },
+    }, 'overlap-fixture', at)!;
+    let enterSend!: () => void;
+    let releaseSend!: () => void;
+    const sending = new Promise<void>((resolve) => { enterSend = resolve; });
+    const released = new Promise<void>((resolve) => { releaseSend = resolve; });
+    let blocked = false;
+    let discordReads = 0;
+    const delayed: FetchLike = async (input, init) => {
+      if (!init?.method || init.method === 'GET') discordReads++;
+      if (!blocked && init?.method === 'POST' && String(input).endsWith('/messages')) {
+        blocked = true;
+        enterSend();
+        await released;
+      }
+      return fetcher(input, init);
+    };
+    const first = signedIntake(makeJoin(101), active, delayed);
+    try {
+      await sending;
+      const readsAtClaim = discordReads;
+      expect(await signedIntake(makeJoin(102, start + 1), active, delayed, start + 1)).toBe(1);
+      expect(discordReads).toBe(readsAtClaim);
+      expect(posts).toHaveLength(0);
+    } finally {
+      releaseSend();
+      await first;
+    }
+    expect(posts).toHaveLength(2);
+    const deliveries = await receipts();
+    expect(deliveries).toEqual([accepted('join', 101, start), { ...accepted('join', 102, start), attempted_at: expect.any(Number) }]);
+    expect(Number(deliveries[1].attempted_at)).toBeGreaterThan(start);
+    expect(unexpectedDiscordCalls).toEqual([]);
+  });
 
   it('recovers only eligible timestamped announcements when a replay drains', async () => {
     const replay = (type: string, sequence: number, subject: number, fields: Record<string, unknown> = {}) =>

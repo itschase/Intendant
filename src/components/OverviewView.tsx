@@ -7,10 +7,8 @@ import {
   IconUsers as Users,
 } from '@tabler/icons-react';
 import type { AuditRecord, GuildDetail, NavTab } from '../../shared/types';
-import {
-  buildDiscordGuildBannerUrl,
-  GuildAvatar,
-} from '@/components/GuildAvatar';
+import { GuildAvatar } from '@/components/GuildAvatar';
+import { buildDiscordGuildBannerUrl } from '@/lib/discord-urls';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { AspectRatio } from '@/components/ui/aspect-ratio';
 import { Button } from '@/components/ui/button';

@@ -514,12 +514,12 @@ export function SetupView({
               Announcement delivery
             </h2>
             <p className="text-sm text-muted-foreground">
-              A successful bot check does not confirm delivery. Check event intake and channel delivery in Announcements.
+              Check why a welcome, goodbye, boost, or ban message didn’t post.
             </p>
           </div>
           <Button variant="outline" size="sm" className="w-fit shrink-0" asChild>
-            <a href={buildDashboardPath({ guildId: detail.guild.id, tab: 'announcements' })}>
-              Open Announcements
+            <a href={buildDashboardPath({ guildId: detail.guild.id, tab: 'issues' }) + '#announcement-delivery'}>
+              View delivery issues
             </a>
           </Button>
         </section>
