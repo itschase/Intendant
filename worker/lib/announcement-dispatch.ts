@@ -17,7 +17,9 @@ import { renderAnnouncementArtwork } from './announcement-artwork';
 import { safeAnnouncementMemberName } from '../../shared/community-events';
 
 /** Drain a bounded batch for an explicitly enabled guild. Safe to invoke concurrently. */
-export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetcher: FetchLike = fetch, now = Date.now()) {
+export async function dispatchGuildAnnouncements(
+  env: Env, guildId: string, fetcher: FetchLike = fetch, now = Date.now(), currentTime = Date.now,
+) {
   const { DB: db } = env;
   const pending = await db.prepare(`SELECT d.*, r.kind, r.name, r.published_by, e.member_json, e.observed_at FROM announcement_deliveries d
     LEFT JOIN community_event_inbox e ON e.guild_id = d.guild_id AND e.event_key = d.event_key AND e.subject_id = d.subject_id
@@ -126,7 +128,8 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
       attachments: attachment ? [attachment] : undefined,
     }, fetcher);
     if (!sent.ok && sent.kind === 'rate_limited') {
-      const retryAt = now + Math.ceil(Math.max(1, sent.retryAfterSeconds ?? 60) * 1000);
+      // Discord's delay starts at the response, not the tick that began the send.
+      const retryAt = Math.max(now, currentTime()) + Math.ceil(Math.max(1, sent.retryAfterSeconds ?? 60) * 1000);
       await db.batch([
         db.prepare(`UPDATE announcement_deliveries SET status = ?, error_code = ?, next_attempt_at = ?
           WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'sending'`)

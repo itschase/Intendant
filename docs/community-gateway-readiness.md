@@ -25,3 +25,8 @@ The managed Gateway gives each eligible departure its own 30-second window to pa
 The in-memory wake is an optimization, not a receipt or a retry guarantee. Durable due times stay in D1, and periodic recovery still handles restarts, interrupted timers, bounded queue backlogs, and provider retry timing.
 
 Reproduce locally with `npm test -- tests/announcement-departure-wake.test.ts`. No Discord post or rollout change is required.
+## Retry evidence
+
+When Discord explicitly returns HTTP 429, Intendant measures the wait from receipt of the response. Its per-delivery retry and guild cooldown use the same deadline. Work caused by a different member event cannot bypass an active cooldown. A timeout or a response that leaves acceptance uncertain is not a 429 and is not treated as permission to retry. See the [Discord rate-limit contract](https://docs.discord.com/developers/topics/rate-limits#exceeding-a-rate-limit).
+
+The local member-announcement test uses a mock response arriving 2.5 seconds into a delivery attempt with a 1-second Retry-After. The expected deadline is 3.5 seconds from the start, and a new event cannot dispatch before that deadline. No live Discord message is needed.

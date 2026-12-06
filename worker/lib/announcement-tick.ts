@@ -6,6 +6,9 @@ import type { FetchLike } from './discord-api';
 
 export async function runAnnouncementTick(env: Env, fetcher: FetchLike = fetch, now = Date.now()) {
   if (env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true') return;
+  const startedAt = performance.now();
+  // Use measured elapsed time with the tick's logical wall-clock origin.
+  const currentTime = () => now + Math.ceil(Math.max(0, performance.now() - startedAt));
   const { DB: db } = env;
   const scope = env.COMMUNITY_GATEWAY_GUILD_ID ?? null;
   await db.prepare(`UPDATE announcement_deliveries SET status = 'cancelled', error_code = 'EVENT_EXPIRED'
@@ -31,5 +34,5 @@ export async function runAnnouncementTick(env: Env, fetcher: FetchLike = fetch, 
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
     GROUP BY d.guild_id ORDER BY MIN(d.queued_at) LIMIT 3`)
     .bind(now, now - announcementFreshnessMs, scope, scope, now).all<{ guild_id: string }>();
-  for (const { guild_id } of pending.results) await dispatchGuildAnnouncements(env, guild_id, fetcher, now);
+  for (const { guild_id } of pending.results) await dispatchGuildAnnouncements(env, guild_id, fetcher, now, currentTime);
 }

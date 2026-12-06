@@ -3,7 +3,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import { URL as NodeURL } from 'node:url';
 import { Miniflare } from 'miniflare';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bannerInlineTemplateId, bannerPlainDraft } from '../shared/announcement-design';
 import { departureCorrelationMs, type AnnouncementEventKind } from '../shared/announcement-events';
 import { normalizeCommunityDispatch } from '../shared/community-events';
@@ -193,6 +193,41 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     ]);
     expect(posts.map(({ channel }) => channel)).toEqual([privateChannel, privateChannel, welcomeChannel, welcomeChannel]);
     expect(unexpectedDiscordCalls).toEqual([]);
+  });
+
+  it('anchors a definite Discord 429 to response receipt, even when an event wakes dispatch early', async () => {
+    let elapsed = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed);
+    let rejectedPosts = 0;
+    try {
+      await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });
+      await runAnnouncementTick(env, async (input, init) => {
+        if (init?.method !== 'POST') return fetcher(input, init);
+        rejectedPosts++;
+        // Model Discord replying 2.5 seconds after the tick started, and
+        // asking the caller to wait one more second from that reply.
+        elapsed = 2_500;
+        return Response.json({ retry_after: 1 }, { status: 429, headers: { 'Retry-After': '1' } });
+      }, start);
+      const retry = await db.prepare('SELECT status,next_attempt_at,attempt_count FROM announcement_deliveries WHERE guild_id=?')
+        .bind(guild).first();
+      expect(retry).toEqual({ status: 'pending', next_attempt_at: start + 3_500, attempt_count: 1 });
+      expect(await db.prepare('SELECT retry_at FROM announcement_guild_backoff WHERE guild_id=?').bind(guild).first())
+        .toEqual({ retry_at: start + 3_500 });
+
+      await frame('GUILD_MEMBER_ADD', 2, 2, start + 2_600, { joined_at: rootTime, pending: false });
+      await wake(start + 2_600);
+      await wake(start + 3_499);
+      expect(posts).toEqual([]);
+      await wake(start + 3_500);
+      expect(rejectedPosts).toBe(1);
+      expect(posts).toHaveLength(2);
+      expect((await receipts()).map(({ status, attempt_count }) => [status, attempt_count]))
+        .toEqual([['sent', 2], ['sent', 1]]);
+      expect(unexpectedDiscordCalls).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('does not post when the dispatcher or applicable rule is disabled, including work already queued', async () => {
