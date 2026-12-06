@@ -119,6 +119,11 @@ to an edited template. **Discard edits** asks first and clears only the chosen
 local changes; the saved draft and published revisions are untouched.
 
 While at least one current draft has edits, Studio requests the browser's
-standard warning on reload or close. Browsers may suppress that warning, and
-it does not intercept navigation inside the dashboard. Save before leaving;
-Studio does not put unsaved message content in persistent browser storage.
+standard warning on reload or close. Browsers may suppress that warning. Studio does not put unsaved message content in persistent browser storage.
+
+When navigating from Studio using the sidebar's server or section controls,
+the Intendant wordmark, or the header Issues shortcut, Studio asks before
+discarding local edits. **Keep editing** preserves the draft and route; **Leave
+and discard edits** continues. Switching templates does not ask. Browser
+Back/Forward, sign-out, and lost access or other automatic routing are not
+intercepted. Save before leaving when you need to keep the edits.

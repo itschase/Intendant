@@ -84,6 +84,7 @@ import { resolveLocalScheduleTime, validateScheduleInstant } from '../../shared/
 
 interface EmbedStudioViewProps {
   workspace: EmbedsWorkspaceResponse | null;
+  onUnsavedDraftsChange?: (guildId: string, count: number) => void;
   loading: boolean;
   error: string | null;
   selectedTemplateId: string | null;
@@ -407,6 +408,14 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     return [{ id: template.id, scope, version: local.version, name: local.draft.name.trim() || template.name }];
   }), [localDrafts, workspaceGuildId, workspaceTemplates]);
   const hasUnsavedDrafts = unsavedDrafts.length > 0;
+  const reportUnsaved = props.onUnsavedDraftsChange;
+  const unsavedCount = unsavedDrafts.length;
+  useEffect(() => {
+    if (workspaceGuildId && reportUnsaved) reportUnsaved(workspaceGuildId,unsavedCount);
+  }, [reportUnsaved, workspaceGuildId, unsavedCount]);
+  useEffect(() => () => {
+    if (workspaceGuildId && reportUnsaved) reportUnsaved(workspaceGuildId,0);
+  }, [reportUnsaved, workspaceGuildId]);
   const matchedDiscard = unsavedDrafts.find(item => item.scope === discardDraft?.scope && item.version === discardDraft?.version);
   useEffect(() => {
     if (!hasUnsavedDrafts) return;
