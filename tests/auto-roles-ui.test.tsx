@@ -37,3 +37,31 @@ it('lets owners prepare a safe fixture rule without touching Discord', async () 
   expect(screen.getByText('Regular: Enabled')).toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+
+it('remembers and forgets a role for one member separately from Auto Roles', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const member = '320000000000000001';
+  const role = '230000000000000001';
+  const props = {
+    guildId: '130000000000000001', csrfToken: null, fixture: true,
+    roles: [{ id: role, name: 'Participant', manageability: 'manageable', isEveryone: false,
+      hasAdministrator: false, rawPermissions: '0', channelOverwrites: [] }] as AutoRoleOption[],
+  };
+  const view = render(<AutoRolesCard {...props} />);
+  fireEvent.change(await screen.findByLabelText('Discord member ID'), { target: { value: member } });
+  fireEvent.change(screen.getByLabelText('Role to remember'), { target: { value: role } });
+  fireEvent.change(screen.getByLabelText('Remember for (days)'), { target: { value: '91' } });
+  expect(screen.getByRole('button', { name: 'Remember role' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Remember for (days)'), { target: { value: '45' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Remember role' }));
+  expect(await screen.findByText(member)).toBeInTheDocument();
+  view.unmount();
+  render(<AutoRolesCard {...props} />);
+  expect(await screen.findByText(member)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Forget role ' + role + ' for ' + member }));
+  expect(await screen.findByText('Enrollment removed. No Discord roles were changed.')).toBeInTheDocument();
+  expect(await screen.findByText('No remembered roles on this page.')).toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+});

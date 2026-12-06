@@ -4,6 +4,7 @@ import {
   communityClockWindowMs as clockWindow, communityInboxRetentionMs as retention,
   deriveCommunityGuildKey, verifyCommunitySignature,
 } from '../../shared/community-ingest-auth';
+import { retirePersistentRolesForBan } from '../lib/persistent-role-enrollments';
 import { collectMembershipStats } from '../lib/community-stats';
 import { ingestActivityMinute, validActivityMinute, type ActivityMinute } from '../lib/stats-activity';
 import type { Env } from '../types';
@@ -85,6 +86,7 @@ export async function handleCommunityIngest(request: Request, env: Env, now = Da
         AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND enabled = 1)
       ON CONFLICT(guild_id, event_key) DO NOTHING`)
       .bind(Math.max(now, event.observedAt + (event.kind === 'member_leave' ? departureCorrelationMs : 0)), guild, eventKey, guild),
+    ...(event.kind === 'ban_add' ? [retirePersistentRolesForBan(env.DB, guild, event.subjectId, eventKey, event.observedAt)] : []),
     env.DB.prepare(`DELETE FROM community_event_inbox WHERE guild_id = ? AND event_key IN (
       SELECT event_key FROM community_event_inbox WHERE guild_id = ? AND received_at <= ? LIMIT 100
     )`).bind(guild, guild, now - retention),

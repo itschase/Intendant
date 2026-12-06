@@ -7,6 +7,9 @@ export async function runCommunityMaintenance(env: Env, now = Date.now()) {
   const { DB: db } = env;
   const bucketCutoff = Math.floor((now - statsRetentionDays * statsDayMs) / statsHourMs) * statsHourMs;
   await db.batch([
+    db.prepare(`DELETE FROM persistent_role_enrollments WHERE (guild_id, member_id, role_id) IN (
+      SELECT guild_id, member_id, role_id FROM persistent_role_enrollments WHERE expires_at <= ?
+      ORDER BY expires_at LIMIT 500)`).bind(now),
     db.prepare(`DELETE FROM community_auto_role_receipts WHERE (guild_id, event_key, role_id) IN (
       SELECT guild_id, event_key, role_id FROM community_auto_role_receipts WHERE created_at < ?
       ORDER BY created_at LIMIT 500)`).bind(now - communityInboxRetentionMs),

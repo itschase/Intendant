@@ -1,3 +1,4 @@
+import { PersistentRolesCard } from './PersistentRolesCard';
 import { hasNeutralAutoRolePermissions } from '../../shared/auto-role-permissions';
 import { useEffect, useState } from 'react';
 import type { GuildRoleItem } from '../../shared/types';
@@ -74,7 +75,7 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
     finally { setBusy(false); }
   }
 
-  return <Card className="mt-4">
+  return <><Card className="mt-4">
     <CardHeader>
       <CardTitle>Auto Roles</CardTitle>
       <CardDescription>Assign one or more participation roles to new members after screening. Existing roles are never removed.</CardDescription>
@@ -117,5 +118,5 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
       </>}
       {!!message && <p role="status" className="text-sm">{message}</p>}
     </CardContent>
-  </Card>;
+  </Card><PersistentRolesCard key={guildId} guildId={guildId} roles={roles} csrfToken={csrfToken} fixture={fixture} /></>;
 }

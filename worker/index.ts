@@ -1,6 +1,7 @@
 import { handleColorPalettes } from './routes/color-palettes';
 import { communityIntakePath } from '../shared/community-ingest-auth';
 import { handleCommunityIngest } from './routes/community-ingest';
+import { handlePersistentRoles } from './routes/persistent-roles';
 import { handleCommunityAutoRoles } from './routes/community-auto-roles';
 import { createAutoRoleDiscord } from './lib/community-auto-role-discord';
 import { runAutoRoleTick } from './lib/community-auto-role-tick';
@@ -124,6 +125,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
 
       const autoRoles = /^\/api\/guilds\/([^/]+)\/community\/auto-roles$/.exec(pathname);
       if (autoRoles) return handleCommunityAutoRoles(request, env, autoRoles[1], fetcher,
+        createAutoRoleDiscord(env, fetcher), deps.nowMs);
+
+      const persistentRoles = /^\/api\/guilds\/([^/]+)\/community\/persistent-roles$/.exec(pathname);
+      if (persistentRoles) return handlePersistentRoles(request, env, persistentRoles[1], fetcher,
         createAutoRoleDiscord(env, fetcher), deps.nowMs);
 
       const stats = /^\/api\/guilds\/([^/]+)\/stats$/.exec(pathname);

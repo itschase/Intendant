@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runAutoRoleTick } from '../worker/lib/community-auto-role-tick';
 import type { FetchLike } from '../worker/lib/discord-api';
 import type { Env } from '../worker/types';
+import { forgetPersistentRole, getPersistentRole, listPersistentRoles, rememberPersistentRole, retirePersistentRolesForBan } from '../worker/lib/persistent-role-enrollments';
 import type { CommunityEvent } from '../shared/community-events';
 import { getAutoRole, previewAutoRole, processAutoRoleJoin, setAutoRole, type AutoRoleDiscord } from '../worker/lib/community-auto-roles';
 
@@ -33,7 +34,7 @@ describe('auto roles with durable D1 receipts', () => {
   beforeAll(async () => {
     mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'roles-test' } });
     db = await mf.getD1Database('DB') as unknown as D1Database;
-    for (const file of ['0001_initial.sql', '0006_community_event_inbox.sql', '0010_community_auto_roles.sql', '0014_auto_role_join_dispatch.sql', '0016_multiple_auto_role_rules.sql']) {
+    for (const file of ['0001_initial.sql', '0006_community_event_inbox.sql', '0010_community_auto_roles.sql', '0014_auto_role_join_dispatch.sql', '0016_multiple_auto_role_rules.sql', '0017_persistent_role_enrollments.sql']) {
       const sql = await readFile(fileURLToPath(new URL(`../migrations/${file}`, import.meta.url)), 'utf8');
       for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter((s) => s.trim())) await db.prepare(statement).run();
     }
@@ -249,6 +250,82 @@ describe('auto roles with durable D1 receipts', () => {
       expect(await receipt()).toBe('accepted');
     }
     await db.prepare('DELETE FROM guilds WHERE id=?').bind(guildId).run();
+  });
+
+  it('restores an explicitly enrolled ordinary role once on a screened rejoin, even if Auto Roles also enables it', async () => {
+    const guildId = '120000000000000001', unrelated = '220000000000000002';
+    const owner = '500000000000000001';
+    const time = now + 30 * 86_400_000;
+    const joinedAt = new Date(time).toISOString();
+    await db.prepare('INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)').bind(guildId, 'Persistent', 'x', 'x').run();
+    await db.prepare('INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)').bind(guildId).run();
+    expect(await rememberPersistentRole(db, { guildId, memberId: member, roleId: role, ownerId: owner,
+      joinedAt: time - 2000, days: 7, now: time - 1000 })).toBe(true);
+    expect(await getPersistentRole(db, other, member, role)).toBeNull();
+    for (const id of [member, unrelated]) await db.prepare(`INSERT INTO community_event_inbox
+      (guild_id,event_key,kind,subject_id,observed_at,received_at,member_json) VALUES (?,?,?,?,?,?,?)`)
+      .bind(guildId, 'join:' + id + ':' + time, 'member_join', id, time, time,
+        JSON.stringify({ ...event().member, joinedAt })).run();
+    const put = vi.fn(async () => new Response(null, { status: 204 }));
+    const fetcher: FetchLike = async (input, options) => {
+      const path = new URL(String(input)).pathname;
+      if (options?.method === 'PUT') {
+        expect(path).toContain('/members/' + member + '/roles/' + role);
+        expect(new Headers(options.headers).get('x-audit-log-reason')).toBe('Intendant Persistent Roles');
+        return put();
+      }
+      if (path.endsWith('/members/' + bot)) return Response.json({ user: { id: bot }, roles: [botRole] });
+      if (path.includes('/members/')) return Response.json({ user: { id: path.split('/').at(-1) }, roles: [], pending: false, joined_at: joinedAt });
+      if (path.endsWith('/channels')) return Response.json([{ id: '600000000000000001', type: 0, permission_overwrites: [] }]);
+      return Response.json({ id: guildId, owner_id: owner, roles: [
+        { id: guildId, name: '@everyone', position: 0, permissions: '1024' },
+        { id: role, name: 'Participant', position: 1, permissions: '0' },
+        { id: botRole, name: 'Bot', position: 2, permissions: '8' },
+      ] });
+    };
+    const env = { DB: db, DISCORD_CLIENT_ID: bot, DISCORD_BOT_TOKEN: 'fixture-token' } as Env;
+    expect(await runAutoRoleTick(env, fetcher, time + 1)).toBe(0);
+    expect(await runAutoRoleTick({ ...env, COMMUNITY_PERSISTENT_ROLES_ENABLED: 'true' }, fetcher, time + 2)).toBe(1);
+    await setAutoRole(db, guildId, role, true, owner, time - 1);
+    // The one receipt covers this exact member/role/join under both sources.
+    const dupe = { ...event(guildId), observedAt: time, member: { ...event().member!, joinedAt } };
+    expect(await processAutoRoleJoin(db, discord(), dupe, time + 2, true, time, role)).toMatchObject({ status: 'duplicate_or_changed' });
+    expect(await db.prepare("SELECT source,status FROM community_auto_role_receipts WHERE guild_id=? AND member_id=?")
+      .bind(guildId, member).first()).toEqual({ source: 'persistent', status: 'accepted' });
+    await forgetPersistentRole(db, guildId, member, role);
+    expect(await getPersistentRole(db, guildId, member, role)).toBeNull();
+    await setAutoRole(db, guildId, role, false, owner, time + 3);
+    expect(await runAutoRoleTick({ ...env, COMMUNITY_PERSISTENT_ROLES_ENABLED: 'true', COMMUNITY_AUTO_ROLES_ENABLED: 'true' }, fetcher, time + 4)).toBe(0);
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores stale and expired registrations, and a verified ban revokes only the affected member', async () => {
+    const guildId = '120000000000000002', unrelated = '220000000000000003';
+    const owner = '500000000000000001';
+    const time = now + 40 * 86_400_000;
+    const starter = { guildId, memberId: member, roleId: role, ownerId: owner, joinedAt: time - 1000, days: 1, now: time };
+    await db.prepare('INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)').bind(guildId, 'Persistent', 'x', 'x').run();
+    await db.prepare('INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)').bind(guildId).run();
+    await rememberPersistentRole(db, starter);
+    await rememberPersistentRole(db, { ...starter, memberId: unrelated });
+    const current = { ...event(guildId), observedAt: time + 100, member: { ...event().member!, joinedAt: new Date(starter.joinedAt).toISOString() } };
+    const api = discord();
+    expect(await processAutoRoleJoin(db, api, current, time + 101, true, time + 100, role, 'persistent')).toMatchObject({ status: 'skipped' });
+    const later = time + 86_400_001;
+    expect(await processAutoRoleJoin(db, api, { ...current, observedAt: later,
+      member: { ...current.member, joinedAt: new Date(later).toISOString() } }, later, true, later, role, 'persistent')).toMatchObject({ status: 'skipped' });
+    const banAt = time + 200;
+    const ban = (key: string, at: number) => db.prepare(`INSERT INTO community_event_inbox
+      (guild_id,event_key,kind,subject_id,observed_at,received_at) VALUES (?,?,?,?,?,?)`).bind(guildId, key, 'ban_add', member, at, time);
+    await retirePersistentRolesForBan(db, guildId, member, 'unverified', banAt).run();
+    expect(await getPersistentRole(db, guildId, member, role)).not.toBeNull();
+    await db.batch([ban('old-ban', time - 500), retirePersistentRolesForBan(db, guildId, member, 'old-ban', time - 500)]);
+    expect(await getPersistentRole(db, guildId, member, role)).not.toBeNull();
+    await db.batch([ban('ban-event', banAt), retirePersistentRolesForBan(db, guildId, member, 'ban-event', banAt)]);
+    expect(await getPersistentRole(db, guildId, member, role)).toBeNull();
+    expect(await rememberPersistentRole(db, { ...starter, now: banAt + 1 })).toBe(false);
+    expect((await listPersistentRoles(db, guildId, ['', ''])).enrollments.map(item => item.member_id)).toEqual([unrelated]);
+    expect(api.add).not.toHaveBeenCalled();
   });
 
 });

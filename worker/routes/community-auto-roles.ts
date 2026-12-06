@@ -28,7 +28,7 @@ export async function handleCommunityAutoRoles(request: Request, env: Env, guild
     const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?')
       .bind(guildId).first<number>('enabled');
     const recent = await env.DB.prepare(`SELECT role_id, status, created_at FROM community_auto_role_receipts
-      WHERE guild_id = ? ORDER BY created_at DESC LIMIT 5`).bind(guildId).all();
+      WHERE guild_id = ? AND source='auto' ORDER BY created_at DESC LIMIT 5`).bind(guildId).all();
     return jsonResponse({ rules: await listAutoRoles(env.DB, guildId), recent: recent.results,
       active: env.COMMUNITY_AUTO_ROLES_ENABLED === 'true' && intake === 1 });
   }

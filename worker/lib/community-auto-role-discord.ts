@@ -18,12 +18,12 @@ export function createAutoRoleDiscord(env: Env, fetcher: FetchLike): AutoRoleDis
           (parseRawBits(role.permissions) & DISCORD_PERMISSIONS.ADMINISTRATOR) !== 0n)) return null;
       return { guild: context.guild, channels: context.channels, bot: context.botMember, member };
     },
-    async add(guildId, memberId, roleId) {
+    async add(guildId, memberId, roleId, source) {
       if (![guildId, memberId, roleId].every(isValidSnowflake) || !isConfiguredValue(env.DISCORD_BOT_TOKEN)) return 'rejected';
       try {
         const response = await fetcher('https://discord.com/api/v10/guilds/' + guildId + '/members/' + memberId + '/roles/' + roleId, {
           method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(4000),
-          headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN, 'X-Audit-Log-Reason': 'Intendant Auto Roles' },
+          headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN, 'X-Audit-Log-Reason': source === 'persistent' ? 'Intendant Persistent Roles' : 'Intendant Auto Roles' },
         });
         if (response.status === 204) return 'accepted';
         if (response.status === 429) return 'throttled';

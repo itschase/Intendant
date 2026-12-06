@@ -1,3 +1,4 @@
+import type { FetchLike } from '../worker/lib/discord-api';
 import type { SocialDeliveryPage, YouTubeUploadSendResult } from '../shared/types';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -751,6 +752,47 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     await db.prepare('DELETE FROM guilds').run();
     await db.prepare('DELETE FROM sessions').run();
     await db.prepare('DELETE FROM oauth_states').run();
+  });
+
+  it('lets only a verified guild owner remember or forget an already-held neutral role without Discord writes', async () => {
+    const owner = await signInUser('code-user-a');
+    const manager = await signInUser('code-user-b');
+    const memberId = '900009000000000001';
+    const roleId = ALDER_ID.slice(0, 15) + '101';
+    let writes = 0;
+    const fetcher: FetchLike = async (input, options) => {
+      const url = String(input);
+      if (url.includes('discord.com/api/v10/guilds/') && options?.method && options.method !== 'GET') {
+        writes++;
+        return new Response(null, { status: 500 });
+      }
+      if (url.endsWith('/guilds/' + ALDER_ID + '/members/111111111111111111')) {
+        return Response.json({ user: { id: '111111111111111111' }, roles: [ALDER_ID.slice(0, 15) + '102'] });
+      }
+      if (url.endsWith('/guilds/' + ALDER_ID + '/members/' + memberId)) return Response.json({
+        user: { id: memberId }, roles: [roleId], pending: false, joined_at: new Date(nowMs - 20_000).toISOString(),
+      });
+      if (url.endsWith('/guilds/' + ALDER_ID + '/channels')) return Response.json([]);
+      return mockFetcher(input, options);
+    };
+    const handler = createWorkerHandler({ fetcher, nowMs });
+    const endpoint = (guildId: string) => 'https://staging.example.workers.dev/api/guilds/' + guildId + '/community/persistent-roles';
+    const request = (method: string, token: string, cookie: string, body?: unknown, guildId = ALDER_ID) =>
+      handler.fetch(new Request(endpoint(guildId), { method, headers: {
+        Cookie: cookie, Origin: 'https://staging.example.workers.dev', 'X-CSRF-Token': token, 'Content-Type': 'application/json',
+      }, ...(body ? { body: JSON.stringify(body) } : {}) }), env);
+    expect((await request('GET', manager.csrfToken, manager.sessionCookie, undefined, BIRCH_ID)).status).toBe(403);
+    expect((await request('PUT', 'bad', owner.sessionCookie, { memberId, roleId, days: 30 })).status).toBe(403);
+    expect((await request('PUT', owner.csrfToken, owner.sessionCookie, { memberId, roleId, days: 100 })).status).toBe(400);
+    expect((await request('PUT', owner.csrfToken, owner.sessionCookie,
+      { memberId, roleId: ALDER_ID.slice(0, 15) + '103', days: 30 })).status).toBe(400);
+    expect((await request('PUT', owner.csrfToken, owner.sessionCookie, { memberId, roleId, days: 30 })).status).toBe(204);
+    expect(await (await request('GET', owner.csrfToken, owner.sessionCookie)).json()).toMatchObject({
+      active: false, enrollments: [{ member_id: memberId, role_id: roleId, expires_at: nowMs + 30 * 86_400_000 }],
+    });
+    expect((await request('DELETE', owner.csrfToken, owner.sessionCookie, { memberId, roleId })).status).toBe(204);
+    expect(await (await request('GET', owner.csrfToken, owner.sessionCookie)).json()).toMatchObject({ enrollments: [] });
+    expect(writes).toBe(0);
   });
 
   it('prunes expired idle guild rows only on an explicitly enabled maintenance tick', async () => {
