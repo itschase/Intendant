@@ -8,7 +8,7 @@ import {
 } from '../../shared/community-ingest-auth';
 import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild } from '../lib/announcement-scope';
 import { createAnnouncementDispatchWake } from '../lib/announcement-dispatch-wake';
-import { runAnnouncementTick } from '../lib/announcement-tick';
+import { runGuildAnnouncementTick } from '../lib/announcement-tick';
 import type { FetchLike } from '../lib/discord-api';
 import { retirePersistentRolesForBan } from '../lib/persistent-role-enrollments';
 import { collectMembershipStats } from '../lib/community-stats';
@@ -101,7 +101,7 @@ export async function handleCommunityIngest(
     hasExternalAnnouncementReceiver(env) &&
     isManagedAnnouncementGuild(env, event.guildId)
   ) {
-    const requestDispatch = createAnnouncementDispatchWake(() => runAnnouncementTick(env, options.fetcher, now));
+    const requestDispatch = createAnnouncementDispatchWake(() => runGuildAnnouncementTick(env, guild, options.fetcher, now));
     options.waitUntil(requestDispatch().catch(() => {}));
   }
   return new Response(null, { status: 204 });

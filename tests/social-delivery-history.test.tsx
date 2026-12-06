@@ -127,6 +127,7 @@ describe('Social alert delivery history', () => {
     }));
     const details = {
       deliveryId: 'delivery-6', provider: 'youtube' as const, eventTitle: 'Upload 6', channelName: 'video-alerts',
+      discordMessageUrl: 'https://discord.com/channels/100000000000000001/100000000000000002/100000000000000003',
       message: { layout: 'compact' as const, title: 'Original heading', body: '', linkLabel: '', accentColor: '#52525b' },
       previewVariables: { 'event.title': 'Actual upload title', 'event.url': 'https://www.youtube.com/watch?v=jNQXAC9IVRw' },
     };
@@ -145,6 +146,11 @@ describe('Social alert delivery history', () => {
     const dialog = screen.getByRole('dialog', { name: 'Edit sent Discord message' });
     expect(await within(dialog).findByText('Destination: #video-alerts')).toBeTruthy();
     expect(within(dialog).getByText(/No new post, role ping, or alert rule change/)).toBeTruthy();
+    const originalLink = within(dialog).getByRole('link', { name: 'Open in Discord (new tab)' });
+    expect(originalLink).toHaveAttribute('href', details.discordMessageUrl);
+    expect(originalLink).toHaveAttribute('target', '_blank');
+    expect(originalLink).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(saveMessage).not.toHaveBeenCalled();
     expect(loadMessage).toHaveBeenCalledExactlyOnceWith('delivery-6');
     const heading = within(dialog).getByRole('textbox', { name: 'Heading (optional)' }) as HTMLInputElement;
     const save = within(dialog).getByRole('button', { name: 'Save changes' }) as HTMLButtonElement;

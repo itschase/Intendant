@@ -1,3 +1,4 @@
+import { IconExternalLink } from '@tabler/icons-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { SocialAlertMessage, SocialDeliveryMessageDetails } from '../../shared/types';
 import { readSocialAlertMessage } from '../../shared/social-alert-message';
@@ -5,6 +6,7 @@ import { SocialAlertComposer } from '@/components/SocialAlertComposer';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
+import { isSafeDiscordMessageUrl } from '@/lib/discord-urls';
 
 export type LoadSocialDeliveryMessage = (deliveryId: string) => Promise<SocialDeliveryMessageDetails>;
 export type SaveSocialDeliveryMessage = (deliveryId: string, message: SocialAlertMessage) => Promise<SocialDeliveryMessageDetails>;
@@ -43,7 +45,8 @@ export function SocialDeliveryEditor({ deliveryId, eventTitle, onLoad, onSave, o
     return () => { active = false; alive.current = false; };
   }, [attempt, deliveryId]);
 
-  const details = loaded?.details;
+  const details = loaded?.details?.deliveryId === deliveryId ? loaded.details : undefined;
+  const discordMessageUrl = details?.discordMessageUrl;
   const normalized = draft ? readSocialAlertMessage(draft) : null;
   const changed = normalized && details
     ? JSON.stringify(normalized) !== JSON.stringify(readSocialAlertMessage(details.message))
@@ -79,9 +82,18 @@ export function SocialDeliveryEditor({ deliveryId, eventTitle, onLoad, onSave, o
             Update this message in place. No new post, role ping, or alert rule change.
           </DialogDescription>
         </DialogHeader>
-        <div className="min-w-0 space-y-1 border-y border-border py-3 text-sm">
-          <p className="break-words font-medium">{details?.eventTitle ?? eventTitle}</p>
-          {details ? <p className="break-words text-muted-foreground">Destination: #{details.channelName}</p> : null}
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-y border-border py-3 text-sm">
+          <div className="min-w-0 space-y-1">
+            <p className="break-words font-medium">{details?.eventTitle ?? eventTitle}</p>
+            {details ? <p className="break-words text-muted-foreground">Destination: #{details.channelName}</p> : null}
+          </div>
+          {isSafeDiscordMessageUrl(discordMessageUrl) ? (
+            <Button asChild size="sm" variant="outline">
+              <a href={discordMessageUrl} target="_blank" rel="noopener noreferrer">
+                <IconExternalLink aria-hidden="true" /> Open in Discord{' '}<span className="sr-only"> (new tab)</span>
+              </a>
+            </Button>
+          ) : null}
         </div>
         {!loaded ? (
           <div className="space-y-3" role="status">

@@ -175,3 +175,27 @@ it('allows incomplete unpublished fixture drafts but keeps the publish validatio
   await expect(adapter.createEmbedTemplate(guildId,{...input,publishInitialRevision:true})).rejects.toMatchObject({code:'EMBED_VALIDATION_FAILED'});
   await expect(adapter.publishTemplateRevision(guildId,template.id)).rejects.toMatchObject({code:'EMBED_VALIDATION_FAILED'});
 });
+it('previews the selected published revision with its own format and samples without changing the editor or publishing',async()=>{
+  const {adapter,original,create,duplicate,update,publish,schedule,send,fetcher}=await open();
+  fireEvent.change(classic(),{target:{value:'Keep this unsaved text'}});
+  revisions();
+  const older=screen.getByRole('button',{name:'Preview revision v1'});
+  fireEvent.click(older);
+  const old=within(await screen.findByRole('dialog',{name:'Revision v1 preview'}));
+  expect(old.getByText('Components V2')).toBeInTheDocument();
+  expect(old.getByText('Old copy: Historical sample')).toBeInTheDocument();
+  expect(old.queryByText('Keep this unsaved text')).not.toBeInTheDocument();
+  fireEvent.click(old.getByRole('button',{name:'Desktop'}));
+  fireEvent.keyDown(old.getByRole('button',{name:'Close'}),{key:'Escape'});
+  await waitFor(()=>expect(older).toHaveFocus());
+
+  fireEvent.click(screen.getByRole('button',{name:'Preview revision v2'}));
+  const latest=within(await screen.findByRole('dialog',{name:'Revision v2 preview'}));
+  expect(latest.getByText('Classic embed')).toBeInTheDocument();
+  expect(latest.getByText('Current saved Classic draft')).toBeInTheDocument();
+  fireEvent.click(latest.getByRole('button',{name:'Close'}));
+  fireEvent.mouseDown(screen.getByRole('tab',{name:'Content'}),{button:0,ctrlKey:false});
+  expect(classic()).toHaveValue('Keep this unsaved text');
+  expect((await adapter.getEmbedsWorkspace(guildId)).templates.find(item=>item.id===original.id)?.draftPayload).toEqual(savedPayload);
+  for(const call of [create,duplicate,update,publish,schedule,send,fetcher]) expect(call).not.toHaveBeenCalled();
+});

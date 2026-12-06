@@ -641,6 +641,9 @@ function EmbedStudioBody({
   const [pendingDraftRevision, setPendingDraftRevision] = useState<EmbedTemplateRecord['revisions'][number] | null>(null);
   const [loadedRevisionVersion, setLoadedRevisionVersion] = useState<number | null>(null);
   const revisionLoadTrigger = useRef<HTMLButtonElement>(null);
+  const [previewRevisionId, setPreviewRevisionId] = useState<string | null>(null);
+  const revisionPreviewTrigger = useRef<HTMLButtonElement>(null);
+  const [revisionPreviewWidth, setRevisionPreviewWidth] = useState(previewWidth);
   const [draftCopySource, setDraftCopySource] = useState<{
     version: number | null; description: string | null; category: EmbedTemplateCategory;
     messageMode: EmbedMessageMode; payload: EmbedMessageDraft; sampleVars: TemplateSampleVariables;
@@ -787,6 +790,17 @@ function EmbedStudioBody({
       }),
     [messageMode, activePayload, sampleVars, senderMode, workspace.mediaAssets],
   );
+
+  const previewRevision = activeTemplate?.revisions.find(revision =>
+    revision.id === previewRevisionId && revision.templateId === activeTemplate.id && revision.guildId === workspace.guild.id,
+  );
+  const revisionPreviewValidation = useMemo(() => previewRevision ? validateAndRenderEmbedDraft({
+    messageMode: previewRevision.messageMode,
+    draft: previewRevision.payload,
+    variables: previewRevision.sampleVars,
+    senderMode: 'bot',
+    mediaAssets: workspace.mediaAssets,
+  }) : null, [previewRevision, workspace.mediaAssets]);
 
   const templateHasSentPubs = Boolean(
     activeTemplate &&
@@ -2481,6 +2495,15 @@ function EmbedStudioBody({
                             </p>
                           </div>
                           <div className="flex flex-wrap gap-2">
+                            <Button type="button" variant="outline" size="sm"
+                              aria-label={`Preview revision v${rev.version}`}
+                              onClick={(event) => {
+                                revisionPreviewTrigger.current = event.currentTarget;
+                                setRevisionPreviewWidth(previewWidth);
+                                setPreviewRevisionId(rev.id);
+                              }}>
+                              Preview
+                            </Button>
                             <Button type="button" variant="outline" size="sm" onClick={(event) => requestRevisionDraft(rev, event.currentTarget)}>
                               Load into editor
                             </Button>
@@ -3078,6 +3101,32 @@ function EmbedStudioBody({
           </div>
         </div>
       ) : null}
+
+      <Dialog open={Boolean(previewRevision && revisionPreviewValidation)} onOpenChange={(open) => { if (!open) setPreviewRevisionId(null); }}>
+        {previewRevision && revisionPreviewValidation && (
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl"
+            onCloseAutoFocus={(event) => {
+              if (revisionPreviewTrigger.current?.isConnected) {
+                event.preventDefault();
+                revisionPreviewTrigger.current.focus();
+              }
+              setPreviewRevisionId(null);
+            }}>
+            <DialogHeader className="pr-8">
+              <DialogTitle>Revision v{previewRevision.version} preview</DialogTitle>
+              <DialogDescription>Uses this revision’s saved sample values and a sample bot sender.</DialogDescription>
+            </DialogHeader>
+            <EmbedPreview
+              messageMode={previewRevision.messageMode}
+              validation={revisionPreviewValidation}
+              senderName="Intendant"
+              mediaAssets={workspace.mediaAssets}
+              previewWidth={revisionPreviewWidth}
+              onPreviewWidthChange={setRevisionPreviewWidth}
+            />
+          </DialogContent>
+        )}
+      </Dialog>
 
       <Dialog open={draftCopySource !== null} onOpenChange={(open) => { if (!open && !copyingDraft) setDraftCopySource(null); }}>
         <DialogContent onCloseAutoFocus={(event) => {

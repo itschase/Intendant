@@ -12,6 +12,7 @@ import { authorizeGuildLive } from './guilds';
 
 interface EditRow {
   publication_id: string;
+  discord_message_id: string;
   channel_id: string;
   channel_name: string;
   thread_id: string | null;
@@ -80,7 +81,7 @@ export async function handleSocialDeliveryMessageEdit(
   if (!authz.ok) return authz.response;
 
   const row = await env.DB.prepare(
-    "SELECT p.id AS publication_id, p.channel_id, p.channel_name, p.thread_id, p.thread_name, " +
+    "SELECT p.id AS publication_id, p.discord_message_id, p.channel_id, p.channel_name, p.thread_id, p.thread_name, " +
     "p.sender_name_snapshot, p.sender_avatar_url, p.payload_snapshot_json, rev.payload_json AS revision_payload_json, " +
     "e.provider, COALESCE((SELECT e2.normalized_payload_json FROM social_alert_deliveries d2 " +
     "JOIN social_provider_events e2 ON e2.id = d2.provider_event_id " +
@@ -133,9 +134,13 @@ export async function handleSocialDeliveryMessageEdit(
       ?? await resolveYouTubeThumbnail(historicalEvent.externalEventId, fetcher);
   }
   const variables = { 'server.id': guildId, 'server.name': authz.guild.name, ...buildSocialEventVariables(historicalEvent) };
+  const destinationId = row.thread_id ?? row.channel_id;
+  const discordMessageUrl = isValidSnowflake(destinationId) && isValidSnowflake(row.discord_message_id)
+    ? `https://discord.com/channels/${guildId}/${destinationId}/${row.discord_message_id}` : undefined;
   const response: SocialDeliveryMessageDetails = {
     deliveryId, message, provider: row.provider, eventTitle: historicalEvent.title,
     channelName: row.thread_name ?? row.channel_name,
+    discordMessageUrl,
     previewVariables: variables, senderName: row.sender_name_snapshot, senderAvatarUrl: row.sender_avatar_url,
   };
   if (!shouldEdit) return jsonResponse(response);
