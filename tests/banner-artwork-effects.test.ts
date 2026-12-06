@@ -60,7 +60,7 @@ it('round-trips supported adjustments and rejects invalid effect values',()=>{
   }
 });
 
-it('includes twelve genuinely different typefaces in rendered attachments',async()=>{
+it('includes sixteen genuinely different typefaces in rendered attachments',async()=>{
   const fonts=Object.values(bannerFontGroups).flatMap(group=>Object.keys(group)) as BannerFont[];
   const artwork={...base,layers:[
     {kind:'text',x:3,y:10,width:95,height:65,color:'#ffffff',opacity:100,text:'Welcome Aa 123!'},
@@ -69,10 +69,27 @@ it('includes twelve genuinely different typefaces in rendered attachments',async
     {...artwork.layers[0],typography:{...bannerTextDefaults,font,fontSize:36}},
   ]},{title:''})));
   const outputs=new Set(renders.map(result=>Buffer.from(result.bytes).toString('base64')));
-  expect(fonts.length).toBe(12);
+  expect(fonts.length).toBe(16);
   expect(outputs.size).toBe(fonts.length);
 });
 
+
+it('bundles a local browser face and bounded Worker atlas for every picker family',async()=>{
+  const fonts=Object.values(bannerFontGroups).flatMap(group=>Object.keys(group));
+  const dir=resolve(import.meta.dirname,'../src/assets/banner-fonts');
+  const workerDir=resolve(import.meta.dirname,'../worker/lib/announcement-font-data');
+  const css=await readFile(resolve(dir,'faces.css'),'utf8');
+  const sizes=await Promise.all([...fonts,'sans-bold','sans-heavy'].map(async name=>{
+    const [face,atlas]=await Promise.all([readFile(resolve(dir,name+'.woff2')),readFile(resolve(workerDir,name+'.ts'))]);
+    expect(face.subarray(0,4).toString()).toBe('wOF2');
+    expect(css).toContain('url("./'+name+'.woff2")');
+    expect(atlas.subarray(0,120).toString()).toContain('Generated');
+    return [face.byteLength,atlas.byteLength] as const;
+  }));
+  expect(css).not.toMatch(/https?:/);
+  expect(sizes.reduce((sum,[web])=>sum+web,0)).toBeLessThan(450_000);
+  expect(sizes.reduce((sum,[,atlas])=>sum+atlas,0)).toBeLessThan(2_400_000);
+});
 
 it('interpolates enlarged photograph detail without transparent RGB halos',()=>{
   const photo={width:2,height:1,rgba:Uint8Array.of(255,0,0,255,0,0,255,0)};

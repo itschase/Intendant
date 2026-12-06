@@ -28,10 +28,14 @@ extra = [
     ('anton', 'Anton-Regular.ttf'),
     ('archivo', 'ArchivoBlack-Regular.ttf'),
     ('barlow', 'BarlowCondensed-Black.ttf'),
+    ('bungee', 'Bungee-Regular.ttf'),
+    ('saira', 'SairaCondensed-Bold.ttf'),
+    ('fraunces', 'Fraunces[SOFT,WONK,opsz,wght].ttf'),
+    ('caveat', 'Caveat[wght].ttf'),
     ('sans-bold', 'NotoSans-Regular.ttf'),
     ('sans-heavy', 'NotoSans-Regular.ttf'),
 ]
-font_weights = {'sans-bold': 700, 'sans-heavy': 900}
+font_weights = {'sans-bold': 700, 'sans-heavy': 900, 'caveat': 700}
 only = set(next((option.split('=', 1)[1].split(',') for option in argv[2:] if option.startswith('--faces=')), []))
 for name, filename in noto + extra:
     if only and name not in only:

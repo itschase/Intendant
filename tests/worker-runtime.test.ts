@@ -819,6 +819,43 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(channelMessagePostCount).toBe(0);
   });
 
+  it('renders truthful initials on CDN outage and accepts a bounded avatar only for authenticated preview', async()=>{
+    const owner=await signInUser('code-user-a');
+    const app='https://staging.example.workers.dev',path=app+'/api/guilds/'+ALDER_ID+'/announcements';
+    const user='500000000000000001';
+    let avatarRequests=0;
+    const fetcher:FetchLike=async (input,init)=>{
+      const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+      if(url.pathname==='/api/v10/users/@me')return Response.json({id:user,username:'alice_alder',global_name:'Alice',avatar:'b'.repeat(32)});
+      if(url.hostname==='cdn.discordapp.com'||url.hostname==='media.discordapp.net'){avatarRequests++;return new Response(null,{status:503});}
+      return mockFetcher(input,init);
+    };
+    const handler=createWorkerHandler({fetcher,nowMs});
+    const generated=await (await import('../worker/lib/announcement-artwork')).renderAnnouncementArtwork({
+      width:320,height:320,format:'png',layout:'text-only',background:'#2368af',foreground:'#ffffff',accent:'#111111',edge:'none',
+    },{title:''});
+    const previewAvatarPng=Buffer.from(generated.bytes).toString('base64');
+    const body={preview:true,kind:'join',artwork:{width:720,height:320,format:'png',layout:'left',
+      background:'#101014',foreground:'#ffffff',accent:'#111111',edge:'none',avatar:{radius:100}}};
+    const send=async(payload:unknown,csrf=owner.csrfToken)=>handler.fetch(new Request(path,{method:'POST',headers:{Cookie:owner.sessionCookie,Origin:app,
+      'X-CSRF-Token':csrf,'Content-Type':'application/json'},body:JSON.stringify(payload)}),env);
+    const initials=await send(body);
+    expect(initials.status).toBe(200);
+    expect(initials.headers.get('X-Intendant-Preview-Avatar')).toBe('initials');
+    expect(avatarRequests).toBeGreaterThan(0);
+    avatarRequests=0;
+    const picture=await send({...body,previewAvatarPng});
+    expect(picture.status).toBe(200);
+    expect(picture.headers.get('X-Intendant-Preview-Avatar')).toBe('browser');
+    const rendered=await (await import('../worker/lib/announcement-png-input')).decodeBannerPng(new Uint8Array(await picture.arrayBuffer()));
+    expect([...rendered!.rgba.slice((160*720+116)*4,(160*720+116)*4+4)]).toEqual([35,104,175,255]);
+    expect(avatarRequests).toBe(0);
+    expect((await send({...body,previewAvatarPng},'invalid')).status).toBe(403);
+    expect((await send({...body,previewAvatarPng,preview:false})).status).toBe(400);
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM guild_media_assets').first()).toEqual({count:0});
+    expect(channelMessagePostCount).toBe(0);
+  });
+
   it('saves and returns an independent inline Classic and V2 message without creating a manual template', async()=>{
     const owner=await signInUser('code-user-a');
     const base='https://staging.example.workers.dev',path=base+'/api/guilds/'+ALDER_ID+'/announcements';

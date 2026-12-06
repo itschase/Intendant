@@ -21,10 +21,12 @@ it('previews the actual local family for each font before selection',async()=>{
 it('shows distinct blur and darken controls and provides a one-click starting look',()=>{
   const patch=vi.fn();
   render(<BannerPhotoEffects value={photoDefaults} patch={patch} prefix="Background" />);
-  fireEvent.change(screen.getByRole('slider',{name:'Background blur'}),{target:{value:'13'}});
-  fireEvent.change(screen.getByRole('slider',{name:'Background darken'}),{target:{value:'28'}});
+  fireEvent.keyDown(screen.getByRole('slider',{name:'Background blur'}),{key:'ArrowRight'});
+  fireEvent.keyDown(screen.getByRole('slider',{name:'Background darken'}),{key:'End'});
+  fireEvent.change(screen.getByRole('spinbutton',{name:'Darken (%)'}),{target:{value:'28'}});
   fireEvent.click(screen.getByRole('button',{name:'Cinematic'}));
-  expect(patch).toHaveBeenNthCalledWith(1,{blur:13});
-  expect(patch).toHaveBeenNthCalledWith(2,{darken:28});
-  expect(patch).toHaveBeenNthCalledWith(3,expect.objectContaining({darken:30,contrast:120,saturation:72}));
+  expect(patch).toHaveBeenNthCalledWith(1,{blur:1});
+  expect(patch).toHaveBeenNthCalledWith(2,{darken:100});
+  expect(patch).toHaveBeenNthCalledWith(3,{darken:28});
+  expect(patch).toHaveBeenNthCalledWith(4,expect.objectContaining({darken:30,contrast:120,saturation:72}));
 });

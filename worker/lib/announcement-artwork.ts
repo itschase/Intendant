@@ -1,5 +1,5 @@
 import { photoDefaults, bannerTextDefaults, type BannerEvent } from '../../shared/announcement-design';
-import { paintBannerText, paintPhoto, radiusAlpha } from './announcement-design-render';
+import { paintBannerText, paintCanvasFrame, paintPhoto, radiusAlpha } from './announcement-design-render';
 import type { BannerRaster } from './announcement-png-input';
 import { announcementPresetAvatarGeometry, announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
 import { substituteArtworkVariables, type ArtworkVariables } from '../../shared/announcement-layers';
@@ -148,8 +148,9 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
       } else if (layer.kind === 'avatar') {
         if(input.avatar)paintPhoto(paint,input.avatar,x,y,w,h,{...photoDefaults,radius:100,...layer.photo,opacity:(layer.photo?.opacity??100)*alpha},width,height);
         else {
-          for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)paint(x+xx,y+yy,color,alpha*radiusAlpha(xx,yy,w,h,layer.photo?.radius??100));
-          await paintBannerText(paint,input.initials??'',{x,y,w,h},foreground,{...bannerTextDefaults,fontSize:Math.max(10,Math.floor(h*.38))},'center',alpha);
+          if(layer.photo)paintPhoto(paint,{width:1,height:1,rgba:Uint8Array.of(...color,255)},x,y,w,h,{...layer.photo,opacity:layer.photo.opacity*alpha},width,height);
+          else for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)paint(x+xx,y+yy,color,alpha*radiusAlpha(xx,yy,w,h,100));
+          await paintBannerText(paint,input.initials??'',{x,y,w,h},foreground,{...bannerTextDefaults,fontSize:Math.max(10,Math.floor(h*.38))},'center',alpha*(layer.photo?.opacity??100)/100);
         }
       } else if (layer.kind === 'rectangle') {
         if(layer.radius)for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)paint(x+xx,y+yy,color,alpha*radiusAlpha(xx,yy,w,h,layer.radius));
@@ -210,8 +211,13 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     if (hasBadge) {
       const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
       const y = layout === 'centered' ? startY - (textHeight ? gap : 0) - radius : Math.floor(height / 2);
-      if(card.avatar && input.avatar)paintPhoto(paint,input.avatar,x-radius,y-radius,radius*2,radius*2,card.avatar,width,height);
-      else {
+      if(card.avatar) {
+        paintPhoto(paint,input.avatar??{width:1,height:1,rgba:Uint8Array.of(...accent,255)},x-radius,y-radius,radius*2,radius*2,card.avatar,width,height);
+        if(!input.avatar){
+          const initials=fitText(cardText(input.initials??'').slice(0,2),Math.floor(radius*1.35),Math.floor(radius/5),2);
+          draw(initials,x-Math.floor(initials.width/2),y-Math.floor(initials.scale*7/2),foreground,card.avatar.opacity/100);
+        }
+      } else {
       for (let dy = -radius; dy <= radius; dy += 1) {
         const halfWidth = card.badge === 'square' ? radius : Math.floor(Math.sqrt(radius * radius - dy * dy));
         rectangle(x - halfWidth, y + dy, halfWidth * 2 + 1, 1, accent);
@@ -223,15 +229,13 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
 
   }
   const edge = card.edge ?? 'bottom', edgeAlpha = (card.accentOpacity??100)/100;
-  if (edgeAlpha>0) {
-    if (edge === 'bottom' || edge === 'frame') rectangle(0,height-3,width,3,accent,edgeAlpha);
-    if (edge === 'top' || edge === 'frame') rectangle(0,0,width,3,accent,edgeAlpha);
-    if (edge === 'frame') {
-      rectangle(0,3,3,height-6,accent,edgeAlpha);
-      rectangle(width-3,3,3,height-6,accent,edgeAlpha);
-    }
+  if(card.frame?.width&&card.frame.opacity) {
+    paintCanvasFrame(paint,width,height,card.canvasRadius??0,card.frame.width,rgb(card.frame.color),card.frame.opacity/100);
+  } else if(edgeAlpha>0) {
+    if(edge==='frame')paintCanvasFrame(paint,width,height,card.canvasRadius??0,3,accent,edgeAlpha);
+    else if(edge==='bottom')rectangle(0,height-3,width,3,accent,edgeAlpha);
+    else if(edge==='top')rectangle(0,0,width,3,accent,edgeAlpha);
   }
-
 
   let rgbaRows: Uint8Array | undefined;
   if(card.canvasRadius) {

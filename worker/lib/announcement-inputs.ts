@@ -2,7 +2,8 @@ import { bannerEvents, type BannerEvent } from '../../shared/announcement-design
 import { bannerProfile, type BannerProfile } from '../../shared/announcement-profile';
 import { announcementPresetAvatarGeometry, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import { getGuildMediaBinaryRecords } from './embeds-store';
-import { bannerUploadMax, decodeBannerPng, limitedBytes } from './announcement-png-input';
+import { bannerUploadMax, decodeBannerPng, limitedBytes, type BannerRaster } from './announcement-png-input';
+import { decodeDiscordAvatar } from './announcement-avatar-decode';
 import type { FetchLike } from './discord-api';
 
 type AvatarSize = 128 | 256 | 512;
@@ -29,27 +30,89 @@ export function avatarPngUrl(id:string,profile:BannerProfile,guildId?:string,siz
   const index=p.discriminator&&p.discriminator!=='0'?Number(p.discriminator)%5:Number((BigInt(id)>>22n)%6n);
   return base+'embed/avatars/'+index+'.png';
 }
-const recentBackgrounds = new Map<string,Awaited<ReturnType<typeof decodeBannerPng>>>();
-export async function loadBannerInputs(db:D1Database,guild:string,card:AnnouncementArtworkSettings,id:string,profile:BannerProfile,fetcher:FetchLike) {
-  const size=bannerAvatarSize(card);
-  const avatarPromise=bannerNeedsAvatar(card)?(async()=>{
-    // Prefer the member's server image, then their global image. Retry at a smaller
-    // CDN size only for an oversized response; don't issue a chain of timed-out requests.
-    const first=avatarPngUrl(id,profile,guild,size);
-    const alternate=profile.guildAvatarHash&&profile.avatarHash?avatarPngUrl(id,{...profile,guildAvatarHash:undefined},guild,size):null;
-    const smaller=size===512?avatarPngUrl(id,profile,guild,256):null;
-    const signal=AbortSignal.timeout(3500);
-    for(const url of [...new Set([first,alternate,smaller])]) {
-      if(!url||signal.aborted)continue;
-      try{
-        const response=await fetcher(url,{redirect:'error',signal});
-        const bytes=response.ok?await limitedBytes(response.body,size===512?600_000:300_000):null;
-        const avatar=bytes?await decodeBannerPng(bytes):null;
-        if(avatar)return avatar;
-      }catch{if(signal.aborted)break;}
+export type BannerAvatarMode='profile'|'default'|'initials'|'none'|'browser';
+
+export async function decodePreviewAvatarPng(value:unknown) {
+  if(typeof value!=='string'||value.length<60||value.length>350_000||value.length%4!==0||
+      !/^[A-Za-z0-9+/]+={0,2}$/.test(value))return null;
+  try{
+    const raw=atob(value);
+    const bytes=Uint8Array.from(raw,char=>char.charCodeAt(0));
+    return await decodeBannerPng(bytes,512);
+  }catch{return null;}
+}
+
+const cdnHosts=new Set(['cdn.discordapp.com','media.discordapp.net']);
+const cdnPath=/^\/(?:avatars\/\d{17,20}\/(?:a_)?[a-f0-9]{32}|guilds\/\d{17,20}\/users\/\d{17,20}\/avatars\/(?:a_)?[a-f0-9]{32}|embed\/avatars\/[0-5])\.(?:png|webp|jpe?g)$/i;
+const maxAvatarBytes=600_000;
+function allowedAvatarUrl(url:URL) {
+  return url.protocol==='https:'&&!url.username&&!url.password&&!url.port&&cdnHosts.has(url.hostname)&&cdnPath.test(url.pathname);
+}
+
+async function fetchAvatarCandidate(root:URL,fetcher:FetchLike,signal:AbortSignal) {
+  let url=root;
+  for(let redirect=0;redirect<2;redirect++){
+    if(!allowedAvatarUrl(url))return null;
+    const response=await fetcher(url.href,{redirect:'manual',signal,
+      headers:{Accept:url.pathname.endsWith('.webp')?'image/webp,image/png;q=0.8':'image/png,image/webp;q=0.8'}});
+    if(response.status>=300&&response.status<400){
+      await response.body?.cancel().catch(()=>{});
+      const target=response.headers.get('Location');if(!target)return null;
+      url=new URL(target,url);
+      continue;
     }
-    return null;
-  })():null;
+    const declared=Number(response.headers.get('content-length'));
+    if(!response.ok||declared>maxAvatarBytes){
+      await response.body?.cancel().catch(()=>{});
+      return null;
+    }
+    const bytes=await limitedBytes(response.body,maxAvatarBytes);
+    return bytes?decodeDiscordAvatar(bytes):null;
+  }
+  return null;
+}
+
+export async function loadDiscordBannerAvatar(id:string,profile:BannerProfile,guildId:string,size:AvatarSize,fetcher:FetchLike) {
+  const primary=avatarPngUrl(id,profile,guildId,size);
+  if(!primary)return {avatar:null, avatarMode:'initials' as const};
+  const mode=primary.includes('/embed/avatars/')?'default':'profile';
+  const first=new URL(primary);
+  const variant=(input:URL, ext:'webp'|'png', requestedSize?:AvatarSize, host?:string)=>{
+    const url=new URL(input);
+    url.pathname=url.pathname.replace(/\.(?:png|webp)$/i,'.'+ext);
+    if(requestedSize)url.searchParams.set('size',String(requestedSize));
+    if(host)url.hostname=host;
+    return url;
+  };
+  const alternate=profile.guildAvatarHash&&profile.avatarHash
+    ? avatarPngUrl(id,{...profile,guildAvatarHash:undefined},guildId,size) : null;
+  const global=alternate?new URL(alternate):null;
+  const lower=size===512?256:128;
+  // Explicit WebP transcoding also recovers JPEG uploads without JPEG decode
+  // on the Worker. Reserve attempts for another profile source and smaller CDN
+  // renditions instead of retrying the same URL indefinitely.
+  const candidates=mode==='default'?[first,variant(first,'png',undefined,'media.discordapp.net')]:
+    [first,variant(first,'webp'),...(global?[global,variant(global,'webp')]:[]),
+      variant(global??first,'png',lower),variant(global??first,'webp',lower,'media.discordapp.net')];
+  const attempts=new Map(candidates.map(url=>[url.href,url]));
+  const deadline=Date.now()+3900;
+  for(const url of attempts.values()){
+    const remaining=deadline-Date.now();
+    if(remaining<=0)break;
+    try{
+      const avatar=await fetchAvatarCandidate(url,fetcher,AbortSignal.timeout(Math.min(1200,remaining)));
+      if(avatar)return {avatar,avatarMode:mode};
+    }catch{/* CDN format or network issue; try the next safe variant. */}
+  }
+  return {avatar:null,avatarMode:'initials' as const};
+}
+
+const recentBackgrounds = new Map<string,Awaited<ReturnType<typeof decodeBannerPng>>>();
+export async function loadBannerInputs(db:D1Database,guild:string,card:AnnouncementArtworkSettings,id:string,profile:BannerProfile,fetcher:FetchLike,previewAvatar?:BannerRaster) {
+  const avatarPromise=bannerNeedsAvatar(card)
+    ? previewAvatar?Promise.resolve({avatar:previewAvatar,avatarMode:'browser' as const})
+      : loadDiscordBannerAvatar(id,profile,guild,bannerAvatarSize(card),fetcher)
+    : Promise.resolve({avatar:null,avatarMode:'none' as const});
   const assetIds=[...new Set([card.backgroundImage?.assetId,...card.layers?.filter(x=>x.kind==='image').map(x=>x.assetId)??[]]
     .filter((v):v is string=>Boolean(v)))];
   const fetchIds=assetIds.filter(id=>!recentBackgrounds.has(guild+':'+id));
@@ -66,10 +129,10 @@ export async function loadBannerInputs(db:D1Database,guild:string,card:Announcem
     return Object.fromEntries(assetIds.map(id=>[id,recentBackgrounds.get(guild+':'+id)] as const)
       .filter((e):e is readonly [string,NonNullable<typeof e[1]>]=>Boolean(e[1])));
   });
-  const [avatar,imageLayers]=await Promise.all([avatarPromise,assetsPromise]);
+  const [{avatar,avatarMode},imageLayers]=await Promise.all([avatarPromise,assetsPromise]);
   const background=card.backgroundImage?imageLayers[card.backgroundImage.assetId]??null:null;
   const missing=assetIds.some(id=>!Object.hasOwn(imageLayers,id));
-  return {avatar,background,imageLayers,missing};
+  return {avatar,avatarMode,background,imageLayers,missing};
 
 }
 export function bannerVariables(data:{memberId:string;profile:BannerProfile;guildId:string;guildName:string;kind:BannerEvent;title:string;

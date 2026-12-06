@@ -1,20 +1,33 @@
 import { useId, useRef, useState } from 'react';
 import { bannerVariableChoices, bannerMessageVariables, photoDefaults,
-  bannerFontGroups, photoAdjustments, photoAdjustmentBounds,
+  bannerFontGroups, photoAdjustments, photoAdjustmentBounds, photoShadowDefaults, photoShadowBounds,
   type BannerFont, type BannerPhotoAdjustments, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
-import type { AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
+import { canvasFrameDefaults, canvasFrameWidthMax, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import type { GuildMediaAsset } from '../../shared/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { bannerFontFamily } from '@/lib/banner-preview';
 import { StudioSelect } from '@/components/ui/studio-select';
+import { Slider } from '@/components/ui/slider';
+import { Switch } from '@/components/ui/switch';
 
 const grid = 'grid gap-3 sm:grid-cols-2';
 const label = 'grid min-w-0 gap-1.5 text-sm font-medium';
 export function BannerNumber({name,value,min,max,onChange}:{name:string;value:number;min:number;max:number;onChange(n:number):void}){
   return <label className={label}>{name}<Input aria-label={name} type="number" min={min} max={max} value={value}
     onChange={e=>{if(Number.isFinite(e.target.valueAsNumber))onChange(Math.max(min,Math.min(max,Math.round(e.target.valueAsNumber))));}} /></label>;
+}
+export function BannerAdjustment({name,sliderLabel,value,min,max,unit,step=1,onChange}:{
+  name:string;sliderLabel?:string;value:number;min:number;max:number;unit?:string;step?:number;onChange(value:number):void;
+}){
+  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_3.75rem] items-center gap-x-2 gap-y-1">
+    <div className="col-span-2 text-sm font-medium">{name}</div>
+    <Slider label={sliderLabel??name} valueText={value+(unit?' '+unit:'')} value={[value]} min={min} max={max} step={step}
+      onValueChange={([next])=>onChange(next)}/>
+    <Input aria-label={name} type="number" min={min} max={max} step={step} className="h-8 px-1.5 text-center tabular-nums"
+      value={value} onChange={e=>{if(Number.isFinite(e.target.valueAsNumber))onChange(Math.max(min,Math.min(max,Math.round(e.target.valueAsNumber))));}}/>
+  </div>;
 }
 function BannerColor({name,value,onChange}:{name:string;value:string;onChange(value:string):void}){
   return <label className={label}>{name}<span className="flex min-h-9 items-center gap-2 rounded-md border border-input px-2">
@@ -52,11 +65,66 @@ export function BannerPhotoEffects({value,patch,prefix}:{value:PhotoStyle;patch(
     <div className={grid}>
       {(Object.keys(adjustmentLabels) as Array<keyof BannerPhotoAdjustments>).map(key=>{
         const [title,unit]=adjustmentLabels[key], [min,max]=photoAdjustmentBounds[key], amount=value[key]??photoAdjustments[key];
-        return <label key={key} className="grid min-w-0 gap-1.5 text-sm">
-          <span className="flex justify-between gap-3 font-medium"><span>{title}</span><span className="text-muted-foreground tabular-nums" aria-hidden="true">{amount}{unit==='px'?' ':''}{unit}</span></span>
-          <input type="range" className="h-5 w-full min-w-0 accent-foreground" min={min} max={max} value={amount} aria-label={prefix+' '+title.toLowerCase()} aria-valuetext={amount+' '+(unit==='%'?'percent':'pixels')} onChange={e=>patch({[key]:e.target.valueAsNumber})}/>
-        </label>;
+        return <BannerAdjustment key={key} name={title+' ('+unit+')'} sliderLabel={prefix+' '+title.toLowerCase()}
+          value={amount} min={min} max={max} unit={unit==='%'?'percent':'pixels'} onChange={value=>patch({[key]:value})}/>;
       })}
+    </div>
+  </section>;
+}
+
+const shadowDefaults=photoShadowDefaults;
+const frameDefaults=canvasFrameDefaults;
+const shadowLooks=[
+  ['None',shadowDefaults],
+  ['Soft lift',{...shadowDefaults,opacity:42,blur:12,y:7}],
+  ['Deep shadow',{...shadowDefaults,opacity:65,blur:17,spread:3,y:10}],
+  ['White glow',{...shadowDefaults,color:'#ffffff',opacity:58,blur:18,spread:2,y:0}],
+] as const;
+
+export function BannerFrameControls({value,patch}:{value:AnnouncementArtworkSettings;patch(next:Partial<AnnouncementArtworkSettings>):void}){
+  const frame=value.frame??frameDefaults;
+  return <section className="grid min-w-0 gap-3 rounded-md border border-border p-3" aria-label="Canvas frame">
+    <div>
+      <h3 className="text-sm font-medium">Canvas frame</h3>
+      <p className="text-xs text-muted-foreground">Draws inside the rounded edge, in place of the decorative accent.</p>
+    </div>
+    <div className="flex flex-wrap gap-1.5">
+      {([
+        ['No frame',frameDefaults],
+        ['Thin light',{...frameDefaults,width:2}],
+        ['Soft dark',{width:5,color:'#141414',opacity:70}],
+        ['Bold light',{...frameDefaults,width:8}],
+      ] as const).map(([name,next])=><Button key={name} variant="outline" type="button" size="sm"
+        aria-pressed={frame.width===next.width&&frame.color===next.color&&frame.opacity===next.opacity}
+        onClick={()=>patch({frame:next})}>{name}</Button>)}
+    </div>
+    <div className={grid}>
+      <BannerAdjustment name="Frame thickness (px)" unit="pixels" min={0} max={canvasFrameWidthMax} value={frame.width} onChange={width=>patch({frame:{...frame,width}})}/>
+      <BannerAdjustment name="Frame opacity (%)" unit="percent" min={0} max={100} value={frame.opacity} onChange={opacity=>patch({frame:{...frame,opacity}})}/>
+      <BannerColor name="Frame color" value={frame.color} onChange={color=>patch({frame:{...frame,color}})}/>
+    </div>
+  </section>;
+}
+
+export function BannerPhotoShadowControls({value,patch,prefix}:{value:PhotoStyle;patch(next:Partial<PhotoStyle>):void;prefix:string}){
+  const shadow=value.shadow??shadowDefaults;
+  return <section className="grid min-w-0 gap-3 rounded-md border border-border/70 p-3" aria-label={prefix+' shadow controls'}>
+    <div>
+      <h3 className="text-sm font-medium">{prefix} shadow</h3>
+      <p className="text-xs text-muted-foreground">The shadow stays inside the final banner.</p>
+    </div>
+    <div className="flex flex-wrap gap-1.5">
+      {shadowLooks.map(([label,look])=><Button key={label} type="button" size="sm" variant="outline"
+        aria-pressed={Object.entries(look).every(([key,v])=>shadow[key as keyof typeof shadow]===v)}
+        onClick={()=>patch({shadow:{...look}})}>{label}</Button>)}
+    </div>
+    <div className={grid}>
+      <BannerAdjustment name={prefix+' shadow opacity (%)'} unit="percent" min={photoShadowBounds.opacity[0]} max={photoShadowBounds.opacity[1]} value={shadow.opacity} onChange={opacity=>patch({shadow:{...shadow,opacity}})}/>
+      <BannerColor name={prefix+' shadow color'} value={shadow.color} onChange={color=>patch({shadow:{...shadow,color}})}/>
+      <BannerAdjustment name={prefix+' shadow blur (px)'} unit="pixels" min={photoShadowBounds.blur[0]} max={photoShadowBounds.blur[1]} value={shadow.blur} onChange={blur=>patch({shadow:{...shadow,blur}})}/>
+      <BannerAdjustment name={prefix+' shadow spread (px)'} unit="pixels" min={photoShadowBounds.spread[0]} max={photoShadowBounds.spread[1]} value={shadow.spread} onChange={spread=>patch({shadow:{...shadow,spread}})}/>
+      <BannerAdjustment name={prefix+' shadow horizontal offset (px)'} unit="pixels" min={photoShadowBounds.x[0]} max={photoShadowBounds.x[1]} value={shadow.x} onChange={x=>patch({shadow:{...shadow,x}})}/>
+      <BannerAdjustment name={prefix+' shadow vertical offset (px)'} unit="pixels" min={photoShadowBounds.y[0]} max={photoShadowBounds.y[1]} value={shadow.y} onChange={y=>patch({shadow:{...shadow,y}})}/>
     </div>
   </section>;
 }
@@ -65,19 +133,22 @@ export function BannerPhotoControls({value,patch,prefix}:{value:PhotoStyle;patch
   return <div className={grid}>
     <StudioSelect label={prefix+' fit'} value={value.fit} onChange={fit=>patch({fit:fit as PhotoStyle['fit']})}
       options={{cover:'Fill and crop',contain:'Fit entire image',stretch:'Stretch to frame'}}/>
-    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!value.corners}
-      onChange={e=>patch({corners:e.target.checked?undefined:[value.radius,value.radius,value.radius,value.radius]})}/> Link all corners</label>
+    <label className="flex items-center gap-2 text-sm"><Switch checked={!value.corners}
+      onCheckedChange={checked=>patch({corners:checked?undefined:[value.radius,value.radius,value.radius,value.radius]})}/> Link all corners</label>
     {value.corners&&['Top left','Top right','Bottom right','Bottom left'].map((name,i)=>
-      <BannerNumber key={name} name={prefix+' '+name.toLowerCase()+' radius (px)'} min={0} max={600} value={value.corners![i]}
+      <BannerAdjustment key={name} name={prefix+' '+name.toLowerCase()+' radius (px)'} min={0} max={600} value={value.corners![i]}
         onChange={radius=>{const corners=[...value.corners!] as NonNullable<PhotoStyle['corners']>;corners[i]=radius;patch({corners});}}/>)}
-    {!value.corners&&<BannerNumber name={prefix+' corner radius (px)'} min={0} max={600} value={value.radius} onChange={radius=>patch({radius})}/>}
-    <BannerNumber name={prefix+' zoom (%)'} min={100} max={300} value={value.zoom} onChange={zoom=>patch({zoom})}/>
-    <BannerNumber name={prefix+' opacity (%)'} min={0} max={100} value={value.opacity} onChange={opacity=>patch({opacity})}/>
-    <BannerNumber name={prefix+' focal X (%)'} min={0} max={100} value={value.focalX} onChange={focalX=>patch({focalX})}/>
-    <BannerNumber name={prefix+' focal Y (%)'} min={0} max={100} value={value.focalY} onChange={focalY=>patch({focalY})}/>
-    <BannerNumber name={prefix+' rotation (degrees)'} min={-180} max={180} value={value.rotation} onChange={rotation=>patch({rotation})}/>
-    <BannerNumber name={prefix+' border (px)'} min={0} max={32} value={value.borderWidth} onChange={borderWidth=>patch({borderWidth})}/>
-    {value.borderWidth>0&&<BannerColor name={prefix+' border color'} value={value.borderColor} onChange={borderColor=>patch({borderColor})}/>}
+    {!value.corners&&<BannerAdjustment name={prefix+' corner radius (px)'} min={0} max={600} value={value.radius} onChange={radius=>patch({radius})}/>}
+    <BannerAdjustment name={prefix+' zoom (%)'} min={100} max={300} value={value.zoom} onChange={zoom=>patch({zoom})}/>
+    <BannerAdjustment name={prefix+' opacity (%)'} min={0} max={100} value={value.opacity} onChange={opacity=>patch({opacity})}/>
+    <BannerAdjustment name={prefix+' focal X (%)'} min={0} max={100} value={value.focalX} onChange={focalX=>patch({focalX})}/>
+    <BannerAdjustment name={prefix+' focal Y (%)'} min={0} max={100} value={value.focalY} onChange={focalY=>patch({focalY})}/>
+    <BannerAdjustment name={prefix+' rotation (degrees)'} min={-180} max={180} value={value.rotation} onChange={rotation=>patch({rotation})}/>
+    <BannerAdjustment name={prefix+' border (px)'} min={0} max={32} value={value.borderWidth} onChange={borderWidth=>patch({borderWidth})}/>
+    {value.borderWidth>0&&<>
+      <BannerColor name={prefix+' border color'} value={value.borderColor} onChange={borderColor=>patch({borderColor})}/>
+      <BannerAdjustment name={prefix+' border opacity (%)'} unit="percent" min={0} max={100} value={value.borderOpacity??100} onChange={borderOpacity=>patch({borderOpacity})}/>
+    </>}
   </div>;
 }
 export function BannerTypeControls({value,patch,prefix}:{value:BannerTypography;patch(p:Partial<BannerTypography>):void;prefix:string}){
@@ -101,23 +172,31 @@ export function BannerTypeControls({value,patch,prefix}:{value:BannerTypography;
         </SelectContent>
       </Select>
     </div>
-    <BannerNumber name={prefix+' font size (px)'} min={6} max={140} value={value.fontSize} onChange={fontSize=>patch({fontSize})}/>
+    <BannerAdjustment name={prefix+' font size (px)'} min={6} max={140} value={value.fontSize} onChange={fontSize=>patch({fontSize})}/>
     <StudioSelect label={prefix+' weight'} value={String(value.fontWeight)} onChange={weight=>patch({fontWeight:Number(weight)})}
       options={[...new Set([100,200,300,400,500,600,700,800,900,value.fontWeight])].sort((a,b)=>a-b).map(weight=>({value:String(weight),label:({100:'Thin',200:'Extra light',300:'Light',400:'Regular',500:'Medium',600:'Semibold',700:'Bold',800:'Extra bold',900:'Black'} as Record<number,string>)[weight]??'Custom '+weight}))}/>
     <StudioSelect label={prefix+' capitalization'} value={value.casing} onChange={casing=>patch({casing:casing as BannerTypography['casing']})}
       options={{none:'As typed',uppercase:'Uppercase',lowercase:'Lowercase'}}/>
-    <BannerNumber name={prefix+' letter spacing (px)'} min={-4} max={30} value={value.tracking} onChange={tracking=>patch({tracking})}/>
-    <BannerNumber name={prefix+' line height (%)'} min={70} max={220} value={value.leading} onChange={leading=>patch({leading})}/>
+    <BannerAdjustment name={prefix+' letter spacing (px)'} min={-4} max={30} value={value.tracking} onChange={tracking=>patch({tracking})}/>
+    <BannerAdjustment name={prefix+' line height (%)'} min={70} max={220} value={value.leading} onChange={leading=>patch({leading})}/>
     <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={value.italic} onChange={e=>patch({italic:e.target.checked})}/>{prefix} italic</label>
     <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={value.wrap} onChange={e=>patch({wrap:e.target.checked})}/>{prefix} wrap</label>
-    <BannerNumber name={prefix+' outline thickness (px)'} min={0} max={5} value={value.outline} onChange={outline=>patch({outline})}/>
+    <BannerAdjustment name={prefix+' outline thickness (px)'} min={0} max={5} value={value.outline} onChange={outline=>patch({outline})}/>
     {value.outline>0&&<BannerColor name={prefix+' outline color'} value={value.outlineColor} onChange={outlineColor=>patch({outlineColor})}/>}
-    <BannerNumber name={prefix+' shadow strength (%)'} min={0} max={100} value={value.shadowOpacity} onChange={shadowOpacity=>patch({shadowOpacity})}/>
+    <div className="flex flex-wrap gap-1.5 sm:col-span-2" aria-label={prefix+' text shadow presets'}>
+      {([
+        ['No shadow',{shadowOpacity:0}],
+        ['Soft shadow',{shadowOpacity:50,shadowColor:'#000000',shadowBlur:5,shadowX:0,shadowY:3}],
+        ['Deep shadow',{shadowOpacity:75,shadowColor:'#000000',shadowBlur:8,shadowX:2,shadowY:5}],
+        ['Light glow',{shadowOpacity:70,shadowColor:'#ffffff',shadowBlur:7,shadowX:0,shadowY:0}],
+      ] as const).map(([label,style])=><Button key={label} variant="outline" type="button" size="sm" onClick={()=>patch(style)}>{label}</Button>)}
+    </div>
+    <BannerAdjustment name={prefix+' shadow strength (%)'} min={0} max={100} value={value.shadowOpacity} onChange={shadowOpacity=>patch({shadowOpacity})}/>
     {value.shadowOpacity>0&&<>
       <BannerColor name={prefix+' shadow color'} value={value.shadowColor} onChange={shadowColor=>patch({shadowColor})}/>
-      <BannerNumber name={prefix+' shadow offset X (px)'} min={-30} max={30} value={value.shadowX} onChange={shadowX=>patch({shadowX})}/>
-      <BannerNumber name={prefix+' shadow offset Y (px)'} min={-30} max={30} value={value.shadowY} onChange={shadowY=>patch({shadowY})}/>
-      <BannerNumber name={prefix+' shadow blur (px)'} min={0} max={8} value={value.shadowBlur} onChange={shadowBlur=>patch({shadowBlur})}/>
+      <BannerAdjustment name={prefix+' shadow offset X (px)'} min={-30} max={30} value={value.shadowX} onChange={shadowX=>patch({shadowX})}/>
+      <BannerAdjustment name={prefix+' shadow offset Y (px)'} min={-30} max={30} value={value.shadowY} onChange={shadowY=>patch({shadowY})}/>
+      <BannerAdjustment name={prefix+' shadow blur (px)'} min={0} max={8} value={value.shadowBlur} onChange={shadowBlur=>patch({shadowBlur})}/>
     </>}
   </div>;
 }
@@ -175,7 +254,7 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
     finally{setWaiting(false);}
   }
   return <div className="grid gap-3 sm:col-span-2">
-    <details open className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Background and frame</summary>
+    <details open className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Background image</summary>
       <div className="mt-3 grid gap-3">
         <div className={grid}>
           <StudioSelect label="Background image" value={bg?.assetId??''} onChange={setSource} options={[
@@ -183,7 +262,7 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
             ...added.filter(a=>!assets.some(x=>x.id===a.id)).map(a=>({value:a.id,label:a.name})),
             ...(bg?.assetId&&!assets.some(a=>a.id===bg.assetId)&&!added.some(a=>a.id===bg.assetId)?[{value:bg.assetId,label:'Selected upload'}]:[]),
           ]}/>
-          <BannerNumber name="Banner corner radius (px)" min={0} max={300} value={value.canvasRadius??0} onChange={canvasRadius=>patch({canvasRadius})}/>
+          <BannerAdjustment name="Banner corner radius (px)" min={0} max={300} value={value.canvasRadius??0} onChange={canvasRadius=>patch({canvasRadius})}/>
         </div>
         <input ref={file} type="file" aria-label="Upload a background image" accept="image/png,image/jpeg,image/webp,image/gif" hidden
           onChange={e=>{const item=e.target.files?.[0];e.target.value='';if(item)void setFile(item);}}/>
@@ -203,18 +282,30 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
             <summary className="cursor-pointer text-sm font-medium">Crop, position, and borders</summary>
             <div className="mt-3"><BannerPhotoControls prefix="Background" value={bg} patch={next=>patch({backgroundImage:{...bg,...next}})}/></div>
           </details>
+          <details className="rounded-md border border-border/70 p-3">
+            <summary className="cursor-pointer text-sm font-medium">Background shadow</summary>
+            <div className="mt-3"><BannerPhotoShadowControls prefix="Background" value={bg} patch={next=>patch({backgroundImage:{...bg,...next}})}/></div>
+          </details>
           <div className={grid}><BannerColor name="Background overlay color" value={bg.overlayColor} onChange={overlayColor=>patch({backgroundImage:{...bg,overlayColor}})}/>
-            <BannerNumber name="Background overlay opacity (%)" min={0} max={100} value={bg.overlayOpacity} onChange={overlayOpacity=>patch({backgroundImage:{...bg,overlayOpacity}})}/></div>
+            <BannerAdjustment name="Background overlay opacity (%)" min={0} max={100} value={bg.overlayOpacity} onChange={overlayOpacity=>patch({backgroundImage:{...bg,overlayOpacity}})}/></div>
         </>}
       </div>
     </details>
-    {!value.layers&&<details className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Profile picture</summary>
+    {!value.layers&&<details open className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Profile picture</summary>
       <div className="mt-3 grid gap-4">
         <StudioSelect label="Member picture" value={value.avatar&&value.badge!=='hidden'?'avatar':value.badge==='hidden'?'hidden':'initials'}
           onChange={picture=>patch(picture==='avatar'?{avatar:{...photoDefaults,radius:120},badge:'circle'}:{avatar:undefined,badge:picture==='hidden'?'hidden':'circle'})}
           options={{avatar:'Discord profile picture',initials:'Initials',hidden:'No member picture'}}/>
         {value.avatar&&<>
+          <div className="flex flex-wrap gap-1.5" aria-label="Avatar shapes">
+            {([['Circle',300],['Soft square',20],['Square',0]] as const).map(([title,radius])=>
+              <Button key={title} type="button" variant="outline" size="sm" aria-pressed={value.avatar?.radius===radius&&!value.avatar.corners}
+                onClick={()=>patch({avatar:{...value.avatar!,radius,corners:undefined}})}>{title}</Button>)}
+          </div>
           <BannerPhotoControls prefix="Avatar" value={value.avatar} patch={next=>patch({avatar:{...value.avatar!,...next}})}/>
+          <details className="rounded-md border border-border/70 p-3"><summary className="cursor-pointer text-sm font-medium">Avatar shadow</summary>
+            <div className="mt-3"><BannerPhotoShadowControls prefix="Avatar" value={value.avatar} patch={next=>patch({avatar:{...value.avatar!,...next}})}/></div>
+          </details>
           <details className="rounded-md border border-border/70 p-3"><summary className="cursor-pointer text-sm font-medium">Avatar adjustments</summary><div className="mt-3">
             <BannerPhotoEffects prefix="Avatar" value={value.avatar} patch={next=>patch({avatar:{...value.avatar!,...next}})}/>
           </div></details>

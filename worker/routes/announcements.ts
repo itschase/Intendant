@@ -2,7 +2,7 @@ import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRu
 import { activeAnnouncementDraft, announcementComposerIssue, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerProfile } from '../../shared/announcement-profile';
-import { bannerNeedsAvatar, bannerVariables, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
+import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
 import { computeBotChannelCapabilities, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
@@ -14,6 +14,7 @@ import { authorizeGuildLive } from './guilds';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
+import { limitedBytes } from '../lib/announcement-png-input';
 
 export async function handleAnnouncements(request: Request, env: Env, guildId: string, fetcher: FetchLike) {
   if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
@@ -88,7 +89,12 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const asset=await saveBannerBackground(env.DB,guildId,auth.session.user_id,request.body,upload);
     return asset ? jsonResponse(asset,{status:201}) : errorResponse(400,'This image could not be decoded or is too large.','INVALID_BACKGROUND');
   }
-  const input: unknown = await request.json().catch(() => null);
+  let input:unknown=null;
+  try {
+    const bytes=await limitedBytes(request.body,450_000);
+    if(!bytes)return errorResponse(413,'Announcement preview data is too large.','ANNOUNCEMENT_INPUT_TOO_LARGE');
+    input=JSON.parse(new TextDecoder('utf-8',{fatal:true,ignoreBOM:false}).decode(bytes));
+  }catch{/* Invalid client input handled below. */}
   if (!input || typeof input !== 'object' || Array.isArray(input)) return errorResponse(400, 'Invalid announcement settings.', 'INVALID_RULE');
   const data = input as Record<string, unknown>;
 
@@ -96,10 +102,14 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const artwork = parseAnnouncementArtwork(data.artwork);
     const title = typeof data.name === 'string' ? data.name.trim().slice(0, 100) : '';
     if (!artwork) return errorResponse(400, 'Invalid announcement artwork.', 'INVALID_ARTWORK');
+    const provided=data.previewAvatarPng===undefined?undefined:await decodePreviewAvatarPng(data.previewAvatarPng);
+    if(provided===null || (provided&&!bannerNeedsAvatar(artwork))) {
+      return errorResponse(400,'Invalid preview profile image.','INVALID_PREVIEW_AVATAR');
+    }
     try {
       const kind=isBannerEvent(data.kind)?data.kind:'join';
       // Match the browser session avatar, which can be newer than the OAuth login row.
-      const appearance=bannerNeedsAvatar(artwork)
+      const appearance=bannerNeedsAvatar(artwork)&&!provided
         ? await fetchDiscordCurrentUser(auth.accessToken,fetcher,1300).catch(()=>null) : null;
       const live=appearance?.id===auth.session.user_id?appearance:null;
       const profile=bannerProfile({displayName:auth.session.global_name??auth.session.username,username:auth.session.username,
@@ -107,19 +117,18 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       const member=profile.displayName??'Aster Lin', server=authorization.guild.name, rule=title||bannerEvents[kind].title;
       const values=bannerVariables({memberId:auth.session.user_id,profile,guildId,guildName:server,kind,title:rule,at:Date.now(),members:125,boosts:8});
       const variables = {member,server,rule,values};
-      const images=await loadBannerInputs(env.DB,guildId,artwork,auth.session.user_id,profile,fetcher);
+      const images=await loadBannerInputs(env.DB,guildId,artwork,auth.session.user_id,profile,fetcher,provided);
       if(images.missing)return errorResponse(400,'The selected background is unavailable. Choose another image.','INVALID_BACKGROUND');
-      if(bannerNeedsAvatar(artwork)&&!images.avatar&&profile.avatarHash) {
-        return errorResponse(503,'Discord’s profile picture could not load. Try rendering again.','AVATAR_UNAVAILABLE');
-      }
       const image = await renderAnnouncementArtwork(artwork, {
         ...resolveAnnouncementArtworkText(artwork, variables), variables, ...images, kind, initials:member.split(' ').slice(0,2).map(part=>Array.from(part)[0]).join(''),
       });
-      return new Response(Uint8Array.from(image.bytes), { headers: { 'Content-Type': image.contentType, 'Cache-Control': 'no-store' } });
+      return new Response(Uint8Array.from(image.bytes), { headers: { 'Content-Type': image.contentType, 'Cache-Control': 'no-store',
+        'X-Intendant-Preview-Avatar':images.avatarMode } });
     } catch {
       return errorResponse(503, 'Could not generate this card preview.', 'ARTWORK_UNAVAILABLE');
     }
   }
+  if(data.previewAvatarPng!==undefined)return errorResponse(400,'A preview profile image cannot be saved.','INVALID_PREVIEW_AVATAR');
   const editing = request.method === 'PATCH';
   const ruleId = typeof data.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(data.id) ? data.id : null;
   if (editing && (!ruleId || typeof data.enabled !== 'boolean')) {

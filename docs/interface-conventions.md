@@ -16,3 +16,4 @@
 - Use available width for side-by-side editing and preview, and show preview before its inspector on narrow screens. Put frequently adjusted controls first; group layout, text, images, and layers rather than hiding important options under a generic advanced list.
 - Preserve the field and caret a user explicitly picked when they interact with a variable menu. Never overwrite unrelated fields when applying an insert. Distinguish instantaneous design preview from the downloadable attachment, with debounced exact rendering only when requested.
 - Use plain English for built-in labels and examples. Display friendly event labels rather than raw event IDs. Keep user-authored text and server names unchanged.
+- Use shadcn sliders with a labeled thumb, meaningful units, and a paired numeric input when exact values matter. Repeated changes during one slider movement should undo together.

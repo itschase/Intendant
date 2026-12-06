@@ -25,16 +25,17 @@ function paeth(a: number, b: number, c: number) {
   return da <= db && da <= dc ? a : db <= dc ? b : c;
 }
 
-export async function decodeBannerPng(bytes: Uint8Array): Promise<BannerRaster | null> {
+export async function decodeBannerPng(bytes: Uint8Array, maxDimension=1200): Promise<BannerRaster | null> {
   if (bytes.length < 45 || bytes.length > bannerUploadMax ||
       ![137,80,78,71,13,10,26,10].every((byte, i) => bytes[i] === byte)) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452) return null;
   const width = view.getUint32(16), height = view.getUint32(20), bits = bytes[24], color = bytes[25];
   const channels = color === 6 ? 4 : color === 2 ? 3 : color === 4 ? 2 : color === 0 || color === 3 ? 1 : 0;
-  if (!width || !height || width > 1200 || height > 900 || width * height > maxSourcePixels ||
-      !(bits===8 || ((color===0 || color===3) && (bits===1 || bits===2 || bits===4))) ||
-      bytes[26] !== 0 || bytes[27] !== 0 || bytes[28] !== 0 || !channels) return null;
+  const interlace=bytes[28];
+  if (!width || !height || width > maxDimension || height > Math.min(maxDimension,900) || width * height > maxSourcePixels ||
+      !(bits===8 || (color!==3&&bits===16) || ((color===0 || color===3) && (bits===1 || bits===2 || bits===4))) ||
+      bytes[26] !== 0 || bytes[27] !== 0 || interlace>1 || !channels) return null;
   const deflated = new Uint8Array(bytes.length); let size = 0, done = false;
   let palette: Uint8Array | undefined, transparency: Uint8Array | undefined;
   for (let p = 33; p + 12 <= bytes.length;) {
@@ -47,37 +48,54 @@ export async function decodeBannerPng(bytes: Uint8Array): Promise<BannerRaster |
     else if (kind === 0x49454e44) { done = length === 0; break; }
   }
   if (!done || !size || (color === 3 && !palette)) return null;
-  const pixelBytes=Math.max(1,Math.ceil(channels*bits/8)), stride=Math.ceil(width*channels*bits/8)+1, expected=stride*height;
+  const passOffsets=interlace===1 ? [
+    [0,0,8,8],[4,0,8,8],[0,4,4,8],[2,0,4,4],[0,2,2,4],[1,0,2,2],[0,1,1,2],
+  ] : [[0,0,1,1]];
+  let expected=0;
+  const passes=passOffsets.flatMap(([x,y,stepX,stepY])=>{
+    const cols=Math.ceil((width-x)/stepX), rows=Math.ceil((height-y)/stepY);
+    if(cols<=0||rows<=0)return [];
+    const stride=Math.ceil(cols*channels*bits/8)+1;
+    const offset=expected;expected+=stride*rows;
+    return [{x,y,stepX,stepY,cols,rows,stride,offset}];
+  });
+  const pixelBytes=Math.max(1,Math.ceil(channels*bits/8));
   let raw: Uint8Array | null;
-  try { raw = await limitedBytes(new Response(deflated.subarray(0,size)).body!.pipeThrough(new DecompressionStream('deflate')), expected); }
+  try { raw=await limitedBytes(new Response(deflated.subarray(0,size)).body!.pipeThrough(new DecompressionStream('deflate')),expected); }
   catch { return null; }
-  if (!raw || raw.length !== expected) return null;
-  const rgba = new Uint8Array(width * height * 4); let target = 0;
-  for (let row = 0; row < height; row++) {
-    const start = row * stride, filter = raw[start];
-    if (filter > 4) return null;
-    if (filter) for (let x = 1; x < stride; x++) {
-      const i = start + x, left = x > pixelBytes ? raw[i - pixelBytes] : 0;
-      const above = row ? raw[i - stride] : 0, diagonal = row && x > pixelBytes ? raw[i - stride - pixelBytes] : 0;
-      raw[i] += filter === 1 ? left : filter === 2 ? above : filter === 3 ? (left + above) >> 1 : paeth(left, above, diagonal);
+  if(!raw||raw.length!==expected)return null;
+  const rgba=new Uint8Array(width*height*4);
+  const read16=(arr:Uint8Array,k:number)=>(arr[k]<<8)|arr[k+1];
+  const toByte=(sample:number)=>bits===16?Math.round(sample/257):bits===8?sample:Math.round(sample*255/((1<<bits)-1));
+  const tr0=transparency?.length===2||transparency?.length===6?read16(transparency,0):-1;
+  const tr1=transparency?.length===6?read16(transparency,2):-1,tr2=transparency?.length===6?read16(transparency,4):-1;
+  for(const pass of passes)for(let row=0;row<pass.rows;row++){
+    const {stride}=pass, start=pass.offset+row*stride, filter=raw[start];
+    if(filter>4)return null;
+    if(filter)for(let x=1;x<stride;x++){
+      const i=start+x,left=x>pixelBytes?raw[i-pixelBytes]:0;
+      const above=row?raw[i-stride]:0, diagonal=row&&x>pixelBytes?raw[i-stride-pixelBytes]:0;
+      raw[i]+=filter===1?left:filter===2?above:filter===3?(left+above)>>1:paeth(left,above,diagonal);
     }
-    for(let x=0;x<width;x++){
+    const targetRow=(pass.y+row*pass.stepY)*width*4;
+    for(let x=0;x<pass.cols;x++){
       const i=start+1+Math.floor(x*channels*bits/8);
-      const sample=bits===8?raw[i]:((raw[i]>>(8-bits-x*bits%8))&((1<<bits)-1));
-      let red=color===0&&bits<8?Math.round(sample*255/((1<<bits)-1)):sample;
-      let green=red,blue=red,alpha=255;
-      if (color === 2 || color === 6) {
-        green = raw[i+1]; blue = raw[i+2];
-        if (color === 6) alpha = raw[i+3];
-        else if (transparency?.length === 6 && red === transparency[1] && green === transparency[3] && blue === transparency[5]) alpha = 0;
-      } else if (color === 3) {
-        const slot = sample * 3; if (slot + 2 >= palette!.length) return null;
-        alpha = transparency?.[red] ?? 255;
-        red = palette![slot]; green = palette![slot+1]; blue = palette![slot+2];
-      } else if (color === 4) alpha = raw[i+1];
-      else if (transparency?.length === 2 && sample === ((transparency[0]<<8)|transparency[1])) alpha = 0;
-      rgba[target++] = red; rgba[target++] = green; rgba[target++] = blue; rgba[target++] = alpha;
+      const sample=bits===16?read16(raw,i):bits===8?raw[i]:((raw[i]>>(8-bits-x*bits%8))&((1<<bits)-1));
+      let red=toByte(sample),green=red,blue=red,alpha=255;
+      if(color===2||color===6){
+        const g=bits===16?read16(raw,i+2):raw[i+1], b=bits===16?read16(raw,i+4):raw[i+2];
+        green=toByte(g);blue=toByte(b);
+        if(color===6)alpha=toByte(bits===16?read16(raw,i+6):raw[i+3]);
+        else if(sample===tr0&&g===tr1&&b===tr2)alpha=0;
+      }else if(color===3){
+        const slot=sample*3;if(slot+2>=palette!.length)return null;
+        alpha=transparency?.[sample]??255;
+        red=palette![slot];green=palette![slot+1];blue=palette![slot+2];
+      }else if(color===4)alpha=toByte(bits===16?read16(raw,i+2):raw[i+1]);
+      else if(sample===tr0)alpha=0;
+      const target=targetRow+(pass.x+x*pass.stepX)*4;
+      rgba[target]=red;rgba[target+1]=green;rgba[target+2]=blue;rgba[target+3]=alpha;
     }
   }
-  return { width, height, rgba };
+  return {width,height,rgba};
 }

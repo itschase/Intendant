@@ -1,15 +1,16 @@
-import { BannerDesignControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
-import { bannerPhotoPreviewStyle, bannerTypePreviewStyle } from '@/lib/banner-preview';
-import { bannerEvents, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults } from '../../shared/announcement-design';
+import { BannerAdjustment, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
+import { bannerAlphaColor, bannerPhotoCorner, bannerPhotoPreviewStyle, bannerPhotoShadowPreviewStyle, bannerTypePreviewStyle } from '@/lib/banner-preview';
+import { bannerEvents, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
 import { announcementComposerIssue, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { StudioSelect } from '@/components/ui/studio-select';
 import { BannerTextField } from './BannerTextField';
+import { bannerBrowserAvatarPng } from '@/lib/banner-browser-avatar';
 import { AnnouncementLayerEditor, AnnouncementLayerPreview } from './AnnouncementLayerEditor';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EmbedsWorkspaceResponse, DestinationChannelOption } from '../../shared/types';
-import { announcementBackgroundPreview, announcementPresetAvatarGeometry, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
+import { allowanceForPhotoShadows, announcementBackgroundPreview, announcementPresetAvatarGeometry, estimatedPhotoShadowPixels, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -72,7 +73,9 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const [assetUrls,setAssetUrls]=useState<Record<string,string>>({});
   const localUrls = useRef<string[]>([]);
   useEffect(() => () => { localUrls.current.forEach(url => URL.revokeObjectURL(url)); localUrls.current = []; }, []);
-  const [imagePreview, setImagePreview] = useState<{ url: string; key: string; mime: string }>();
+  const [imagePreview, setImagePreview] = useState<{ url:string; key:string; mime:string; avatar:string|null }>();
+  const previewAvatarCache=useRef<{url:string;base64:string}|null>(null);
+  const artGesture=useRef<{event:BannerEvent;key:string;at:number}|null>(null);
   const [previewing, setPreviewing] = useState(false);
   const [showExport,setShowExport]=useState(false);
   const [autoRender,setAutoRender]=useState(false);
@@ -91,13 +94,17 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const artworkPreviewKey = JSON.stringify([kind, artworkDraft]);
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview.url); }, [imagePreview]);
   const artworkSettings = parseAnnouncementArtwork(artworkDraft);
+  const shadowBudgetExceeded=estimatedPhotoShadowPixels(artworkDraft)>allowanceForPhotoShadows(artworkDraft);
   const artworkFormat = artworkDraft.format ?? 'webp';
   const sampleVariables = { rule: name, member:previewMember.name, server: resources?.guild.name ?? 'Example server',
     values:{'member.name':previewMember.name,'member.username':previewMember.username,'member.id':previewMember.id,'member.mention':'@'+previewMember.name,
       'server.name':resources?.guild.name??'Example server','server.id':guildId,'server.members':'125','server.members.ordinal':'125th','server.boosts':'8',
       'event.title':name,'event.type':kind,'event.date':'2026-12-06','event.timestamp':'2026-12-06T18:00:00.000Z'} };
   const sample = resolveAnnouncementArtworkText(artworkDraft, sampleVariables);
-  const edge = artworkDraft.edge ?? 'bottom';
+  const edge=artworkDraft.edge??'bottom';
+  const frame=artworkDraft.frame;
+  const visibleFrame=Boolean(frame?.width&&frame.opacity);
+  const hasAvatar=Boolean(avatarUrl&&artworkDraft.avatar);
   const {padding:inset,radius}=announcementPresetAvatarGeometry(artworkDraft);
   const avatarDiameter=2*radius;
   const canvasPx=(n:number)=>(n/Math.max(1,artworkDraft.width)*100)+'cqw';
@@ -112,17 +119,34 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     setSaveError('');
   }
   function updateArtwork(patch: Partial<AnnouncementArtworkSettings>) {
-    setArtHistory(current => ({...current,[kind]:{undo:[...undo.slice(-39),artworkDraft],redo:[]}}));
+    const key=Object.keys(patch).sort().join(',');
+    const previous=artGesture.current,at=performance.now();
+    artGesture.current={event:kind,key,at};
+    const coalesce=key!=='layers'&&key!=='title'&&key!=='subtitle'&&previous?.event===kind&&previous.key===key&&at-previous.at<320;
+    setArtHistory(current=>{
+      const history=current[kind]??{undo:[],redo:[]};
+      return {...current,[kind]:{undo:coalesce&&history.undo.length?history.undo:[...history.undo.slice(-39),artworkDraft],redo:[]}};
+    });
     setDrafts(current=>{const item=current[kind]??baseline;return {...current,[kind]:{...item,design:{...item.design,...patch}}};});
     setNotice('');setSaveError('');
   }
+  function applyLook(look:'clean'|'studio'|'glow') {
+    const style=artworkDraft.avatar;
+    const frame=look==='clean'?{width:0,color:'#ffffff',opacity:100}:look==='studio'?{width:3,color:'#ffffff',opacity:84}:{width:5,color:'#8cb0ff',opacity:72};
+    const photo=style?{...style,borderWidth:look==='clean'?0:look==='studio'?4:5,borderColor:frame.color,borderOpacity:frame.opacity,
+      shadow:look==='clean'?photoShadowDefaults:{...photoShadowDefaults,opacity:look==='studio'?48:72,blur:look==='studio'?12:18,
+        color:look==='studio'?'#000000':'#78a0ff',spread:look==='studio'?0:4,y:look==='studio'?7:0}}:undefined;
+    updateArtwork({frame,edge:'none',...(photo?{avatar:photo}:{})});
+  }
   function changeHistory(back: boolean) {
+    artGesture.current=null;
     const value = (back ? undo : redo).at(-1);
     if (!value) return;
     setArtHistory(current => ({...current,[kind]:back ? { undo:undo.slice(0,-1), redo:[...redo,artworkDraft] } : { undo:[...undo,artworkDraft], redo:redo.slice(0,-1) }}));
     update({ design:value });
   }
   function reset() {
+    artGesture.current=null;
     setDrafts(current => { const next={...current}; delete next[kind]; return next; });
     setArtHistory(current => { const next={...current}; delete next[kind]; return next; });
     setSaveError('');
@@ -223,16 +247,30 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     try{
       const session=await adapter.getSession();
       if(signal?.aborted)return;
-      const reply=await fetch(path,{method:'POST',signal,credentials:'same-origin',
+      const cached=previewAvatarCache.current;
+      const ask=(previewAvatarPng?:string)=>fetch(path,{method:'POST',signal,credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''},
-        body:JSON.stringify({preview:true,name,kind,artwork:design})});
+        body:JSON.stringify({preview:true,name,kind,artwork:design,...(previewAvatarPng?{previewAvatarPng}:{})})});
+      const known=cached&&cached.url===avatarUrl?cached.base64:undefined;
+      let reply=await ask(known);
+      if(!known&&avatarUrl&&reply.headers.get('X-Intendant-Preview-Avatar')==='initials'&&!signal?.aborted){
+        const base64=await bannerBrowserAvatarPng(avatarUrl,signal);
+        if(base64&&!signal?.aborted){
+          const fallback=await ask(base64).catch(()=>null);
+          if(fallback?.ok&&fallback.headers.get('X-Intendant-Preview-Avatar')==='browser'){
+            previewAvatarCache.current={url:avatarUrl,base64};
+            void reply.body?.cancel().catch(()=>{});
+            reply=fallback;
+          }
+        }
+      }
       if(!reply.ok){const data=await reply.json().catch(()=>({})) as {error?:string};throw new Error(data.error||'Could not generate this preview.');}
       const blob=await reply.blob();
       if(!['image/webp','image/png'].includes(blob.type))throw new Error('The preview did not return an image.');
-      if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,mime:blob.type});
+      if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,mime:blob.type,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
     }catch(err){if(!signal?.aborted)setArtPreviewError(err instanceof Error?err.message:'Could not generate this preview.');}
     finally{if(!signal?.aborted)setPreviewing(false);}
-  },[adapter,artworkPreviewKey,kind,name,path]);
+  },[adapter,artworkPreviewKey,avatarUrl,kind,name,path]);
   useEffect(()=>{
     if(!artwork||!autoRender||adapter.mode==='fixture')return;
     const controller=new AbortController();
@@ -335,16 +373,24 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                 onChange={format=>updateArtwork({format:format==='png'?'png':'webp'})}/>
             </div>
             {!artworkDraft.layers&&artworkDraft.layout!=='text-only'&&<div className="grid gap-3 sm:grid-cols-2">
-              <BannerNumber name="Avatar size (%)" min={50} max={170} value={artworkDraft.avatarScale??100} onChange={avatarScale=>updateArtwork({avatarScale})}/>
-              <BannerNumber name="Space around avatar (px)" min={0} max={64} value={artworkDraft.avatarGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={avatarGap=>updateArtwork({avatarGap})}/>
+              <BannerAdjustment name="Avatar size (%)" min={50} max={170} value={artworkDraft.avatarScale??100} onChange={avatarScale=>updateArtwork({avatarScale})}/>
+              <BannerAdjustment name="Space around avatar (px)" min={0} max={64} value={artworkDraft.avatarGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={avatarGap=>updateArtwork({avatarGap})}/>
             </div>}
             <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
               {(['background','foreground','accent'] as const).map(key=><label key={key} className="flex min-h-8 items-center justify-between gap-2 text-sm capitalize">{key}
                 <input className="h-7 w-12 rounded border border-input bg-background" type="color" value={artworkDraft[key]} onChange={e=>updateArtwork({[key]:e.target.value})}/>
               </label>)}
-              <BannerNumber name="Accent opacity (%)" min={0} max={100} value={artworkDraft.accentOpacity??100} onChange={accentOpacity=>updateArtwork({accentOpacity})}/>
+              <BannerAdjustment name="Accent opacity (%)" min={0} max={100} value={artworkDraft.accentOpacity??100} onChange={accentOpacity=>updateArtwork({accentOpacity})}/>
               <p className="text-xs text-muted-foreground sm:col-span-2">Set accent opacity to 0 for a transparent edge. It won’t hide your text, image, or avatar.</p>
             </div>
+            <details className="rounded-md border p-3"><summary className="cursor-pointer select-none text-sm font-medium">Frame and portrait presets</summary>
+              <p className="mb-3 mt-2 text-xs text-muted-foreground">Try a coordinated frame, avatar border, and shadow without changing your text or images.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={()=>applyLook('clean')}>Clean</Button>
+                <Button type="button" size="sm" variant="outline" onClick={()=>applyLook('studio')}>Studio portrait</Button>
+                <Button type="button" size="sm" variant="outline" onClick={()=>applyLook('glow')}>Blue glow</Button>
+              </div></details>
+            <BannerFrameControls value={artworkDraft} patch={updateArtwork}/>
             <details className="rounded-md border p-3">
               <summary className="cursor-pointer select-none text-sm font-medium">Canvas size, gradient, and pattern</summary>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -358,8 +404,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                 <StudioSelect label="Background pattern" value={artworkDraft.pattern??''} options={{'':'None',dots:'Dots',grid:'Grid',diagonal:'Diagonal lines'}} onChange={v=>updateArtwork({pattern:(v||undefined) as AnnouncementArtworkSettings['pattern']})}/>
                 {artworkDraft.pattern&&<>
                   <label className="flex items-center gap-2 text-sm">Pattern color<input aria-label="Pattern color" type="color" className="h-7 w-12 rounded border" value={artworkDraft.patternColor??artworkDraft.accent} onChange={e=>updateArtwork({patternColor:e.target.value})}/></label>
-                  <BannerNumber name="Pattern spacing (px)" min={12} max={80} value={artworkDraft.patternSpacing??24} onChange={patternSpacing=>updateArtwork({patternSpacing})}/>
-                  <BannerNumber name="Pattern opacity (%)" min={5} max={60} value={artworkDraft.patternOpacity??20} onChange={patternOpacity=>updateArtwork({patternOpacity})}/>
+                  <BannerAdjustment name="Pattern spacing (px)" min={12} max={80} value={artworkDraft.patternSpacing??24} onChange={patternSpacing=>updateArtwork({patternSpacing})}/>
+                  <BannerAdjustment name="Pattern opacity (%)" min={5} max={60} value={artworkDraft.patternOpacity??20} onChange={patternOpacity=>updateArtwork({patternOpacity})}/>
                 </>}
               </div>
             </details>
@@ -381,8 +427,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                 <StudioSelect label="Line order" value={artworkDraft.textOrder??'title-first'} options={{'title-first':'Title above subtitle','subtitle-first':'Subtitle above title'}} onChange={v=>updateArtwork({textOrder:v as AnnouncementArtworkSettings['textOrder']})}/>
                 <StudioSelect label="Text alignment" value={artworkDraft.textAlign??''} options={{'':'Match layout',left:'Left',center:'Center',right:'Right'}} onChange={v=>updateArtwork({textAlign:(v||undefined) as AnnouncementArtworkSettings['textAlign']})}/>
                 <StudioSelect label="Vertical alignment" value={artworkDraft.verticalAlign??'center'} options={{top:'Top',center:'Middle',bottom:'Bottom'}} onChange={v=>updateArtwork({verticalAlign:v as AnnouncementArtworkSettings['verticalAlign']})}/>
-                <BannerNumber name="Space between lines (px)" min={0} max={48} value={artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={textGap=>updateArtwork({textGap})}/>
-                <BannerNumber name="Canvas inset (px)" min={0} max={64} value={artworkDraft.inset??Math.min(64,Math.max(18,Math.floor(artworkDraft.width/20)))} onChange={inset=>updateArtwork({inset})}/>
+                <BannerAdjustment name="Space between lines (px)" min={0} max={48} value={artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={textGap=>updateArtwork({textGap})}/>
+                <BannerAdjustment name="Canvas inset (px)" min={0} max={64} value={artworkDraft.inset??Math.min(64,Math.max(18,Math.floor(artworkDraft.width/20)))} onChange={inset=>updateArtwork({inset})}/>
               </div>
               <div className="grid gap-3">
                 <BannerTextField label="Title text" value={artworkDraft.title??'{event.title}'} onChange={title=>updateArtwork({title})}/>
@@ -404,7 +450,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
             <AnnouncementLayerEditor layers={artworkDraft.layers} foreground={artworkDraft.foreground} accent={artworkDraft.accent}
               onChange={layers=>updateArtwork({layers})} media={resources?.mediaAssets??[]}/>
           </TabsContent>
-          {!artworkSettings&&<p role="alert" className="text-sm text-destructive">Choose valid layers, text and dimensions. The canvas supports 320 x 180 through 1200 x 600, up to 600,000 pixels.</p>}
+          {!artworkSettings&&<p role="alert" className="text-sm text-destructive">{shadowBudgetExceeded?'This design has too much combined shadow coverage. Reduce blur or spread, or turn off a layer shadow.':'Choose valid layers, text and dimensions. The canvas supports 320 x 180 through 1200 x 600, up to 600,000 pixels.'}</p>}
         </Tabs>
         <div className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -432,22 +478,29 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           <div className="min-w-0 overflow-x-auto rounded-md"><div className="[container-type:inline-size]" style={{width:zoom+'%'}}>
           {exact ? <div>
             <img src={exact.url} alt="Rendered announcement banner" className="max-w-full rounded-md" />
+            {exact.avatar==='initials'&&<p role="status" className="mt-2 rounded border border-border p-2 text-xs text-muted-foreground">Discord did not return a usable profile image. This render uses initials instead. Choose Render exact to retry the photo.</p>}
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>Exact {exact.mime === 'image/webp' ? 'WebP' : 'PNG'} output</span><a className="underline underline-offset-4" href={exact.url} download={kind+'-banner.'+(exact.mime==='image/webp'?'webp':'png')}>Download preview</a></div>
-          </div> : <div className="relative flex w-full items-center justify-center overflow-hidden rounded-md border-solid"
+          </div> : <div className="relative flex w-full items-center justify-center overflow-hidden rounded-md"
             style={{ ...announcementBackgroundPreview(artworkSettings ?? defaultAnnouncementArtwork),
               borderRadius:artworkDraft.canvasRadius?(artworkDraft.canvasRadius/artworkDraft.width*100)+'cqw':undefined,
-              color:artworkDraft.foreground, borderColor:artworkDraft.accent+Math.round((artworkDraft.accentOpacity??100)*2.55).toString(16).padStart(2,'0'),
+              color:artworkDraft.foreground,
               gap:canvasPx(artworkDraft.avatarGap??Math.max(10,Math.floor(artworkDraft.height/16))),padding:artworkDraft.layers?0:canvasPx(inset),
               justifyContent:centered?vertical:undefined,
-              borderWidth: edge === 'frame' ? '3px' : edge === 'top' ? '3px 0 0' : edge === 'bottom' ? '0 0 3px' : 0,
               aspectRatio: artworkSettings ? artworkSettings.width + ' / ' + artworkSettings.height : undefined,
               flexDirection: centered ? 'column' : artworkDraft.layout === 'right' ? 'row-reverse' : 'row' }}>
-            {bgImageUrl&&bgAsset&&<><img src={bgImageUrl} alt="" className="pointer-events-none absolute inset-0 size-full" style={bannerPhotoPreviewStyle(bgAsset,artworkDraft.width)}/>
+            {bgImageUrl&&bgAsset&&<>{Boolean(bgAsset.shadow?.opacity)&&<span className="pointer-events-none absolute inset-0" style={bannerPhotoShadowPreviewStyle(bgAsset,artworkDraft.width)}/>}<img src={bgImageUrl} alt="" className="pointer-events-none absolute inset-0 size-full" style={bannerPhotoPreviewStyle(bgAsset,artworkDraft.width)}/>
               <span className="pointer-events-none absolute inset-0" style={{background:bgAsset.overlayColor,opacity:bgAsset.overlayOpacity/100}}/></>}
             {artworkDraft.layers ? <AnnouncementLayerPreview layers={artworkDraft.layers} variables={sampleVariables} avatarUrl={avatarUrl} canvasWidth={artworkDraft.width}
               imageFor={id=>assetUrls[id]?? '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(id)+'/content'}
               onMove={(index,x,y)=>updateArtwork({layers:artworkDraft.layers!.map((item,i)=>i===index?{...item,x,y}:item)})}/> : <>
-            {artworkDraft.layout !== 'text-only' && artworkDraft.badge !== 'hidden' && <span className="relative grid shrink-0 place-items-center overflow-hidden rounded-full text-[5cqw] font-semibold" style={{ background: artworkDraft.accent, width:avatarSize, height:avatarSize, borderRadius: artworkDraft.badge === 'square' ? 0 : undefined }}>{avatarUrl&&artworkDraft.avatar?<img className="size-full object-cover" style={bannerPhotoPreviewStyle(artworkDraft.avatar,artworkDraft.width)} src={avatarUrl} alt=""/>:previewMember.name.split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]).join('')}</span>}
+            {artworkDraft.layout!=='text-only'&&artworkDraft.badge!=='hidden'&&
+              <div className="relative grid shrink-0 place-items-center text-[5cqw] font-semibold" style={{
+                width:avatarSize,height:avatarSize,background:hasAvatar?'transparent':artworkDraft.accent,
+                borderRadius:artworkDraft.avatar?bannerPhotoCorner(artworkDraft.avatar,artworkDraft.width):artworkDraft.badge==='square'?0:'50%'}}>
+                {artworkDraft.avatar&&Boolean(artworkDraft.avatar.shadow?.opacity)&&<span className="pointer-events-none absolute inset-0" style={bannerPhotoShadowPreviewStyle(artworkDraft.avatar,artworkDraft.width)}/>}
+                {hasAvatar&&artworkDraft.avatar?<img className="relative size-full object-cover"
+                  style={bannerPhotoPreviewStyle(artworkDraft.avatar,artworkDraft.width)} src={avatarUrl} alt=""/>:previewMember.name.split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]).join('')}
+              </div>}
             <div className="relative flex min-w-0 w-full flex-col break-words" style={{textAlign:announcementTextAlignment(artworkDraft),
                 flex:centered?'0 1 auto':'1 1 auto',alignSelf:centered?undefined:vertical,
                 gap:sample.title&&sample.subtitle?canvasPx(artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))):0}}>
@@ -455,6 +508,11 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
               {sample.subtitle&&<p className="text-[0.875em]" style={{...bannerTypePreviewStyle(artworkDraft.subtitleStyle??{...bannerTextDefaults,fontSize:21,fontWeight:400},artworkDraft.width),order:titleBelow?1:2}}>{sample.subtitle}</p>}
             </div>
             </>}
+            {(visibleFrame||(edge!=='none'&&(artworkDraft.accentOpacity??100)>0))&&<span aria-hidden="true" className="pointer-events-none absolute inset-0 z-[2] border-solid" style={{
+              borderRadius:'inherit',
+              borderWidth:visibleFrame&&frame?canvasPx(frame.width):edge==='frame'?canvasPx(3):edge==='top'?canvasPx(3)+' 0 0':edge==='bottom'?'0 0 '+canvasPx(3):0,
+              borderColor:visibleFrame&&frame?bannerAlphaColor(frame.color,frame.opacity):bannerAlphaColor(artworkDraft.accent,artworkDraft.accentOpacity??100),
+            }}/>}
           </div>}
           </div></div>
         </div>

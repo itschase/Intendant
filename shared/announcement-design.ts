@@ -17,9 +17,9 @@ export const bannerVariableChoices = [
 export const bannerMessageVariables = [...bannerVariableChoices, ['member.mention', 'Member mention (no ping)']] as const;
 export const bannerFontGroups = {
   'Sans serif': { sans: 'Noto Sans', manrope: 'Manrope', space: 'Space Grotesk', oswald: 'Oswald' },
-  'Serif': { serif: 'Noto Serif', baskerville: 'Libre Baskerville', playfair: 'Playfair Display' },
-  'Bold display': { anton: 'Anton', archivo: 'Archivo Black', barlow: 'Barlow Condensed Black' },
-  'Script / mono': { pacifico: 'Pacifico', mono: 'Noto Sans Mono' },
+  'Serif': { serif: 'Noto Serif', baskerville: 'Libre Baskerville', playfair: 'Playfair Display', fraunces: 'Fraunces' },
+  'Bold display': { anton: 'Anton', archivo: 'Archivo Black', barlow: 'Barlow Condensed Black', bungee: 'Bungee', saira: 'Saira Condensed Bold' },
+  'Script / mono': { pacifico: 'Pacifico', caveat: 'Caveat Bold', mono: 'Noto Sans Mono' },
 } as const;
 type FontGroup = keyof typeof bannerFontGroups;
 export type BannerFont = { [K in FontGroup]: keyof (typeof bannerFontGroups)[K] }[FontGroup] | 'pixel';
@@ -33,7 +33,12 @@ export const photoAdjustmentBounds: Record<keyof BannerPhotoAdjustments,[number,
 export function photoBrightness(style: Partial<BannerPhotoAdjustments>) {
   return (1 + (style.exposure ?? 0)/100) * (1 - (style.darken ?? 0)/100);
 }
-export type PhotoStyle = {fit: 'cover'|'contain'|'stretch'; zoom: number; focalX: number; focalY: number; radius: number; opacity: number; borderWidth: number; borderColor: string; rotation: number; corners?: [number,number,number,number]} & Partial<BannerPhotoAdjustments>;
+export type BannerPhotoShadow = {color:string;opacity:number;blur:number;spread:number;x:number;y:number};
+export const photoShadowDefaults: BannerPhotoShadow = {color:'#000000',opacity:0,blur:8,spread:0,x:0,y:4};
+export const photoShadowBounds: Record<Exclude<keyof BannerPhotoShadow,'color'>,[number,number]> = {
+  opacity:[0,100],blur:[0,24],spread:[-16,24],x:[-64,64],y:[-64,64],
+};
+export type PhotoStyle = {fit: 'cover'|'contain'|'stretch'; zoom: number; focalX: number; focalY: number; radius: number; opacity: number; borderWidth: number; borderColor: string; borderOpacity?: number; shadow?: BannerPhotoShadow; rotation: number; corners?: [number,number,number,number]} & Partial<BannerPhotoAdjustments>;
 export type BannerBackground = PhotoStyle & {assetId: string; overlayColor: string; overlayOpacity: number};
 export type BannerTypography = { font: BannerFont; fontSize: number; fontWeight: number; tracking: number; leading: number;
   italic: boolean; casing: 'none'|'uppercase'|'lowercase'; wrap: boolean; outline: number; outlineColor: string;
@@ -70,10 +75,36 @@ export function parseBannerPhoto(value: unknown) {
     effects[key] = amount;
   }
   Object.assign(base,effects);
+  if (provided.borderOpacity !== undefined) {
+    if (typeof provided.borderOpacity!=='number'||!Number.isInteger(provided.borderOpacity)||provided.borderOpacity<0||provided.borderOpacity>100)return null;
+    base.borderOpacity=provided.borderOpacity;
+  }
+  if (provided.shadow !== undefined) {
+    const shadow=fields(provided.shadow,photoShadowDefaults,photoShadowBounds,{});
+    if(!shadow)return null;
+    base.shadow=shadow;
+  }
   const corners=(value as Record<string,unknown>).corners;
   if(corners===undefined)return base;
   if(!Array.isArray(corners)||corners.length!==4||corners.some(r=>!Number.isInteger(r)||r<0||r>600))return null;
   return {...base,corners:corners as NonNullable<PhotoStyle['corners']>};
+}
+// Share the canvas footprint between validation and rendering. Blur has a finite
+// antialiasing margin, so the Worker does not touch every pixel for a small layer.
+export function bannerShadowFootprint(style: PhotoStyle, x:number, y:number, w:number, h:number, clipW:number, clipH:number) {
+  const shadow=style.shadow;
+  if(!shadow?.opacity||!style.opacity||w<=0||h<=0)return null;
+  const hw=w/2+shadow.spread, hh=h/2+shadow.spread;
+  if(hw<=0||hh<=0)return null;
+  const angle=style.rotation*Math.PI/180, cos=Math.cos(angle), sin=Math.sin(angle);
+  const blurExtent=Math.max(0.5,shadow.blur*1.5);
+  const cx=x+w/2+shadow.x,cy=y+h/2+shadow.y;
+  const mx=Math.abs(cos)*hw+Math.abs(sin)*hh+blurExtent;
+  const my=Math.abs(sin)*hw+Math.abs(cos)*hh+blurExtent;
+  const left=Math.max(0,Math.floor(cx-mx)),right=Math.min(clipW,Math.ceil(cx+mx));
+  const top=Math.max(0,Math.floor(cy-my)),bottom=Math.min(clipH,Math.ceil(cy+my));
+  if (right<=left||bottom<=top)return null;
+  return {shadow,hw,hh,cx,cy,cos,sin,blurExtent,left,right,top,bottom};
 }
 export function parseBannerBackground(value: unknown): BannerBackground | null {
   const photo=parseBannerPhoto(value);

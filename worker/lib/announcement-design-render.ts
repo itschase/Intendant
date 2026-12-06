@@ -10,15 +10,19 @@ import pacifico from './announcement-font-data/pacifico';
 import anton from './announcement-font-data/anton';
 import archivo from './announcement-font-data/archivo';
 import barlow from './announcement-font-data/barlow';
+import bungee from './announcement-font-data/bungee';
+import saira from './announcement-font-data/saira';
+import fraunces from './announcement-font-data/fraunces';
+import caveat from './announcement-font-data/caveat';
 import sansBold from './announcement-font-data/sans-bold';
 import sansHeavy from './announcement-font-data/sans-heavy';
-import { photoBrightness, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
+import { bannerShadowFootprint, photoBrightness, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
 import type { BannerRaster } from './announcement-png-input';
 
 type Ink = readonly number[];
 export type Paint = (x:number,y:number,ink:Ink,opacity:number)=>void;
 type Glyph = [number,number,number,number,number,number];
-const fonts = {sans,serif,mono,manrope,space,oswald,baskerville,playfair,pacifico,anton,archivo,barlow,sansBold,sansHeavy};
+const fonts = {sans,serif,mono,manrope,space,oswald,baskerville,playfair,pacifico,anton,archivo,barlow,bungee,saira,fraunces,caveat,sansBold,sansHeavy};
 const cache: Partial<Record<keyof typeof fonts,Promise<{map:Record<string,Glyph>; mask:Uint8Array}>>> = {};
 const color = (hex:string) => [parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5),16)];
 
@@ -118,8 +122,66 @@ function samplePhoto(source:Uint8Array,i:number,j:number,k:number,l:number,fx:nu
   return alpha;
 }
 
+function paintPhotoShadow(paint:Paint,x:number,y:number,w:number,h:number,style:PhotoStyle,clipW:number,clipH:number) {
+  const box=bannerShadowFootprint(style,x,y,w,h,clipW,clipH);
+  if(!box)return;
+  const {shadow,hw,hh,cx,cy,cos,sin,blurExtent,left,right,top,bottom}=box;
+  const alpha=shadow.opacity*style.opacity/10_000, ink=color(shadow.color);
+  const originalMax=Math.min(w,h)/2,cw=w/2,ch=h/2;
+  const originalRadii=(style.corners??[style.radius,style.radius,style.radius,style.radius]).map(radius=>Math.min(radius,originalMax));
+  const radii=originalRadii.map(radius=>Math.max(0,Math.min(hw,hh,radius+shadow.spread)));
+  const offsetU=shadow.x*cos+shadow.y*sin,offsetV=shadow.y*cos-shadow.x*sin;
+  const smooth=shadow.blur>0;
+  for(let y=top;y<bottom;y++){
+    const dy=y+.5-cy;
+    for(let x=left;x<right;x++){
+      const dx=x+.5-cx;
+      const u=dx*cos+dy*sin,v=dy*cos-dx*sin;
+      // CSS outer shadows are knocked out inside the photo frame. This
+      // prevents translucent borders or images picking up their own shadow.
+      const actualU=u+offsetU,actualV=v+offsetV;
+      let visible=1;
+      if(Math.abs(actualU)<cw+.5&&Math.abs(actualV)<ch+.5){
+        const original=originalRadii[actualV<0?(actualU<0?0:1):(actualU<0?3:2)];
+        visible-=radiusAlpha(actualU+cw-.5,actualV+ch-.5,w,h,original);
+        if(!visible)continue;
+      }
+      const radius=radii[v<0?(u<0?0:1):(u<0?3:2)];
+      const xx=Math.abs(u)-hw+radius, yy=Math.abs(v)-hh+radius;
+      const distance=(xx>0&&yy>0?Math.sqrt(xx*xx+yy*yy):Math.max(xx,yy))-radius;
+      if(distance>=blurExtent)continue;
+      const coverage=distance<=-blurExtent?1:(blurExtent-distance)/(2*blurExtent);
+      const weight=smooth?coverage*coverage*(3-2*coverage):coverage;
+      paint(x,y,ink,alpha*weight*visible);
+    }
+  }
+}
+
+export function paintCanvasFrame(paint:Paint,width:number,height:number,radius:number,thickness:number,ink:Ink,opacity:number) {
+  if(!thickness||opacity<=0)return;
+  const r=Math.min(radius,width/2,height/2), innerRadius=Math.max(0,r-thickness);
+  const innerW=width-2*thickness,innerH=height-2*thickness;
+  const cornerBand=Math.ceil(Math.max(r,thickness))+1;
+  function span(y:number,start:number,end:number){
+    for(let x=start;x<end;x++){
+      const outer=radiusAlpha(x,y,width,height,r);
+      if(!outer)continue;
+      const inner=radiusAlpha(x-thickness,y-thickness,innerW,innerH,innerRadius);
+      // Later canvas clipping applies outer alpha once. Normalize the ring
+      // coverage here so partially covered outer pixels are not faded twice.
+      const ring=Math.max(0,outer-inner)/outer;
+      if(ring)paint(x,y,ink,ring*opacity);
+    }
+  }
+  for(let y=0;y<height;y++){
+    if(y<cornerBand||y>=height-cornerBand||2*thickness>=width)span(y,0,width);
+    else {span(y,0,thickness);span(y,width-thickness,width);}
+  }
+}
+
 export function paintPhoto(paint:Paint,image:BannerRaster,x:number,y:number,w:number,h:number,style:PhotoStyle,clipW:number,clipH:number) {
   if(w<=0||h<=0||!style.opacity)return;
+  paintPhotoShadow(paint,x,y,w,h,style,clipW,clipH);
   const a=style.rotation*Math.PI/180, c=Math.cos(a), s=Math.sin(a);
   const cw=w/2,ch=h/2;
   const mx=Math.abs(c)*cw+Math.abs(s)*ch,my=Math.abs(s)*cw+Math.abs(c)*ch;
@@ -127,7 +189,7 @@ export function paintPhoto(paint:Paint,image:BannerRaster,x:number,y:number,w:nu
   const zw=(style.fit==='stretch'?w:image.width*divisor)*style.zoom/100;
   const zh=(style.fit==='stretch'?h:image.height*divisor)*style.zoom/100;
   const left=(w-zw)*style.focalX/100, top=(h-zh)*style.focalY/100;
-  const borderWidth=style.borderWidth, border=color(style.borderColor), opacity=style.opacity/100;
+  const borderWidth=style.borderWidth, border=color(style.borderColor), opacity=style.opacity/100, borderOpacity=(style.borderOpacity??100)/100;
   const ink=[0,0,0], adjusted=adjustPhoto(image,style,w,h,zw,zh), source=adjusted.rgba;
   const deltaX=adjusted.width/zw, deltaY=adjusted.height/zh;
   const lastX=adjusted.width-1,lastY=adjusted.height-1,stride=adjusted.width*4;
@@ -160,7 +222,7 @@ export function paintPhoto(paint:Paint,image:BannerRaster,x:number,y:number,w:nu
       const outer=radiusAlpha(xx-.5,yy-.5,w,h,radius);
       if(!outer)continue;
       const inner=borderWidth?Math.min(outer,radiusAlpha(xx-borderWidth-.5,yy-borderWidth-.5,w-2*borderWidth,h-2*borderWidth,Math.max(0,radius-borderWidth))):outer;
-      const borderAlpha=outer-inner;
+      const borderAlpha=(outer-inner)*borderOpacity;
       let imageAlpha=0;
       if(inner&&xx>=left-.5&&yy>=top-.5&&xx<left+zw+.5&&yy<top+zh+.5) {
         // Preserve subpixel coverage at a contained photo's straight edges.

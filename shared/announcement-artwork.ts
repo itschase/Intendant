@@ -1,6 +1,16 @@
-import { parseBannerBackground, parseBannerPhoto, parseBannerTypography, type BannerBackground, type PhotoStyle, type BannerTypography } from './announcement-design';
+import { bannerShadowFootprint, parseBannerBackground, parseBannerPhoto, parseBannerTypography, type BannerBackground, type PhotoStyle, type BannerTypography } from './announcement-design';
 import { parseArtworkLayers, substituteArtworkVariables, validArtworkLine, type ArtworkLayer, type ArtworkVariables } from './announcement-layers';
 import { DISCORD_IS_COMPONENTS_V2_FLAG, DISCORD_LIMITS, type EmbedValidationResult } from './embed-validation';
+
+export type BannerCanvasFrame = {width:number;color:string;opacity:number};
+export const canvasFrameDefaults:BannerCanvasFrame = {width:0,color:'#ffffff',opacity:100};
+export const canvasFrameWidthMax=32;
+function parseCanvasFrame(value:unknown):BannerCanvasFrame|null {
+  if(!value||typeof value!=='object'||Array.isArray(value))return null;
+  const {width=canvasFrameDefaults.width,color=canvasFrameDefaults.color,opacity=canvasFrameDefaults.opacity}=value as Record<string,unknown>;
+  if(typeof width!=='number'||typeof opacity!=='number'||!numericOption(width,canvasFrameWidthMax)||!numericOption(opacity,100)||!isHexColor(color))return null;
+  return {width,color,opacity};
+}
 
 export interface AnnouncementArtworkSettings {
   format?: 'webp' | 'png';
@@ -30,6 +40,7 @@ export interface AnnouncementArtworkSettings {
   backgroundImage?: BannerBackground;
   avatar?: PhotoStyle;
   canvasRadius?: number;
+  frame?: BannerCanvasFrame;
   titleStyle?: BannerTypography;
   subtitleStyle?: BannerTypography;
   textSize?: 'small' | 'standard' | 'large';
@@ -50,7 +61,7 @@ export const defaultAnnouncementArtwork: AnnouncementArtworkSettings = {
 
 export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSettings | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const { format, width, height, layout, background, foreground, accent, accentOpacity, textOrder, verticalAlign, textGap, inset, avatarScale, avatarGap, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, titleStyle, subtitleStyle } = input as Record<string, unknown>;
+  const { format, width, height, layout, background, foreground, accent, accentOpacity, textOrder, verticalAlign, textGap, inset, avatarScale, avatarGap, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, frame, titleStyle, subtitleStyle } = input as Record<string, unknown>;
   if (typeof width !== 'number' || !Number.isInteger(width) || width < 320 || width > 1200 ||
       typeof height !== 'number' || !Number.isInteger(height) || height < 180 || height > 600 ||
       width * height > 600_000 ||
@@ -73,6 +84,8 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
       (avatarScale!==undefined && (typeof avatarScale!=='number' || !Number.isInteger(avatarScale) || avatarScale<50 || avatarScale>170)) ||
       (textOrder!==undefined && textOrder!=='title-first' && textOrder!=='subtitle-first') ||
       (verticalAlign!==undefined && verticalAlign!=='top' && verticalAlign!=='center' && verticalAlign!=='bottom')) return null;
+  const canvasFrame=frame===undefined?null:parseCanvasFrame(frame);
+  if(frame!==undefined&&!canvasFrame)return null;
   const bg=backgroundImage === undefined ? null : parseBannerBackground(backgroundImage);
   const photo=avatar === undefined ? null : parseBannerPhoto(avatar);
   const titleTypography=titleStyle === undefined ? null : parseBannerTypography(titleStyle);
@@ -82,7 +95,7 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
       (canvasRadius !== undefined && (typeof canvasRadius !== 'number' || !Number.isInteger(canvasRadius) || canvasRadius < 0 || canvasRadius > 300))) return null;
   const custom = layers === undefined ? null : parseArtworkLayers(layers);
   if (layers !== undefined && !custom) return null;
-  return { format: format === 'png' ? 'png' : 'webp', width, height, layout, background, foreground, accent,
+  const settings:AnnouncementArtworkSettings = { format: format === 'png' ? 'png' : 'webp', width, height, layout, background, foreground, accent,
     ...(accentOpacity===undefined ? {} : {accentOpacity}), ...(textGap===undefined ? {} : {textGap}),
     ...(inset===undefined ? {} : {inset}), ...(avatarScale===undefined ? {} : {avatarScale}), ...(avatarGap===undefined ? {} : {avatarGap}), ...(textOrder===undefined ? {} : {textOrder}), ...(verticalAlign===undefined ? {} : {verticalAlign}),
     ...(gradientEnd === undefined ? {} : { gradientEnd }), ...(edge === undefined ? {} : { edge }),
@@ -91,7 +104,35 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
     ...(patternOpacity === undefined ? {} : { patternOpacity }), ...(textAlign === undefined ? {} : { textAlign }),
     ...(badge === undefined ? {} : { badge }), ...(placement === undefined ? {} : { placement }), ...(textSize === undefined ? {} : { textSize }),
     ...(custom ? { layers: custom } : {}), ...(bg ? {backgroundImage:bg}:{}), ...(photo ? {avatar:photo}:{}),
-    ...(canvasRadius === undefined ? {} : {canvasRadius}), ...(titleTypography ? {titleStyle:titleTypography}:{}), ...(subtitleTypography ? {subtitleStyle:subtitleTypography}:{}), ...(title === undefined ? {} : { title }), ...(subtitle === undefined ? {} : { subtitle }) };
+    ...(canvasRadius === undefined ? {} : {canvasRadius}), ...(canvasFrame?{frame:canvasFrame}:{}), ...(titleTypography ? {titleStyle:titleTypography}:{}), ...(subtitleTypography ? {subtitleStyle:subtitleTypography}:{}), ...(title === undefined ? {} : { title }), ...(subtitle === undefined ? {} : { subtitle }) };
+  return estimatedPhotoShadowPixels(settings)<=allowanceForPhotoShadows(settings) ? settings : null;
+}
+
+// A fixed budget caps the amount of compositing even with dozens of tiny
+// layers whose maximum blur would otherwise dominate the base paint budget.
+export function allowanceForPhotoShadows(card:AnnouncementArtworkSettings) { return Math.max(360_000,2*card.width*card.height); }
+export function estimatedPhotoShadowPixels(card:AnnouncementArtworkSettings) {
+  const {width,height}=card;
+  const area=(style:PhotoStyle|undefined,x:number,y:number,w:number,h:number)=>{
+    if(!style)return 0;
+    const footprint=bannerShadowFootprint(style,x,y,w,h,width,height);
+    return footprint?(footprint.right-footprint.left)*(footprint.bottom-footprint.top):0;
+  };
+  let pixels=area(card.backgroundImage,0,0,width,height);
+  if(card.layers){
+    for(const layer of card.layers){
+      if(layer.kind!=='avatar'&&layer.kind!=='image')continue;
+      const x=Math.round(width*layer.x/100), y=Math.round(height*layer.y/100);
+      const w=Math.round(width*(layer.x+layer.width)/100)-x,h=Math.round(height*(layer.y+layer.height)/100)-y;
+      pixels+=area(layer.photo,x,y,w,h);
+    }
+  }else if(card.layout!=='text-only'&&card.badge!=='hidden'){
+    const {radius}=announcementPresetAvatarGeometry(card);
+    // Positioning depends on rendered text. Measure at the middle for a
+    // conservative upper bound on clipped pixels.
+    pixels+=area(card.avatar,width/2-radius,height/2-radius,radius*2,radius*2);
+  }
+  return pixels;
 }
 
 export function announcementPresetAvatarGeometry(card:AnnouncementArtworkSettings) {
