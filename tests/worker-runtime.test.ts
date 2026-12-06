@@ -1256,7 +1256,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const history = await handler.fetch(new Request(announcementsUrl, { headers: ownerHeaders }), activeEnv);
     expect(history.status).toBe(200);
     expect(await history.json()).toMatchObject({ recentDeliveries: [{
-      status: 'ambiguous', attempt_count: 1, attempted_at: nowMs + 1, error_code: 'SEND_INTERRUPTED',
+      status: 'ambiguous', attempt_count: 1, attempted_at: nowMs + 1, next_attempt_at: 0, error_code: 'SEND_INTERRUPTED',
     }] });
     const preview = await handler.fetch(new Request(announcementsUrl, { method: 'POST', headers: ownerHeaders,
       body: JSON.stringify({ preview: true, name: 'Welcome', artwork: { width: 320, height: 180, layout: 'left',

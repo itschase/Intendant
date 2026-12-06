@@ -53,7 +53,7 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       env.DB.prepare(select+' AND r.id NOT IN (?,?,?,?) ORDER BY r.published_at DESC,r.id LIMIT 21 OFFSET ?')
         .bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k),rulesOffset),
       env.DB.prepare(`SELECT rule_id, event_key, channel_id, revision_id, status, discord_message_id, error_code, queued_at,
-          attempted_at, attempt_count
+          attempted_at, attempt_count, next_attempt_at
         FROM announcement_deliveries WHERE guild_id = ? ORDER BY queued_at DESC, rule_id, event_key LIMIT 21 OFFSET ?`).bind(guildId, historyOffset),
       env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(guildId),
       env.DB.prepare(select+' AND r.id IN (?,?,?,?)').bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k)),

@@ -153,3 +153,30 @@ it('does not infer the absence of Discord events from an empty loaded history pa
   expect(within(evidence).getByText(/No matching delivery recorded/)).toBeInTheDocument();
   expect(within(evidence).getByText(/does not show whether Discord sent an event/)).toBeInTheDocument();
 });
+
+it('separates a rate-limited retry from normal queueing and terminal failure', async () => {
+  const fetcher=vi.fn();
+  vi.stubGlobal('fetch',fetcher);
+  const deadline=Date.parse('2026-12-06T09:05:00Z');
+  localStorage.setItem('intendant:fixture:announcements:'+guildId,JSON.stringify({
+    ...workspace,recentDeliveries:[
+      {...row('pending'),event_key:'retry',error_code:'DISCORD_RATE_LIMITED',next_attempt_at:deadline},
+      {...row('pending'),rule_id:'announcement-boost',event_key:'plain-queue',next_attempt_at:deadline},
+      {...row('failed'),rule_id:'announcement-leave',event_key:'stopped',error_code:'DISCORD_RATE_LIMITED',next_attempt_at:deadline},
+    ],
+  }));
+  render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
+  const evidence=await screen.findByRole('region',{name:'Welcome delivery evidence'});
+  expect(within(evidence).getByText('On this history page: Waiting to retry')).toBeInTheDocument();
+  expect(evidence.querySelector('time')).toHaveAttribute('datetime',new Date(deadline).toISOString());
+  const history=await historyPanel();
+  fireEvent.click(history.getByRole('button',{name:'Queued or sending'}));
+  expect(history.getByText(/Welcome.+Waiting to retry/)).toBeInTheDocument();
+  expect(history.getByText(/Boost.+Queued/)).toBeInTheDocument();
+  expect(history.getAllByText(/Retry no earlier than/)).toHaveLength(1);
+  fireEvent.click(history.getByRole('button',{name:'Needs attention'}));
+  expect(history.getByText(/Goodbye.+Rate-limit retries exhausted/)).toBeInTheDocument();
+  expect(history.queryByText(/Retry no earlier than/)).not.toBeInTheDocument();
+  expect(history.getByText(/will not retry automatically/)).toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+});

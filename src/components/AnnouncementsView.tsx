@@ -25,7 +25,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { IconBan, IconBolt, IconDoorEnter, IconDoorExit } from '@tabler/icons-react';
 
 type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null; disabled_artwork?: AnnouncementArtworkSettings | null };
-type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number; attempted_at?: number | null; attempt_count?: number };
+type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number; attempted_at?: number | null; attempt_count?: number; next_attempt_at?: number };
 type Workspace = { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; intakeEnabled: boolean; receiverConfigured?: boolean; receiverMode?: 'managed' | 'external' | 'none'; gatewayStatus?: { ready: boolean; reason: string }; dispatchEnabled: boolean; dispatchBlockReason?: 'disabled' | 'outside_managed_guild' | null; moreDeliveries?: boolean };
 type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channelsStatus'|'channelsNote'> & {
   guild:{id:string;name:string}; availableChannels:(DestinationChannelOption & {privateForEveryone?:boolean})[];
@@ -62,6 +62,12 @@ const deliveryOutcomes: Record<string, DeliveryOutcome> = {
   ambiguous: { filter:'attention', label: 'Outcome unknown', detail: 'Discord may have received this message. Check the channel before sending again.' },
 };
 function describeDelivery(delivery: Delivery, fixture:boolean): DeliveryOutcome {
+  if (delivery.error_code==='DISCORD_RATE_LIMITED') {
+    if (delivery.status==='pending') return { filter:'processing', label:'Waiting to retry',
+      detail:'Discord rate-limited this attempt. The message has not been confirmed.' };
+    if (delivery.status==='failed') return { filter:'attention', label:'Rate-limit retries exhausted',
+      detail:'This delivery stopped after repeated rate limits. It will not retry automatically.' };
+  }
   if (delivery.status==='sent') {
     if (typeof delivery.discord_message_id!=='string' || !/^\d{17,20}$/.test(delivery.discord_message_id)) {
       return { filter:'attention', label:'Receipt not verified', detail:'This entry is marked sent but has no valid Discord message ID.' };
@@ -72,6 +78,14 @@ function describeDelivery(delivery: Delivery, fixture:boolean): DeliveryOutcome 
   return Object.hasOwn(deliveryOutcomes,delivery.status) ? deliveryOutcomes[delivery.status]
     : { filter:'attention', label:'Unrecognized status', detail:'No delivery result can be confirmed from this status.' };
 }
+function DeliveryRetryDeadline({ delivery }: { delivery: Delivery }) {
+  const deadline = delivery.next_attempt_at;
+  if (delivery.status!=='pending' || delivery.error_code!=='DISCORD_RATE_LIMITED' ||
+      typeof deadline!=='number' || !Number.isSafeInteger(deadline) || deadline<=0 || deadline>8_640_000_000_000_000) return null;
+  const time = new Date(deadline);
+  return <p className="text-xs text-muted-foreground">Retry no earlier than <time dateTime={time.toISOString()}>{time.toLocaleString('en-US')}</time>. This is not a scheduled send time.</p>;
+}
+
 const deliveryReasons: Record<string, string> = {
   DISCORD_RATE_LIMITED: 'Discord temporarily rate-limited delivery.',
   SEND_INTERRUPTED: 'Delivery was interrupted before the result could be recorded.',
@@ -517,6 +531,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
             <div className="space-y-1 text-xs">
               <p className="font-medium">{eventEvidenceLabel}: {currentEventDelivery?.outcome.label??'No matching delivery recorded'}</p>
               <p className="text-muted-foreground">{currentEventDelivery?.outcome.detail??'An empty page does not show whether Discord sent an event.'}</p>
+              {currentEventDelivery && <DeliveryRetryDeadline delivery={currentEventDelivery.delivery} />}
             </div>
             <Button type="button" variant="outline" size="sm" onClick={reviewCurrentEventHistory}>
               Review {eventInfo[kind].label} history
@@ -781,12 +796,13 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
       {visibleHistory.length ? visibleHistory.map(({delivery:d,event,outcome})=>{
         const label=event?eventInfo[event].label:'Announcement';
         const channelName=resources?.availableChannels.find(candidate=>candidate.id===d.channel_id)?.name;
-        const reason=d.error_code&&Object.hasOwn(deliveryReasons,d.error_code)?deliveryReasons[d.error_code]:null;
+        const reason=d.error_code&&d.error_code!=='DISCORD_RATE_LIMITED'&&Object.hasOwn(deliveryReasons,d.error_code)?deliveryReasons[d.error_code]:null;
         return <div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
           <p className="font-medium">{label} · {outcome.label}</p>
           <p className="text-xs text-muted-foreground">{channelName?'#'+channelName:'Channel '+d.channel_id} · Queued {new Date(d.queued_at).toLocaleString('en-US')}</p>
           {d.attempted_at!=null && <p className="text-xs text-muted-foreground">Last attempt {new Date(d.attempted_at).toLocaleString('en-US')}{d.attempt_count ? ' · '+d.attempt_count+' '+(d.attempt_count===1?'attempt':'attempts') : ''}</p>}
           <p className="text-xs text-muted-foreground">{outcome.detail}{reason?' '+reason:''}</p>
+          <DeliveryRetryDeadline delivery={d} />
           {outcome.messageId && <a className="w-fit text-xs underline underline-offset-4" href={'https://discord.com/channels/'+guildId+'/'+d.channel_id+'/' + outcome.messageId} target="_blank" rel="noreferrer">Open Discord message</a>}
           {d.error_code && <p className="break-all text-xs text-muted-foreground">Code: {d.error_code}</p>}
         </div>;
