@@ -63,36 +63,70 @@ export async function replay(events, {
   adapter = new FakeAdapter({ clock }),
   maxOperations = 100,
 } = {}) {
-  const seen = new Set();
+  const status = new Map();
   const counts = {
     scheduled: events.length,
-    duplicates: 0,
-    attempted: 0,
+    requests: 0,
     applied: 0,
     rateLimited: 0,
     outages: 0,
+    duplicates: 0,
+    retries: 0,
+    backlog: 0,
+    modeledRows: 0,
+    cfDurationMs: 0,
+    modeledEstimateUsd: 0,
     budgetFailures: 0,
   };
 
-  for (const event of [...events].sort((left, right) => left.at - right.at || left.id.localeCompare(right.id))) {
+  const sorted = [...events].sort((left, right) => left.at - right.at || left.id.localeCompare(right.id));
+
+  for (const event of sorted) {
     clock.advanceTo(event.at);
-    if (seen.has(event.id)) {
+
+    if (status.get(event.id) === 'applied') {
       counts.duplicates += 1;
       continue;
     }
-    seen.add(event.id);
 
-    if (counts.attempted >= maxOperations) {
+    if (status.has(event.id)) {
+      counts.retries += 1;
+    }
+
+    if (counts.requests >= maxOperations) {
       counts.budgetFailures += 1;
       throw new OperationBudgetExceeded(maxOperations);
     }
 
-    counts.attempted += 1;
+    counts.requests += 1;
+    // Simulate Cloudflare Durable Object: 50ms wall time per request.
+    counts.cfDurationMs += 50;
+
     const result = await adapter.apply(event);
-    if (result.status === 'applied') counts.applied += 1;
-    if (result.status === 'rate_limited') counts.rateLimited += 1;
-    if (result.status === 'outage') counts.outages += 1;
+    if (result.status === 'applied') {
+      counts.applied += 1;
+      counts.modeledRows += 1;
+      status.set(event.id, 'applied');
+    } else {
+      status.set(event.id, 'failed');
+      if (result.status === 'rate_limited') counts.rateLimited += 1;
+      if (result.status === 'outage') counts.outages += 1;
+    }
   }
+
+  const allIds = new Set(events.map(e => e.id));
+  for (const id of allIds) {
+    if (status.get(id) !== 'applied') {
+      counts.backlog += 1;
+    }
+  }
+
+  // Modeled estimates based on Cloudflare Workers/DO pricing:
+  // $0.15/1M requests + $12.50/1M GB-s (DOs metered at 128MB baseline).
+  // 50ms at 128MB = 0.0064 GB-s per request.
+  const requestCost = (counts.requests / 1_000_000) * 0.15;
+  const durationCost = (counts.requests * 0.0064 / 1_000_000) * 12.50;
+  counts.modeledEstimateUsd = Number((requestCost + durationCost).toFixed(8));
 
   return { counts, now: clock.now(), calls: adapter.calls };
 }
@@ -113,10 +147,9 @@ export function scenarioEvents(name) {
       ];
     case 'outage-recovery':
       return [
-        { id: 'outage-1', at: 0 },
-        { id: 'outage-2', at: 100 },
-        { id: 'recovered-1', at: 1_000 },
-        { id: 'recovered-2', at: 1_100 },
+        { id: 'retry-1', at: 0 },
+        { id: 'retry-1', at: 1_000 },
+        { id: 'new-1', at: 1_100 },
       ];
     default:
       throw new Error(`unknown scenario: ${name}`);
