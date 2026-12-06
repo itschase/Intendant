@@ -36,3 +36,5 @@ Open **Compare two roles** in Roles & Permissions and choose two roles from the 
 ## Trace a Discord audit actor or target
 
 In **Activity → Discord native audit**, use **Filter actor** or **Filter target** on a row to match the exact Discord ID. Use both to isolate a single actor's actions on a target. This combines with the action category and search; clear either ID using its chip. Target IDs identify the exact target recorded in the [Discord audit entry](https://docs.discord.com/developers/resources/audit-log#audit-log-entry-object) (for example, the member on a role-assignment action), not every role or channel mentioned by the entry. Filters apply only to the 25 loaded entries and clear on server change. No additional Discord requests or audit records are created.
+
+From **Roles & Permissions**, select a role and choose **Review direct role changes** to open the current server’s Discord native audit log for that exact role. This shows only role creation, updates, and deletion among the latest 25 loaded entries. It does not show assignments or overwrite history. Discord audit access is checked as usual, and the role filter is not stored in the URL.
