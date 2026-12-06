@@ -10,15 +10,19 @@ References: [Gateway reaction events](https://docs.discord.com/developers/events
 Saved counters may be scheduled separately from private stats collection or Gateway intake. The existing minute tick does not rename them unless COMMUNITY_COUNTER_REFRESH_ENABLED=true and the owner has saved an interval. Confirm the first name manually and use dedicated public voice channels. The scheduler revalidates owner and channel, does nothing for unchanged counts, and pauses instead of overwriting an outside name change. A definite 429 uses the shared Discord backoff; an unconfirmed write needs manual reconciliation.
 
 
-### Cloudflare-hosted announcement pilot
+### Production: the Cloudflare-hosted receiver is retired
 
-Production uses one SQLite Durable Object for shard 0. The receiver immediately dispatches new Welcome, Boost, and Ban events for the server set by the COMMUNITY_GATEWAY_GUILD_ID variable. Goodbye is held briefly to distinguish a ban from an ordinary departure. The minute schedule wakes the receiver and rechecks the queue for unsent work and retries. The receiver uses the existing Worker bot token, verifies Discord's single-shard session budget before identifying, and rotates resumable connections before Cloudflare's outbound keepalive cap. No token export, public intake root, new service, or user computer is required. Discord Server Members Intent is required; Message Content and presence intents are not requested. The receiver enables intake only for the selected guild when that guild has an enabled canonical rule and does not change notification templates, destinations, or event switches. Stop new managed reception and dispatch with COMMUNITY_ANNOUNCEMENTS_ENABLED=false and leave job history intact. A healthy heartbeat proves connection, not a delivered message.
+Production retains the old SQLite Durable Object only to clear legacy alarms. It does not connect to Discord or schedule announcement polling. Announcement delivery remains off until an approved external Gateway companion is live and verified. An outbound connection cannot hibernate on Cloudflare, so putting one back would repeat the shared duration-quota failure. See the [Cloudflare usage release gate](cloudflare-usage-release-gate.md).
+
+Use one external receiver with durable event checkpoints, bounded reconnects, and explicitly managed guilds. Prove immediate Welcome, Boost, and Ban dispatch and a bounded Goodbye correlation and recovery path on the approved test server before enabling live delivery. A heartbeat proves connection, not a delivered message; verify the saved Discord message receipt.
 
 ### Reading the workspace status
 
 Keep the receiver, intake, dispatcher, and saved announcement settings distinct. Managed receiver health reflects the connection check for the configured guild. External intake credentials only prove that the endpoint is configured; the owner workspace cannot confirm an external listener is connected. A configured receiver cannot dispatch for a guild outside the deployment scope. The preview and save actions do not post to Discord. An attempted send, including one with an unconfirmed outcome, is not a delivery receipt: use the recorded Discord message ID as the confirmation signal.
 
-## Goodbye when departures are staggered
+## Historical managed-receiver fixtures: staggered departures
+
+The behavior below documents the retired receiver and local fixture evidence, not active production behavior. The external companion must satisfy the same timing and recovery requirements.
 
 The managed Gateway gives each eligible departure its own 30-second window to pair it with a ban. It groups wake-ups that fall in the same 100 ms slot but does not collapse different due times into a single wake. For example, departures 15 seconds apart wake the dispatcher at approximately +30.1 and +45.1 seconds. The second departure no longer depends on the periodic recovery check solely because it followed the first. Welcome, Boost, and Ban retain their immediate dispatch wake after durable intake.
 
@@ -31,13 +35,13 @@ When Discord explicitly returns HTTP 429, Intendant measures the wait from recei
 
 The local member-announcement test uses a mock response arriving 2.5 seconds into a delivery attempt with a 1-second Retry-After. The expected deadline is 3.5 seconds from the start, and a new event cannot dispatch before that deadline. No live Discord message is needed.
 
-## Same-slot backlog recovery
+## Historical managed-receiver fixtures: same-slot backlog recovery
 
 A managed wake can run a second bounded pass if the first fills its planning or delivery batch. Eleven Goodbyes due in the same slot can now post in that wake rather than leaving the eleventh to the minute recovery schedule. Backlog alone earns at most two passes; excess work remains durable. If a new wake signal arrives during the second pass, it gets one final pass, without overlapping the current send. Signals during that final pass rely on the next wake or periodic recovery. Due-time, cooldown, intake, destination, and uncertain-send checks still apply.
 
 The isolated D1 and mocked Discord cases in `tests/member-announcement-delivery.test.ts` verify eleven same-slot departures and a 21-departure backlog, with no real posts.
 
-## Reconnect catch-up
+## Historical managed-receiver fixtures: reconnect catch-up
 
 On a successful [Discord Gateway resume](https://docs.discord.com/developers/events/gateway#resuming), the managed receiver wakes dispatch once for a replay containing timestamped Welcome or Boost candidates, but only after the replay and the RESUMED checkpoint are durable. The usual freshness, screening, current rule, and later departure checks still apply. Untimestamped replayed departures and bans do not post. The periodic check remains the recovery path if the replay or wake is interrupted.
 
