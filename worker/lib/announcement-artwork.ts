@@ -198,10 +198,10 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     let lineGap=titleHeight&&subtitleHeight?card.textGap??Math.max(10,Math.floor(height/16)):0;
     const portraitHeight=hasBadge&&layout==='centered'?radius*2:0;
     let badgeGap=portraitHeight&&(titleHeight||subtitleHeight)?gap:0;
-    if(layout==='centered'&&portraitHeight+badgeGap+lineGap+titleHeight+subtitleHeight>height){
-      // A square portrait and both type rows share one vertical footprint.
-      // For geometrically impossible sizes, keep the configured proportion and
-      // some inset instead of placing the portrait off-canvas or clipping text.
+    if(portraitHeight+badgeGap+lineGap+titleHeight+subtitleHeight>height){
+      // Both preset text rows share one vertical footprint, also reserved for
+      // the portrait when centered. Keep their proportions and some inset
+      // when the configured group cannot physically fit on the canvas.
       const rowMin=(height:number,style:typeof titleStyle)=>height
         ?Math.min(height,style.font==='pixel'?7:Math.ceil(6*style.leading/100)):0;
       const minTitle=rowMin(titleHeight,titleStyle),minSubtitle=rowMin(subtitleHeight,subtitleStyle);

@@ -137,8 +137,8 @@ it.each(['bungee','anton'] as const)('keeps 72px saved Heavy %s counters open wi
   expect(displayInkWidth(images[1])-displayInkWidth(images[0])).toBeGreaterThanOrEqual(3);
 });
 
-it('fits a centered portrait and both oversized typography rows within one 720×320 canvas',async()=>{
-  const art={...defaultAnnouncementArtwork,width:720,height:320,format:'png',layout:'centered',edge:'none',background:'#000000',
+it.each(['centered','left','text-only'] as const)('fits oversized %s preset typography within one 720×320 canvas',async layout=>{
+  const art={...defaultAnnouncementArtwork,width:720,height:320,format:'png',layout,edge:'none',background:'#000000',
     titleColor:'#ff2222',subtitleColor:'#44ff44',avatar:{...photoDefaults,radius:100},avatarScale:160,
     avatarGap:62,textGap:48,inset:60,titleStyle:{...typography,fontSize:220,leading:220},subtitleStyle:{...typography,fontSize:220,leading:220}};
   const avatar={width:4,height:4,rgba:Uint8Array.from({length:64},(_,i)=>[21,65,235,255][i%4])};
@@ -152,9 +152,15 @@ it('fits a centered portrait and both oversized typography rows within one 720×
     if(index<0)continue;
     const band=bands[index];band.first=Math.min(y,band.first);band.last=Math.max(y,band.last);band.pixels++;
   }
-  expect(bands.every(band=>band.pixels>50)).toBe(true);
-  expect(bands[0].first).toBeGreaterThan(0);
-  expect(bands[0].last).toBeLessThan(bands[1].first);
+  expect(bands.slice(1).every(band=>band.pixels>50)).toBe(true);
+  expect(bands[1].first).toBeGreaterThan(0);
   expect(bands[1].last).toBeLessThan(bands[2].first);
   expect(bands[2].last).toBeLessThan(319);
+  if(layout==='text-only')expect(bands[0].pixels).toBe(0);
+  else {
+    expect(bands[0].pixels).toBeGreaterThan(50);
+    expect(bands[0].first).toBeGreaterThan(0);
+    expect(bands[0].last).toBeLessThan(319);
+    if(layout==='centered')expect(bands[0].last).toBeLessThan(bands[1].first);
+  }
 });
