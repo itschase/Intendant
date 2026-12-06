@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Paused the managed announcement receiver to protect the shared Durable Objects quota. Saved announcement rules and previews remain available. Dashboard reads and rule saves no longer start the receiver.
+
 - Activated the Discord Gateway receiver and scheduled sender for the selected test server. Existing per-event switches and destinations stay unchanged; stale events are not replayed as announcements.
 
 - Added exact hex entry and presets to banner color controls. Failed exact previews show a retry and preserve the draft.

@@ -12,9 +12,9 @@
   },
   "vars": {
     "COMMUNITY_GATEWAY_GUILD_ID": "1463387834940657803",
-    "COMMUNITY_ANNOUNCEMENTS_ENABLED": "true"
+    "COMMUNITY_ANNOUNCEMENTS_ENABLED": "false"
   },
-  "triggers": { "crons": ["* * * * *"] },
+  "triggers": { "crons": [] },
   "durable_objects": {
     "bindings": [{ "name": "ANNOUNCEMENT_GATEWAY", "class_name": "AnnouncementGateway" }],
     "code_update_strategy": { "mode": "immediate" }
