@@ -5,6 +5,8 @@ import type { GatewayCheckpoint } from '../../shared/community-gateway';
 import { persistCommunityMemberEvent } from '../routes/community-ingest';
 import type { Env } from '../types';
 import { runAnnouncementTick } from './announcement-tick';
+import { createAnnouncementDispatchWake } from './announcement-dispatch-wake';
+import { createDepartureWakeScheduler } from './announcement-departure-wake';
 
 const defaultGateway = 'wss://gateway.discord.gg';
 const cycleMs = 10 * 60_000; // Stay below Cloudflare's 15-minute alarm/socket limits.
@@ -15,9 +17,10 @@ export class AnnouncementGateway extends DurableObject<Env> {
   private running = false;
   private lastAck = 0;
   private reason = 'starting';
-  private dispatching?: Promise<void>;
-  private dispatchRequested = false;
-  private departureTimer?: ReturnType<typeof setTimeout>;
+  private readonly requestDispatch = createAnnouncementDispatchWake(() => runAnnouncementTick(this.env));
+  private readonly scheduleDepartureWake = createDepartureWakeScheduler(() => {
+    this.ctx.waitUntil(this.requestDispatch());
+  });
 
   async health() {
     // An authenticated workspace check can wake the receiver during initial cron propagation.
@@ -31,17 +34,6 @@ export class AnnouncementGateway extends DurableObject<Env> {
     await this.ensureRunning();
     // Recover queued work and bounded retries even if the live event signal was interrupted.
     await this.requestDispatch();
-  }
-
-  private requestDispatch() {
-    this.dispatchRequested = true;
-    // Serialize the live and scheduled paths. D1 also claims each delivery before sending.
-    return this.dispatching ??= (async () => {
-      for (let pass = 0; this.dispatchRequested && pass < 2; pass++) {
-        this.dispatchRequested = false;
-        await runAnnouncementTick(this.env);
-      }
-    })().finally(() => { this.dispatching = undefined; });
   }
 
   private async ensureRunning() {
@@ -86,6 +78,7 @@ export class AnnouncementGateway extends DurableObject<Env> {
       }
       let hasCheckpoint = false;
       let identifyPermit = false;
+      let replayMayHaveAnnouncements = false;
       await runGatewayCompanion({
         token, url: defaultGateway, shard: [0, 1], intents,
         connect: async (url, signal) => {
@@ -146,17 +139,25 @@ export class AnnouncementGateway extends DurableObject<Env> {
         deliver: async (event, signal) => {
           if (event.guildId !== guildId || signal.aborted) return;
           await persistCommunityMemberEvent(this.env, event, Date.now(), true);
-          if (event.replayed) return;
+          if (event.replayed) {
+            // Only timestamped candidates can be eligible after a replay. Wait until the
+            // complete batch is durable so a later disappearance still suppresses Welcome.
+            replayMayHaveAnnouncements ||= (event.kind === 'member_join' && Boolean(event.member?.joinedAt)) ||
+              (event.kind === 'member_update' && Boolean(event.member?.premiumSince && event.member.joinedAt));
+            return;
+          }
           if (event.kind === 'member_leave') {
             // Give a corresponding ban time to arrive before classifying it as Goodbye.
-            this.departureTimer ??= setTimeout(() => {
-              this.departureTimer = undefined;
-              this.ctx.waitUntil(this.requestDispatch());
-            }, 30_100);
+            this.scheduleDepartureWake(event.observedAt);
           } else {
             // Start Welcome, Boost, and Ban immediately after durable intake.
             this.ctx.waitUntil(this.requestDispatch());
           }
+        },
+        onResumeDrained: () => {
+          if (!replayMayHaveAnnouncements) return;
+          replayMayHaveAnnouncements = false;
+          this.ctx.waitUntil(this.requestDispatch());
         },
         onDisconnect: () => { this.lastAck = 0; },
         report: (state, reason) => {

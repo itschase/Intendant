@@ -1,3 +1,4 @@
+import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, encodeAnnouncementHistoryCursor, type AnnouncementReceipt } from '../../shared/announcement-history';
 import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
@@ -17,6 +18,8 @@ import { allowanceForPhotoShadows, announcementBackgroundPreview, announcementPr
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { buildDashboardPath } from '@/lib/routing';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -25,7 +28,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { IconBan, IconBolt, IconDoorEnter, IconDoorExit } from '@tabler/icons-react';
 
 type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null; disabled_artwork?: AnnouncementArtworkSettings | null };
-type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number; attempted_at?: number | null; attempt_count?: number };
+type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number; attempted_at?: number | null; attempt_count?: number; next_attempt_at?: number };
 type Workspace = { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; intakeEnabled: boolean; receiverConfigured?: boolean; receiverMode?: 'managed' | 'external' | 'none'; gatewayStatus?: { ready: boolean; reason: string }; dispatchEnabled: boolean; dispatchBlockReason?: 'disabled' | 'outside_managed_guild' | null; moreDeliveries?: boolean };
 type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channelsStatus'|'channelsNote'> & {
   guild:{id:string;name:string}; availableChannels:(DestinationChannelOption & {privateForEveryone?:boolean})[];
@@ -47,6 +50,11 @@ const historyFilters = [
   { value:'cancelled', label:'Cancelled' },
 ] as const;
 type HistoryFilter = typeof historyFilters[number]['value'];
+type HistoryEventFilter = BannerEvent | 'all';
+function deliveryEvent(ruleId: string): BannerEvent | null {
+  const event = ruleId.startsWith('announcement-') ? ruleId.slice('announcement-'.length) : '';
+  return isBannerEvent(event) ? event : null;
+}
 type DeliveryOutcome = { filter: Exclude<HistoryFilter,'all'>; label:string; detail:string; messageId?:string };
 const deliveryOutcomes: Record<string, DeliveryOutcome> = {
   pending: { filter:'processing', label: 'Queued', detail: 'Waiting for the dispatcher. Discord has not confirmed a message.' },
@@ -57,6 +65,12 @@ const deliveryOutcomes: Record<string, DeliveryOutcome> = {
   ambiguous: { filter:'attention', label: 'Outcome unknown', detail: 'Discord may have received this message. Check the channel before sending again.' },
 };
 function describeDelivery(delivery: Delivery, fixture:boolean): DeliveryOutcome {
+  if (delivery.error_code==='DISCORD_RATE_LIMITED') {
+    if (delivery.status==='pending') return { filter:'processing', label:'Waiting to retry',
+      detail:'Discord rate-limited this attempt. The message has not been confirmed.' };
+    if (delivery.status==='failed') return { filter:'attention', label:'Rate-limit retries exhausted',
+      detail:'This delivery stopped after repeated rate limits. It will not retry automatically.' };
+  }
   if (delivery.status==='sent') {
     if (typeof delivery.discord_message_id!=='string' || !/^\d{17,20}$/.test(delivery.discord_message_id)) {
       return { filter:'attention', label:'Receipt not verified', detail:'This entry is marked sent but has no valid Discord message ID.' };
@@ -67,6 +81,106 @@ function describeDelivery(delivery: Delivery, fixture:boolean): DeliveryOutcome 
   return Object.hasOwn(deliveryOutcomes,delivery.status) ? deliveryOutcomes[delivery.status]
     : { filter:'attention', label:'Unrecognized status', detail:'No delivery result can be confirmed from this status.' };
 }
+function confirmedDiscordMessageUrl(guildId: string, channelId: string, outcome: DeliveryOutcome) {
+  const snowflake = /^[0-9]{17,20}$/;
+  return outcome.messageId && snowflake.test(guildId) && snowflake.test(channelId)
+    ? 'https://discord.com/channels/' + guildId + '/' + channelId + '/' + outcome.messageId
+    : null;
+}
+
+type ReceiptLookupResult = { receipt: AnnouncementReceipt | null } | { error: true };
+
+function AnnouncementReceiptLookup({ path, guildId, fixture, deliveries, channels }: {
+  path: string; guildId: string; fixture: boolean; deliveries: Delivery[]; channels?: AnnouncementResources['availableChannels'];
+}) {
+  const [input, setInput] = useState('');
+  const [looking, setLooking] = useState(false);
+  const [result, setResult] = useState<ReceiptLookupResult | null>(null);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => { active.current?.abort(); }, []);
+  const messageId = input.trim();
+  const valid = /^\d{17,20}$/.test(messageId);
+
+  async function lookup() {
+    if (!valid || active.current) return;
+    const request = new AbortController();
+    active.current = request;
+    setLooking(true);
+    setResult(null);
+    try {
+      let receipt: AnnouncementReceipt | null;
+      if (fixture) {
+        const match=deliveries.slice(0, announcementReceiptLookupLimit).find(row=>row.status==='sent' && row.discord_message_id===messageId);
+        receipt=match ? { rule_id:match.rule_id, channel_id:match.channel_id, queued_at:match.queued_at, discord_message_id:messageId } : null;
+      } else {
+        const response = await fetch(path, {
+          credentials:'same-origin', headers:{[announcementReceiptLookupHeader]:messageId}, signal:request.signal,
+        });
+        if (!response.ok) throw new Error('Lookup unavailable');
+        const data=await response.json() as {receipt?:AnnouncementReceipt|null};
+        if (data.receipt === undefined || (data.receipt !== null && data.receipt.discord_message_id !== messageId)) {
+          throw new Error('Unexpected lookup result');
+        }
+        receipt=data.receipt;
+      }
+      if (!request.signal.aborted) setResult({ receipt });
+    } catch {
+      if (!request.signal.aborted) setResult({error:true});
+    } finally {
+      if (active.current===request && !request.signal.aborted) {
+        active.current=null;
+        setLooking(false);
+      }
+    }
+  }
+
+  const receipt=result && 'receipt' in result ? result.receipt : null;
+  const event=receipt ? deliveryEvent(receipt.rule_id) : null;
+  const channel=receipt ? channels?.find(item=>item.id===receipt.channel_id)?.name : undefined;
+  const queued=receipt ? deliveryTimestamp(receipt.queued_at) : null;
+  const link=receipt && !fixture ? confirmedDiscordMessageUrl(guildId,receipt.channel_id,{...deliveryOutcomes.sent,messageId:receipt.discord_message_id}) : null;
+  return <details className="rounded-lg border border-border px-3 py-2">
+    <summary className="cursor-pointer select-none text-xs font-medium">Find a recent message receipt</summary>
+    <form className="mt-2 grid gap-2" onSubmit={event=>{event.preventDefault();void lookup();}}>
+      <p id="announcement-receipt-scope" className="text-xs text-muted-foreground">{fixture
+        ? `Searches up to ${announcementReceiptLookupLimit} loaded sample records, not Discord.`
+        : `Searches the newest ${announcementReceiptLookupLimit} delivery records for this server, not your whole history.`}</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="grid min-w-0 flex-1 gap-1">
+          <Label htmlFor="announcement-receipt-id" className="text-xs">Discord message ID</Label>
+          <Input id="announcement-receipt-id" value={input} inputMode="numeric" autoComplete="off" spellCheck={false} maxLength={32}
+            aria-describedby="announcement-receipt-scope" aria-invalid={Boolean(messageId&&!valid)}
+            onChange={event=>{active.current?.abort();active.current=null;setLooking(false);setResult(null);setInput(event.target.value);}}/>
+        </div>
+        <Button type="submit" variant="outline" size="sm" disabled={!valid||looking}>{looking?'Looking up…':'Look up receipt'}</Button>
+      </div>
+      {messageId&&!valid && <p className="text-xs text-muted-foreground">Enter the full message ID (17 to 20 digits).</p>}
+      <div aria-live="polite" className="text-xs text-muted-foreground">
+        {looking ? 'Checking recent receipts.'
+          : result && 'error' in result ? 'Could not check recent receipts. Try again.'
+          : receipt ? <div className="grid gap-1">
+            <p className="font-medium text-foreground">{fixture?'Sample receipt found':'Recorded sent receipt found'}: {event?eventInfo[event].label:'Announcement'}</p>
+            <p>{channel?'#'+channel:'Channel '+receipt.channel_id}{queued&&<> · Queued <time dateTime={queued.toISOString()}>{queued.toLocaleString('en-US')}</time></>}</p>
+            {link&&<a className="w-fit underline underline-offset-4" href={link} target="_blank" rel="noreferrer">Open matched Discord message</a>}
+          </div> : result ? 'No matching receipt in this search window. This does not mean the message was not sent.' : null}
+      </div>
+    </form>
+  </details>;
+}
+
+function deliveryTimestamp(ms: number | null | undefined) {
+  if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms < 0 || ms > 8_640_000_000_000_000) return null;
+  return new Date(ms);
+}
+
+function DeliveryRetryDeadline({ delivery }: { delivery: Delivery }) {
+  const deadline = delivery.next_attempt_at;
+  if (delivery.status!=='pending' || delivery.error_code!=='DISCORD_RATE_LIMITED' ||
+      typeof deadline!=='number' || !Number.isSafeInteger(deadline) || deadline<=0 || deadline>8_640_000_000_000_000) return null;
+  const time = new Date(deadline);
+  return <p className="text-xs text-muted-foreground">Retry no earlier than <time dateTime={time.toISOString()}>{time.toLocaleString('en-US')}</time>. This is not a scheduled send time.</p>;
+}
+
 const deliveryReasons: Record<string, string> = {
   DISCORD_RATE_LIMITED: 'Discord temporarily rate-limited delivery.',
   SEND_INTERRUPTED: 'Delivery was interrupted before the result could be recorded.',
@@ -75,9 +189,18 @@ const deliveryReasons: Record<string, string> = {
   RULE_UPDATED: 'The announcement was edited after this delivery was queued.',
   EVENT_EXPIRED: 'The event became too old to post.',
   DESTINATION_OR_OWNER_CHANGED: 'The owner or channel permissions changed.',
+  ANNOUNCEMENT_OWNER_CHANGED: 'The current server owner must review and save this rule before future events can post.',
+  ANNOUNCEMENT_CHANNEL_UNAVAILABLE: 'The saved channel is no longer an available text or announcement channel. Choose another destination and save the rule.',
+  ANNOUNCEMENT_BAN_CHANNEL_NOT_PRIVATE: 'The saved Ban channel does not explicitly deny View Channel to @everyone. Choose a private moderation channel or restore its privacy, then review and save the rule.',
+  ANNOUNCEMENT_CHANNEL_CANNOT_SEND: 'Intendant could not post to the saved channel. Check View Channel and Send Messages, or choose another destination.',
+  ANNOUNCEMENT_CHANNEL_CANNOT_ATTACH: 'Intendant could not attach the banner in the saved channel. Check Attach Files or choose another destination.',
   INVALID_OR_UNSUPPORTED_MESSAGE: 'The saved message could not be prepared.',
   ARTWORK_RENDER_FAILED: 'The banner could not be rendered or a required image was unavailable.',
 };
+
+function describeDeliveryReason(code: string | null) {
+  return code && code !== 'DISCORD_RATE_LIMITED' && Object.hasOwn(deliveryReasons, code) ? deliveryReasons[code] : null;
+}
 
 function describeGateway(workspace: Workspace) {
   const status=workspace.gatewayStatus;
@@ -157,9 +280,15 @@ function fromSaved(kind: BannerEvent, saved?: SavedEvent): Draft {
 export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const tabKey = 'intendant:announcement-tab:' + guildId;
   const [kind, setKind] = useState<BannerEvent>(() => { try { const key = sessionStorage.getItem(tabKey); return isBannerEvent(key) ? key : 'join'; } catch { return 'join'; } });
-  const [historyPage, setHistoryPage] = useState(0);
+  const [historyPaging, setHistoryPaging] = useState<{page:number; cursors:string[]}>({page:0,cursors:[]});
+  const [loadedHistoryPage, setLoadedHistoryPage] = useState(0);
+  const historyPage=historyPaging.page;
+  const historyCursor=historyPaging.cursors[historyPage-1];
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+  const [historyEvent, setHistoryEvent] = useState<HistoryEventFilter>('all');
   const allHistoryButton = useRef<HTMLButtonElement>(null);
+  const historyDetails = useRef<HTMLDetailsElement>(null);
+  const historySummary = useRef<HTMLElement>(null);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [checkedAt, setCheckedAt] = useState<number>();
   const [resources, setResources] = useState<AnnouncementResources>();
@@ -299,7 +428,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     }).catch(() => {}).finally(()=>{if(current)setProfileReady(true);});
     return () => { current=false; };
   }, [adapter, owner]);
-  const load = useCallback(async (requestedHistory: number, current: () => boolean) => {
+  const load = useCallback(async (requestedHistory: number, cursor: string | undefined, current: () => boolean) => {
     if (!owner || !current()) return;
     setLoadError(''); setPaging(true);
     try {
@@ -307,23 +436,24 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
       if (adapter.mode === 'fixture') {
         try { result = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Workspace ?? empty; } catch { result = empty; }
       } else {
-        const response = await fetch(path+'?'+new URLSearchParams({ historyOffset:String(requestedHistory*20) }), { credentials:'same-origin' });
+        const response = await fetch(path+'?'+new URLSearchParams({ historyOffset:String(requestedHistory*20) }), { credentials:'same-origin',
+          headers:cursor ? {[announcementHistoryCursorHeader]:cursor} : undefined });
         if (!response.ok) {
           const data = await response.json().catch(() => ({})) as { error?: string; message?: string };
           throw new Error(data.message ?? data.error ?? 'Could not load announcements ('+response.status+').');
         }
         result = await response.json() as Workspace;
       }
-      if (current()) { setWorkspace(result); setCheckedAt(Date.now()); }
+      if (current()) { setWorkspace(result); setLoadedHistoryPage(requestedHistory); setCheckedAt(Date.now()); }
     } catch (err) {
       if (current()) setLoadError(err instanceof Error ? err.message : 'Could not load announcements.');
     } finally { if (current()) setPaging(false); }
   }, [adapter.mode, owner, path, storageKey]);
   useEffect(() => {
     let current=true;
-    void Promise.resolve().then(() => load(historyPage, () => current));
+    void Promise.resolve().then(() => load(historyPage, historyCursor, () => current));
     return () => { current=false; };
-  }, [load,revision,historyPage]);
+  }, [load,revision,historyPage,historyCursor]);
   const loadResources=useCallback(async ():Promise<AnnouncementResources>=>{
     if(adapter.mode==='fixture') return adapter.getEmbedsWorkspace(guildId);
     const result=await fetch(path+'?resources=1',{credentials:'same-origin'});
@@ -466,8 +596,33 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const bgAsset=artworkDraft.backgroundImage;
   const bgImageUrl=bgAsset?(assetUrls[bgAsset.assetId]??resources?.mediaAssets.find(a=>a.id===bgAsset.assetId)?.previewUrl??
     '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(bgAsset.assetId)+'/content'):undefined;
-  const history = (workspace?.recentDeliveries??[]).map(delivery=>({ delivery, outcome:describeDelivery(delivery,adapter.mode==='fixture') }));
-  const visibleHistory=historyFilter==='all'?history:history.filter(({outcome})=>outcome.filter===historyFilter);
+  const history = (workspace?.recentDeliveries??[]).map(delivery=>({
+    delivery, event:deliveryEvent(delivery.rule_id), outcome:describeDelivery(delivery,adapter.mode==='fixture'),
+  }));
+  const visibleHistory=history.filter(({event,outcome})=>
+    (historyEvent==='all'||event===historyEvent) && (historyFilter==='all'||outcome.filter===historyFilter));
+  const currentEventDelivery=history.find(({event})=>event===kind);
+  const recordedChannelId=currentEventDelivery?.delivery.channel_id;
+  const recordedChannel=resources?.availableChannels.find(candidate=>candidate.id===recordedChannelId)?.name;
+  const recordedSavedChannel=saved?.channel_id;
+  const recordedQueuedAt=deliveryTimestamp(currentEventDelivery?.delivery.queued_at);
+  const recordedAttemptAt=deliveryTimestamp(currentEventDelivery?.delivery.attempted_at);
+  const currentEventUrl=currentEventDelivery
+    ? confirmedDiscordMessageUrl(guildId,currentEventDelivery.delivery.channel_id,currentEventDelivery.outcome) : null;
+  const currentEventReason=describeDeliveryReason(currentEventDelivery?.delivery.error_code??null);
+  const eventEvidenceLabel=loadError?'Last successful history check':paging?'Previous history page':'On this history page';
+  function nextHistoryPage() {
+    const boundary=workspace?.recentDeliveries.at(-1);
+    if (!boundary || !workspace?.moreDeliveries || paging || loadError || historyPage!==loadedHistoryPage) return;
+    setHistoryPaging({page:historyPage+1,
+      cursors:[...historyPaging.cursors.slice(0,historyPage),encodeAnnouncementHistoryCursor(boundary)]});
+  }
+  function reviewCurrentEventHistory() {
+    setHistoryEvent(kind);
+    setHistoryFilter('all');
+    if (historyDetails.current) historyDetails.current.open = true;
+    historySummary.current?.focus();
+  }
   if (!owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
   return <main className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 md:p-6 2xl:px-8">
     <header className="flex flex-col gap-1"><h1 className="text-2xl font-semibold tracking-tight">Announcements</h1><p className="text-sm text-muted-foreground">Automatic Discord messages for member events.</p></header>
@@ -494,6 +649,29 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           </label>
         </CardHeader><CardContent className="grid gap-2">
           <p className="text-xs text-muted-foreground">Saved rule: {saved ? (baseline.enabled ? 'On' : 'Off') : 'Not created'}{dirty ? '. Save changes to update the rule Discord events use.' : '.'}</p>
+          <section aria-label={eventInfo[kind].label+' delivery evidence'} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border border-border px-3 py-2">
+            <div className="space-y-1 text-xs">
+              <p className="font-medium">{eventEvidenceLabel}: {currentEventDelivery?.outcome.label??'No matching delivery recorded'}</p>
+              <p className="text-muted-foreground">{currentEventDelivery?.outcome.detail??'An empty page does not show whether Discord sent an event.'}</p>
+              {recordedChannelId && <p className="text-muted-foreground wrap-anywhere">
+                Recorded destination: {recordedChannel?'#'+recordedChannel:'Channel '+recordedChannelId}.
+                {recordedSavedChannel && recordedSavedChannel!==recordedChannelId ? ' The current saved destination is different.' : ''}
+              </p>}
+              {recordedQueuedAt && <p className="text-muted-foreground">
+                Queued <time dateTime={recordedQueuedAt.toISOString()}>{recordedQueuedAt.toLocaleString('en-US')}</time>
+                {recordedAttemptAt && <>. Last attempt <time dateTime={recordedAttemptAt.toISOString()}>{recordedAttemptAt.toLocaleString('en-US')}</time></>}.
+              </p>}
+              {currentEventDelivery && <DeliveryRetryDeadline delivery={currentEventDelivery.delivery} />}
+              {currentEventReason && <p className="text-muted-foreground">{currentEventReason}</p>}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {currentEventUrl && <a className="text-xs underline underline-offset-4" href={currentEventUrl}
+                target="_blank" rel="noreferrer">Open recorded Discord message</a>}
+              <Button type="button" variant="outline" size="sm" onClick={reviewCurrentEventHistory}>
+                Review {eventInfo[kind].label} history
+              </Button>
+            </div>
+          </section>
           <StudioSelect className="max-w-xl" label="Destination" disabled={!resources||resources.channelsStatus!=='available'||working}
             value={channelId} onChange={channelId=>update({channelId})}
             placeholder={resources?.channelsStatus==='available'?(destinations.length?'Choose a channel':kind==='ban'?'No eligible private channels':'No writable channels'):resources?'Channels unavailable':'Loading channels'}
@@ -734,36 +912,47 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         </div>
       </TabsContent>
     </Tabs>}
-    {workspace&&<details className="rounded-lg border border-border p-3">
-      <summary className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
+    {workspace&&<details ref={historyDetails} className="rounded-lg border border-border p-3">
+      <summary ref={historySummary} className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
       <div className="mt-3 grid gap-2" aria-busy={paging}>
+      <AnnouncementReceiptLookup key={guildId} path={path} guildId={guildId} fixture={adapter.mode==='fixture'}
+        deliveries={workspace.recentDeliveries} channels={resources?.availableChannels}/>
+      <div role="group" aria-label="Filter history by event" className="flex flex-wrap gap-1.5">
+        <Button type="button" size="sm" variant={historyEvent==='all'?'secondary':'outline'}
+          aria-pressed={historyEvent==='all'} onClick={()=>setHistoryEvent('all')}>All events</Button>
+        {Object.keys(eventInfo).filter(isBannerEvent).map(event=><Button key={event} type="button" size="sm"
+          variant={historyEvent===event?'secondary':'outline'} aria-pressed={historyEvent===event}
+          onClick={()=>setHistoryEvent(event)}>{eventInfo[event].label}</Button>)}
+      </div>
       <div role="group" aria-label="Filter history by outcome" className="flex flex-wrap gap-1.5">
         {historyFilters.map(({value,label})=><Button key={value} ref={value==='all'?allHistoryButton:undefined} size="sm" type="button"
           variant={historyFilter===value?'secondary':'outline'} aria-pressed={historyFilter===value}
           onClick={()=>setHistoryFilter(value)}>{value==='sent'&&adapter.mode==='fixture'?'Sample sent':label}</Button>)}
       </div>
       <p role="status" className="text-xs text-muted-foreground">Showing {visibleHistory.length} of {history.length} {history.length===1?'entry':'entries'}{loadError?' from the last successful check.':' on this page.'}</p>
-      {visibleHistory.length ? visibleHistory.map(({delivery:d,outcome})=>{
-        const event=d.rule_id.startsWith('announcement-')?d.rule_id.slice('announcement-'.length):'';
-        const label=isBannerEvent(event)?eventInfo[event].label:'Announcement';
+      {visibleHistory.length ? visibleHistory.map(({delivery:d,event,outcome})=>{
+        const label=event?eventInfo[event].label:'Announcement';
         const channelName=resources?.availableChannels.find(candidate=>candidate.id===d.channel_id)?.name;
-        const reason=d.error_code&&Object.hasOwn(deliveryReasons,d.error_code)?deliveryReasons[d.error_code]:null;
+        const reason=describeDeliveryReason(d.error_code);
+        const messageUrl=confirmedDiscordMessageUrl(guildId,d.channel_id,outcome);
         return <div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
           <p className="font-medium">{label} · {outcome.label}</p>
           <p className="text-xs text-muted-foreground">{channelName?'#'+channelName:'Channel '+d.channel_id} · Queued {new Date(d.queued_at).toLocaleString('en-US')}</p>
           {d.attempted_at!=null && <p className="text-xs text-muted-foreground">Last attempt {new Date(d.attempted_at).toLocaleString('en-US')}{d.attempt_count ? ' · '+d.attempt_count+' '+(d.attempt_count===1?'attempt':'attempts') : ''}</p>}
           <p className="text-xs text-muted-foreground">{outcome.detail}{reason?' '+reason:''}</p>
-          {outcome.messageId && <a className="w-fit text-xs underline underline-offset-4" href={'https://discord.com/channels/'+guildId+'/'+d.channel_id+'/' + outcome.messageId} target="_blank" rel="noreferrer">Open Discord message</a>}
+          <DeliveryRetryDeadline delivery={d} />
+          {messageUrl && <a className="w-fit text-xs underline underline-offset-4" href={messageUrl} target="_blank" rel="noreferrer">Open Discord message</a>}
           {d.error_code && <p className="break-all text-xs text-muted-foreground">Code: {d.error_code}</p>}
         </div>;
-      }) : history.length>0 && historyFilter!=='all' ? <div className="flex flex-wrap items-center gap-2">
+      }) : history.length>0 && (historyFilter!=='all' || historyEvent!=='all') ? <div className="flex flex-wrap items-center gap-2">
         <p className="text-sm text-muted-foreground">No deliveries match this filter on this page.</p>
-        <Button size="sm" variant="outline" type="button" onClick={()=>{setHistoryFilter('all');allHistoryButton.current?.focus();}}>Clear filter</Button>
+        <Button size="sm" variant="outline" type="button" onClick={()=>{setHistoryFilter('all');setHistoryEvent('all');allHistoryButton.current?.focus();}}>Clear filter</Button>
       </div> : <p className="text-sm text-muted-foreground">No delivery entries on this page. Saving and previewing do not create a receipt.</p>}
       {(historyPage>0||workspace.moreDeliveries)&&<nav aria-label="Delivery history pagination" className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={paging||historyPage===0} onClick={()=>setHistoryPage(page=>page-1)}>Previous</Button>
-        <span className="text-xs tabular-nums">Page {historyPage+1}</span>
-        <Button type="button" variant="outline" size="sm" disabled={paging||!workspace.moreDeliveries} onClick={()=>setHistoryPage(page=>page+1)}>Next</Button>
+        <Button type="button" variant="outline" size="sm" disabled={paging||historyPage===0} onClick={()=>setHistoryPaging(previous=>({...previous,page:previous.page-1}))}>Previous</Button>
+        <span className="text-xs tabular-nums">Page {loadedHistoryPage+1}{loadedHistoryPage!==historyPage ?
+          (loadError ? ' (could not load page '+(historyPage+1)+')' : ' (loading page '+(historyPage+1)+')') : ''}</span>
+        <Button type="button" variant="outline" size="sm" disabled={paging||Boolean(loadError)||historyPage!==loadedHistoryPage||!workspace.moreDeliveries} onClick={nextHistoryPage}>Next</Button>
       </nav>}</div>
     </details>}
   </main>;

@@ -16,8 +16,12 @@ import { announcementArtworkPayload, announcementMessageIssue, parseAnnouncement
 import { renderAnnouncementArtwork } from './announcement-artwork';
 import { safeAnnouncementMemberName } from '../../shared/community-events';
 
+export const announcementDeliveryBatchSize = 10;
+
 /** Drain a bounded batch for an explicitly enabled guild. Safe to invoke concurrently. */
-export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetcher: FetchLike = fetch, now = Date.now()) {
+export async function dispatchGuildAnnouncements(
+  env: Env, guildId: string, fetcher: FetchLike = fetch, now = Date.now(), currentTime = Date.now,
+) {
   const { DB: db } = env;
   const pending = await db.prepare(`SELECT d.*, r.kind, r.name, r.published_by, e.member_json, e.observed_at FROM announcement_deliveries d
     LEFT JOIN community_event_inbox e ON e.guild_id = d.guild_id AND e.event_key = d.event_key AND e.subject_id = d.subject_id
@@ -25,7 +29,7 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
     JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
     WHERE d.guild_id = ? AND d.status = 'pending' AND d.next_attempt_at <= ? AND d.queued_at >= ?
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
-    ORDER BY d.queued_at, d.rule_id, d.event_key LIMIT 10`)
+    ORDER BY d.queued_at, d.rule_id, d.event_key LIMIT ${announcementDeliveryBatchSize}`)
     .bind(guildId, now, now - announcementFreshnessMs, now).all<{ rule_id: string; event_key: string; channel_id: string; template_id: string;
       revision_id: string; subject_id:string; kind: string; name: string; published_by: string; attempt_count: number; artwork_json: string | null; member_json: string | null; observed_at: number | null }>();
   if (!pending.results.length) return 0;
@@ -39,10 +43,13 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
   for (const row of pending.results) {
     const channel = context.channels.find((item) => item.id === row.channel_id && (item.type === 0 || item.type === 5));
     const capabilities = channel ? computeBotChannelCapabilities({ channel, guild: context.guild, botMember: context.botMember }) : null;
-    const allowed = row.published_by === context.guild.owner_id && channel &&
-      (row.kind !== 'ban' || explicitlyHidesChannelFromEveryone(channel, guildId)) && computeBotChannelCapabilities({
-      channel, guild: context.guild, botMember: context.botMember,
-    }).canSend && (!row.artwork_json || capabilities?.canAttach);
+    const destinationBlock = row.published_by !== context.guild.owner_id ? 'ANNOUNCEMENT_OWNER_CHANGED'
+      : !channel ? 'ANNOUNCEMENT_CHANNEL_UNAVAILABLE'
+      : row.kind === 'ban' && !explicitlyHidesChannelFromEveryone(channel, guildId) ? 'ANNOUNCEMENT_BAN_CHANNEL_NOT_PRIVATE'
+      : !capabilities?.canSend ? 'ANNOUNCEMENT_CHANNEL_CANNOT_SEND'
+      : row.artwork_json && !capabilities.canAttach ? 'ANNOUNCEMENT_CHANNEL_CANNOT_ATTACH'
+      : null;
+    const allowed = destinationBlock === null;
     const inline = row.template_id===bannerInlineTemplateId(guildId);
     const bundle = allowed && !inline ? await getGuildTemplateAndRevision(db, guildId, row.template_id, row.revision_id) : null;
     const revision = bundle?.revision;
@@ -64,7 +71,7 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
     } catch { /* A missing or older event can still use generic artwork. */ }
     const kind = isBannerEvent(row.kind) ? row.kind : 'join';
     const serialized = (snapshot?.payload_json ?? (revision ? JSON.stringify(revision.payload) : '')) + (row.artwork_json ?? '');
-    const counts = /\{\s*(?:server\.(?:members|boosts)|membercount\b)/.test(serialized) ? await fetcher('https://discord.com/api/v10/guilds/'+guildId+'?with_counts=true',{
+    const counts = allowed && /\{\s*(?:server\.(?:members|boosts)|membercount\b)/.test(serialized) ? await fetcher('https://discord.com/api/v10/guilds/'+guildId+'?with_counts=true',{
       headers:{Authorization:'Bot '+env.DISCORD_BOT_TOKEN},signal:AbortSignal.timeout(3000),redirect:'error',
     }).then(r=>r.ok?r.json() as Promise<{approximate_member_count?:number;premium_subscription_count?:number}>:null).catch(()=>null) : null;
     const observedAt=row.observed_at??now;
@@ -89,7 +96,7 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
     attempted += 1;
 
     if (!rendered || (message ? announcementComposerIssue(rendered,Boolean(row.artwork_json)) : announcementMessageIssue(rendered,Boolean(row.artwork_json)))) {
-      await finish('failed', null, !allowed ? 'DESTINATION_OR_OWNER_CHANGED' : 'INVALID_OR_UNSUPPORTED_MESSAGE');
+      await finish('failed', null, destinationBlock ?? 'INVALID_OR_UNSUPPORTED_MESSAGE');
       continue;
     }
     let attachment: Awaited<ReturnType<typeof renderAnnouncementArtwork>> | undefined;
@@ -126,7 +133,8 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
       attachments: attachment ? [attachment] : undefined,
     }, fetcher);
     if (!sent.ok && sent.kind === 'rate_limited') {
-      const retryAt = now + Math.ceil(Math.max(1, sent.retryAfterSeconds ?? 60) * 1000);
+      // Discord's delay starts at the response, not the tick that began the send.
+      const retryAt = Math.max(now, currentTime()) + Math.ceil(Math.max(1, sent.retryAfterSeconds ?? 60) * 1000);
       await db.batch([
         db.prepare(`UPDATE announcement_deliveries SET status = ?, error_code = ?, next_attempt_at = ?
           WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'sending'`)
