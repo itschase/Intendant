@@ -15,25 +15,26 @@
 export interface OnboardingChannelEntry {
   /** Discord snowflake for the channel. Required for a usable link. */
   channelId: string;
+  /** Server verified by the destination resolver, not copied from the requested server. */
+  guildId: string;
   /** Short human label shown next to the link, e.g. "Rules" or "Support". */
   label: string;
   /** Optional Discord channel type, preserved for consumers that need it. */
   channelType?: number;
   /**
    * Whether a new member can actually view this channel. Resolved by the
-   * caller from existing destination-visibility logic. Entries here are
-   * pre-approved, so this defaults to `true` when omitted.
+   * caller from existing destination-visibility logic for a new member.
    */
-  viewable?: boolean;
+  viewable: boolean;
   /**
    * Whether the channel still exists / is resolvable. Resolved by the caller.
-   * Defaults to `true` when omitted.
    */
-  available?: boolean;
+  available: boolean;
 }
 
 /** Why an offered channel was left out of the guide. */
 export type OnboardingChannelSkipReason =
+  | 'wrong_guild'
   | 'duplicate'
   | 'unviewable'
   | 'unavailable'
@@ -81,6 +82,9 @@ export const NEW_MEMBER_CHANNEL_GUIDE_HEADING = 'Where to start in this server';
  * Build the compact, in-client channel link the codebase already uses for
  * channel URLs (see `worker/lib/publisher.ts`).
  */
+const isSnowflake = (value: string): boolean => /^\d{17,20}$/.test(value);
+const oneLine = (value: string, maxLength: number): string => value.replace(/\s+/g, ' ').trim().slice(0, maxLength);
+
 export function discordChannelLink(guildId: string, channelId: string): string {
   return `https://discord.com/channels/${guildId}/${channelId}`;
 }
@@ -106,23 +110,29 @@ export function buildNewMemberChannelGuide(params: {
   const channels: NewMemberGuideChannel[] = [];
   const skipped: NewMemberGuideSkip[] = [];
 
+  if (!isSnowflake(guildId)) return { guildId, text: '', channels, skipped };
+
   for (const entry of params.channels) {
     const channelId = (entry?.channelId ?? '').trim();
-    const label = (entry?.label ?? '').trim() || (channelId ? 'Channel' : 'Unknown channel');
+    const label = oneLine(entry?.label ?? '', 80) || (channelId ? 'Channel' : 'Unknown channel');
 
     // A channel with no usable id cannot be linked; treat it as unavailable.
-    if (!channelId) {
-      skipped.push({ channelId: '', label, reason: 'unavailable' });
+    if (!isSnowflake(channelId)) {
+      skipped.push({ channelId, label, reason: 'unavailable' });
       continue;
     }
 
     // A channel's own viability comes before dedup or the cap: if it is
     // unavailable or unviewable it can never be included, so report that first.
-    if (entry.available === false) {
+    if (entry.guildId !== guildId) {
+      skipped.push({ channelId, label, reason: 'wrong_guild' });
+      continue;
+    }
+    if (entry.available !== true) {
       skipped.push({ channelId, label, reason: 'unavailable' });
       continue;
     }
-    if (entry.viewable === false) {
+    if (entry.viewable !== true) {
       skipped.push({ channelId, label, reason: 'unviewable' });
       continue;
     }
@@ -151,7 +161,7 @@ export function buildNewMemberChannelGuide(params: {
 
   const text =
     channels.length > 0
-      ? `${params.heading?.trim() || NEW_MEMBER_CHANNEL_GUIDE_HEADING}\n${channels
+      ? `${oneLine(params.heading ?? '', 100) || NEW_MEMBER_CHANNEL_GUIDE_HEADING}\n${channels
           .map((channel) => `- ${channel.label}: ${channel.link}`)
           .join('\n')}`
       : '';

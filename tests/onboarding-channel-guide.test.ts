@@ -16,7 +16,7 @@ const GAMES = '100000000000000105';
 const META = '100000000000000106';
 
 function entry(channelId: string, label: string, extra: Partial<OnboardingChannelEntry> = {}): OnboardingChannelEntry {
-  return { channelId, label, ...extra };
+  return { channelId, label, guildId: GUILD, viewable: true, available: true, ...extra };
 }
 
 describe('new-member channel guide helper', () => {
@@ -138,13 +138,31 @@ describe('new-member channel guide helper', () => {
     expect(guide.skipped).toEqual([{ channelId: META, label: 'Meta', reason: 'unavailable' }]);
   });
 
-  it('treats omitted viewable/available flags as true for pre-approved entries', () => {
+  it('fails closed when channel evidence is missing or belongs to another server', () => {
     const guide = buildNewMemberChannelGuide({
       guildId: GUILD,
-      channels: [entry(RULES, 'Rules'), entry(INTRO, 'Introductions')],
+      channels: [
+        entry(RULES, 'Rules', { viewable: undefined }),
+        entry(INTRO, 'Introductions', { available: undefined }),
+        entry(ANNOUNCE, 'Announcements', { guildId: '100000000000000099' }),
+        entry(SUPPORT, 'Support'),
+      ],
     });
-    expect(guide.channels.map((c) => c.channelId)).toEqual([RULES, INTRO]);
-    expect(guide.skipped).toEqual([]);
+    expect(guide.channels.map((c) => c.channelId)).toEqual([SUPPORT]);
+    expect(guide.skipped.map((c) => c.reason)).toEqual(['unviewable', 'unavailable', 'wrong_guild']);
+  });
+
+  it('keeps malformed destinations out and labels on a single bounded line', () => {
+    const guide = buildNewMemberChannelGuide({
+      guildId: GUILD,
+      heading: 'Start\n here',
+      channels: [entry('../wrong', 'Bad link'), entry(RULES, 'Rules\n and ' + 'x'.repeat(160))],
+    });
+    expect(guide.channels).toHaveLength(1);
+    expect(guide.channels[0].label).toHaveLength(80);
+    expect(guide.text.split('\n')).toHaveLength(2);
+    expect(guide.text.startsWith('Start here\n- Rules and ')).toBe(true);
+    expect(buildNewMemberChannelGuide({ guildId: 'invalid', channels: [entry(RULES, 'Rules')] }).text).toBe('');
   });
 
   it('produces an empty guide with no text when no channels survive', () => {
