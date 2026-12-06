@@ -161,7 +161,7 @@ interface EmbedStudioViewProps {
     timezone: string;
     nextRunAt: string;
     recurrence: 'once' | 'daily' | 'weekly';
-  }) => Promise<void>;
+  }) => Promise<void | { ok: boolean; error?: string }>;
   onToggleScheduledJob: (jobId: string, nextStatus: 'paused' | 'scheduled') => Promise<void>;
   onDeleteScheduledJob: (jobId: string) => Promise<void>;
   onCreateManagedWebhook: (input: { channelId: string; name: string }) => Promise<void>;
@@ -176,6 +176,17 @@ interface EmbedStudioViewProps {
   }) => Promise<void>;
   onDeleteMedia: (assetId: string) => Promise<void>;
 }
+
+type ScheduleReview = {
+  guildId: string;
+  input: Parameters<EmbedStudioViewProps['onSchedulePublication']>[0];
+  template: string;
+  revision: number;
+  destination: string;
+  sender: string;
+  roleMentions: string[];
+  localStart: string;
+};
 
 function makeUid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -554,6 +565,18 @@ function EmbedStudioBody({
   const [scheduleClock, setScheduleClock] = useState('');
   const [scheduleOffsetChoice, setScheduleOffsetChoice] = useState('');
   const [scheduleSubmitIssue, setScheduleSubmitIssue] = useState('');
+  const [scheduleReview, setScheduleReview] = useState<ScheduleReview | null>(null);
+  const [creatingSchedule, setCreatingSchedule] = useState(false);
+  const [scheduleReviewError, setScheduleReviewError] = useState('');
+  const scheduleRequest = useRef(false);
+  const scheduleReviewButton = useRef<HTMLButtonElement>(null);
+  const scheduleDateField = useRef<HTMLInputElement>(null);
+  const schedulePendingNotice = useRef<HTMLParagraphElement>(null);
+  const scheduleBackButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (creatingSchedule) schedulePendingNotice.current?.focus();
+    else if (scheduleReviewError) scheduleBackButton.current?.focus();
+  }, [creatingSchedule, scheduleReviewError]);
   const scheduleTimeZone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
   const localSchedule = useMemo(() => resolveLocalScheduleTime(scheduleDate, scheduleClock, scheduleTimeZone),
     [scheduleDate, scheduleClock, scheduleTimeZone]);
@@ -659,6 +682,83 @@ function EmbedStudioBody({
     (c) => c.id === selectedChannelId,
   );
   const selectedThread = threads.find(thread => thread.id === selectedThreadId);
+  const scheduleThreadId = selectedThreadId === 'none' ? null : selectedThreadId;
+  const scheduleDestinationIssue = workspace.channelsStatus !== 'available' || !selectedChannelObj || selectedChannelObj.isThread
+    ? 'Choose a loaded channel in Publish to Discord or refresh Studio.'
+    : scheduleThreadId && (!selectedThread || selectedThread.parentId !== selectedChannelObj.id)
+      ? 'Choose an active thread under the selected channel, or post directly to the channel.'
+      : senderMode !== 'bot' && (!selectedWebhook || selectedWebhook.status !== 'active' ||
+        selectedWebhook.channelId !== selectedChannelObj.id || (senderMode === 'managed_webhook' && !selectedWebhook.managedByIntendant))
+        ? 'Choose an active webhook for the selected channel and sender type.'
+        : senderMode !== 'bot' && selectedSenderProfileId !== 'none' && !selectedProfile
+          ? 'Choose a loaded sender profile or select Webhook default.'
+          : '';
+  const currentScheduleReview: ScheduleReview | null = activeTemplate && scheduledRevision && selectedChannelObj &&
+    !scheduleDestinationIssue && scheduleInstant?.ok && pickedTime ? {
+      guildId: workspace.guild.id,
+      input: {
+        templateId: activeTemplate.id,
+        revisionId: scheduledRevision.id,
+        channelId: selectedChannelObj.id,
+        channelName: selectedChannelObj.name,
+        threadId: scheduleThreadId,
+        senderMode,
+        webhookId: senderMode === 'bot' ? null : selectedWebhook?.id ?? null,
+        senderProfileId: selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
+        allowedRoleIds: [...allowedRoleIds],
+        timezone: scheduleTimeZone,
+        nextRunAt: scheduleInstant.iso,
+        recurrence: schedRecurrence,
+      },
+      template: activeTemplate.name,
+      revision: scheduledRevision.version,
+      destination: `#${selectedChannelObj.name}${scheduleThreadId && selectedThread ? ' / ' + selectedThread.name.replace(selectedChannelObj.name + ' / ', '') : ''}`,
+      sender: senderMode === 'bot' ? 'Intendant (bot)'
+        : `${senderMode === 'managed_webhook' ? 'Intendant-managed webhook' : 'Verified webhook'}: ${selectedWebhook?.name}${selectedProfile ? ' · Profile: ' + selectedProfile.name : ''}`,
+      roleMentions: allowedRoleIds.map(id => {
+        const role = workspace.roles.find(item => item.id === id);
+        return role ? '@' + role.name : 'Role ID ' + id;
+      }),
+      localStart: `${scheduleDate} at ${scheduleClock} · ${scheduleTimeZone} (${pickedTime.offset})`,
+    } : null;
+  const scheduleReviewExpired = Boolean(scheduleReview && !validateScheduleInstant(scheduleReview.input.nextRunAt).ok);
+  const scheduleReviewChanged = Boolean(scheduleReview && JSON.stringify(scheduleReview) !== JSON.stringify(currentScheduleReview));
+
+  function openScheduleReview() {
+    if (!currentScheduleReview || mutating || scheduleRequest.current) return;
+    if (!validateScheduleInstant(currentScheduleReview.input.nextRunAt).ok) {
+      setScheduleSubmitIssue('Choose a date and time in the future.');
+      return;
+    }
+    setScheduleReviewError('');
+    setScheduleReview(currentScheduleReview);
+  }
+
+  async function confirmSchedule() {
+    if (!scheduleReview || mutating || scheduleRequest.current || scheduleReviewError) return;
+    if (!validateScheduleInstant(scheduleReview.input.nextRunAt).ok) {
+      setScheduleSubmitIssue('Choose a date and time in the future.');
+      setScheduleReviewError('The first run time has passed. Go back and choose a future time.');
+      return;
+    }
+    if (scheduleReviewChanged) return;
+    scheduleRequest.current = true;
+    setCreatingSchedule(true);
+    const unconfirmed = 'Schedule creation was not confirmed. Check saved schedules before trying again.';
+    try {
+      const result = await onSchedulePublication(scheduleReview.input);
+      if (result && !result.ok) {
+        setScheduleReviewError(result.error ? `${result.error} ${unconfirmed}` : unconfirmed);
+        return;
+      }
+      setScheduleReview(null);
+    } catch {
+      setScheduleReviewError(unconfirmed);
+    } finally {
+      scheduleRequest.current = false;
+      setCreatingSchedule(false);
+    }
+  }
   const destinationIssues: string[] = [];
   const verificationUnavailable = workspace.channelsStatus === 'unavailable' ||
     (workspace.channelsStatus === 'available' && senderMode === 'bot' && botHasAdministrator === null);
@@ -2524,7 +2624,7 @@ function EmbedStudioBody({
                   </Select>
                   <div className="min-w-0 space-y-1">
                     <Label htmlFor="schedule-date">Run date</Label>
-                    <Input id="schedule-date" type="date" value={scheduleDate} aria-invalid={Boolean(scheduleTimeIssue)} aria-describedby="schedule-time-note"
+                    <Input id="schedule-date" ref={scheduleDateField} type="date" value={scheduleDate} aria-invalid={Boolean(scheduleTimeIssue)} aria-describedby="schedule-time-note"
                       onChange={(event) => { setScheduleDate(event.target.value); setScheduleOffsetChoice(''); setScheduleSubmitIssue(''); }} />
                   </div>
                   <div className="min-w-0 space-y-1">
@@ -2551,37 +2651,11 @@ function EmbedStudioBody({
                     : 'Choose a future date and time to schedule the first run.')}
                 </p>
                 <p className="text-xs text-muted-foreground">Daily and weekly repeats add 24 hours or 7 days; local time may shift when the clocks change.</p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={mutating || !scheduledRevision || !selectedChannelId || !scheduleInstant?.ok || Boolean(scheduleSubmitIssue)}
-                  onClick={() => {
-                    if (!scheduledRevision || !selectedChannelId || !pickedTime || mutating) return;
-                    const freshInstant = validateScheduleInstant(pickedTime.iso);
-                    if (!freshInstant.ok) { setScheduleSubmitIssue('Choose a date and time in the future.'); return; }
-                    void onSchedulePublication({
-                      templateId: activeTemplate.id,
-                      revisionId: scheduledRevision.id,
-                      channelId: selectedChannelId,
-                      channelName: selectedChannelObj?.name ?? 'channel',
-                      threadId: selectedThreadId === 'none' ? null : selectedThreadId,
-                      senderMode,
-                      webhookId:
-                        senderMode === 'bot' || selectedWebhookId === 'none'
-                          ? null
-                          : selectedWebhookId,
-                      senderProfileId:
-                        selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
-                      allowedRoleIds,
-                      timezone: scheduleTimeZone,
-                      nextRunAt: freshInstant.iso,
-                      recurrence: schedRecurrence,
-                    });
-                  }}
-                >
+                {scheduleDestinationIssue && <p className="text-xs text-muted-foreground">{scheduleDestinationIssue}</p>}
+                <Button ref={scheduleReviewButton} type="button" variant="outline" size="sm"
+                  disabled={mutating || !currentScheduleReview || Boolean(scheduleSubmitIssue)} onClick={openScheduleReview}>
                   <CalendarTime className="size-3.5" aria-hidden="true" />
-                  <span>Add schedule</span>
+                  <span>Review schedule</span>
                 </Button>
 
                 {workspace.scheduledJobs.length > 0 ? (
@@ -3075,6 +3149,43 @@ function EmbedStudioBody({
             <AlertDialogAction onClick={() => { if (pendingDraftRevision) loadRevisionDraft(pendingDraftRevision); }}>
               Replace with revision
             </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={scheduleReview !== null} onOpenChange={(open) => { if (!open && !scheduleRequest.current) setScheduleReview(null); }}>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto" onEscapeKeyDown={(event) => { if (scheduleRequest.current) event.preventDefault(); }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (scheduleReviewButton.current && !scheduleReviewButton.current.disabled) scheduleReviewButton.current.focus();
+            else scheduleDateField.current?.focus();
+          }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Review schedule</AlertDialogTitle>
+            <AlertDialogDescription>Confirming saves a scheduled Discord send. It does not send a message now.</AlertDialogDescription>
+          </AlertDialogHeader>
+          {scheduleReview && <>
+            <dl className="grid min-w-0 gap-2 text-sm">
+              <div><dt className="text-xs text-muted-foreground">Destination</dt><dd className="break-words">{scheduleReview.destination}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Sender</dt><dd className="break-words">{scheduleReview.sender}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Allowed role mentions</dt><dd className="break-words">
+                {scheduleReview.roleMentions.length ? scheduleReview.roleMentions.join(', ') + ' (allowed, not guaranteed to ping).' : 'No role mentions allowed.'}
+              </dd></div>
+              <div><dt className="text-xs text-muted-foreground">Pinned revision</dt><dd className="break-words">{scheduleReview.template} · v{scheduleReview.revision}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">First run (local)</dt><dd>{scheduleReview.localStart}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">First run (UTC)</dt><dd><time dateTime={scheduleReview.input.nextRunAt}>{scheduleReview.input.nextRunAt}</time></dd></div>
+              <div><dt className="text-xs text-muted-foreground">Recurrence</dt><dd>{scheduleReview.input.recurrence === 'once' ? 'Run once' : scheduleReview.input.recurrence === 'daily' ? 'Daily (every 24 hours)' : 'Weekly (every 7 days)'}</dd></div>
+            </dl>
+            {creatingSchedule ? <p ref={schedulePendingNotice} role="status" tabIndex={-1} className="text-sm text-muted-foreground">Saving schedule…</p>
+              : (scheduleReviewError || scheduleReviewExpired || scheduleReviewChanged) && <p role="alert" className="text-sm text-destructive">
+                {scheduleReviewError || (scheduleReviewExpired ? 'The first run time has passed. Go back and choose a future time.'
+                  : 'The schedule details changed. Go back and review the current values.')}
+              </p>}
+          </>}
+          <AlertDialogFooter>
+            <AlertDialogCancel ref={scheduleBackButton} disabled={creatingSchedule}>Back to schedule</AlertDialogCancel>
+            <Button type="button" disabled={creatingSchedule || mutating || scheduleReviewExpired || scheduleReviewChanged || Boolean(scheduleReviewError)}
+              onClick={() => void confirmSchedule()}>Confirm schedule</Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

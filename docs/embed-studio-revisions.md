@@ -71,6 +71,14 @@ advance by fixed 24-hour and seven-day intervals, so their local times can shift
 when the clocks change. Existing schedule rows keep their stored times and
 timezone labels.
 
+**Review schedule** shows the channel or thread, sender, allowed role mentions (not guaranteed pings), pinned revision, first
+run in local time and UTC, and the recurrence for both one-time and repeating
+jobs. Nothing is created until **Confirm schedule**. Going back keeps the form
+values. If a reviewed detail changes or the first run time passes, review the
+inputs again before confirming. While saving, Studio prevents a second
+confirmation. A rejected or unconfirmed request keeps the inputs; check saved
+schedules before retrying.
+
 Only scheduled and paused jobs have Pause or Resume controls and a planned
 or stored run time. Completed, failed, and cancelled jobs do not have another
 planned run. A recurring schedule can remain scheduled after a failed

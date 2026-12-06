@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { EmbedStudioView } from '../src/components/EmbedStudioView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
@@ -15,7 +15,7 @@ const nextRunAt='2026-12-07T07:00:00Z';
 beforeAll(()=>{Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:()=>undefined});});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
-async function open(isFixture=false) {
+async function open(isFixture=false, saveOverride?:()=>Promise<{ok:boolean;error?:string}>) {
   const adapter=new FixturePreviewAdapter('dual_operator','normal');
   const workspace=await adapter.getEmbedsWorkspace(guildId);
   const original=workspace.templates.find(item=>item.revisions.length>0)!;
@@ -28,6 +28,9 @@ async function open(isFixture=false) {
     { ...capabilities,id:channelId,name:'announcements',type:0,isThread:false },
     { ...capabilities,id:threadId,name:'announcements / rollout',type:11,isThread:true,parentId:channelId },
   ];
+  workspace.webhooks=[{id:'hook',guildId,channelId,channelName:'announcements',discordWebhookId:'100000000000000104',name:'Release webhook',
+    avatarUrl:null,managedByIntendant:true,status:'active',verifiedAt:lastRunAt,rotatedAt:null,createdAt:lastRunAt,updatedAt:lastRunAt}];
+  workspace.roles=[{id:'100000000000000178',name:'Updates team',colorHex:null,position:1}];
   const base:ScheduledPublicationRecord={
     id:'base',guildId,templateId:template.id,revisionId:revision.id,channelId,channelName:'announcements',threadId:null,
     senderMode:'bot',webhookId:null,senderProfileId:null,allowedRoleIds:[],timezone:'America/New_York',nextRunAt,recurrence:'daily',
@@ -49,7 +52,8 @@ async function open(isFixture=false) {
     {...base,id:'cancelled',status:'cancelled',recurrence:'once',channelName:'cancelled'},
   ];
   const schedule=vi.fn(async (input:Parameters<FixturePreviewAdapter['scheduleEmbedPublication']>[1])=>{
-    await adapter.scheduleEmbedPublication(guildId,input);
+    if(saveOverride) return saveOverride();
+    return adapter.scheduleEmbedPublication(guildId,input);
   });
   const toggle=vi.fn(async()=>{});
   const remove=vi.fn(async()=>{});
@@ -116,6 +120,15 @@ function enterLocalTime(pane: ReturnType<typeof within>, date='2099-12-15', time
   fireEvent.change(pane.getByLabelText('Run time'), { target:{ value:time } });
 }
 
+async function reviewSchedule(pane:ReturnType<typeof within>) {
+  fireEvent.click(pane.getByRole('button',{name:'Review schedule'}));
+  return within(await screen.findByRole('alertdialog',{name:'Review schedule'}));
+}
+async function confirmReview(pane:ReturnType<typeof within>) {
+  const review=await reviewSchedule(pane);
+  fireEvent.click(review.getByRole('button',{name:'Confirm schedule'}));
+}
+
 async function pick(label:string, option:string|RegExp) {
   const field=screen.getByRole('combobox',{name:label});
   field.focus();
@@ -129,9 +142,9 @@ it('defaults to the latest revision, independently of the send-now selector, and
   await pick('Revision to send',/Revision v1/);
   expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Latest published (v2)');
   expect(schedule).not.toHaveBeenCalled();
-  expect(pane.getByRole('button',{name:'Add schedule'})).toBeDisabled();
+  expect(pane.getByRole('button',{name:'Review schedule'})).toBeDisabled();
   enterLocalTime(pane);
-  fireEvent.click(pane.getByRole('button',{name:'Add schedule'}));
+  await confirmReview(pane);
   expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({revisionId:latest.id}));
   await waitFor(async()=>expect((await adapter.getEmbedsWorkspace(guildId)).scheduledJobs[0].revisionId).toBe(latest.id));
   expect(fetcher).not.toHaveBeenCalled();
@@ -146,7 +159,7 @@ it('keeps an explicitly pinned older revision across a newer saved version and p
   expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Revision v1');
   expect(pane.getByText(/keep revision v1 even after later revisions/)).toBeInTheDocument();
   enterLocalTime(pane);
-  fireEvent.click(pane.getByRole('button',{name:'Add schedule'}));
+  await confirmReview(pane);
   expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({revisionId:revision.id}));
   await waitFor(async()=>expect((await adapter.getEmbedsWorkspace(guildId)).scheduledJobs[0].revisionId).toBe(revision.id));
   expect(fetcher).not.toHaveBeenCalled();
@@ -158,15 +171,15 @@ it('never falls back to latest when a pinned revision disappears and blocks unpu
   update({...workspace,templates:[{...template,updatedAt:'2026-12-06T09:00:00Z',revisions:[latest]}]});
   let pane=schedulePane();
   expect(pane.getByText(/selected revision is not loaded/)).toBeInTheDocument();
-  expect(pane.getByRole('button',{name:'Add schedule'})).toBeDisabled();
+  expect(pane.getByRole('button',{name:'Review schedule'})).toBeDisabled();
   await pick('Scheduled revision',/Latest published/);
   enterLocalTime(pane);
-  expect(pane.getByRole('button',{name:'Add schedule'})).toBeEnabled();
+  expect(pane.getByRole('button',{name:'Review schedule'})).toBeEnabled();
   update({...workspace,templates:[{...template,updatedAt:'2026-12-06T10:00:00Z',publishedRevisionId:null,publishedVersion:0,revisions:[]}]});
   pane=schedulePane();
   expect(pane.getByText(/No published revision is loaded/)).toBeInTheDocument();
   expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toBeDisabled();
-  expect(pane.getByRole('button',{name:'Add schedule'})).toBeDisabled();
+  expect(pane.getByRole('button',{name:'Review schedule'})).toBeDisabled();
   expect(schedule).not.toHaveBeenCalled();
 });
 
@@ -176,7 +189,7 @@ it('blocks past times, requires a choice for repeated local time, and sends cano
     return {...original.call(this),timeZone:'America/New_York'};
   });
   const {pane,schedule,fetcher}=await open();
-  const add=pane.getByRole('button',{name:'Add schedule'});
+  const add=pane.getByRole('button',{name:'Review schedule'});
   enterLocalTime(pane,'2001-02-03','09:30');
   expect(pane.getByText('Choose a date and time in the future.')).toBeInTheDocument();
   expect(add).toBeDisabled();
@@ -188,9 +201,87 @@ it('blocks past times, requires a choice for repeated local time, and sends cano
   expect(add).toBeDisabled();
   await pick('Clock change: UTC offset',/Second occurrence/);
   expect(pane.getByText(/2099-11-01T06:30:00.000Z/)).toBeInTheDocument();
-  fireEvent.click(add);
+  await confirmReview(pane);
   expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     timezone:'America/New_York',nextRunAt:'2099-11-01T06:30:00.000Z',recurrence:'once',
   }));
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['Run once','Run once'],
+  ['Daily','Daily (every 24 hours)'],
+  ['Weekly','Weekly (every 7 days)'],
+])('reviews %s without submitting until confirmation and preserves inputs when canceled',async(recurrence,label)=>{
+  const {pane,schedule,fetcher}=await open();
+  enterLocalTime(pane);
+  await pick('Schedule recurrence',recurrence);
+  const trigger=pane.getByRole('button',{name:'Review schedule'});
+  const review=await reviewSchedule(pane);
+  expect(review.getByText(label,{exact:true})).toBeInTheDocument();
+  expect(review.getByText('#announcements')).toBeInTheDocument();
+  expect(review.getByText('Intendant (bot)')).toBeInTheDocument();
+  expect(review.getByText('No role mentions allowed.')).toBeInTheDocument();
+  expect(review.getByText('Release notes · v2')).toBeInTheDocument();
+  expect(review.getByText(/2099-12-15 at 18:30/)).toBeInTheDocument();
+  expect(review.getByText(/2099-12-1[56]T.*Z/)).toBeInTheDocument();
+  expect(review.getByRole('button',{name:'Back to schedule'})).toHaveFocus();
+  expect(schedule).not.toHaveBeenCalled();
+  fireEvent.click(review.getByRole('button',{name:'Back to schedule'}));
+  await waitFor(()=>expect(trigger).toHaveFocus());
+  expect(pane.getByLabelText('Run date')).toHaveValue('2099-12-15');
+  expect(pane.getByLabelText('Run time')).toHaveValue('18:30');
+  expect(schedule).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('shows the exact webhook and thread and blocks confirmation after a destination scope refresh changes them',async()=>{
+  const {pane,workspace,update,schedule}=await open();
+  enterLocalTime(pane);
+  await pick('Optional active thread',/rollout/);
+  await pick('Sender identity','Use / create managed webhook');
+  fireEvent.click(screen.getByRole('checkbox',{name:'@Updates team'}));
+  const review=await reviewSchedule(pane);
+  expect(review.getByText('#announcements / rollout')).toBeInTheDocument();
+  expect(review.getByText('Intendant-managed webhook: Release webhook')).toBeInTheDocument();
+  expect(review.getByText('@Updates team (allowed, not guaranteed to ping).')).toBeInTheDocument();
+  update({...workspace,availableChannels:workspace.availableChannels.filter(channel=>channel.id!==threadId)});
+  expect(review.getByRole('alert')).toHaveTextContent(/schedule details changed/);
+  const confirm=review.getByRole('button',{name:'Confirm schedule'});
+  expect(confirm).toBeDisabled();
+  fireEvent.click(confirm);
+  expect(schedule).not.toHaveBeenCalled();
+});
+
+it('checks the first-run time again at confirmation',async()=>{
+  const {pane,schedule}=await open();
+  enterLocalTime(pane);
+  const review=await reviewSchedule(pane);
+  vi.spyOn(Date,'now').mockReturnValue(Date.parse('2100-01-01T00:00:00.000Z'));
+  fireEvent.click(review.getByRole('button',{name:'Confirm schedule'}));
+  expect(review.getByRole('alert')).toHaveTextContent(/first run time has passed/);
+  expect(schedule).not.toHaveBeenCalled();
+});
+
+it('guards the pending create, reports rejection, and returns with all form values intact',async()=>{
+  let finish!:(value:{ok:boolean;error?:string})=>void;
+  const {pane,schedule,fetcher}=await open(false,()=>new Promise(resolve=>{finish=resolve;}));
+  enterLocalTime(pane);
+  await pick('Schedule recurrence','Weekly');
+  const review=await reviewSchedule(pane);
+  const confirm=review.getByRole('button',{name:'Confirm schedule'});
+  fireEvent.click(confirm);
+  fireEvent.click(confirm);
+  expect(review.getByRole('status')).toHaveTextContent(/Saving schedule/);
+  expect(review.getByRole('button',{name:'Back to schedule'})).toBeDisabled();
+  expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({recurrence:'weekly',revisionId:'latest-revision'}));
+  await act(async()=>finish({ok:false,error:'The server rejected this schedule.'}));
+  expect(review.getByRole('alert')).toHaveTextContent('The server rejected this schedule.');
+  expect(confirm).toBeDisabled();
+  fireEvent.click(review.getByRole('button',{name:'Back to schedule'}));
+  expect(pane.getByLabelText('Run date')).toHaveValue('2099-12-15');
+  expect(pane.getByLabelText('Run time')).toHaveValue('18:30');
+  expect(pane.getByRole('combobox',{name:'Schedule recurrence'})).toHaveTextContent('Weekly');
+  expect(schedule).toHaveBeenCalledTimes(1);
   expect(fetcher).not.toHaveBeenCalled();
 });
