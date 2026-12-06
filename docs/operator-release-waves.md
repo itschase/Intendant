@@ -1,6 +1,20 @@
 # Operator release sequence
 
-The roadmap is delivered as small verified slices. Keep the separate workstreams (operator UI, delivery, access, verification) isolated until integration. Keep changes compatible with the last production dashboard and Worker. Use the current main branch to determine whether a listed item is still open.
+The roadmap is delivered as small verified slices. Keep the separate workstreams (operator UI, delivery, access, verification) isolated until integration. Keep changes compatible with the last production dashboard and Worker. Check the current main revision and production Worker version separately: being listed here does not mean a change is deployed.
+
+## Current slice: read-only moderation review
+
+**Release evidence:** Use the GitHub commit and its Cloudflare Workers Builds check to confirm production deployment. Local verification: all 265 tests (including three focused moderation UI tests), lint, typecheck, and production build passed. A Brave fixture run verified the direct Activity route, three moderation rows, hidden role changes, and a visible target and reason on the same entry. No live audit contents or moderation actions are required for this check.
+
+In the selected server, open **Activity → Discord native audit → Moderation**. Choose **All actions** to remove the moderation filter. With the search box clear, that shows the unfiltered recent entries. **Moderation** shows only Discord kick, ban, and unban actions already present in the latest batch of up to 25 mixed audit entries. It is not a complete moderation history or a search of older Discord audit entries.
+
+- **No moderation matches:** Discord returned entries, but none in this batch match the selected filters.
+- **Empty audit:** Discord returned no native audit entries.
+- **Unavailable or failed to load:** No reliable result was returned; follow the displayed retry or access guidance. Do not treat this as an empty log.
+
+The filter does not carry out moderation, change provider authorization, permissions, or retention, or request an older batch. No live moderation actions are part of this release or its verification.
+
+**Reproduce locally:** Run `npm run dev -- --host 127.0.0.1 --port 3000 --strictPort`, open `http://127.0.0.1:3000`, and confirm the fixture banner. Select **Alder Community** for mixed native audit entries, or open the fixture route `/app/servers/100000000000000001/activity?source=discord`. Open **Activity → Discord native audit**, note the visible actions, choose **Moderation**, then choose **All actions**. Check that kick, ban, and unban remain in the original order and that **All actions** restores the mixed list when search is clear. Use **Birch Workshop** for unavailable access. Cover no-match and empty states with fixtures or mocks; do not generate live Discord events to create test data.
 
 ## First operator slice
 
@@ -13,10 +27,17 @@ Use fixture accounts or mocked Discord for write flow tests. Compare the build o
 
 ## Follow-on slices
 
-1. Staff review: one per-guild case action with explicit authority, a stable case ID, preserved uncertainty when Discord does not return confirmation, and a narrow private log. Begin with fixture-only actions. Do not add a second authority model or reuse integration-wide secrets.
+1. Staff review: start with a read-only authority and case contract plus a fixture-only prototype. Define who can read and record staff cases, a stable server-scoped case ID, retention, duplicate handling, and what to display when Discord provides no receipt. Verify in fixtures that access revocation and server switches hide cases. Keep live actions and durable private notes out until those gates pass.
 2. Scoped log and role follow-through: test revoked permissions, stale reads, wrong-guild selections, and idempotent actions. Keep management read-only when permission has not been verified.
 3. Ticket intake: add only once transcript visibility, retention, audit, and close/reopen rules have an agreed contract. Leave broad integrations and paid infrastructure out unless required and approved.
 
 ## Evidence expected at handoff
 
-Record the git revision, local test/build result, whether a capability is present in code or actually active in production, and the observed production smoke result. Keep an unknown state explicit. Preserve other worktrees, existing Cloudflare configuration and current rollout. See [release gates](community-release-gates.md), [Gateway readiness](community-gateway-readiness.md), and [interface conventions](interface-conventions.md).
+Update this page's current slice or link its release record before handing off. Keep evidence and the next proposed slice separate.
+
+- **Revision and release state:** Record the branch and commit, merge status, Cloudflare build/deployment status and Worker version, and any separately verified guild activation. Mark skipped, pending, or unknown states explicitly.
+- **Observed evidence:** Record exact commands, fixtures or mocks used, results, and any known failures. Give the entry point and exact reproduction steps, expected and observed behavior, and the time and result of any authorized read-only production smoke. Local tests, a successful build, and a production smoke are separate evidence.
+- **Scope and boundaries:** State what changed and what did not, including any changes to provider permissions or retention. Record whether any live Discord actions occurred. Use synthetic names or redacted evidence: never record tokens, secret values, private audit reasons, identifying details, or unsanitized provider responses.
+- **Next slice:** State the first remaining action, its dependency or blocker, and how to verify it. Do not present proposed or unverified work as released.
+
+Preserve other worktrees, existing Cloudflare configuration, and the current rollout. See [release gates](community-release-gates.md), [Gateway readiness](community-gateway-readiness.md), and [interface conventions](interface-conventions.md).

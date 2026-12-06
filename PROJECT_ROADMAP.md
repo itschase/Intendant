@@ -40,6 +40,8 @@ The [Koya benchmark](./KOYA_FEATURE_BENCHMARK.md) adds documented references for
 
 ## P1 — focused private pilot
 
+For the current release state, reproducible checks, and next owner-ready slice, start with the [operator release handoff](docs/operator-release-waves.md). The read-only Discord audit filter is not an Intendant moderation case system: it filters the fetched recent entries without storing them or performing Discord actions.
+
 **Goal:** a useful daily workflow that exercises shared components without expanding into many modules. Default proposal: a reusable announcement template in Message Studio plus an auditable, permission-checked single-member role action or moderation case. Chase selects the operational workflow; bulk mutation is not required for the first pilot.
 
 - Message Studio: guild-scoped library, draft/save/publish distinctions, revisioned reusable template, representative Discord preview and explicit destination/test send. Share renderer, validation and permission contract with future modules. Preview must state limitations; publishing does not silently send. Protect staff-only variables from public output and prevent unintended mentions.

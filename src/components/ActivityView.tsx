@@ -58,6 +58,9 @@ interface ActivityViewProps {
 
 type FilterOption = 'all' | AuditOutcome;
 const PAGE_SIZE = 10;
+// MEMBER_KICK, MEMBER_BAN_ADD, MEMBER_BAN_REMOVE:
+// https://docs.discord.com/developers/resources/audit-log#audit-log-events
+const MODERATION_ACTION_TYPES = new Set([20, 22, 23]);
 
 export function ActivityView({
   detail,
@@ -80,6 +83,18 @@ export function ActivityView({
   const [localOutcome, setLocalOutcome] = useState<FilterOption>('all');
   const [localSearch, setLocalSearch] = useState('');
   const [localPage, setLocalPage] = useState(1);
+  const guildId = detail.guild.id;
+  const [nativeFilters, setNativeFilters] = useState({ guildId, moderationOnly: false, query: '' });
+  // Search may contain moderation notes or target IDs; keep it out of the URL
+  // and clear it before painting a different server.
+  const currentNativeFilters = nativeFilters.guildId === guildId
+    ? nativeFilters
+    : { guildId, moderationOnly: false, query: '' };
+  if (currentNativeFilters !== nativeFilters) setNativeFilters(currentNativeFilters);
+  const { moderationOnly, query: nativeSearchQuery } = currentNativeFilters;
+  const scopedDiscordAudit = discordAudit?.guildId === guildId ? discordAudit : null;
+  // The parent does not tag raw errors with a guild. Never render those errors verbatim.
+  const nativeLoadFailed = Boolean(discordAuditError && (!discordAudit || scopedDiscordAudit));
 
   const source = controlledSource ?? localSource;
   const outcomeFilter = controlledOutcome ?? localOutcome;
@@ -127,16 +142,15 @@ export function ActivityView({
   }, [filtered, safePage]);
 
   const filteredNative = useMemo(() => {
-    const entries = discordAudit?.entries ?? [];
-    const query = searchQuery.trim().toLowerCase();
-    if (!query) return entries;
-    return entries.filter(
-      (entry) =>
-        entry.actionLabel.toLowerCase().includes(query) ||
-        entry.actorLabel.toLowerCase().includes(query) ||
-        (entry.reason ?? '').toLowerCase().includes(query),
-    );
-  }, [discordAudit?.entries, searchQuery]);
+    const entries = scopedDiscordAudit?.entries ?? [];
+    const query = nativeSearchQuery.trim().toLowerCase();
+    return entries.filter((entry) => {
+      if (moderationOnly && !MODERATION_ACTION_TYPES.has(entry.actionType)) return false;
+      return !query || [entry.actionLabel, entry.actorLabel, entry.targetId, entry.reason].some(
+        (value) => value?.toLowerCase().includes(query),
+      );
+    });
+  }, [scopedDiscordAudit?.entries, nativeSearchQuery, moderationOnly]);
 
   const filterButtons: Array<{ value: FilterOption; label: string }> = [
     { value: 'all', label: 'All' },
@@ -180,10 +194,14 @@ export function ActivityView({
             />
             <Input
               type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Filter by actor or summary"
-              aria-label="Filter activity by actor or summary"
+              value={source === 'discord' ? nativeSearchQuery : searchQuery}
+              onChange={(e) => {
+                const query = e.target.value;
+                if (source === 'discord') setNativeFilters({ ...currentNativeFilters, query });
+                else setSearchQuery(query);
+              }}
+              placeholder={source === 'discord' ? 'Filter by action, actor, target ID, or reason' : 'Filter by actor or summary'}
+              aria-label={source === 'discord' ? 'Filter Discord audit by action, actor, target ID, or reason' : 'Filter activity by actor or summary'}
               className="h-8 pl-8 text-sm font-normal"
             />
           </div>
@@ -367,10 +385,11 @@ export function ActivityView({
 
         <TabsContent value="discord" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm text-muted-foreground">
-              {discordAudit?.retentionNote ??
-                'Discord retains native server audit logs for up to 45 days and requires View Audit Log or Administrator.'}
-            </p>
+            <div className="space-y-1 text-sm text-muted-foreground">
+              <p>Filters apply to the latest 25 Discord audit entries, not a complete moderation history.</p>
+              <p>{scopedDiscordAudit?.retentionNote ??
+                'Discord retains native server audit logs for up to 45 days and requires View Audit Log or Administrator.'}</p>
+            </div>
             {onRefreshDiscordAudit ? (
               <Button
                 type="button"
@@ -388,26 +407,44 @@ export function ActivityView({
             ) : null}
           </div>
 
-          {discordAuditError ? (
+          {!nativeLoadFailed && !loadingDiscordAudit && scopedDiscordAudit?.status === 'available' ? (
+            <div role="group" aria-label="Filter Discord audit by action" className="flex flex-wrap items-center gap-1.5">
+              {[false, true].map((moderation) => (
+                <Button
+                  key={String(moderation)}
+                  type="button"
+                  size="sm"
+                  variant={moderationOnly === moderation ? 'default' : 'outline'}
+                  aria-pressed={moderationOnly === moderation}
+                  onClick={() => setNativeFilters({ ...currentNativeFilters, moderationOnly: moderation })}
+                >
+                  {moderation ? 'Moderation' : 'All actions'}
+                </Button>
+              ))}
+              <span className="text-sm text-muted-foreground">Kicks, bans, and unbans</span>
+            </div>
+          ) : null}
+
+          {nativeLoadFailed ? (
             <Alert variant="destructive">
               <AlertTitle>Could not load Discord audit log</AlertTitle>
-              <AlertDescription>{discordAuditError}</AlertDescription>
+              <AlertDescription>Try refreshing the Discord log for this server.</AlertDescription>
             </Alert>
           ) : loadingDiscordAudit ? (
-            <div className="space-y-2 rounded-lg border border-border bg-card p-5">
+            <div role="status" aria-label="Loading Discord audit log" className="space-y-2 rounded-lg border border-border bg-card p-5">
               <Skeleton className="h-5 w-48" />
               <Skeleton className="h-12 w-full" />
               <Skeleton className="h-12 w-full" />
             </div>
-          ) : !discordAudit || discordAudit.status !== 'available' ? (
+          ) : !scopedDiscordAudit || scopedDiscordAudit.status !== 'available' ? (
             <Alert className="bg-card">
               <AlertTitle className="flex items-center gap-2 text-sm font-semibold">
                 <StatusBadge
-                  tone={discordAudit?.status === 'missing_permissions' ? 'warning' : 'unknown'}
+                  tone={scopedDiscordAudit?.status === 'missing_permissions' ? 'warning' : 'unknown'}
                   label={
-                    discordAudit?.status === 'missing_permissions'
+                    scopedDiscordAudit?.status === 'missing_permissions'
                       ? 'Missing permissions'
-                      : discordAudit?.status === 'not_installed'
+                      : scopedDiscordAudit?.status === 'not_installed'
                         ? 'Not installed'
                         : 'Unavailable'
                   }
@@ -415,15 +452,33 @@ export function ActivityView({
                 <span>Discord native audit log not available</span>
               </AlertTitle>
               <AlertDescription className="mt-1.5 text-sm text-muted-foreground">
-                {discordAudit?.message ?? 'Native audit log data has not been loaded yet.'}
+                {scopedDiscordAudit?.message ?? 'Native audit log data has not been loaded yet.'}
               </AlertDescription>
             </Alert>
           ) : filteredNative.length === 0 ? (
             <Empty className="border bg-card py-10">
               <EmptyHeader>
-                <EmptyTitle>No native Discord audit entries</EmptyTitle>
-                <EmptyDescription>{discordAudit.message}</EmptyDescription>
+                <EmptyTitle>
+                  {scopedDiscordAudit.entries.length ? 'No matching Discord audit entries' : 'No native Discord audit entries'}
+                </EmptyTitle>
+                <EmptyDescription>
+                  {scopedDiscordAudit.entries.length
+                    ? 'No entries in the loaded audit log match these filters.'
+                    : scopedDiscordAudit.message}
+                </EmptyDescription>
               </EmptyHeader>
+              {scopedDiscordAudit.entries.length > 0 ? (
+                <EmptyContent>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setNativeFilters({ ...currentNativeFilters, moderationOnly: false, query: '' })}
+                  >
+                    Clear Discord filters
+                  </Button>
+                </EmptyContent>
+              ) : null}
             </Empty>
           ) : (
             <section aria-label="Discord native audit entries" className="rounded-lg border border-border bg-card">
@@ -441,8 +496,11 @@ export function ActivityView({
                     <TableRow key={entry.id}>
                       <TableCell className="pl-5 whitespace-normal">
                         <div className="font-medium text-foreground">{entry.actionLabel}</div>
-                        <div className="text-[13px] text-muted-foreground">
-                          {entry.reason ? entry.reason : entry.targetId ? `Target ID: ${entry.targetId}` : 'No reason logged'}
+                        <div className="text-[13px] text-muted-foreground wrap-anywhere">
+                          {entry.targetId ? 'Target ID: ' + entry.targetId : 'No target ID logged'}
+                        </div>
+                        <div className="text-[13px] text-muted-foreground wrap-anywhere">
+                          {entry.reason ? 'Reason: ' + entry.reason : 'No reason logged'}
                         </div>
                       </TableCell>
                       <TableCell className="text-sm text-foreground">{entry.actorLabel}</TableCell>
