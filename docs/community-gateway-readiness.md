@@ -17,3 +17,11 @@ Production uses one SQLite Durable Object for shard 0. The receiver immediately 
 ### Reading the workspace status
 
 Keep the receiver, intake, dispatcher, and saved event rule distinct. Managed receiver health reflects the connection check for the configured guild. External intake credentials only prove that the endpoint is configured; the owner workspace cannot confirm an external listener is connected. A configured receiver cannot dispatch for a guild outside the deployment scope. The preview and save actions do not post to Discord. An attempted send, including one with an unconfirmed outcome, is not a delivery receipt: use the recorded Discord message ID as the confirmation signal.
+
+## Goodbye when departures are staggered
+
+The managed Gateway gives each eligible departure its own 30-second window to pair it with a ban. It groups wake-ups that fall in the same 100 ms slot but does not collapse different due times into a single wake. For example, departures 15 seconds apart wake the dispatcher at approximately +30.1 and +45.1 seconds. The second departure no longer depends on the periodic recovery check solely because it followed the first. Welcome, Boost, and Ban retain their immediate dispatch wake after durable intake.
+
+The in-memory wake is an optimization, not a receipt or a retry guarantee. Durable due times stay in D1, and periodic recovery still handles restarts, interrupted timers, bounded queue backlogs, and provider retry timing.
+
+Reproduce locally with `npm test -- tests/announcement-departure-wake.test.ts`. No Discord post or rollout change is required.

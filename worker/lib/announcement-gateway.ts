@@ -5,6 +5,7 @@ import type { GatewayCheckpoint } from '../../shared/community-gateway';
 import { persistCommunityMemberEvent } from '../routes/community-ingest';
 import type { Env } from '../types';
 import { runAnnouncementTick } from './announcement-tick';
+import { createDepartureWakeScheduler } from './announcement-departure-wake';
 
 const defaultGateway = 'wss://gateway.discord.gg';
 const cycleMs = 10 * 60_000; // Stay below Cloudflare's 15-minute alarm/socket limits.
@@ -17,7 +18,9 @@ export class AnnouncementGateway extends DurableObject<Env> {
   private reason = 'starting';
   private dispatching?: Promise<void>;
   private dispatchRequested = false;
-  private departureTimer?: ReturnType<typeof setTimeout>;
+  private readonly scheduleDepartureWake = createDepartureWakeScheduler(() => {
+    this.ctx.waitUntil(this.requestDispatch());
+  });
 
   async health() {
     // An authenticated workspace check can wake the receiver during initial cron propagation.
@@ -149,10 +152,7 @@ export class AnnouncementGateway extends DurableObject<Env> {
           if (event.replayed) return;
           if (event.kind === 'member_leave') {
             // Give a corresponding ban time to arrive before classifying it as Goodbye.
-            this.departureTimer ??= setTimeout(() => {
-              this.departureTimer = undefined;
-              this.ctx.waitUntil(this.requestDispatch());
-            }, 30_100);
+            this.scheduleDepartureWake(event.observedAt);
           } else {
             // Start Welcome, Boost, and Ban immediately after durable intake.
             this.ctx.waitUntil(this.requestDispatch());

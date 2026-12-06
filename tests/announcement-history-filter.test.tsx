@@ -82,3 +82,38 @@ it('does not represent fixture history as confirmed live Discord delivery', asyn
   expect(history.queryByRole('button',{name:'Confirmed sent'})).not.toBeInTheDocument();
   expect(history.queryByRole('link',{name:'Open Discord message'})).not.toBeInTheDocument();
 });
+
+it('isolates one member event and delivery outcome without changing the editor or requesting more history', async () => {
+  const fetcher=vi.fn();
+  vi.stubGlobal('fetch',fetcher);
+  const deliver=(event:string,status:string,id:string|null=null)=>({
+    ...row(status,id),rule_id:'announcement-'+event,event_key:event+':'+status,
+  });
+  localStorage.setItem('intendant:fixture:announcements:'+guildId,JSON.stringify({
+    ...workspace,recentDeliveries:[
+      deliver('join','sent',messageId), deliver('leave','failed'), deliver('boost','pending'),
+      deliver('ban','failed'), deliver('ban','sent',messageId),
+    ],
+  }));
+  render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
+  const history=await historyPanel();
+  const events=within(history.getByRole('group',{name:'Filter history by event'}));
+  const outcomes=within(history.getByRole('group',{name:'Filter history by outcome'}));
+  const initialRequests=fetcher.mock.calls.length;
+  const draft=screen.getByRole('textbox',{name:/Message text/i});
+  fireEvent.change(draft,{target:{value:'My untouched Welcome draft'}});
+  fireEvent.click(events.getByRole('button',{name:'Ban'}));
+  expect(history.getByRole('status')).toHaveTextContent('Showing 2 of 5');
+  expect(history.queryByText(/Goodbye.+Failed/)).not.toBeInTheDocument();
+  fireEvent.click(outcomes.getByRole('button',{name:'Needs attention'}));
+  expect(history.getByRole('status')).toHaveTextContent('Showing 1 of 5');
+  expect(history.getByText(/Ban.+Failed/)).toBeInTheDocument();
+  fireEvent.click(events.getByRole('button',{name:'Boost'}));
+  expect(history.getByText('No deliveries match this filter on this page.')).toBeInTheDocument();
+  fireEvent.click(history.getByRole('button',{name:'Clear filter'}));
+  expect(events.getByRole('button',{name:'All events'})).toHaveAttribute('aria-pressed','true');
+  expect(outcomes.getByRole('button',{name:'All'})).toHaveAttribute('aria-pressed','true');
+  expect(history.getByRole('status')).toHaveTextContent('Showing 5 of 5');
+  expect(draft).toHaveValue('My untouched Welcome draft');
+  expect(fetcher.mock.calls.length).toBe(initialRequests);
+});

@@ -1,0 +1,209 @@
+// @vitest-environment node
+
+import { readFile, readdir } from 'node:fs/promises';
+import { URL as NodeURL } from 'node:url';
+import { Miniflare } from 'miniflare';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { bannerInlineTemplateId, bannerPlainDraft } from '../shared/announcement-design';
+import { departureCorrelationMs, type AnnouncementEventKind } from '../shared/announcement-events';
+import { normalizeCommunityDispatch } from '../shared/community-events';
+import { runAnnouncementTick } from '../worker/lib/announcement-tick';
+import type { FetchLike } from '../worker/lib/discord-api';
+import { persistCommunityMemberEvent } from '../worker/routes/community-ingest';
+import type { Env } from '../worker/types';
+
+const guild = '100000000000000001', foreignGuild = '100000000000000002';
+const owner = '200000000000000001', bot = '300000000000000001', botRole = '300000000000000002';
+const welcomeChannel = '400000000000000001', privateChannel = '400000000000000002';
+const start = 1_800_000_000_000;
+const rootTime = new Date(start).toISOString();
+const member = (number: number) => String(500000000000000000n + BigInt(number));
+const kinds = ['join', 'leave', 'boost', 'ban'] as const;
+
+type Post = { channel: string; content: string; allowed_mentions?: unknown };
+
+describe('member announcements from durable Gateway intake to mocked Discord', () => {
+  let mf: Miniflare;
+  let db: D1Database;
+  let env: Env;
+  let posts: Post[];
+  let unexpectedDiscordCalls: string[];
+
+  const fetcher: FetchLike = async (input, init) => {
+    const u = new URL(String(input));
+    const api = u.pathname.replace(/^\/api\/v10/, '');
+    const method = init?.method ?? 'GET';
+    if (u.origin !== 'https://discord.com') {
+      unexpectedDiscordCalls.push(method + ' ' + u.origin + api);
+      throw new Error('Fixture has no outbound networking');
+    }
+    if (method === 'GET' && api === '/guilds/' + guild) return Response.json({
+      id: guild, owner_id: owner, name: 'Fixture guild', icon: null,
+      roles: [
+        { id: guild, name: '@everyone', position: 0, permissions: '1024' },
+        { id: botRole, name: 'Fixture bot role', position: 1, permissions: '8' },
+      ],
+    });
+    if (method === 'GET' && api === '/guilds/' + guild + '/members/' + bot) {
+      return Response.json({ user: { id: bot, username: 'fixture-bot' }, roles: [botRole] });
+    }
+    if (method === 'GET' && api === '/guilds/' + guild + '/channels') return Response.json([
+      { id: welcomeChannel, guild_id: guild, type: 0, permission_overwrites: [] },
+      { id: privateChannel, guild_id: guild, type: 0, permission_overwrites: [{ id: guild, type: 0, allow: '0', deny: '1024' }] },
+    ]);
+    for (const channel of [welcomeChannel, privateChannel]) {
+      if (method !== 'POST' || api !== '/channels/' + channel + '/messages') continue;
+      const body = JSON.parse(String(init?.body)) as Omit<Post, 'channel'>;
+      posts.push({ ...body, channel });
+      return Response.json({ id: String(700000000000000000n + BigInt(posts.length)) });
+    }
+    unexpectedDiscordCalls.push(method + ' ' + api);
+    return new Response(null, { status: 403 });
+  };
+
+  beforeAll(async () => {
+    mf = new Miniflare({
+      modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'member-announcement-fixtures' },
+    });
+    db = await mf.getD1Database('DB') as unknown as D1Database;
+    const migrations = new NodeURL('../migrations/', import.meta.url);
+    for (const name of (await readdir(migrations)).filter((file) => file.endsWith('.sql')).sort()) {
+      const sql = await readFile(new NodeURL(name, migrations), 'utf8');
+      const statements = sql.replace(/^--.*$/gm, '').split(';').filter((s) => s.trim());
+      await db.batch(statements.map((statement) => db.prepare(statement)));
+    }
+    env = { DB: db, COMMUNITY_GATEWAY_GUILD_ID: guild, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true',
+      DISCORD_CLIENT_ID: bot, DISCORD_BOT_TOKEN: 'synthetic-token-for-test-no-Discord-access' } as Env;
+  });
+  afterAll(async () => { await mf?.dispose(); });
+
+  beforeEach(async () => {
+    posts = [];
+    unexpectedDiscordCalls = [];
+    await db.batch([
+      db.prepare('DELETE FROM announcement_deliveries'),
+      db.prepare('DELETE FROM announcement_rules'),
+      db.prepare('DELETE FROM community_event_inbox'),
+      db.prepare('DELETE FROM community_event_intake'),
+      db.prepare('DELETE FROM guilds'),
+    ]);
+    for (const id of [guild, foreignGuild]) {
+      await db.prepare('INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)')
+        .bind(id, 'Fixture guild', rootTime, rootTime).run();
+      await db.prepare('INSERT INTO community_event_intake (guild_id,enabled) VALUES (?,1)').bind(id).run();
+    }
+    const templateId = bannerInlineTemplateId(guild), revisionId = 'fixture-inline-revision';
+    // Match the inline message snapshot produced by the announcement editor.
+    await db.batch([
+      db.prepare("INSERT INTO embed_templates (id,guild_id,name,category,message_mode,draft_payload_json,draft_sample_vars_json,created_by_user_id,updated_by_user_id,created_at,updated_at) VALUES (?,?,'Fixture announcements','announcement','classic','{}','{}',?,?,?,?)")
+        .bind(templateId, guild, owner, owner, rootTime, rootTime),
+      db.prepare("INSERT INTO embed_template_revisions (id,guild_id,template_id,version,message_mode,payload_json,sample_vars_json,created_by_user_id,created_at) VALUES (?,?,?,1,'classic',?,?,?,?)")
+        .bind(revisionId, guild, templateId, JSON.stringify(bannerPlainDraft('{event.type}: {member.name}')),
+          JSON.stringify({ __announcementMode: 'plain' }), owner, rootTime),
+    ]);
+    for (const kind of kinds) {
+      await db.prepare('INSERT INTO announcement_rules (guild_id,id,name,kind,enabled,wait_for_screening,channel_id,template_id,revision_id,published_by,published_at) VALUES (?,?,?,?,1,1,?,?,?,?,?)')
+        .bind(guild, 'announcement-' + kind, kind, kind, kind === 'ban' ? privateChannel : welcomeChannel,
+          templateId, revisionId, owner, start - 1).run();
+    }
+  });
+
+  async function frame(
+    type: string, sequence: number, n: number, at: number,
+    fields: Record<string, unknown> = {}, scope = guild, session = 'fixture-gateway',
+  ) {
+    const event = normalizeCommunityDispatch({
+      op: 0, t: type, s: sequence,
+      d: { guild_id: scope, user: { id: member(n), username: 'FixtureMember' + n }, ...fields },
+    }, session, at);
+    if (!event) throw new Error('Invalid fixture dispatch ' + type);
+    // This is the real scoped persistence called by the Gateway Durable Object.
+    await persistCommunityMemberEvent(env, event, at, true);
+  }
+
+  const wake = (at: number, settings = env) => runAnnouncementTick(settings, fetcher, at);
+
+  async function receipts() {
+    return (await db.prepare('SELECT rule_id, subject_id, status, attempted_at, attempt_count, discord_message_id FROM announcement_deliveries WHERE guild_id = ? ORDER BY attempted_at, rule_id, subject_id')
+      .bind(guild).all()).results;
+  }
+
+  function accepted(kind: AnnouncementEventKind, n: number, at: number) {
+    return {
+      rule_id: 'announcement-' + kind, subject_id: member(n), status: 'sent', attempted_at: at,
+      attempt_count: 1, discord_message_id: expect.stringMatching(/^7[0-9]{17}$/),
+    };
+  }
+
+  it('makes Welcome eligible immediately or on screening, and Boost eligible only once per fresh start', async () => {
+    await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });
+    await wake(start);
+    expect(await receipts()).toEqual([accepted('join', 1, start)]);
+
+    await frame('GUILD_MEMBER_ADD', 2, 2, start + 10, { joined_at: rootTime, pending: true });
+    await wake(start + 10);
+    expect(posts).toHaveLength(1);
+    await frame('GUILD_MEMBER_UPDATE', 3, 2, start + 20, { joined_at: rootTime, pending: false, premium_since: null });
+    await wake(start + 20);
+    expect(await receipts()).toEqual([accepted('join', 1, start), accepted('join', 2, start + 20)]);
+
+    const boostAt = start + 30;
+    const boosted = { joined_at: rootTime, premium_since: new Date(boostAt).toISOString() };
+    await frame('GUILD_MEMBER_UPDATE', 4, 2, boostAt, boosted);
+    await wake(boostAt);
+    await frame('GUILD_MEMBER_UPDATE', 4, 2, boostAt, boosted);
+    await frame('GUILD_MEMBER_UPDATE', 5, 2, boostAt + 10, boosted, guild, 'new-fixture-session');
+    await frame('GUILD_MEMBER_ADD', 6, 1, boostAt + 10, { joined_at: rootTime, pending: false }, guild, 'new-fixture-session');
+    await frame('GUILD_MEMBER_ADD', 7, 3, boostAt + 10, { joined_at: rootTime, pending: false }, foreignGuild);
+    await wake(boostAt + 10);
+    expect(await receipts()).toEqual([
+      accepted('join', 1, start), accepted('join', 2, start + 20), accepted('boost', 2, boostAt),
+    ]);
+    expect(await db.prepare('SELECT COUNT(*) AS present FROM community_event_inbox WHERE guild_id = ?').bind(foreignGuild).first()).toEqual({ present: 0 });
+    expect(posts).toEqual([
+      { channel: welcomeChannel, content: 'join: FixtureMember1', allowed_mentions: { parse: [], roles: [] } },
+      { channel: welcomeChannel, content: 'join: FixtureMember2', allowed_mentions: { parse: [], roles: [] } },
+      { channel: welcomeChannel, content: 'boost: FixtureMember2', allowed_mentions: { parse: [], roles: [] } },
+    ].map((post) => expect.objectContaining(post)));
+    expect(unexpectedDiscordCalls).toEqual([]);
+  });
+
+  it('keeps Goodbye silent until the exact hold boundary and suppresses both observed Ban orders', async () => {
+    await frame('GUILD_MEMBER_REMOVE', 1, 1, start);
+    await frame('GUILD_MEMBER_REMOVE', 2, 2, start + 1);
+    await frame('GUILD_BAN_ADD', 3, 2, start + 2);
+    await wake(start + 2);
+    await frame('GUILD_BAN_ADD', 4, 3, start + 3);
+    await wake(start + 3);
+    await frame('GUILD_MEMBER_REMOVE', 5, 3, start + 4);
+    const secondDeparture = start + 15_000;
+    await frame('GUILD_MEMBER_REMOVE', 6, 4, secondDeparture);
+    const boundary = start + departureCorrelationMs;
+    await wake(boundary - 1);
+    expect(await receipts()).toEqual([accepted('ban', 2, start + 2), accepted('ban', 3, start + 3)]);
+    expect(posts.map(({ channel }) => channel)).toEqual([privateChannel, privateChannel]);
+    await wake(boundary);
+    const secondBoundary = secondDeparture + departureCorrelationMs;
+    await wake(secondBoundary - 1);
+    expect(await receipts()).toEqual([accepted('ban', 2, start + 2), accepted('ban', 3, start + 3), accepted('leave', 1, boundary)]);
+    await wake(secondBoundary);
+    expect(await receipts()).toEqual([
+      accepted('ban', 2, start + 2), accepted('ban', 3, start + 3),
+      accepted('leave', 1, boundary), accepted('leave', 4, secondBoundary),
+    ]);
+    expect(posts.map(({ channel }) => channel)).toEqual([privateChannel, privateChannel, welcomeChannel, welcomeChannel]);
+    expect(unexpectedDiscordCalls).toEqual([]);
+  });
+
+  it('does not post when the dispatcher or applicable rule is disabled, including work already queued', async () => {
+    await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });
+    expect(await db.prepare('SELECT COUNT(*) AS present FROM announcement_work WHERE guild_id=?').bind(guild).first()).toEqual({ present: 1 });
+    await wake(start, { ...env, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'false' });
+    expect(posts).toEqual([]);
+    await db.prepare("UPDATE announcement_rules SET enabled=0 WHERE guild_id=? AND kind='join'").bind(guild).run();
+    await wake(start + 1);
+    expect(await receipts()).toEqual([]);
+    expect(posts).toEqual([]);
+    expect(unexpectedDiscordCalls).toEqual([]);
+  });
+});

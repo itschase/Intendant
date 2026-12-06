@@ -47,6 +47,11 @@ const historyFilters = [
   { value:'cancelled', label:'Cancelled' },
 ] as const;
 type HistoryFilter = typeof historyFilters[number]['value'];
+type HistoryEventFilter = BannerEvent | 'all';
+function deliveryEvent(ruleId: string): BannerEvent | null {
+  const event = ruleId.startsWith('announcement-') ? ruleId.slice('announcement-'.length) : '';
+  return isBannerEvent(event) ? event : null;
+}
 type DeliveryOutcome = { filter: Exclude<HistoryFilter,'all'>; label:string; detail:string; messageId?:string };
 const deliveryOutcomes: Record<string, DeliveryOutcome> = {
   pending: { filter:'processing', label: 'Queued', detail: 'Waiting for the dispatcher. Discord has not confirmed a message.' },
@@ -159,6 +164,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const [kind, setKind] = useState<BannerEvent>(() => { try { const key = sessionStorage.getItem(tabKey); return isBannerEvent(key) ? key : 'join'; } catch { return 'join'; } });
   const [historyPage, setHistoryPage] = useState(0);
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+  const [historyEvent, setHistoryEvent] = useState<HistoryEventFilter>('all');
   const allHistoryButton = useRef<HTMLButtonElement>(null);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [checkedAt, setCheckedAt] = useState<number>();
@@ -466,8 +472,11 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const bgAsset=artworkDraft.backgroundImage;
   const bgImageUrl=bgAsset?(assetUrls[bgAsset.assetId]??resources?.mediaAssets.find(a=>a.id===bgAsset.assetId)?.previewUrl??
     '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(bgAsset.assetId)+'/content'):undefined;
-  const history = (workspace?.recentDeliveries??[]).map(delivery=>({ delivery, outcome:describeDelivery(delivery,adapter.mode==='fixture') }));
-  const visibleHistory=historyFilter==='all'?history:history.filter(({outcome})=>outcome.filter===historyFilter);
+  const history = (workspace?.recentDeliveries??[]).map(delivery=>({
+    delivery, event:deliveryEvent(delivery.rule_id), outcome:describeDelivery(delivery,adapter.mode==='fixture'),
+  }));
+  const visibleHistory=history.filter(({event,outcome})=>
+    (historyEvent==='all'||event===historyEvent) && (historyFilter==='all'||outcome.filter===historyFilter));
   if (!owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
   return <main className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 md:p-6 2xl:px-8">
     <header className="flex flex-col gap-1"><h1 className="text-2xl font-semibold tracking-tight">Announcements</h1><p className="text-sm text-muted-foreground">Automatic Discord messages for member events.</p></header>
@@ -737,15 +746,21 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     {workspace&&<details className="rounded-lg border border-border p-3">
       <summary className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
       <div className="mt-3 grid gap-2" aria-busy={paging}>
+      <div role="group" aria-label="Filter history by event" className="flex flex-wrap gap-1.5">
+        <Button type="button" size="sm" variant={historyEvent==='all'?'secondary':'outline'}
+          aria-pressed={historyEvent==='all'} onClick={()=>setHistoryEvent('all')}>All events</Button>
+        {Object.keys(eventInfo).filter(isBannerEvent).map(event=><Button key={event} type="button" size="sm"
+          variant={historyEvent===event?'secondary':'outline'} aria-pressed={historyEvent===event}
+          onClick={()=>setHistoryEvent(event)}>{eventInfo[event].label}</Button>)}
+      </div>
       <div role="group" aria-label="Filter history by outcome" className="flex flex-wrap gap-1.5">
         {historyFilters.map(({value,label})=><Button key={value} ref={value==='all'?allHistoryButton:undefined} size="sm" type="button"
           variant={historyFilter===value?'secondary':'outline'} aria-pressed={historyFilter===value}
           onClick={()=>setHistoryFilter(value)}>{value==='sent'&&adapter.mode==='fixture'?'Sample sent':label}</Button>)}
       </div>
       <p role="status" className="text-xs text-muted-foreground">Showing {visibleHistory.length} of {history.length} {history.length===1?'entry':'entries'}{loadError?' from the last successful check.':' on this page.'}</p>
-      {visibleHistory.length ? visibleHistory.map(({delivery:d,outcome})=>{
-        const event=d.rule_id.startsWith('announcement-')?d.rule_id.slice('announcement-'.length):'';
-        const label=isBannerEvent(event)?eventInfo[event].label:'Announcement';
+      {visibleHistory.length ? visibleHistory.map(({delivery:d,event,outcome})=>{
+        const label=event?eventInfo[event].label:'Announcement';
         const channelName=resources?.availableChannels.find(candidate=>candidate.id===d.channel_id)?.name;
         const reason=d.error_code&&Object.hasOwn(deliveryReasons,d.error_code)?deliveryReasons[d.error_code]:null;
         return <div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
@@ -756,9 +771,9 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           {outcome.messageId && <a className="w-fit text-xs underline underline-offset-4" href={'https://discord.com/channels/'+guildId+'/'+d.channel_id+'/' + outcome.messageId} target="_blank" rel="noreferrer">Open Discord message</a>}
           {d.error_code && <p className="break-all text-xs text-muted-foreground">Code: {d.error_code}</p>}
         </div>;
-      }) : history.length>0 && historyFilter!=='all' ? <div className="flex flex-wrap items-center gap-2">
+      }) : history.length>0 && (historyFilter!=='all' || historyEvent!=='all') ? <div className="flex flex-wrap items-center gap-2">
         <p className="text-sm text-muted-foreground">No deliveries match this filter on this page.</p>
-        <Button size="sm" variant="outline" type="button" onClick={()=>{setHistoryFilter('all');allHistoryButton.current?.focus();}}>Clear filter</Button>
+        <Button size="sm" variant="outline" type="button" onClick={()=>{setHistoryFilter('all');setHistoryEvent('all');allHistoryButton.current?.focus();}}>Clear filter</Button>
       </div> : <p className="text-sm text-muted-foreground">No delivery entries on this page. Saving and previewing do not create a receipt.</p>}
       {(historyPage>0||workspace.moreDeliveries)&&<nav aria-label="Delivery history pagination" className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" size="sm" disabled={paging||historyPage===0} onClick={()=>setHistoryPage(page=>page-1)}>Previous</Button>
