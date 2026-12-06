@@ -2908,6 +2908,37 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     );
     expect(mismatchHookResp.status).toBe(403);
 
+    const senderPath = `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/sender-profiles`;
+    const saveSender = (payload: unknown) => handler.fetch(new Request(senderPath, {
+      method: 'POST',
+      headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
+        'X-CSRF-Token': alice.csrfToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }), env);
+    const senderName = 'Fixture sender';
+    const validSender = await saveSender({ name: senderName, defaultWebhookId: managedHookJson.webhook.id });
+    expect(validSender.status).toBe(201);
+    const senderId = (await validSender.json()).profile.id;
+    expect((await saveSender(null)).status).toBe(400);
+    expect((await saveSender({ name: senderName, defaultWebhookId: {} })).status).toBe(400);
+    expect((await saveSender({ id: senderId, name: 'Should not change', defaultWebhookId: 'fixture-missing' })).status).toBe(409);
+
+    await db.prepare('INSERT OR IGNORE INTO guilds (id,name,created_at,updated_at) VALUES (?, ?, ?, ?)')
+      .bind(BIRCH_ID, 'Fixture second server', new Date(nowMs).toISOString(), new Date(nowMs).toISOString()).run();
+    await db.prepare(`INSERT INTO guild_webhooks (
+      id, guild_id, channel_id, channel_name, discord_webhook_id, name,
+      encrypted_token, created_by_user_id, created_at, updated_at
+    ) SELECT 'fixture-foreign-hook', ?, channel_id, channel_name, discord_webhook_id, name,
+      encrypted_token, created_by_user_id, created_at, updated_at FROM guild_webhooks WHERE guild_id = ? AND id = ?`)
+      .bind(BIRCH_ID, ALDER_ID, managedHookJson.webhook.id).run();
+    const foreign = await saveSender({ id: senderId, name: 'Should not change', defaultWebhookId: 'fixture-foreign-hook' });
+    expect(foreign.status).toBe(409);
+    expect(await foreign.json()).toMatchObject({ code: 'SENDER_PROFILE_NOT_SAVED' });
+    expect(await db.prepare('SELECT name,default_webhook_id FROM sender_profiles WHERE guild_id = ? AND id = ?')
+      .bind(ALDER_ID, senderId).first()).toEqual({ name: senderName, default_webhook_id: managedHookJson.webhook.id });
+    expect((await saveSender({ id: senderId, name: senderName, defaultWebhookId: null })).status).toBe(201);
+
+
     // 4. Publish Classic template via managed webhook, edit in place, then verify Classic -> V2 in-place edit is blocked (409)
     const pubResp = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/embeds/publish`, {
