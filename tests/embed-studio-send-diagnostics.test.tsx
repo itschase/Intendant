@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { EmbedStudioView } from '../src/components/EmbedStudioView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
@@ -27,14 +27,15 @@ async function open(answer:()=>Promise<Outcome>) {
   const save=vi.fn(async()=>{});
   const fetcher=vi.fn(async()=>{throw new Error('Tests must not make a network call.');});
   vi.stubGlobal('fetch',fetcher);
-  render(<EmbedStudioView workspace={workspace} selectedTemplateId={template.id} onSelectTemplate={()=>{}}
+  function studio(data=workspace) {return <EmbedStudioView workspace={data} selectedTemplateId={template.id} onSelectTemplate={()=>{}}
     error={null} loading={false} mutating={false} searchQuery="" showArchived={false} previewWidth="mobile" isFixture botHasAdministrator={true}
     onSearchChange={()=>{}} onShowArchivedChange={()=>{}} onPreviewWidthChange={()=>{}} onRefresh={()=>{}}
     onCreateTemplate={async()=>null} onUpdateTemplate={save} onPublishRevision={async()=>{}} onDuplicateTemplate={async()=>{}}
     onExportTemplate={async()=>null} onPublishToDiscord={send} onEditPublication={async()=>({ok:true})} onDeletePublication={async()=>{}}
     onReconcilePublication={async()=>{}} onSchedulePublication={async()=>{}} onToggleScheduledJob={async()=>{}} onDeleteScheduledJob={async()=>{}}
-    onCreateManagedWebhook={async()=>{}} onVerifyExistingWebhook={async()=>{}} onUploadMedia={async()=>{}} onDeleteMedia={async()=>{}} />);
-  return { send, save, fetcher };
+    onCreateManagedWebhook={async()=>{}} onVerifyExistingWebhook={async()=>{}} onUploadMedia={async()=>{}} onDeleteMedia={async()=>{}} />;}
+  const {rerender}=render(studio());
+  return { send, save, fetcher, workspace, rerender: (data:typeof workspace)=>rerender(studio(data)) };
 }
 
 it('reports ambiguity against the attempted revision and destination, not later selections, without sending again',async()=>{
@@ -78,4 +79,59 @@ it.each([
   expect(alert.getByText('Original details')).toBeInTheDocument();
   expect(send).toHaveBeenCalledTimes(1);
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('shows the exact thread and pinned revision in live review without posting on open or cancel',async()=>{
+  const {workspace,rerender,send}=await open(async()=>({ok:true}));
+  const channel=workspace.availableChannels[0];
+  const thread={...channel,id:'100000000000000103',name:'community-chat',type:11,isThread:true,parentId:channel.id};
+  rerender({...workspace,availableChannels:[...workspace.availableChannels,thread]});
+  const threadField=screen.getByRole('combobox',{name:'Optional active thread'});
+  threadField.focus();
+  fireEvent.keyDown(threadField,{key:'ArrowDown'});
+  fireEvent.keyDown(await screen.findByRole('option',{name:/community-chat/}),{key:'Enter'});
+  fireEvent.click(screen.getByRole('button',{name:'Publish to Discord'}));
+  const review=within(await screen.findByRole('alertdialog',{name:'Publish message to Discord?'}));
+  expect(review.getByText('#general / community-chat')).toBeInTheDocument();
+  expect(review.getByText('Server Announcement / v1')).toBeInTheDocument();
+  expect(review.getByText('Intendant (bot)')).toBeInTheDocument();
+  expect(review.getByText('No role mentions allowed.')).toBeInTheDocument();
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(review.getByRole('button',{name:'Cancel'}));
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Publish to Discord'}));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button',{name:'Publish now'}));
+  expect(send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({channelId:channel.id,threadId:thread.id,
+    revisionId:workspace.templates[0].publishedRevisionId,isTest:false}));
+});
+
+it('invalidates a live review if the chosen channel changes before confirmation',async()=>{
+  const {workspace,rerender,send}=await open(async()=>({ok:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Publish to Discord'}));
+  const review=within(await screen.findByRole('alertdialog',{name:'Publish message to Discord?'}));
+  expect(review.getByRole('button',{name:'Publish now'})).toBeEnabled();
+  rerender({...workspace,availableChannels:workspace.availableChannels.slice(1)});
+  expect(await review.findByText('Send details changed. Close this review and check the current destination and revision.')).toBeInTheDocument();
+  expect(review.getByRole('button',{name:'Publish now'})).toBeDisabled();
+  fireEvent.click(review.getByRole('button',{name:'Publish now'}));
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('locks live confirmation while the one requested send is pending',async()=>{
+  let reply:(value:Outcome)=>void=()=>{};
+  const {send}=await open(()=>new Promise(resolve=>{reply=resolve;}));
+  fireEvent.click(screen.getByRole('button',{name:'Publish to Discord'}));
+  const dialog=await screen.findByRole('alertdialog',{name:'Publish message to Discord?'});
+  const review=within(dialog);
+  const confirm=review.getByRole('button',{name:'Publish now'});
+  fireEvent.click(confirm);
+  expect(review.getByRole('status')).toHaveFocus();
+  expect(confirm).toBeDisabled();
+  fireEvent.click(confirm);
+  fireEvent.keyDown(dialog,{key:'Escape'});
+  expect(dialog).toBeInTheDocument();
+  expect(send).toHaveBeenCalledTimes(1);
+  await act(async()=>reply({ok:true}));
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  await waitFor(()=>expect(screen.getByRole('button',{name:'Publish to Discord'})).toHaveFocus());
 });
