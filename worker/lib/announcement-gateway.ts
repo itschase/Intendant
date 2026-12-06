@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { runGatewayCompanion, type GatewaySocket } from '../../shared/community-gateway-companion';
+import { connectGatewayWebSocket } from '../../shared/community-gateway-adapters';
 import type { GatewayCheckpoint } from '../../shared/community-gateway';
 import { persistCommunityMemberEvent } from '../routes/community-ingest';
 import type { Env } from '../types';
@@ -92,7 +93,7 @@ export class AnnouncementGateway extends DurableObject<Env> {
         },
         onDisconnect: () => { this.lastAck = 0; },
         report: (state, reason) => {
-          this.reason = reason;
+          if (reason !== 'transport_closed' || !this.reason.startsWith('socket_')) this.reason = reason;
           if (state === 'blocked') {
             nextDelay = 5 * 60_000;
             console.warn('Announcement Gateway blocked', reason);
@@ -115,50 +116,36 @@ export class AnnouncementGateway extends DurableObject<Env> {
   }
 
   private async openSocket(url: string, signal: AbortSignal): Promise<GatewaySocket> {
-    const target = new URL(url);
-    target.protocol = 'https:';
-    const response = await fetch(target, {
-      headers: { Upgrade: 'websocket' }, redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-    });
-    const ws = response.webSocket;
-    if (!ws || response.status !== 101) {
-      await response.body?.cancel();
+    this.reason = 'socket_opening';
+    let ws: GatewaySocket;
+    try {
+      ws = await connectGatewayWebSocket(url, signal);
+    } catch {
+      this.reason = 'socket_upgrade_failed';
       throw new Error('Gateway upgrade failed');
     }
-    if (signal.aborted) {
-      ws.accept();
-      ws.close(4000);
-      signal.throwIfAborted();
-    }
+    this.reason = 'socket_open';
     return {
-      send: (frame) => ws.send(JSON.stringify(frame)),
-      close: (code) => { if (ws.readyState < WebSocket.CLOSING) ws.close(code); },
+      send: (frame) => ws.send(frame),
+      close: (code) => ws.close(code),
       listen: (receive, closed) => {
         let authenticated = false;
-        const onMessage = (event: MessageEvent) => {
-          if (typeof event.data !== 'string' || event.data.length > 1_048_576) { closed(1009); return; }
-          try {
-            const frame = JSON.parse(event.data) as { op?: unknown; t?: unknown } | null;
-            if (frame?.op === 0 && (frame.t === 'READY' || frame.t === 'RESUMED')) authenticated = true;
-            if (frame?.op === 11 && authenticated) {
-              if (!this.lastAck) console.info('Announcement Gateway heartbeat confirmed');
-              this.lastAck = Date.now();
-            }
-            receive(frame);
-          } catch { closed(1007); }
-        };
-        const onClose = (event: CloseEvent) => closed(event.code);
-        const onError = () => closed(1006);
-        ws.addEventListener('message', onMessage);
-        ws.addEventListener('close', onClose);
-        ws.addEventListener('error', onError);
-        ws.accept();
-        return () => {
-          ws.removeEventListener('message', onMessage);
-          ws.removeEventListener('close', onClose);
-          ws.removeEventListener('error', onError);
-        };
+        return ws.listen((frame) => {
+          const packet = frame as { op?: unknown; t?: unknown } | null;
+          if (packet?.op === 10) this.reason = 'socket_waiting_for_discord_session';
+          if (packet?.op === 0 && (packet.t === 'READY' || packet.t === 'RESUMED')) {
+            this.reason = 'socket_waiting_for_heartbeat';
+            authenticated = true;
+          }
+          if (packet?.op === 11 && authenticated) {
+            if (!this.lastAck) console.info('Announcement Gateway heartbeat confirmed');
+            this.lastAck = Date.now();
+          }
+          receive(frame);
+        }, (code) => {
+          this.reason = 'socket_close_' + code;
+          closed(code);
+        });
       },
     };
   }
