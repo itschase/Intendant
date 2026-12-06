@@ -5,6 +5,7 @@ import type { GatewayCheckpoint } from '../../shared/community-gateway';
 import { persistCommunityMemberEvent } from '../routes/community-ingest';
 import type { Env } from '../types';
 import { runAnnouncementTick } from './announcement-tick';
+import { createAnnouncementDispatchWake } from './announcement-dispatch-wake';
 import { createDepartureWakeScheduler } from './announcement-departure-wake';
 
 const defaultGateway = 'wss://gateway.discord.gg';
@@ -16,8 +17,7 @@ export class AnnouncementGateway extends DurableObject<Env> {
   private running = false;
   private lastAck = 0;
   private reason = 'starting';
-  private dispatching?: Promise<void>;
-  private dispatchRequested = false;
+  private readonly requestDispatch = createAnnouncementDispatchWake(() => runAnnouncementTick(this.env));
   private readonly scheduleDepartureWake = createDepartureWakeScheduler(() => {
     this.ctx.waitUntil(this.requestDispatch());
   });
@@ -34,17 +34,6 @@ export class AnnouncementGateway extends DurableObject<Env> {
     await this.ensureRunning();
     // Recover queued work and bounded retries even if the live event signal was interrupted.
     await this.requestDispatch();
-  }
-
-  private requestDispatch() {
-    this.dispatchRequested = true;
-    // Serialize the live and scheduled paths. D1 also claims each delivery before sending.
-    return this.dispatching ??= (async () => {
-      for (let pass = 0; this.dispatchRequested && pass < 2; pass++) {
-        this.dispatchRequested = false;
-        await runAnnouncementTick(this.env);
-      }
-    })().finally(() => { this.dispatching = undefined; });
   }
 
   private async ensureRunning() {

@@ -16,6 +16,8 @@ import { announcementArtworkPayload, announcementMessageIssue, parseAnnouncement
 import { renderAnnouncementArtwork } from './announcement-artwork';
 import { safeAnnouncementMemberName } from '../../shared/community-events';
 
+export const announcementDeliveryBatchSize = 10;
+
 /** Drain a bounded batch for an explicitly enabled guild. Safe to invoke concurrently. */
 export async function dispatchGuildAnnouncements(
   env: Env, guildId: string, fetcher: FetchLike = fetch, now = Date.now(), currentTime = Date.now,
@@ -27,7 +29,7 @@ export async function dispatchGuildAnnouncements(
     JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
     WHERE d.guild_id = ? AND d.status = 'pending' AND d.next_attempt_at <= ? AND d.queued_at >= ?
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
-    ORDER BY d.queued_at, d.rule_id, d.event_key LIMIT 10`)
+    ORDER BY d.queued_at, d.rule_id, d.event_key LIMIT ${announcementDeliveryBatchSize}`)
     .bind(guildId, now, now - announcementFreshnessMs, now).all<{ rule_id: string; event_key: string; channel_id: string; template_id: string;
       revision_id: string; subject_id:string; kind: string; name: string; published_by: string; attempt_count: number; artwork_json: string | null; member_json: string | null; observed_at: number | null }>();
   if (!pending.results.length) return 0;

@@ -1,11 +1,13 @@
 import type { Env } from '../types';
 import { announcementFreshnessMs } from '../../shared/announcement-events';
-import { dispatchGuildAnnouncements } from './announcement-dispatch';
+import { announcementDeliveryBatchSize, dispatchGuildAnnouncements } from './announcement-dispatch';
 import { enqueueSubjectAnnouncements } from './announcement-queue';
 import type { FetchLike } from './discord-api';
 
+const announcementWorkBatchSize = 20;
+
 export async function runAnnouncementTick(env: Env, fetcher: FetchLike = fetch, now = Date.now()) {
-  if (env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true') return;
+  if (env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true') return false;
   const startedAt = performance.now();
   // Use measured elapsed time with the tick's logical wall-clock origin.
   const currentTime = () => now + Math.ceil(Math.max(0, performance.now() - startedAt));
@@ -16,7 +18,7 @@ export async function runAnnouncementTick(env: Env, fetcher: FetchLike = fetch, 
       ORDER BY queued_at LIMIT 100)`).bind(now - announcementFreshnessMs, scope, scope).run();
   const work = await db.prepare(`SELECT w.guild_id, w.event_key, w.subject_id FROM announcement_work w
     JOIN community_event_intake i ON i.guild_id = w.guild_id AND i.enabled = 1
-    WHERE w.due_at <= ? AND (? IS NULL OR w.guild_id = ?) ORDER BY w.due_at LIMIT 20`).bind(now, scope, scope)
+    WHERE w.due_at <= ? AND (? IS NULL OR w.guild_id = ?) ORDER BY w.due_at LIMIT ${announcementWorkBatchSize}`).bind(now, scope, scope)
     .all<{ guild_id: string; event_key: string; subject_id: string }>();
   for (const row of work.results) {
     await enqueueSubjectAnnouncements(db, row.guild_id, row.subject_id, now);
@@ -34,5 +36,10 @@ export async function runAnnouncementTick(env: Env, fetcher: FetchLike = fetch, 
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
     GROUP BY d.guild_id ORDER BY MIN(d.queued_at) LIMIT 3`)
     .bind(now, now - announcementFreshnessMs, scope, scope, now).all<{ guild_id: string }>();
-  for (const { guild_id } of pending.results) await dispatchGuildAnnouncements(env, guild_id, fetcher, now, currentTime);
+  let saturated = work.results.length === announcementWorkBatchSize;
+  for (const { guild_id } of pending.results) {
+    const attempted = await dispatchGuildAnnouncements(env, guild_id, fetcher, now, currentTime);
+    saturated ||= attempted === announcementDeliveryBatchSize;
+  }
+  return saturated;
 }

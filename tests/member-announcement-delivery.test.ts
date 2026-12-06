@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { bannerInlineTemplateId, bannerPlainDraft } from '../shared/announcement-design';
 import { departureCorrelationMs, type AnnouncementEventKind } from '../shared/announcement-events';
 import { normalizeCommunityDispatch } from '../shared/community-events';
+import { createAnnouncementDispatchWake } from '../worker/lib/announcement-dispatch-wake';
 import { runAnnouncementTick } from '../worker/lib/announcement-tick';
 import type { FetchLike } from '../worker/lib/discord-api';
 import { persistCommunityMemberEvent } from '../worker/routes/community-ingest';
@@ -82,6 +83,8 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     unexpectedDiscordCalls = [];
     await db.batch([
       db.prepare('DELETE FROM announcement_deliveries'),
+      db.prepare('DELETE FROM announcement_guild_backoff'),
+      db.prepare('DELETE FROM announcement_work'),
       db.prepare('DELETE FROM announcement_rules'),
       db.prepare('DELETE FROM community_event_inbox'),
       db.prepare('DELETE FROM community_event_intake'),
@@ -134,6 +137,39 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       attempt_count: 1, discord_message_id: expect.stringMatching(/^7[0-9]{17}$/),
     };
   }
+
+  it('clears 11 same-slot Goodbyes on one wake without waiting for cron', async () => {
+    for (let index = 1; index <= 11; index++) {
+      await frame('GUILD_MEMBER_REMOVE', index, index, start);
+    }
+    const tick = vi.fn(() => wake(start + departureCorrelationMs));
+    const requestDispatch = createAnnouncementDispatchWake(tick);
+    await requestDispatch();
+    expect(tick).toHaveBeenCalledTimes(2);
+    expect(posts).toHaveLength(11);
+    expect(await receipts()).toEqual(Array.from({ length: 11 }, (_, index) =>
+      accepted('leave', index + 1, start + departureCorrelationMs)));
+  });
+
+  it('caps a wake at two batches and keeps later due deliveries for recovery', async () => {
+    for (let index = 1; index <= 21; index++) {
+      await frame('GUILD_MEMBER_REMOVE', index, index, start);
+    }
+    const tick = vi.fn(() => wake(start + departureCorrelationMs));
+    const requestDispatch = createAnnouncementDispatchWake(tick);
+    await requestDispatch();
+    expect(tick).toHaveBeenCalledTimes(2);
+    expect(posts).toHaveLength(20);
+    const beforeRecovery = await receipts();
+    expect(beforeRecovery.filter(row => row.status === 'sent')).toHaveLength(20);
+    expect(beforeRecovery.filter(row => row.status === 'pending')).toHaveLength(1);
+    await requestDispatch();
+    expect(tick).toHaveBeenCalledTimes(3);
+    expect(posts).toHaveLength(21);
+    const afterRecovery = await receipts();
+    expect(afterRecovery).toHaveLength(21);
+    expect(afterRecovery.every(row => row.status === 'sent' && row.attempt_count === 1)).toBe(true);
+  });
 
   it('makes Welcome eligible immediately or on screening, and Boost eligible only once per fresh start', async () => {
     await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });

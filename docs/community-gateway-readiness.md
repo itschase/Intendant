@@ -30,3 +30,9 @@ Reproduce locally with `npm test -- tests/announcement-departure-wake.test.ts`. 
 When Discord explicitly returns HTTP 429, Intendant measures the wait from receipt of the response. Its per-delivery retry and guild cooldown use the same deadline. Work caused by a different member event cannot bypass an active cooldown. A timeout or a response that leaves acceptance uncertain is not a 429 and is not treated as permission to retry. See the [Discord rate-limit contract](https://docs.discord.com/developers/topics/rate-limits#exceeding-a-rate-limit).
 
 The local member-announcement test uses a mock response arriving 2.5 seconds into a delivery attempt with a 1-second Retry-After. The expected deadline is 3.5 seconds from the start, and a new event cannot dispatch before that deadline. No live Discord message is needed.
+
+## Same-slot backlog recovery
+
+A managed wake can run a second bounded pass if the first fills its planning or delivery batch. Eleven Goodbyes due in the same slot can now post in that wake rather than leaving the eleventh to the minute recovery schedule. A wake still makes at most two passes; excess work remains durable. Due-time, cooldown, intake, destination, and uncertain-send checks still apply.
+
+The isolated D1 and mocked Discord cases in `tests/member-announcement-delivery.test.ts` verify eleven same-slot departures and a 21-departure backlog, with no real posts.
