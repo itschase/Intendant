@@ -6,6 +6,9 @@ The [manager experience plan](../intendant-manager-experience.md) is background 
 
 ## Current interface rules
 
+- Preserve `package.json`, `bun.lock`, and `package-lock.json` unless the requested work actually changes dependencies. Never replace the existing font, icon, UI, or image-rendering packages with a different preset. If dependencies must change, update **both** lockfiles from the final manifest with the project's package managers and review the diff, including platform-specific dependencies. Cloudflare Builds installs with Bun 1.4.4 using `bun install --frozen-lockfile` before `npm run build`; an npm lockfile alone is not sufficient.
+- Before handing off, in a clean checkout run `npx --yes bun@1.4.4 install --frozen-lockfile`, `npm ci`, `npm run typecheck`, `npm test`, and `npm run build`. `npm run build` also runs a frozen Bun lockfile check before Vite. Report every check actually run, its result, and any skipped verification. Do not run deployment, remote migrations, or change production configuration without the release owner's instructions.
+
 - Use shadcn/ui preset `bjIxxMVD0` with the Radix base and Vite. The preset uses Rhea components, zinc tokens, sky chart colors, Tabler icons, IBM Plex Sans body text, and Noto Sans headings. Reuse the installed primitives and shared theme. Keep the accessible Intendant status colors and reduced-motion behavior.
 - Extend real server-manager workflows using the existing pages and actions. Keep normal URL navigation, reload, Back/Forward, and issue, audit, and member detail routes. The browser address bar already provides access to the current URL.
 - Keep the regular server picker and navigation. Do not add dedicated copy-link buttons, duplicate quick-switch menus, shortcut hints, global hotkeys, placeholder controls, or decorative widgets. Before adding a control, identify the actual user action and why an existing control does not cover it.
