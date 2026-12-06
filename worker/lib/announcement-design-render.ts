@@ -360,13 +360,19 @@ export async function measureBannerText(input:string,w:number,availableHeight:nu
             prepared.set(c,result);return result;
           }
         }
-        // Handle a grapheme with a supported Latin/Greek/Cyrillic base as one
-        // unit. Unsupported emoji/scripts use one missing-glyph box, not one
-        // question mark per surrogate, joiner or combining mark.
-        const [base,...marks]=Array.from(c.normalize('NFD'));
-        if(marks.length&&marks.every(char=>/^\p{Mark}$/u.test(char))&&(font.map[base]||fallback.map[base])){
-          key=base;face=font.map[base]?font:fallback;
-        }else key=c==='\t'?' ':c==='…'?'…':'□';
+        // The cluster is already NFC. Keep a supported composed letter
+        // before dropping all marks and falling back to the base letter.
+        const [composed,...remaining]=Array.from(c);
+        const allMarks=(items:string[])=>items.length>0&&items.every(char=>/^\p{Mark}$/u.test(char));
+        if(style.font!=='pixel'&&allMarks(remaining)&&(font.map[composed]||fallback.map[composed])){
+          key=composed;face=font.map[composed]?font:fallback;
+        }else{
+          // Keep unsupported scripts and emoji together as one missing glyph.
+          const [base,...marks]=Array.from(c.normalize('NFD'));
+          if(allMarks(marks)&&(font.map[base]||fallback.map[base])){
+            key=base;face=font.map[base]?font:fallback;
+          }else key=c==='\t'?' ':c==='…'?'…':'□';
+        }
       }
     }
     const original=face.map[key]??fallback.map['?'];
