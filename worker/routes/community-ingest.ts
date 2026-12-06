@@ -101,7 +101,13 @@ export async function handleCommunityIngest(
     hasExternalAnnouncementReceiver(env) &&
     isManagedAnnouncementGuild(env, event.guildId)
   ) {
-    const requestDispatch = createAnnouncementDispatchWake(() => runGuildAnnouncementTick(env, guild, options.fetcher, now));
+    const wakeStartedAt = performance.now();
+    let passTime = now;
+    const requestDispatch = createAnnouncementDispatchWake(async () => {
+      const moreReady = await runGuildAnnouncementTick(env, guild, options.fetcher, passTime);
+      passTime = now + Math.ceil(Math.max(0, performance.now() - wakeStartedAt));
+      return moreReady;
+    });
     options.waitUntil(requestDispatch().catch(() => {}));
   }
   return new Response(null, { status: 204 });

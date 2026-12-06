@@ -37,13 +37,13 @@ describe('Setup readiness', () => {
     expect(step(/account can manage/i).getByText('Server Owner')).toBeInTheDocument();
     expect(step(/intendant bot installed/i).getByText('Installed')).toBeInTheDocument();
     expect(step(/administrator verified/i).getByText('Verified')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Open Announcements' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'View delivery issues' })).toHaveAttribute(
       'href',
-      '/app/servers/' + base.guild.id + '/announcements',
+      '/app/servers/' + base.guild.id + '/issues#announcement-delivery',
     );
   });
 
-  it('shows independent bot repair for a non-owner admin without linking to owner-only Announcements', () => {
+  it('shows independent bot repair for a non-owner admin without linking to owner-only delivery status', () => {
     render(
       <SetupView {...props} detail={{
         ...base,
@@ -57,7 +57,7 @@ describe('Setup readiness', () => {
     expect(step(/intendant bot installed/i).getByText('Installed')).toBeInTheDocument();
     expect(step(/administrator verified/i).getByText('Administrator required')).toBeInTheDocument();
     expect(screen.getByRole('switch', { name: /enable diagnostics/i })).toBeDisabled();
-    expect(screen.queryByRole('link', { name: 'Open Announcements' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View delivery issues' })).not.toBeInTheDocument();
   });
 
   it('does not show cached grants or tell an unverified operator to reinstall', () => {

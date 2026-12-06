@@ -2890,6 +2890,19 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(managedHookText).not.toContain('super-secret-managed-webhook-token');
     const managedHookJson = JSON.parse(managedHookText) as { webhook: { id: string } };
 
+    const appearanceUrl = `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/appearance`;
+    const readAppearance = (sessionCookie: string) => handler.fetch(new Request(appearanceUrl, {
+      headers: { Cookie: sessionCookie },
+    }), env);
+    const appearance = await readAppearance(alice.sessionCookie);
+    expect(appearance.status).toBe(200);
+    const appearanceText = await appearance.text();
+    expect(JSON.parse(appearanceText).webhookOptions).toEqual([
+      { id: managedHookJson.webhook.id, name: 'Alder Relay Hook' },
+    ]);
+    expect(appearanceText).not.toContain('super-secret-managed-webhook-token');
+    expect((await readAppearance(bob.sessionCookie)).status).toBe(403);
+
     // 3. Verify existing webhook rejects guild mismatch (Birch webhook tested against Alder)
     const mismatchHookResp = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/webhooks/verify-existing`, {
@@ -3058,6 +3071,26 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     // 7. Bot profile update calls PATCH /guilds/{id}/members/@me + read-back verification + blocks without Admin
     const tinyPngDataUri =
       'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2Z0AAAAASUVORK5CYII=';
+
+    // Private Studio media must go through current server authorization, even
+    // in a browser that could have loaded the same URL before switching account.
+    const mediaBase = `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/media`;
+    const uploaded = await handler.fetch(new Request(mediaBase, {
+      method: 'POST',
+      headers: { Cookie: alice.sessionCookie, Origin: 'https://staging.example.workers.dev',
+        'X-CSRF-Token': alice.csrfToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Fixture media', kind: 'attachment', dataUri: tinyPngDataUri }),
+    }), env);
+    expect(uploaded.status, await uploaded.clone().text()).toBe(201);
+    const media = await uploaded.json() as { asset: { id: string; publicUrl: string | null } };
+    const privateUrl = mediaBase + '/' + encodeURIComponent(media.asset.id) + '/content';
+    const privateMedia = (cookie?: string) => handler.fetch(new Request(privateUrl, { headers: cookie ? { Cookie: cookie } : {} }), env);
+    const authorizedMedia = await privateMedia(alice.sessionCookie);
+    expect(authorizedMedia.status).toBe(200);
+    expect(authorizedMedia.headers.get('cache-control')).toBe('private, no-store');
+    expect((await privateMedia()).status).toBe(401);
+    expect((await privateMedia(bob.sessionCookie)).status).toBe(403);
+
     const botProfileOk = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/appearance`, {
         method: 'PATCH',

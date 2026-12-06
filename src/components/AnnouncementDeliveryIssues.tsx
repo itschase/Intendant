@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { buildDashboardPath } from '@/lib/routing';
 import { announcementDeliveryLabel, type AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
 
 export function AnnouncementDeliveryIssues({ guildId, fixture }: { guildId: string; fixture: boolean }) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (window.location.hash === '#announcement-delivery') headingRef.current?.focus();
+  }, [guildId]);
   const [check, setCheck] = useState(0);
   const [snapshot, setSnapshot] = useState<{attempt: number; data?: AnnouncementDeliveryStatus; denied?: boolean}>();
   useEffect(() => {
@@ -52,7 +56,7 @@ export function AnnouncementDeliveryIssues({ guildId, fixture }: { guildId: stri
   return <section id="announcement-delivery" aria-labelledby="announcement-delivery-title" className="scroll-mt-6 space-y-2 rounded-lg border border-border bg-card p-4">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <h2 id="announcement-delivery-title" className="font-medium">Announcement delivery</h2>
+        <h2 id="announcement-delivery-title" ref={headingRef} tabIndex={-1} className="scroll-mt-6 font-medium">Announcement delivery</h2>
         <p role="status" aria-busy={!fixture&&!current} className="text-sm text-muted-foreground">{fixture ? 'Preview only' : current?.denied ? 'Owner access required'
           : !current ? 'Checking delivery' : status ? announcementDeliveryLabel(status) : 'Delivery check unavailable'}</p>
       </div>

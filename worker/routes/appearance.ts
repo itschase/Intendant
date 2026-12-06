@@ -160,7 +160,7 @@ async function buildAppearanceResponse(params: {
   const { requestUrl, env, guildId, viewerUserId, fetcher, partialGuild } = params;
   const appOrigin = resolveWorkerAppOrigin(requestUrl, env);
 
-  const [storedGuild, settings, storedBotProfile, context, botInspection, senderProfiles, mediaAssets] =
+  const [storedGuild, settings, storedBotProfile, context, botInspection, senderProfiles, mediaAssets, webhookOptionRows] =
     await Promise.all([
       getAuthorizedGuildRecord(env.DB, guildId),
       getStoredAppearance(env.DB, guildId),
@@ -169,6 +169,8 @@ async function buildAppearanceResponse(params: {
       inspectBotInstallation(env, guildId, fetcher),
       listSenderProfiles(env.DB, guildId),
       listGuildMediaAssets(env.DB, guildId, appOrigin),
+      env.DB.prepare('SELECT id, name FROM guild_webhooks WHERE guild_id = ? ORDER BY updated_at DESC')
+        .bind(guildId).all<{ id: string; name: string }>(),
     ]);
 
   const iconHash = context.guild?.icon ?? storedGuild?.icon_hash ?? partialGuild.icon;
@@ -240,6 +242,7 @@ async function buildAppearanceResponse(params: {
     },
     senderProfiles,
     mediaAssets,
+    webhookOptions: webhookOptionRows.results,
     discordFieldNotice:
       'Discord Server & Bot Profile changes call Discord directly; Webhook & Sender Identities configure webhook posting personas; Intendant Workspace Styling affects only this dashboard.',
   };

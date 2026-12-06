@@ -108,3 +108,14 @@ it('keeps the fixture editor free of duplicate status',async()=>{
   expect(screen.queryByText('Preview only')).not.toBeInTheDocument();
   expect(screen.getByRole('link',{name:'View delivery in Issues (new tab)'})).toBeInTheDocument();
 });
+
+it('focuses the delivery heading when opened from a troubleshooting shortcut', () => {
+  const priorUrl = window.location.href;
+  window.history.replaceState({}, '', '/app/servers/' + guildId + '/issues#announcement-delivery');
+  try {
+    render(<AnnouncementDeliveryIssues guildId={guildId} fixture />);
+    expect(screen.getByRole('heading', { name: 'Announcement delivery' })).toHaveFocus();
+  } finally {
+    window.history.replaceState({}, '', priorUrl);
+  }
+});
