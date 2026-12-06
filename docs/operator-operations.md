@@ -1,0 +1,25 @@
+# Operating Roles, Discord audit, and announcement delivery
+
+Start in the server workspace. Each surface answers a different question: what Discord last let Intendant inspect, what Discord recorded, and what happened to an Intendant announcement.
+
+| Where | What to look for | What it does not prove |
+| --- | --- | --- |
+| **Roles & Permissions** | The latest role observation, its time, and whether the channel check had full, partial, or unknown coverage. If a refresh is in flight or the bot lookup failed after human access was reconfirmed, any displayed role list is read-only last-known evidence. Refresh to verify again. | A past role list or partial coverage cannot authorize an edit or establish permissions in an unchecked channel. |
+| **Activity → Discord native audit → Roles & channels** | Role creation, edits and deletions; changes to a member's roles; and creation, edits and removal of channel permission overrides in the loaded batch. Search by action, actor, target ID or reason. | The latest 25 mixed Discord entries are not a complete history, or proof that Intendant performed an action. Role reorders, general channel updates, and inferred role assignments are outside this filter. |
+| **Announcements → Delivery history** | Filter the loaded page by **Confirmed sent**, **Needs attention**, **Queued or sending**, or **Cancelled**. Use **All** or **Clear filter** to restore the list. A confirmed send has a valid Discord message receipt ID; uncertain or missing receipts belong under **Needs attention**. | Counts apply only to the loaded page, not the server's full history. A saved draft, preview, attempt or queued item is not a confirmed delivery. |
+
+## If a check fails
+
+- If only the bot-side roles lookup fails and the dashboard can still verify the same person's server authority, prior role information can remain visible for reference; stale channel detail is not shown. Role editing is paused in the interface without altering saved rules. A successful eligible refresh restores the controls.
+- If the human's access cannot be verified, or the result does not belong to the selected server, the old role list is not shown. Retry for the selected server. Actual access loss clears the workspace.
+- If an announcement result is unknown, check the destination channel before considering any manual repost. Applying, clearing or changing an outcome filter never sends or retries a Discord message.
+
+## Reproduce with test data
+
+Run `npm run dev -- --host 127.0.0.1 --port 3000 --strictPort`. Confirm the fixture banner before opening Alder Community.
+
+1. Open **Roles & Permissions**, refresh the check, and compare observed, loading and unavailable states. Existing browser fixtures cover unavailable access; the provider-versus-authority failure paths use mocked responses in `tests/roles-snapshot-workspace.test.tsx`.
+2. Open **Activity → Discord native audit**, compare **All actions**, **Moderation**, and **Roles & channels**, then switch to Birch Workshop and verify the new server does not display Alder's results.
+3. Open **Announcements → Delivery history**. The fixture uses **Sample sent** instead of live confirmations. Try a filter with no matches, clear it, and verify the draft remains intact.
+
+See the [release record](operator-release-waves.md) for the check results and [staff-case decision gates](staff-case-visibility.md) for what remains out of production.

@@ -38,14 +38,34 @@ const eventInfo = {
   boost: { icon: IconBolt, label: 'Boost', description: 'Thank a member when they start boosting the server.' },
   ban: { icon: IconBan, label: 'Ban', description: 'Notify moderators when a member is banned.' },
 } as const;
-const deliveryOutcomes: Record<string, { label: string; detail: string }> = {
-  pending: { label: 'Queued', detail: 'Waiting for the dispatcher. Discord has not confirmed a message.' },
-  sending: { label: 'Sending', detail: 'The dispatcher is attempting delivery. Discord has not confirmed a message.' },
-  sent: { label: 'Sent', detail: 'Discord accepted this message.' },
-  failed: { label: 'Failed', detail: 'Delivery failed. Check the reason below.' },
-  cancelled: { label: 'Cancelled', detail: 'This queued delivery was stopped before a post was confirmed.' },
-  ambiguous: { label: 'Outcome unknown', detail: 'Discord may have received this message. Check the channel before sending again.' },
+const historyFilters = [
+  { value:'all', label:'All' },
+  { value:'sent', label:'Confirmed sent' },
+  { value:'attention', label:'Needs attention' },
+  { value:'processing', label:'Queued or sending' },
+  { value:'cancelled', label:'Cancelled' },
+] as const;
+type HistoryFilter = typeof historyFilters[number]['value'];
+type DeliveryOutcome = { filter: Exclude<HistoryFilter,'all'>; label:string; detail:string; messageId?:string };
+const deliveryOutcomes: Record<string, DeliveryOutcome> = {
+  pending: { filter:'processing', label: 'Queued', detail: 'Waiting for the dispatcher. Discord has not confirmed a message.' },
+  sending: { filter:'processing', label: 'Sending', detail: 'The dispatcher is attempting delivery. Discord has not confirmed a message.' },
+  sent: { filter:'sent', label: 'Sent', detail: 'Discord accepted this message.' },
+  failed: { filter:'attention', label: 'Failed', detail: 'Delivery failed. Check the reason below.' },
+  cancelled: { filter:'cancelled', label: 'Cancelled', detail: 'This queued delivery was stopped before a post was confirmed.' },
+  ambiguous: { filter:'attention', label: 'Outcome unknown', detail: 'Discord may have received this message. Check the channel before sending again.' },
 };
+function describeDelivery(delivery: Delivery, fixture:boolean): DeliveryOutcome {
+  if (delivery.status==='sent') {
+    if (typeof delivery.discord_message_id!=='string' || !/^\d{17,20}$/.test(delivery.discord_message_id)) {
+      return { filter:'attention', label:'Receipt not verified', detail:'This entry is marked sent but has no valid Discord message ID.' };
+    }
+    if (fixture) return { filter:'sent', label:'Sample sent', detail:'This fixture entry does not represent a live Discord post.' };
+    return { ...deliveryOutcomes.sent, messageId:delivery.discord_message_id };
+  }
+  return Object.hasOwn(deliveryOutcomes,delivery.status) ? deliveryOutcomes[delivery.status]
+    : { filter:'attention', label:'Unrecognized status', detail:'No delivery result can be confirmed from this status.' };
+}
 const deliveryReasons: Record<string, string> = {
   DISCORD_RATE_LIMITED: 'Discord temporarily rate-limited delivery.',
   SEND_INTERRUPTED: 'Delivery was interrupted before the result could be recorded.',
@@ -119,6 +139,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const tabKey = 'intendant:announcement-tab:' + guildId;
   const [kind, setKind] = useState<BannerEvent>(() => { try { const key = sessionStorage.getItem(tabKey); return isBannerEvent(key) ? key : 'join'; } catch { return 'join'; } });
   const [historyPage, setHistoryPage] = useState(0);
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
+  const allHistoryButton = useRef<HTMLButtonElement>(null);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [checkedAt, setCheckedAt] = useState<number>();
   const [resources, setResources] = useState<AnnouncementResources>();
@@ -394,6 +416,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const bgAsset=artworkDraft.backgroundImage;
   const bgImageUrl=bgAsset?(assetUrls[bgAsset.assetId]??resources?.mediaAssets.find(a=>a.id===bgAsset.assetId)?.previewUrl??
     '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(bgAsset.assetId)+'/content'):undefined;
+  const history = (workspace?.recentDeliveries??[]).map(delivery=>({ delivery, outcome:describeDelivery(delivery,adapter.mode==='fixture') }));
+  const visibleHistory=historyFilter==='all'?history:history.filter(({outcome})=>outcome.filter===historyFilter);
   if (!owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
   return <main className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 md:p-6 2xl:px-8">
     <header className="flex flex-col gap-1"><h1 className="text-2xl font-semibold tracking-tight">Announcements</h1><p className="text-sm text-muted-foreground">Automatic Discord messages for member events.</p></header>
@@ -656,14 +680,16 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     </Tabs>}
     {workspace&&<details className="rounded-lg border border-border p-3">
       <summary className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
-      <div className="mt-3 grid gap-2" aria-busy={paging}>{workspace.recentDeliveries.length ? workspace.recentDeliveries.map(d=>{
+      <div className="mt-3 grid gap-2" aria-busy={paging}>
+      <div role="group" aria-label="Filter history by outcome" className="flex flex-wrap gap-1.5">
+        {historyFilters.map(({value,label})=><Button key={value} ref={value==='all'?allHistoryButton:undefined} size="sm" type="button"
+          variant={historyFilter===value?'secondary':'outline'} aria-pressed={historyFilter===value}
+          onClick={()=>setHistoryFilter(value)}>{value==='sent'&&adapter.mode==='fixture'?'Sample sent':label}</Button>)}
+      </div>
+      <p role="status" className="text-xs text-muted-foreground">Showing {visibleHistory.length} of {history.length} {history.length===1?'entry':'entries'}{loadError?' from the last successful check.':' on this page.'}</p>
+      {visibleHistory.length ? visibleHistory.map(({delivery:d,outcome})=>{
         const event=d.rule_id.startsWith('announcement-')?d.rule_id.slice('announcement-'.length):'';
         const label=isBannerEvent(event)?eventInfo[event].label:'Announcement';
-        const messageId=d.discord_message_id;
-        const hasDiscordReceipt=typeof messageId==='string' && /^\d{17,20}$/.test(messageId);
-        const outcome=d.status==='sent' && !hasDiscordReceipt
-          ? { label:'Receipt not verified', detail:'This entry is marked sent but has no valid Discord message ID.' }
-          : Object.hasOwn(deliveryOutcomes,d.status)?deliveryOutcomes[d.status]:{ label: 'Unrecognized status', detail: 'No delivery result can be confirmed from this status.' };
         const channelName=resources?.availableChannels.find(candidate=>candidate.id===d.channel_id)?.name;
         const reason=d.error_code&&Object.hasOwn(deliveryReasons,d.error_code)?deliveryReasons[d.error_code]:null;
         return <div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
@@ -671,10 +697,13 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           <p className="text-xs text-muted-foreground">{channelName?'#'+channelName:'Channel '+d.channel_id} · Queued {new Date(d.queued_at).toLocaleString('en-US')}</p>
           {d.attempted_at!=null && <p className="text-xs text-muted-foreground">Last attempt {new Date(d.attempted_at).toLocaleString('en-US')}{d.attempt_count ? ' · '+d.attempt_count+' '+(d.attempt_count===1?'attempt':'attempts') : ''}</p>}
           <p className="text-xs text-muted-foreground">{outcome.detail}{reason?' '+reason:''}</p>
-          {adapter.mode!=='fixture' && d.status==='sent' && hasDiscordReceipt && <a className="w-fit text-xs underline underline-offset-4" href={'https://discord.com/channels/'+guildId+'/'+d.channel_id+'/'+messageId} target="_blank" rel="noreferrer">Open Discord message</a>}
+          {outcome.messageId && <a className="w-fit text-xs underline underline-offset-4" href={'https://discord.com/channels/'+guildId+'/'+d.channel_id+'/' + outcome.messageId} target="_blank" rel="noreferrer">Open Discord message</a>}
           {d.error_code && <p className="break-all text-xs text-muted-foreground">Code: {d.error_code}</p>}
         </div>;
-      }) : <p className="text-sm text-muted-foreground">No delivery receipts yet. Saving and previewing do not create a receipt.</p>}
+      }) : history.length>0 && historyFilter!=='all' ? <div className="flex flex-wrap items-center gap-2">
+        <p className="text-sm text-muted-foreground">No deliveries match this filter on this page.</p>
+        <Button size="sm" variant="outline" type="button" onClick={()=>{setHistoryFilter('all');allHistoryButton.current?.focus();}}>Clear filter</Button>
+      </div> : <p className="text-sm text-muted-foreground">No delivery entries on this page. Saving and previewing do not create a receipt.</p>}
       {(historyPage>0||workspace.moreDeliveries)&&<nav aria-label="Delivery history pagination" className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" size="sm" disabled={paging||historyPage===0} onClick={()=>setHistoryPage(page=>page-1)}>Previous</Button>
         <span className="text-xs tabular-nums">Page {historyPage+1}</span>

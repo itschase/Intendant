@@ -63,6 +63,14 @@ const PAGE_SIZE = 10;
 // MEMBER_KICK, MEMBER_BAN_ADD, MEMBER_BAN_REMOVE:
 // https://docs.discord.com/developers/resources/audit-log#audit-log-events
 const MODERATION_ACTION_TYPES = new Set([20, 22, 23]);
+// Channel permission overwrites, member role changes, and role lifecycle actions.
+const ROLE_CHANNEL_ACTION_TYPES = new Set([13, 14, 15, 25, 30, 31, 32]);
+type NativeActionFilter = 'all' | 'moderation' | 'roles_channels';
+const NATIVE_ACTION_FILTERS: ReadonlyArray<{ value: NativeActionFilter; label: string }> = [
+  { value: 'all', label: 'All actions' },
+  { value: 'moderation', label: 'Moderation' },
+  { value: 'roles_channels', label: 'Roles & channels' },
+];
 
 export function ActivityView({
   detail,
@@ -87,14 +95,18 @@ export function ActivityView({
   const [localSearch, setLocalSearch] = useState('');
   const [localPage, setLocalPage] = useState(1);
   const guildId = detail.guild.id;
-  const [nativeFilters, setNativeFilters] = useState({ guildId, moderationOnly: false, query: '' });
+  const [nativeFilters, setNativeFilters] = useState<{ guildId: string; action: NativeActionFilter; query: string }>({
+    guildId,
+    action: 'all',
+    query: '',
+  });
   // Search may contain moderation notes or target IDs; keep it out of the URL
   // and clear it before painting a different server.
   const currentNativeFilters = nativeFilters.guildId === guildId
     ? nativeFilters
-    : { guildId, moderationOnly: false, query: '' };
+    : { guildId, action: 'all' as const, query: '' };
   if (currentNativeFilters !== nativeFilters) setNativeFilters(currentNativeFilters);
-  const { moderationOnly, query: nativeSearchQuery } = currentNativeFilters;
+  const { action: nativeActionFilter, query: nativeSearchQuery } = currentNativeFilters;
   const scopedDiscordAudit = discordAudit?.guildId === guildId ? discordAudit : null;
   // The parent does not tag raw errors with a guild. Never render those errors verbatim.
   const nativeLoadFailed = Boolean(discordAuditError && (!discordAudit || scopedDiscordAudit));
@@ -148,12 +160,13 @@ export function ActivityView({
     const entries = scopedDiscordAudit?.entries ?? [];
     const query = nativeSearchQuery.trim().toLowerCase();
     return entries.filter((entry) => {
-      if (moderationOnly && !MODERATION_ACTION_TYPES.has(entry.actionType)) return false;
+      if (nativeActionFilter === 'moderation' && !MODERATION_ACTION_TYPES.has(entry.actionType)) return false;
+      if (nativeActionFilter === 'roles_channels' && !ROLE_CHANNEL_ACTION_TYPES.has(entry.actionType)) return false;
       return !query || [entry.actionLabel, entry.actorLabel, entry.targetId, entry.reason].some(
         (value) => value?.toLowerCase().includes(query),
       );
     });
-  }, [scopedDiscordAudit?.entries, nativeSearchQuery, moderationOnly]);
+  }, [scopedDiscordAudit?.entries, nativeSearchQuery, nativeActionFilter]);
 
   const filterButtons: Array<{ value: FilterOption; label: string }> = [
     { value: 'all', label: 'All' },
@@ -412,19 +425,25 @@ export function ActivityView({
 
           {!nativeLoadFailed && !loadingDiscordAudit && scopedDiscordAudit?.status === 'available' ? (
             <div role="group" aria-label="Filter Discord audit by action" className="flex flex-wrap items-center gap-1.5">
-              {[false, true].map((moderation) => (
+              {NATIVE_ACTION_FILTERS.map(({ value, label }) => (
                 <Button
-                  key={String(moderation)}
+                  key={value}
                   type="button"
                   size="sm"
-                  variant={moderationOnly === moderation ? 'default' : 'outline'}
-                  aria-pressed={moderationOnly === moderation}
-                  onClick={() => setNativeFilters({ ...currentNativeFilters, moderationOnly: moderation })}
+                  variant={nativeActionFilter === value ? 'default' : 'outline'}
+                  aria-pressed={nativeActionFilter === value}
+                  onClick={() => setNativeFilters({ ...currentNativeFilters, action: value })}
                 >
-                  {moderation ? 'Moderation' : 'All actions'}
+                  {label}
                 </Button>
               ))}
-              <span className="text-sm text-muted-foreground">Kicks, bans, and unbans</span>
+              {nativeActionFilter === 'moderation' ? (
+                <span className="text-sm text-muted-foreground">Kicks, bans, and unbans</span>
+              ) : nativeActionFilter === 'roles_channels' ? (
+                <span className="text-sm text-muted-foreground">
+                  Role changes, member role assignments, and channel permission overwrites
+                </span>
+              ) : null}
             </div>
           ) : null}
 
@@ -476,7 +495,7 @@ export function ActivityView({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => setNativeFilters({ ...currentNativeFilters, moderationOnly: false, query: '' })}
+                    onClick={() => setNativeFilters({ ...currentNativeFilters, action: 'all', query: '' })}
                   >
                     Clear Discord filters
                   </Button>

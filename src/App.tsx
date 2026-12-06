@@ -412,11 +412,28 @@ export default function App({
     setRolesError(null);
     try {
       const data = await adapter.getGuildRoles(guildId);
-      if (reqId !== rolesRequestSeqRef.current || data.guild.id !== guildId) return;
+      if (reqId !== rolesRequestSeqRef.current) return;
+      if (data.guild.id !== guildId) {
+        setRolesData(null);
+        setRolesError('Discord role data did not match this server. Refresh to try again.');
+        return;
+      }
+      if (!data.userAuthority.authorized) {
+        handleGuildAuthError(new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Your account no longer has access to this server.'));
+        return;
+      }
+      if (data.installationStatus === 'unavailable' &&
+          rolesData?.guild.id === guildId && rolesData.installationStatus === 'installed' &&
+          rolesData.userAuthority.reason === data.userAuthority.reason) {
+        setRolesError(data.statusMessage || 'Discord role information is currently unavailable.');
+        return;
+      }
       setRolesData(data);
     } catch (err) {
       if (reqId !== rolesRequestSeqRef.current) return;
       if (!handleGuildAuthError(err)) {
+        // Only a structured bot-read failure reaffirms the human's authority for this guild.
+        setRolesData(null);
         setRolesError(
           err instanceof Error ? err.message : 'Could not load roles from Discord.',
         );
@@ -1668,10 +1685,12 @@ export default function App({
     if (activeTab === 'roles') {
       const activeRolesData =
         rolesData && rolesData.guild.id === selectedGuildId ? rolesData : null;
+      const isRoleConfigurationPaused = loadingRoles || Boolean(rolesError) ||
+        activeRolesData?.installationStatus !== 'installed' || activeRolesData.rateLimited;
       return (
         <>
           <RolesPermissionsView
-            key={selectedGuildId ?? 'none'}
+            key={'role-inspector:' + (selectedGuildId ?? 'none')}
             guildName={
               guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Server'
             }
@@ -1693,8 +1712,20 @@ export default function App({
             }}
             onNavigateSetup={() => handleSelectTab('setup')}
           />
-          {selectedGuildId && activeRolesData?.userAuthority.reason === 'owner' && <AutoRolesCard key={selectedGuildId}
-            guildId={selectedGuildId} roles={activeRolesData.roles} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />}
+          {selectedGuildId && activeRolesData?.userAuthority.authorized && activeRolesData.userAuthority.reason === 'owner' && (
+            <section key={'role-automation:' + selectedGuildId} aria-label="Role automation">
+              {isRoleConfigurationPaused && (
+                <Alert className="mt-4">
+                  <AlertTitle>Role editing paused</AlertTitle>
+                  <AlertDescription>Refresh Roles &amp; Permissions to verify current role access before editing rules. Saved rules have not changed.</AlertDescription>
+                </Alert>
+              )}
+              <div inert={isRoleConfigurationPaused}>
+                <AutoRolesCard guildId={selectedGuildId} roles={activeRolesData.roles}
+                  csrfToken={session?.csrfToken ?? null} fixture={isFixture} />
+              </div>
+            </section>
+          )}
         </>
       );
     }

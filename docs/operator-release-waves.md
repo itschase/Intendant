@@ -16,6 +16,17 @@ The filter does not carry out moderation, change provider authorization, permiss
 
 **Reproduce locally:** Run `npm run dev -- --host 127.0.0.1 --port 3000 --strictPort`, open `http://127.0.0.1:3000`, and confirm the fixture banner. Select **Alder Community** for mixed native audit entries, or open the fixture route `/app/servers/100000000000000001/activity?source=discord`. Open **Activity → Discord native audit**, note the visible actions, choose **Moderation**, then choose **All actions**. Check that kick, ban, and unban remain in the original order and that **All actions** restores the mixed list when search is clear. Use **Birch Workshop** for unavailable access. Cover no-match and empty states with fixtures or mocks; do not generate live Discord events to create test data.
 
+## Operations batch: role observations, audit, and delivery
+
+Use the [operator guide](operator-operations.md) for exact navigation and fixture reproduction. This batch ties three existing reads into an operator workflow without adding provider requests to filters, changing authorization, or writing to Discord.
+
+- Roles: name current, checking, last-known and unavailable observations; retain read-only same-server roles only when current human authority is known on a bot-side failure. Discard mismatched results and pause role editing when the observation is stale.
+- Audit: classify role and channel permission events using the existing Discord native audit response; keep search and filters local to the selected server.
+- Delivery: filter the currently loaded history page by receipt-backed outcome, with separate cancelled and in-flight states.
+
+**Verification:** 279 tests passed, alongside lint, typecheck and a production build. The browser fixture confirmed roles refresh and return to Roles observed, role-change filtering without a kick in view, and announcement outcome selection with a loaded-page count. The automated suites cover receipt semantics, phase transitions, server scoping, and draft retention without live Discord writes.
+
+Next independent candidates: guide operators from a failed delivery to the right repair screen; validate announcement rules and image output against fixture-only posting scenarios; create a synthetic ticket intake and lifecycle flow before proposing access, retention or production activation.
 ## First operator slice
 
 - Setup: make the current installation and permission observations legible and point operators toward a concrete next step.

@@ -148,14 +148,21 @@ function isElevatedRole(role: GuildRoleItem): boolean {
 function RoleDetailContent({
   role,
   rolesData,
+  isHistorical,
 }: {
   role: GuildRoleItem;
   rolesData: GuildRolesResponse;
+  isHistorical: boolean;
 }) {
   const manageBadge = manageabilityBadge(role.manageability);
 
   return (
     <div className="space-y-5">
+      {isHistorical ? (
+        <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
+          Previous role observation. Current permissions have not been confirmed.
+        </p>
+      ) : null}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-[18px] leading-[1.35] font-semibold text-foreground break-words">
@@ -236,7 +243,10 @@ function RoleDetailContent({
           <h4 className="text-[15px] leading-[1.35] font-semibold text-foreground">
             2. Can Intendant manage this role?
           </h4>
-          <StatusBadge tone={manageBadge.tone} label={manageBadge.label} />
+          <StatusBadge
+            tone={isHistorical ? 'unknown' : manageBadge.tone}
+            label={isHistorical && role.manageability === 'manageable' ? 'Previously manageable' : manageBadge.label}
+          />
         </div>
         <p className="text-sm font-normal leading-relaxed text-muted-foreground">
           {role.manageabilityExplanation}
@@ -295,22 +305,26 @@ function RoleDetailContent({
           <StatusBadge
             tone="unknown"
             label={
-              rolesData.channelCoverage.status === 'partial_verified'
+              isHistorical ? 'Not rechecked' : rolesData.channelCoverage.status === 'partial_verified'
                 ? 'Partial coverage'
-                : 'Unknown'
+                : rolesData.channelCoverage.status === 'unavailable' ? 'Unavailable' : 'Unknown'
             }
           />
         </div>
 
         <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-          Role permissions alone never prove a member’s effective channel access.
+          This lists role-level overrides only for channels you can view. It does not establish effective member access.
         </p>
 
-        {rolesData.channelCoverage.status !== 'partial_verified' ? (
+        {isHistorical ? (
+          <p className="text-sm text-muted-foreground">
+            Channel details are hidden until Discord verifies visibility again.
+          </p>
+        ) : rolesData.channelCoverage.status !== 'partial_verified' ? (
           <div className="rounded-md border border-border bg-muted/30 p-3 space-y-1.5">
             <div className="flex items-center gap-1.5 text-sm font-medium text-foreground">
               <HelpCircle className="size-4 shrink-0" aria-hidden="true" />
-              <span>Channel overwrites are Unknown</span>
+              <span>Channel overwrites were not verified</span>
             </div>
             <p className="text-sm font-normal leading-relaxed text-muted-foreground">
               {rolesData.channelCoverage.summary}
@@ -357,7 +371,7 @@ function RoleDetailContent({
           </ul>
         )}
 
-        {rolesData.channelCoverage.unverifiedScopes.length > 0 ? (
+        {!isHistorical && rolesData.channelCoverage.unverifiedScopes.length > 0 ? (
           <ul className="space-y-1 text-[13px] font-normal leading-relaxed text-muted-foreground list-disc pl-4">
             {rolesData.channelCoverage.unverifiedScopes.map((scope) => (
               <li key={scope}>{scope}</li>
@@ -400,7 +414,16 @@ export function RolesPermissionsView({
     else setLocalFilter(next);
   };
 
-  const roles = useMemo(() => rolesData?.roles ?? [], [rolesData?.roles]);
+
+  const isChecking = loading || isRefreshing;
+  const hasAuthority = rolesData?.userAuthority.authorized === true &&
+    rolesData.userAuthority.reason !== 'unavailable';
+  const hasRoleObservation = hasAuthority && rolesData?.installationStatus === 'installed';
+  const isHistorical = hasRoleObservation && (isChecking || Boolean(error));
+  const roles = useMemo(
+    () => hasRoleObservation ? rolesData?.roles ?? [] : [],
+    [hasRoleObservation, rolesData?.roles],
+  );
 
   const filterCounts = useMemo(() => {
     let manageable = 0;
@@ -462,7 +485,7 @@ export function RolesPermissionsView({
     }
   };
 
-  if (loading && !rolesData) {
+  if (isChecking && !rolesData) {
     return (
       <div
         className="space-y-6"
@@ -506,10 +529,10 @@ export function RolesPermissionsView({
               variant="outline"
               size="sm"
               onClick={onRefresh}
-              disabled={isRefreshing}
+              disabled={isChecking}
             >
               <RefreshCw
-                className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                className={`size-3.5 ${isChecking ? 'animate-spin' : ''}`}
                 aria-hidden="true"
               />
               <span>Retry</span>
@@ -520,9 +543,27 @@ export function RolesPermissionsView({
     );
   }
 
+
   if (!rolesData) {
-    return null;
+    return (
+      <div className="space-y-2">
+        <h1 className="text-[28px] font-semibold">
+          {isFixture ? 'Example Roles & Permissions' : 'Roles & Permissions'}
+        </h1>
+        <p className="text-sm text-muted-foreground">No role check is available for {guildName}.</p>
+        {!isFixture ? <Button size="sm" variant="outline" onClick={onRefresh}>Check roles</Button> : null}
+      </div>
+    );
   }
+
+  let freshness: { tone: StatusTone; label: string };
+  if (isChecking) freshness = { tone: 'unknown', label: 'Checking Discord' };
+  else if (error) freshness = { tone: 'warning', label: hasRoleObservation ? 'Previous observation' : 'Check failed' };
+  else if (!hasAuthority) freshness = { tone: 'unknown', label: 'Server access not verified' };
+  else if (hasRoleObservation) freshness = { tone: 'success', label: 'Roles observed' };
+  else if (rolesData.installationStatus === 'not_installed') {
+    freshness = { tone: 'warning', label: 'Bot not installed' };
+  } else freshness = { tone: 'unknown', label: 'Roles unavailable' };
 
   const headerSection = (
     <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -537,34 +578,62 @@ export function RolesPermissionsView({
           </span>
           .
         </p>
-        <p className="text-sm font-normal text-muted-foreground">
-          Last successful check:{' '}
-          <span className="tabular-nums text-foreground">
-            {rolesData.lastSuccessfulCheckAt
-              ? formatLocalTime(rolesData.lastSuccessfulCheckAt, isFixture)
-              : 'None recorded yet'}
-          </span>
-        </p>
+
+        <div role="status" className="flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-1">
+          <StatusBadge tone={freshness.tone} label={freshness.label} />
+          {hasAuthority && (hasRoleObservation || (!isChecking && !error)) ? (
+            <p className="text-sm text-muted-foreground">
+              {hasRoleObservation
+                ? isHistorical ? 'Previous role observation:' : 'Role observation:'
+                : 'Latest attempt:'}{' '}
+              <span className="tabular-nums text-foreground">
+                {formatLocalTime(rolesData.checkedAt, isFixture)}
+              </span>
+            </p>
+          ) : null}
+        </div>
+        {isChecking && hasRoleObservation ? (
+          <p className="text-sm text-muted-foreground">
+            Showing the previous read-only result while Discord is checked again.
+          </p>
+        ) : null}
       </div>
 
       <div className="flex items-center gap-2 shrink-0">
-        {!isFixture ? (
           <Button
             size="sm"
             variant="outline"
             onClick={onRefresh}
-            disabled={isRefreshing}
+            disabled={isChecking}
           >
             <RefreshCw
-              className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+              className={`size-3.5 ${isChecking ? 'animate-spin' : ''}`}
               aria-hidden="true"
             />
-            <span>{isRefreshing ? 'Refreshing...' : 'Refresh roles'}</span>
+            <span>{isChecking ? 'Refreshing...' : 'Refresh roles'}</span>
           </Button>
-        ) : null}
       </div>
     </div>
   );
+
+  if (!hasAuthority || (!hasRoleObservation && (isChecking || error))) {
+    return (
+      <div className="space-y-6">
+        {headerSection}
+        {isChecking ? (
+          <Skeleton className="h-40 w-full rounded-lg" aria-hidden="true" />
+        ) : (
+          <Alert className="bg-card">
+            <TriangleAlert className="size-4" aria-hidden="true" />
+            <AlertTitle>{error ? 'Refresh failed' : 'Roles are hidden until access is verified'}</AlertTitle>
+            <AlertDescription>
+              {error ?? 'Confirm your server access with Discord before inspecting roles and channel overwrites.'}
+            </AlertDescription>
+          </Alert>
+        )}
+      </div>
+    );
+  }
 
   if (rolesData.installationStatus === 'not_installed') {
     return (
@@ -591,10 +660,10 @@ export function RolesPermissionsView({
                   size="sm"
                   variant="outline"
                   onClick={onRefresh}
-                  disabled={isRefreshing}
+                  disabled={isChecking}
                 >
                   <RefreshCw
-                    className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                    className={`size-3.5 ${isChecking ? 'animate-spin' : ''}`}
                     aria-hidden="true"
                   />
                   <span>Recheck</span>
@@ -633,10 +702,10 @@ export function RolesPermissionsView({
                 size="sm"
                 variant="outline"
                 onClick={onRefresh}
-                disabled={isRefreshing}
+                disabled={isChecking}
               >
                 <RefreshCw
-                  className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
+                  className={`size-3.5 ${isChecking ? 'animate-spin' : ''}`}
                   aria-hidden="true"
                 />
                 <span>Retry</span>
@@ -666,7 +735,10 @@ export function RolesPermissionsView({
       {error ? (
         <Alert variant="destructive">
           <AlertTitle className="text-sm font-medium">Refresh failed</AlertTitle>
-          <AlertDescription className="text-sm">{error}</AlertDescription>
+          <AlertDescription className="space-y-1 text-sm">
+            <p>Showing the previous read-only result. Current role and channel access could not be confirmed.</p>
+            <p>{error}</p>
+          </AlertDescription>
         </Alert>
       ) : null}
 
@@ -701,15 +773,13 @@ export function RolesPermissionsView({
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge
               tone={
-                rolesData.botRoleContext.botHasManageRoles
+                isHistorical ? 'unknown' : rolesData.botRoleContext.botHasManageRoles
                   ? 'success'
-                  : rolesData.botRoleContext.botHasManageRoles === false
-                    ? 'warning'
-                    : 'unknown'
+                  : rolesData.botRoleContext.botHasManageRoles === false ? 'warning' : 'unknown'
               }
               label={
                 rolesData.botRoleContext.botHasManageRoles
-                  ? 'Granted'
+                  ? isHistorical ? 'Previously granted' : 'Granted'
                   : rolesData.botRoleContext.botHasManageRoles === false
                     ? 'Missing'
                     : 'Unknown'
@@ -720,11 +790,13 @@ export function RolesPermissionsView({
             ) : null}
           </div>
           <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-            {rolesData.botRoleContext.botHasManageRoles
+            {isHistorical ? 'Permission shown is from the previous role observation.' : rolesData.botRoleContext.botHasManageRoles
               ? rolesData.botRoleContext.botHasAdministrator
                 ? 'Administrator is granted, but role hierarchy still applies above the bot ceiling.'
                 : 'Manage Roles is granted; role inspection here is read-only.'
-              : 'Without Manage Roles, Discord blocks editing even roles below the bot.'}
+              : rolesData.botRoleContext.botHasManageRoles === false
+                ? 'Without Manage Roles, Discord blocks editing even roles below the bot.'
+                : 'This observation did not confirm whether the bot has Manage Roles.'}
           </p>
         </div>
 
@@ -736,14 +808,16 @@ export function RolesPermissionsView({
             <StatusBadge
               tone="unknown"
               label={
-                rolesData.channelCoverage.status === 'partial_verified'
+                isHistorical ? 'Not rechecked' : rolesData.channelCoverage.status === 'partial_verified'
                   ? `Partial (${rolesData.channelCoverage.checkedVisibleChannels} visible)`
                   : 'Unknown'
               }
             />
           </div>
           <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-            {rolesData.channelCoverage.summary}
+            {isHistorical
+              ? 'Channel visibility has not been confirmed by the latest check.'
+              : rolesData.channelCoverage.summary}
           </p>
         </div>
       </section>
@@ -888,7 +962,10 @@ export function RolesPermissionsView({
                       </div>
 
                       <div className="flex items-center gap-2 shrink-0">
-                        <StatusBadge tone={badge.tone} label={badge.label} />
+                        <StatusBadge
+                          tone={isHistorical ? 'unknown' : badge.tone}
+                          label={isHistorical && role.manageability === 'manageable' ? 'Previously manageable' : badge.label}
+                        />
                         <ChevronRight
                           className="size-4 text-muted-foreground lg:hidden"
                           aria-hidden="true"
@@ -909,7 +986,7 @@ export function RolesPermissionsView({
             className="sticky top-18 rounded-lg border border-border bg-card p-5"
           >
             {activeRole ? (
-              <RoleDetailContent role={activeRole} rolesData={rolesData} />
+              <RoleDetailContent role={activeRole} rolesData={rolesData} isHistorical={isHistorical} />
             ) : (
               <p className="text-sm text-muted-foreground">
                 Select a role from the list to inspect its hierarchy, manageability, and plain-language permissions.
@@ -938,7 +1015,7 @@ export function RolesPermissionsView({
             </SheetHeader>
             {activeRole ? (
               <div className="p-4">
-                <RoleDetailContent role={activeRole} rolesData={rolesData} />
+                <RoleDetailContent role={activeRole} rolesData={rolesData} isHistorical={isHistorical} />
               </div>
             ) : null}
           </SheetContent>
