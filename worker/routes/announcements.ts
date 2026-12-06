@@ -52,7 +52,8 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const [rules, deliveries, intake, eventRules] = await env.DB.batch<Record<string,unknown>>([
       env.DB.prepare(select+' AND r.id NOT IN (?,?,?,?) ORDER BY r.published_at DESC,r.id LIMIT 21 OFFSET ?')
         .bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k),rulesOffset),
-      env.DB.prepare(`SELECT rule_id, event_key, channel_id, revision_id, status, discord_message_id, error_code, queued_at
+      env.DB.prepare(`SELECT rule_id, event_key, channel_id, revision_id, status, discord_message_id, error_code, queued_at,
+          attempted_at, attempt_count
         FROM announcement_deliveries WHERE guild_id = ? ORDER BY queued_at DESC, rule_id, event_key LIMIT 21 OFFSET ?`).bind(guildId, historyOffset),
       env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(guildId),
       env.DB.prepare(select+' AND r.id IN (?,?,?,?)').bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k)),
@@ -75,6 +76,12 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       return row;
     });
     const managedReceiver = env.COMMUNITY_GATEWAY_GUILD_ID === guildId && env.ANNOUNCEMENT_GATEWAY;
+    const externalIntakeConfigured = [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
+      .some((root) => typeof root === 'string' && root.length >= 32);
+    const receiverMode = managedReceiver ? 'managed' : externalIntakeConfigured ? 'external' : 'none';
+    // Dispatcher configuration and guild scope are separate from receiver health.
+    const dispatchBlockReason = env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' ? 'disabled'
+      : env.COMMUNITY_GATEWAY_GUILD_ID && guildId !== env.COMMUNITY_GATEWAY_GUILD_ID ? 'outside_managed_guild' : null;
     const gatewayStatus = managedReceiver
       ? await managedReceiver.getByName('discord-shard-0').health().catch(() => ({ ready: false, reason: 'receiver_unreachable' }))
       : undefined;
@@ -82,9 +89,8 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       moreRules: rules.results.length > 20, moreDeliveries: deliveries.results.length > 20,
       intakeEnabled: (intake.results[0] as { enabled?: number } | undefined)?.enabled === 1,
       gatewayStatus,
-      receiverConfigured: Boolean(managedReceiver) || [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
-        .some((root) => typeof root === 'string' && root.length >= 32),
-      dispatchEnabled: env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' && (!env.COMMUNITY_GATEWAY_GUILD_ID || guildId === env.COMMUNITY_GATEWAY_GUILD_ID) });
+      receiverMode, receiverConfigured: receiverMode !== 'none',
+      dispatchEnabled: dispatchBlockReason === null, dispatchBlockReason });
   }
   if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
     return errorResponse(403, 'Request verification failed.', 'REQUEST_VERIFICATION_FAILED');

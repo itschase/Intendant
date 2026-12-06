@@ -8,6 +8,8 @@ The [interface conventions](docs/interface-conventions.md) govern current dashbo
 
 The [community event intake guide](docs/community-events.md) records Gateway intent requirements, the local implementation, and production activation prerequisites.
 
+The [operator release sequence](docs/operator-release-waves.md) defines the current readiness and delivery work, safe release gates, and follow-on staff operations.
+
 The [living AI Studio README](docs/ai-studio/README.md) contains the build work order and handoff history for dashboard routing, issues, audit, notifications, members, and appearance.
 
 ## Phase 0 Implementation Overview

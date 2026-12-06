@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
   IconRefresh as RefreshCw,
@@ -195,30 +195,31 @@ export function MembersView({
   onSelectAudit,
 }: MembersViewProps) {
   const [selectedChannelId, setSelectedChannelId] = useState<string>('');
+  const requestSequence = useRef(0);
   const [accessState, setAccessState] = useState<{
-    memberId: string;
-    channelId: string;
-    result: MemberChannelAccessResponse | null;
-    error: string | null;
+    scope: string;
+    requestId: number;
+    status: 'checking' | 'complete' | 'error';
+    result?: MemberChannelAccessResponse;
+    error?: string;
   } | null>(null);
-  const [loadingAccess, setLoadingAccess] = useState(false);
 
   const visibleChannels = membersData?.visibleChannels ?? [];
   const effectiveChannelId = visibleChannels.some((ch) => ch.id === selectedChannelId)
     ? selectedChannelId
     : (visibleChannels[0]?.id ?? '');
-  const channelAccess =
-    accessState &&
-    accessState.memberId === selectedMemberId &&
-    accessState.channelId === effectiveChannelId
-      ? accessState.result
+  const accessScope =
+    !loading && !error && membersData?.guild.id === guildId &&
+    membersData.status === 'available' && selectedMemberId && effectiveChannelId
+      ? JSON.stringify([guildId, selectedMemberId, effectiveChannelId, membersData.checkedAt])
       : null;
-  const accessError =
-    accessState &&
-    accessState.memberId === selectedMemberId &&
-    accessState.channelId === effectiveChannelId
-      ? accessState.error
-      : null;
+  // Reset before painting a different selection. Going back to a previous
+  // member/channel must not resurrect a result or request from the old visit.
+  if (accessState && accessState.scope !== accessScope) setAccessState(null);
+  const currentAccess = accessState?.scope === accessScope ? accessState : null;
+  const channelAccess = currentAccess?.result;
+  const accessError = currentAccess?.error;
+  const loadingAccess = currentAccess?.status === 'checking';
 
   const filteredMembers = useMemo(() => {
     const all = membersData?.members ?? [];
@@ -261,25 +262,29 @@ export function MembersView({
   }, [auditEvents, selectedMember]);
 
   const handleRunChannelExplainer = async () => {
-    if (!selectedMember || !effectiveChannelId) return;
+    if (!selectedMember || !accessScope || loadingAccess) return;
     const memberId = selectedMember.userId;
     const channelId = effectiveChannelId;
-    setLoadingAccess(true);
+    const requestId = ++requestSequence.current;
+    setAccessState({ scope: accessScope, requestId, status: 'checking' });
     try {
       const result = await onExplainChannelAccess(memberId, channelId);
-      setAccessState({ memberId, channelId, result, error: null });
+      if (result.guildId !== guildId || result.memberId !== memberId || result.channelId !== channelId) {
+        throw new Error('Could not confirm access for this member and channel. Check again.');
+      }
+      setAccessState((current) =>
+        current?.requestId === requestId ? { ...current, status: 'complete', result } : current,
+      );
     } catch (err) {
-      setAccessState({
-        memberId,
-        channelId,
-        result: null,
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Could not evaluate channel access.',
-      });
-    } finally {
-      setLoadingAccess(false);
+      setAccessState((current) =>
+        current?.requestId === requestId
+          ? {
+              ...current,
+              status: 'error',
+              error: err instanceof Error ? err.message : 'Could not evaluate channel access.',
+            }
+          : current,
+      );
     }
   };
 
@@ -736,7 +741,7 @@ export function MembersView({
                   </CardHeader>
                   <CardContent className="space-y-3">
                     <p className="text-sm text-muted-foreground">
-                      Only channels visible to your Discord account are listed. Hidden staff channels are excluded.
+                      Only channels visible to your Discord account are listed. A check is read-only and shows access at the time it runs.
                     </p>
 
                     {visibleChannels.length === 0 ? (
@@ -766,13 +771,17 @@ export function MembersView({
                         <Button
                           type="button"
                           size="sm"
-                          disabled={!effectiveChannelId || loadingAccess}
+                          disabled={!accessScope || loadingAccess}
                           onClick={() => void handleRunChannelExplainer()}
                         >
-                          {loadingAccess ? 'Checking...' : 'Check channel access'}
+                          {loadingAccess ? 'Checking access…' : 'Check channel access'}
                         </Button>
                       </div>
                     )}
+
+                    {loadingAccess ? (
+                      <p role="status" className="sr-only">Checking channel access.</p>
+                    ) : null}
 
                     {accessError ? (
                       <Alert variant="destructive">

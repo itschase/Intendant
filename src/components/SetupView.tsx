@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/table';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
 import { formatLocalTime } from '@/lib/audit-format';
+import { buildDashboardPath } from '@/lib/routing';
 
 interface SetupViewProps {
   detail: GuildDetail;
@@ -100,22 +101,25 @@ export function SetupView({
     detail.botAccess.hasAdministratorGrant !== true;
 
   const isUnavailable = detail.botAccess.installationStatus === 'unavailable';
-  const isNotInstalled = detail.botAccess.installationStatus === 'not_installed';
-  const isInstalled = detail.botAccess.installationStatus === 'installed';
-  const isPermissionsHealthy =
-    isInstalled && detail.guild.diagnosticStatus === 'healthy';
-  const isMissingPermissions =
-    isInstalled && detail.guild.diagnosticStatus === 'missing_permissions';
-  const hierarchy = detail.botAccess.roleHierarchy;
-  const rolesAboveBot = hierarchy?.rolesAboveBot;
-  const cannotEnableDiagnostics = !detail.module.enabled && detail.botAccess.hasAdministratorGrant !== true;
-
   const lastSuccessfulCheck = detail.botAccess.lastSuccessfulCheckAt;
-  const isCheckStale =
-    isUnavailable ||
+  const isCheckStale = isUnavailable ||
     detail.botAccess.installationStatus === 'unknown' ||
-    (lastSuccessfulCheck !== null &&
-      lastSuccessfulCheck !== detail.botAccess.checkedAt);
+    (detail.botAccess.installationStatus === 'installed' && lastSuccessfulCheck === null) ||
+    (lastSuccessfulCheck !== null && lastSuccessfulCheck !== detail.botAccess.checkedAt);
+  const botCheckNextStep = detail.attention.find((notice) =>
+    notice.id === 'discord-unavailable' || notice.id === 'bot-token-unconfigured',
+  )?.nextStep ?? 'Run a check again before relying on current bot access.';
+  const isNotInstalled = !isCheckStale && detail.botAccess.installationStatus === 'not_installed';
+  const isInstalled = !isCheckStale && detail.botAccess.installationStatus === 'installed';
+  const isPermissionsHealthy =
+    isInstalled && detail.botAccess.hasAdministratorGrant === true;
+  const isMissingPermissions =
+    isInstalled && detail.botAccess.hasAdministratorGrant === false;
+  const hierarchy = isInstalled ? detail.botAccess.roleHierarchy : undefined;
+  const rolesAboveBot = hierarchy?.rolesAboveBot;
+  const authorityUnavailable = detail.userAuthority.reason === 'unavailable';
+  const hasAuthority = !authorityUnavailable && detail.userAuthority.authorized;
+  const cannotEnableDiagnostics = !detail.module.enabled && !isPermissionsHealthy;
 
   return (
     <div className="space-y-6">
@@ -129,7 +133,7 @@ export function SetupView({
             <span className="font-medium text-foreground">{detail.guild.name}</span>.
           </p>
           <p className="text-sm font-normal text-muted-foreground">
-            Last successful check:{' '}
+            Last verified bot check:{' '}
             <span className="tabular-nums text-foreground">
               {lastSuccessfulCheck
                 ? formatLocalTime(lastSuccessfulCheck, isFixture)
@@ -186,15 +190,16 @@ export function SetupView({
           <AlertTitle className="text-[17px] leading-[1.35] font-semibold">
             {isUnavailable
               ? 'Latest Discord check was unavailable'
-              : 'Current installation state may be stale'}
+              : 'Current bot access is not verified'}
           </AlertTitle>
           <AlertDescription className="mt-1 space-y-1 text-sm font-normal leading-relaxed text-muted-foreground">
-            <p>{detail.botAccess.summary}</p>
+            <p>Installation, Administrator, and role position are not confirmed by the latest check.</p>
             <p className="text-[13px] tabular-nums">
               {lastSuccessfulCheck
-                ? `Showing the last verified check from ${formatLocalTime(lastSuccessfulCheck, isFixture)}. Failed or rate-limited attempts never count as verified checks.`
+                ? `The last verified check was ${formatLocalTime(lastSuccessfulCheck, isFixture)}.`
                 : 'No successful check has been recorded for this server yet.'}
             </p>
+            <p>{botCheckNextStep}</p>
           </AlertDescription>
         </Alert>
       ) : null}
@@ -211,7 +216,7 @@ export function SetupView({
             What needs doing
           </h2>
           <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-            Complete each step in order so Intendant can inspect roles and respond to checks on {detail.guild.name}.
+            Check account and bot access first. Role order applies to role management; Diagnostics is optional.
           </p>
         </div>
         <Separator />
@@ -225,21 +230,23 @@ export function SetupView({
                   1. Account can manage this server
                 </span>
                 <StatusBadge
-                  tone={detail.userAuthority.authorized ? 'success' : 'danger'}
+                  tone={hasAuthority ? 'success' : authorityUnavailable ? 'unknown' : 'danger'}
                   label={
-                    detail.userAuthority.authorized
+                    hasAuthority || authorityUnavailable
                       ? authorityLabel(detail.userAuthority.reason)
                       : 'Not authorized'
                   }
                 />
               </div>
               <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-                {detail.userAuthority.authorized
+                {hasAuthority
                   ? `Verified directly with Discord (${authorityLabel(detail.userAuthority.reason)}).`
-                  : 'Next step: ask a Server Owner to grant you Administrator or Manage Server in Discord, then click Refresh servers.'}
+                  : authorityUnavailable
+                    ? 'Discord did not confirm your current access. Refresh servers to check again.'
+                    : 'Next step: ask a Server Owner to grant you Administrator or Manage Server in Discord, then click Refresh servers.'}
               </p>
             </div>
-            {detail.userAuthority.authorized ? (
+            {hasAuthority ? (
               <CheckCircle2
                 className="hidden size-4 shrink-0 text-[var(--status-success-fg)] sm:block sm:mt-0.5"
                 aria-hidden="true"
@@ -298,7 +305,7 @@ export function SetupView({
               ) : null}
             </div>
 
-            {(isNotInstalled || isMissingPermissions) ? (
+            {hasAuthority && (isNotInstalled || isMissingPermissions) ? (
               <div className="flex flex-col gap-3 rounded-md border border-border bg-muted/30 p-3.5">
                 <div className="flex flex-wrap items-center gap-2">
                   {safeAdminInviteUrl ? (
@@ -415,15 +422,15 @@ export function SetupView({
                 </p>
               ) : hierarchy ? (
                 <p className="text-sm leading-relaxed text-muted-foreground">
-                  In Discord, open Server Settings → Roles. Ask the server owner to move {hierarchy.highestBotRoleName} above {hierarchy.highestServerRoleName} and save. Intendant will check again when you return.
+                  In Discord, open Server Settings → Roles. Intendant cannot manage roles at or above {hierarchy.highestBotRoleName}. If it needs to manage those roles, ask the server owner to move {hierarchy.highestBotRoleName} above {hierarchy.highestServerRoleName} and save. Intendant will check again when you return.
                 </p>
               ) : (
                 <p className="text-sm text-muted-foreground">
-                  {isInstalled ? 'Discord hasn’t verified Intendant’s role position yet.' : 'Install Intendant before checking its role position.'}
+                  {isNotInstalled ? 'Install Intendant before checking its role position.' : 'Discord has not verified the bot’s role position yet.'}
                 </p>
               )}
             </div>
-            {!isFixture && hierarchy && hierarchy.rolesAboveBot > 0 ? (
+            {hasAuthority && !isFixture && hierarchy && hierarchy.rolesAboveBot > 0 ? (
               <Button variant="outline" size="sm" className="w-fit shrink-0" asChild>
                 <a
                   href={`https://discord.com/channels/${detail.guild.id}`}
@@ -456,7 +463,7 @@ export function SetupView({
                 />
               </div>
               <p id="diagnostics-toggle-description" className="text-sm font-normal leading-relaxed text-muted-foreground">
-                {detail.module.enabled
+                {!hasAuthority ? 'Confirm your Discord server access to change this setting.' : detail.module.enabled
                   ? (
                       <>
                         Active: <code className="font-mono text-[13px]">/intendant check</code> and dashboard checks inspect bot permissions.
@@ -489,13 +496,34 @@ export function SetupView({
                 id="diagnostics-toggle"
                 aria-describedby="diagnostics-toggle-description"
                 checked={detail.module.enabled}
-                disabled={isToggling || isRefreshing || isFixture || cannotEnableDiagnostics}
+                disabled={isToggling || isRefreshing || isFixture || !hasAuthority || cannotEnableDiagnostics}
                 onCheckedChange={(checked) => onToggleDiagnostics(checked)}
               />
             </div>
           </li>
         </ol>
       </section>
+
+      {hasAuthority && detail.userAuthority.reason === 'owner' ? (
+        <section
+          aria-labelledby="announcement-delivery-heading"
+          className="flex flex-col gap-3 rounded-lg border border-border bg-card px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="space-y-1">
+            <h2 id="announcement-delivery-heading" className="text-[17px] font-semibold">
+              Announcement delivery
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              A successful bot check does not confirm delivery. Check event intake and channel delivery in Announcements.
+            </p>
+          </div>
+          <Button variant="outline" size="sm" className="w-fit shrink-0" asChild>
+            <a href={buildDashboardPath({ guildId: detail.guild.id, tab: 'announcements' })}>
+              Open Announcements
+            </a>
+          </Button>
+        </section>
+      ) : null}
 
       <section
         aria-labelledby="bot-permissions-heading"
@@ -509,14 +537,14 @@ export function SetupView({
             Bot permissions breakdown
           </h2>
           <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-            {detail.botAccess.channelScopeNote}
+            {isCheckStale ? 'Run a check to verify the bot’s current permissions.' : detail.botAccess.channelScopeNote}
           </p>
         </div>
         <Separator />
 
-        {detail.botAccess.permissions.length === 0 ? (
+        {isCheckStale || detail.botAccess.permissions.length === 0 ? (
           <div className="px-5 py-6 text-sm font-normal leading-relaxed text-muted-foreground">
-            {detail.botAccess.summary}
+            {isCheckStale ? 'No current permission results are available.' : detail.botAccess.summary}
           </div>
         ) : (
           <>

@@ -24,8 +24,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { IconBan, IconBolt, IconDoorEnter, IconDoorExit } from '@tabler/icons-react';
 
 type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null; disabled_artwork?: AnnouncementArtworkSettings | null };
-type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number };
-type Workspace = { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; intakeEnabled: boolean; receiverConfigured?: boolean; gatewayStatus?: { ready: boolean; reason: string }; dispatchEnabled: boolean; moreDeliveries?: boolean };
+type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number; attempted_at?: number | null; attempt_count?: number };
+type Workspace = { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; intakeEnabled: boolean; receiverConfigured?: boolean; receiverMode?: 'managed' | 'external' | 'none'; gatewayStatus?: { ready: boolean; reason: string }; dispatchEnabled: boolean; dispatchBlockReason?: 'disabled' | 'outside_managed_guild' | null; moreDeliveries?: boolean };
 type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channelsStatus'|'channelsNote'> & {
   guild:{id:string;name:string}; availableChannels:(DestinationChannelOption & {privateForEveryone?:boolean})[];
 };
@@ -38,6 +38,65 @@ const eventInfo = {
   boost: { icon: IconBolt, label: 'Boost', description: 'Thank a member when they start boosting the server.' },
   ban: { icon: IconBan, label: 'Ban', description: 'Notify moderators when a member is banned.' },
 } as const;
+const deliveryOutcomes: Record<string, { label: string; detail: string }> = {
+  pending: { label: 'Queued', detail: 'Waiting for the dispatcher. Discord has not confirmed a message.' },
+  sending: { label: 'Sending', detail: 'The dispatcher is attempting delivery. Discord has not confirmed a message.' },
+  sent: { label: 'Sent', detail: 'Discord accepted this message.' },
+  failed: { label: 'Failed', detail: 'Delivery failed. Check the reason below.' },
+  cancelled: { label: 'Cancelled', detail: 'This queued delivery was stopped before a post was confirmed.' },
+  ambiguous: { label: 'Outcome unknown', detail: 'Discord may have received this message. Check the channel before sending again.' },
+};
+const deliveryReasons: Record<string, string> = {
+  DISCORD_RATE_LIMITED: 'Discord temporarily rate-limited delivery.',
+  SEND_INTERRUPTED: 'Delivery was interrupted before the result could be recorded.',
+  RULE_CHANGED: 'The rule or event intake changed before the message could be sent.',
+  RULE_DISABLED: 'The announcement was turned off.',
+  RULE_UPDATED: 'The announcement was edited after this delivery was queued.',
+  EVENT_EXPIRED: 'The event became too old to post.',
+  DESTINATION_OR_OWNER_CHANGED: 'The owner or channel permissions changed.',
+  INVALID_OR_UNSUPPORTED_MESSAGE: 'The saved message could not be prepared.',
+  ARTWORK_RENDER_FAILED: 'The banner could not be rendered or a required image was unavailable.',
+};
+
+function describeGateway(workspace: Workspace) {
+  const status=workspace.gatewayStatus;
+  if (!status) return { label: 'Not verified', note: workspace.receiverConfigured === false ? 'Configure the event receiver before checking the connection.' : workspace.receiverMode==='external' ? 'Intendant does not verify the external receiver’s Gateway connection here.' : 'This workspace did not report an active Gateway connection.' };
+  if (status.ready) return { label: 'Connected', note: '' };
+  const reason=status.reason;
+  if (reason === 'no_enabled_rules') return { label: 'Idle', note: 'The receiver is waiting for an enabled announcement.' };
+  if (/^(?:gateway|socket)_close_4014$/.test(reason)) return { label: 'Intent rejected', note: 'Check Server Members Intent in the Discord Developer Portal.' };
+  if (/^(?:gateway|socket)_close_4004$/.test(reason)) return { label: 'Credentials rejected', note: 'Ask the Intendant operator to check the bot credentials.' };
+  if (reason === 'receiver_unreachable') return { label: 'Unavailable', note: 'Intendant could not check the Gateway. Refresh to try again.' };
+  if (reason === 'configuration_missing') return { label: 'Not configured', note: 'Ask the Intendant operator to configure the Gateway.' };
+  if (/^(?:starting|connecting|receiver_retry|socket_open(?:ing)?|socket_waiting_for_.*|identify_cooldown)$/.test(reason)) return { label: 'Connecting', note: 'Discord has not confirmed an active Gateway session yet.' };
+  return { label: 'Disconnected', note: 'Intendant has not confirmed an active Gateway session.' };
+}
+
+function DeliveryReadiness({ workspace, fixture, checking, stale, checkedAt, onRefresh }: { workspace: Workspace; fixture: boolean; checking: boolean; stale: boolean; checkedAt?: number; onRefresh: () => void }) {
+  const gateway=describeGateway(workspace);
+  const paused=workspace.receiverConfigured===false || !workspace.intakeEnabled || !workspace.dispatchEnabled;
+  const status=fixture ? 'Preview fixture' : stale ? 'Readiness check failed' : checking ? 'Checking delivery' : paused ? 'Delivery paused' : workspace.gatewayStatus?.ready && workspace.receiverConfigured===true ? 'Delivery infrastructure ready' : 'Delivery connection not confirmed';
+  const steps=[
+    { name:'Event receiver', value:workspace.receiverMode==='managed'?'Managed':workspace.receiverMode==='external'?'External':workspace.receiverConfigured===true?'Configured':workspace.receiverConfigured===false?'Not configured':'Not verified' },
+    { name:'Discord Gateway', value:gateway.label },
+    { name:'Server event intake', value:workspace.intakeEnabled?'On':'Off' },
+    { name:'Announcement dispatcher', value:workspace.dispatchEnabled?'On':workspace.dispatchBlockReason==='outside_managed_guild'?'Not enabled for this server':'Off' },
+  ];
+  return <section className="min-w-0 rounded-xl border border-border bg-card px-4 py-3" aria-label="Delivery readiness" aria-busy={checking}>
+    <div className="flex flex-wrap items-start justify-between gap-2">
+      <div className="min-w-0 space-y-1">
+        <h2 className="text-sm font-medium" role="status">{status}</h2>
+        <p className="text-xs text-muted-foreground">{fixture ? 'Settings and previews here cannot send Discord messages.' : stale ? 'Showing the last successful check. Refresh to verify the current state.' : 'Saving or previewing does not send a message. Enabled saved rules only post when an eligible Discord event arrives.'}</p>
+      </div>
+      {!fixture && <Button variant="outline" size="sm" type="button" disabled={checking} onClick={onRefresh}>Refresh delivery status</Button>}
+    </div>
+    <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-4">
+      {steps.map(step=><div key={step.name} className="min-w-0"><dt className="text-xs text-muted-foreground">{step.name}</dt><dd className="text-sm font-medium">{step.value}</dd></div>)}
+    </dl>
+    {!fixture && !stale && gateway.note && <p className="mt-2 text-xs text-muted-foreground">{gateway.note}</p>}
+    {!fixture && checkedAt!==undefined && <p className="mt-2 text-xs text-muted-foreground">Last checked <time dateTime={new Date(checkedAt).toISOString()}>{new Date(checkedAt).toLocaleString('en-US')}</time></p>}
+  </section>;
+}
 function bannerTypePreset(style:'name'|'eyebrow'|'event'):Partial<AnnouncementArtworkSettings>{
   const primary={...bannerTextDefaults,fontSize:54,fontWeight:900,leading:100};
   const secondary={...bannerTextDefaults,fontSize:20,fontWeight:700,leading:100,casing:'uppercase' as const,tracking:1};
@@ -61,6 +120,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const [kind, setKind] = useState<BannerEvent>(() => { try { const key = sessionStorage.getItem(tabKey); return isBannerEvent(key) ? key : 'join'; } catch { return 'join'; } });
   const [historyPage, setHistoryPage] = useState(0);
   const [workspace, setWorkspace] = useState<Workspace>();
+  const [checkedAt, setCheckedAt] = useState<number>();
   const [resources, setResources] = useState<AnnouncementResources>();
   const [drafts, setDrafts] = useState<Partial<Record<BannerEvent, Draft>>>({});
   const [artHistory, setArtHistory] = useState<Partial<Record<BannerEvent,{undo:AnnouncementArtworkSettings[];redo:AnnouncementArtworkSettings[]}>>>({});
@@ -200,7 +260,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         }
         result = await response.json() as Workspace;
       }
-      if (current()) setWorkspace(result);
+      if (current()) { setWorkspace(result); setCheckedAt(Date.now()); }
     } catch (err) {
       if (current()) setLoadError(err instanceof Error ? err.message : 'Could not load announcements.');
     } finally { if (current()) setPaging(false); }
@@ -334,26 +394,11 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const bgAsset=artworkDraft.backgroundImage;
   const bgImageUrl=bgAsset?(assetUrls[bgAsset.assetId]??resources?.mediaAssets.find(a=>a.id===bgAsset.assetId)?.previewUrl??
     '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(bgAsset.assetId)+'/content'):undefined;
-  const deliveryBlockers = workspace ? [
-    workspace.receiverConfigured === false ? 'The Discord event receiver is unconfigured.' : '',
-    workspace.gatewayStatus && !workspace.gatewayStatus.ready ? (
-      workspace.gatewayStatus.reason === 'gateway_close_4014' ? 'Discord rejected member events. Enable Server Members Intent in the Discord Developer Portal.' :
-      workspace.gatewayStatus.reason === 'gateway_close_4004' ? 'Discord rejected the bot credentials.' :
-      'The Discord event receiver is not connected yet.'
-    ) : '',
-    !workspace.intakeEnabled ? 'Event intake is off for this server.' : '',
-    !workspace.dispatchEnabled ? 'The announcement dispatcher is off.' : '',
-  ].filter(Boolean) : [];
   if (!owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
   return <main className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 md:p-6 2xl:px-8">
     <header className="flex flex-col gap-1"><h1 className="text-2xl font-semibold tracking-tight">Announcements</h1><p className="text-sm text-muted-foreground">Automatic Discord messages for member events.</p></header>
     {(loadError || channelError) && <Alert role="alert"><AlertDescription className="flex flex-wrap items-center gap-2">{loadError || channelError}<Button variant="outline" size="sm" onClick={() => refresh(n => n + 1)}>Retry</Button></AlertDescription></Alert>}
-    {workspace && <Alert role="status"><AlertDescription>
-      {deliveryBlockers.length > 0 ? <>
-        <span className="font-medium text-foreground">Delivery paused.</span> {deliveryBlockers.join(' ')}
-        {' '}You can save and preview while the Intendant operator checks the receiver and delivery schedule.
-      </> : 'Delivery settings are enabled. Check Recent delivery activity for confirmed Discord posts.'}
-    </AlertDescription></Alert>}
+    {workspace && <DeliveryReadiness workspace={workspace} fixture={adapter.mode==='fixture'} checking={paging} stale={Boolean(loadError)} checkedAt={checkedAt} onRefresh={()=>refresh(n=>n+1)}/>}
     {!workspace ? !loadError && <section className="grid gap-4" aria-label="Loading announcements"><Skeleton className="h-10 w-full" /><Skeleton className="h-48 w-full" /></section> :
     <Tabs value={kind} onValueChange={selectEvent} className="w-full min-w-0 gap-4">
       <TabsList aria-label="Announcement types" variant="line" className="grid h-auto w-full max-w-full grid-cols-4 border-b px-0 pb-1">
@@ -374,6 +419,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
             {draft.enabled?'On':'Off'}
           </label>
         </CardHeader><CardContent className="grid gap-2">
+          <p className="text-xs text-muted-foreground">Saved rule: {saved ? (baseline.enabled ? 'On' : 'Off') : 'Not created'}{dirty ? '. Save changes to update the rule Discord events use.' : '.'}</p>
           <StudioSelect className="max-w-xl" label="Destination" disabled={!resources||resources.channelsStatus!=='available'||working}
             value={channelId} onChange={channelId=>update({channelId})}
             placeholder={resources?.channelsStatus==='available'?(destinations.length?'Choose a channel':kind==='ban'?'No eligible private channels':'No writable channels'):resources?'Channels unavailable':'Loading channels'}
@@ -610,12 +656,25 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     </Tabs>}
     {workspace&&<details className="rounded-lg border border-border p-3">
       <summary className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
-      <div className="mt-3 grid gap-2" aria-busy={paging}>{workspace.recentDeliveries.length ? workspace.recentDeliveries.map(d=><div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
-        <p className="font-medium capitalize">{d.status.replaceAll('_',' ')} <span className="font-normal text-muted-foreground">· {new Date(d.queued_at).toLocaleString('en-US')}</span></p>
-        <p className="text-xs text-muted-foreground">{channels.find(candidate=>candidate.id===d.channel_id)?.name ? '#'+channels.find(candidate=>candidate.id===d.channel_id)?.name : 'Channel '+d.channel_id}</p>
-        {d.discord_message_id && <a className="w-fit text-xs underline underline-offset-4" href={'https://discord.com/channels/'+guildId+'/'+d.channel_id+'/'+d.discord_message_id} target="_blank" rel="noreferrer">Open Discord message</a>}
-        {d.error_code && <p className="break-all text-xs text-muted-foreground">{d.error_code}</p>}
-      </div>) : <p className="text-sm text-muted-foreground">No delivery receipts yet.</p>}
+      <div className="mt-3 grid gap-2" aria-busy={paging}>{workspace.recentDeliveries.length ? workspace.recentDeliveries.map(d=>{
+        const event=d.rule_id.startsWith('announcement-')?d.rule_id.slice('announcement-'.length):'';
+        const label=isBannerEvent(event)?eventInfo[event].label:'Announcement';
+        const messageId=d.discord_message_id;
+        const hasDiscordReceipt=typeof messageId==='string' && /^\d{17,20}$/.test(messageId);
+        const outcome=d.status==='sent' && !hasDiscordReceipt
+          ? { label:'Receipt not verified', detail:'This entry is marked sent but has no valid Discord message ID.' }
+          : Object.hasOwn(deliveryOutcomes,d.status)?deliveryOutcomes[d.status]:{ label: 'Unrecognized status', detail: 'No delivery result can be confirmed from this status.' };
+        const channelName=resources?.availableChannels.find(candidate=>candidate.id===d.channel_id)?.name;
+        const reason=d.error_code&&Object.hasOwn(deliveryReasons,d.error_code)?deliveryReasons[d.error_code]:null;
+        return <div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
+          <p className="font-medium">{label} · {outcome.label}</p>
+          <p className="text-xs text-muted-foreground">{channelName?'#'+channelName:'Channel '+d.channel_id} · Queued {new Date(d.queued_at).toLocaleString('en-US')}</p>
+          {d.attempted_at!=null && <p className="text-xs text-muted-foreground">Last attempt {new Date(d.attempted_at).toLocaleString('en-US')}{d.attempt_count ? ' · '+d.attempt_count+' '+(d.attempt_count===1?'attempt':'attempts') : ''}</p>}
+          <p className="text-xs text-muted-foreground">{outcome.detail}{reason?' '+reason:''}</p>
+          {adapter.mode!=='fixture' && d.status==='sent' && hasDiscordReceipt && <a className="w-fit text-xs underline underline-offset-4" href={'https://discord.com/channels/'+guildId+'/'+d.channel_id+'/'+messageId} target="_blank" rel="noreferrer">Open Discord message</a>}
+          {d.error_code && <p className="break-all text-xs text-muted-foreground">Code: {d.error_code}</p>}
+        </div>;
+      }) : <p className="text-sm text-muted-foreground">No delivery receipts yet. Saving and previewing do not create a receipt.</p>}
       {(historyPage>0||workspace.moreDeliveries)&&<nav aria-label="Delivery history pagination" className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" size="sm" disabled={paging||historyPage===0} onClick={()=>setHistoryPage(page=>page-1)}>Previous</Button>
         <span className="text-xs tabular-nums">Page {historyPage+1}</span>

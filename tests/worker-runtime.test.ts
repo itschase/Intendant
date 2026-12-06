@@ -1084,6 +1084,48 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     }
   });
 
+  it('reports announcement receiver mode and dispatcher scope without claiming external receiver health', async () => {
+    const owner = await signInUser('code-user-a');
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const url = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/announcements';
+    const headers = { Cookie: owner.sessionCookie };
+    const workspace = async (config: Env) => {
+      const result = await handler.fetch(new Request(url, { headers }), config);
+      expect(result.status).toBe(200);
+      return await result.json();
+    };
+    const health = vi.fn(async () => ({ ready: true, reason: 'connected' }));
+    const getByName = vi.fn(() => ({ health }));
+    const receiver = { getByName } as unknown as Env['ANNOUNCEMENT_GATEWAY'];
+
+    expect(await workspace(env)).toMatchObject({
+      receiverMode: 'none', receiverConfigured: false, intakeEnabled: false,
+      dispatchEnabled: false, dispatchBlockReason: 'disabled',
+    });
+    const externallyConfigured = { ...env, COMMUNITY_INGEST_ROOT: 'synthetic-community-ingest-test-configuration' };
+    expect(await workspace(externallyConfigured)).toMatchObject({
+      receiverMode: 'external', receiverConfigured: true, intakeEnabled: false,
+      dispatchEnabled: false, dispatchBlockReason: 'disabled',
+    });
+
+    const outside = await workspace({ ...externallyConfigured, ANNOUNCEMENT_GATEWAY: receiver,
+      COMMUNITY_GATEWAY_GUILD_ID: BIRCH_ID, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true' });
+    expect(outside).toMatchObject({
+      receiverMode: 'external', receiverConfigured: true, dispatchEnabled: false, dispatchBlockReason: 'outside_managed_guild',
+    });
+    expect(outside).not.toHaveProperty('gatewayStatus');
+    expect(getByName).not.toHaveBeenCalled();
+
+    expect(await workspace({ ...externallyConfigured, ANNOUNCEMENT_GATEWAY: receiver,
+      COMMUNITY_GATEWAY_GUILD_ID: ALDER_ID, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true' })).toMatchObject({
+      receiverMode: 'managed', receiverConfigured: true, intakeEnabled: false, gatewayStatus: { ready: true },
+      dispatchEnabled: true, dispatchBlockReason: null,
+    });
+    expect(getByName).toHaveBeenCalledOnce();
+    expect(health).toHaveBeenCalledOnce();
+    expect(channelMessagePostCount).toBe(0);
+  });
+
   it('reports malformed Discord success as uncertain without retrying the multipart send', async () => {
     const fetcher = vi.fn(async () => new Response('<incomplete response>', { status: 200 }));
     const result = await createDiscordBotMessage(env, {
@@ -1213,7 +1255,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(channelMessagePostCount).toBe(1);
     const history = await handler.fetch(new Request(announcementsUrl, { headers: ownerHeaders }), activeEnv);
     expect(history.status).toBe(200);
-    expect(await history.json()).toMatchObject({ recentDeliveries: [{ status: 'ambiguous' }] });
+    expect(await history.json()).toMatchObject({ recentDeliveries: [{
+      status: 'ambiguous', attempt_count: 1, attempted_at: nowMs + 1, error_code: 'SEND_INTERRUPTED',
+    }] });
     const preview = await handler.fetch(new Request(announcementsUrl, { method: 'POST', headers: ownerHeaders,
       body: JSON.stringify({ preview: true, name: 'Welcome', artwork: { width: 320, height: 180, layout: 'left',
         background: '#20232b', foreground: '#f6f7fb', accent: '#3f5678' } }),
