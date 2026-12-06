@@ -29,26 +29,37 @@ export class FakeAdapter {
   #clock;
   #outage;
   #rateLimit;
+  #perServerRateLimit;
   calls = [];
 
-  constructor({ clock, outage = [], rateLimit = null }) {
+  constructor({ clock, outage = [], rateLimit = null, perServerRateLimit = null }) {
     this.#clock = clock;
     this.#outage = outage;
     this.#rateLimit = rateLimit;
+    this.#perServerRateLimit = perServerRateLimit;
   }
 
   async apply(event) {
     const timestamp = this.#clock.now();
-    const call = { id: event.id, timestamp };
+    const serverId = event.serverId ?? 'default';
+    const call = { id: event.id, serverId, timestamp };
     this.calls.push(call);
 
     if (this.#outage.some(([from, through]) => timestamp >= from && timestamp < through)) {
       return { status: 'outage' };
     }
 
+    if (this.#perServerRateLimit) {
+      const window = Math.floor(timestamp / this.#perServerRateLimit.windowMs);
+      const callsInWindow = this.calls.filter(c => c.serverId === serverId && Math.floor(c.timestamp / this.#perServerRateLimit.windowMs) === window).length;
+      if (callsInWindow > this.#perServerRateLimit.maxCalls) {
+        return { status: 'rate_limited' };
+      }
+    }
+
     if (this.#rateLimit) {
       const window = Math.floor(timestamp / this.#rateLimit.windowMs);
-      const callsInWindow = this.calls.filter(call => Math.floor(call.timestamp / this.#rateLimit.windowMs) === window).length;
+      const callsInWindow = this.calls.filter(c => Math.floor(c.timestamp / this.#rateLimit.windowMs) === window).length;
       if (callsInWindow > this.#rateLimit.maxCalls) {
         return { status: 'rate_limited' };
       }
@@ -78,20 +89,41 @@ export async function replay(events, {
     cfDurationMs: 0,
     modeledEstimateUsd: 0,
     budgetFailures: 0,
+    perServer: {},
   };
 
   const sorted = [...events].sort((left, right) => left.at - right.at || left.id.localeCompare(right.id));
 
   for (const event of sorted) {
     clock.advanceTo(event.at);
+    const serverId = event.serverId ?? 'default';
+    if (!counts.perServer[serverId]) {
+      counts.perServer[serverId] = {
+        scheduled: 0,
+        requests: 0,
+        applied: 0,
+        rateLimited: 0,
+        outages: 0,
+        duplicates: 0,
+        retries: 0,
+        backlog: 0,
+        modeledRows: 0,
+        cfDurationMs: 0,
+      };
+    }
+    counts.perServer[serverId].scheduled += 1;
 
-    if (status.get(event.id) === 'applied') {
+    const eventKey = `${serverId}:${event.id}`;
+
+    if (status.get(eventKey) === 'applied') {
       counts.duplicates += 1;
+      counts.perServer[serverId].duplicates += 1;
       continue;
     }
 
-    if (status.has(event.id)) {
+    if (status.has(eventKey)) {
       counts.retries += 1;
+      counts.perServer[serverId].retries += 1;
     }
 
     if (counts.requests >= maxOperations) {
@@ -100,18 +132,27 @@ export async function replay(events, {
     }
 
     counts.requests += 1;
-    // Simulate Cloudflare Durable Object: 50ms wall time per request.
     counts.cfDurationMs += 50;
+    counts.perServer[serverId].requests += 1;
+    counts.perServer[serverId].cfDurationMs += 50;
 
     const result = await adapter.apply(event);
     if (result.status === 'applied') {
       counts.applied += 1;
       counts.modeledRows += 1;
-      status.set(event.id, 'applied');
+      status.set(eventKey, 'applied');
+      counts.perServer[serverId].applied += 1;
+      counts.perServer[serverId].modeledRows += 1;
     } else {
-      status.set(event.id, 'failed');
-      if (result.status === 'rate_limited') counts.rateLimited += 1;
-      if (result.status === 'outage') counts.outages += 1;
+      status.set(eventKey, 'failed');
+      if (result.status === 'rate_limited') {
+        counts.rateLimited += 1;
+        counts.perServer[serverId].rateLimited += 1;
+      }
+      if (result.status === 'outage') {
+        counts.outages += 1;
+        counts.perServer[serverId].outages += 1;
+      }
     }
   }
 
@@ -119,16 +160,19 @@ export async function replay(events, {
     clock.advanceTo(until);
   }
 
-  const allIds = new Set(events.map(e => e.id));
-  for (const id of allIds) {
-    if (status.get(id) !== 'applied') {
+  // Calculate backlogs per server and globally
+  const allEventKeys = new Set(events.map(e => `${e.serverId ?? 'default'}:${e.id}`));
+  for (const eventKey of allEventKeys) {
+    const [serverId] = eventKey.split(':');
+    if (status.get(eventKey) !== 'applied') {
       counts.backlog += 1;
+      if (counts.perServer[serverId]) {
+        counts.perServer[serverId].backlog += 1;
+      }
     }
   }
 
   // Modeled estimates based on Cloudflare Workers/DO pricing assumptions:
-  // $0.15/1M requests + $12.50/1M GB-s (DOs metered at 128MB baseline).
-  // 50ms at 128MB = 0.0064 GB-s per request.
   const requestCost = (counts.requests / 1_000_000) * 0.15;
   const durationCost = (counts.requests * 0.0064 / 1_000_000) * 12.50;
   counts.modeledEstimateUsd = Number((requestCost + durationCost).toFixed(8));
@@ -158,6 +202,29 @@ export function scenarioEvents(name) {
         { id: 'retry-1', at: 1_000 },
         { id: 'new-1', at: 1_100 },
       ];
+    case 'fairness-backpressure':
+      return [
+        // Noisy server generates many burst events at t=0
+        ...Array.from({ length: 10 }, (_, i) => ({ id: `noisy-${i + 1}`, serverId: 'server-noisy', at: 0 })),
+        // Unrelated quiet server generates events at t=0 and t=100
+        { id: 'quiet-1', serverId: 'server-quiet', at: 0 },
+        { id: 'quiet-2', serverId: 'server-quiet', at: 100 },
+      ];
+    case 'order-independence':
+      return [
+        { id: 'ev-b', at: 10 },
+        { id: 'ev-a', at: 0 },
+      ];
+    case 'cross-server-duplicates':
+      return [
+        { id: 'shared-id', serverId: 'server-alpha', at: 0 },
+        { id: 'shared-id', serverId: 'server-beta', at: 10 },
+      ];
+    case 'skewed-burst':
+      return [
+        ...Array.from({ length: 5 }, (_, i) => ({ id: `heavy-${i}`, serverId: 'server-heavy', at: i })),
+        { id: 'light-1', serverId: 'server-light', at: 2 },
+      ];
     default:
       throw new Error(`unknown scenario: ${name}`);
   }
@@ -165,9 +232,14 @@ export function scenarioEvents(name) {
 
 export async function runScenario(name, options = {}) {
   const clock = new DeterministicClock();
+  let perServerRateLimit = options.perServerRateLimit ?? null;
+  if (name === 'fairness-backpressure' && !perServerRateLimit) {
+    perServerRateLimit = { maxCalls: 2, windowMs: 1_000 };
+  }
   const adapter = new FakeAdapter({
     clock,
     rateLimit: options.rateLimit ?? (name === 'burst' ? { maxCalls: 3, windowMs: 1_000 } : null),
+    perServerRateLimit,
     outage: options.outage ?? (name === 'outage-recovery' ? [[0, 500]] : []),
   });
   const result = await replay(scenarioEvents(name), {
@@ -179,4 +251,4 @@ export async function runScenario(name, options = {}) {
   return { scenario: name, ...result };
 }
 
-export const scenarioNames = ['idle', 'idle-gap', 'burst', 'duplicates', 'outage-recovery'];
+export const scenarioNames = ['idle', 'idle-gap', 'burst', 'duplicates', 'outage-recovery', 'fairness-backpressure', 'order-independence', 'cross-server-duplicates', 'skewed-burst'];

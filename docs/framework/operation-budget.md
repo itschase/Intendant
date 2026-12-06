@@ -9,6 +9,10 @@ The offline operation-budget replay harness provides a deterministic simulation 
 - **Burst**: Rapid event bursts that trigger bucketed rate limitations when exceeding single-window maximums.
 - **Duplicates**: Replayed event payload streams containing duplicate event identifiers. Unique event processing occurs once.
 - **Outage & Recovery**: Temporary delivery failure periods where events record outage status until recovery timestamps.
+- **Fairness / Backpressure**: A noisy synthetic server is burst-fed against a per-server quota; an unrelated quiet server must still be able to apply its work in the same window, proving one server cannot starve another.
+- **Order Independence**: The same fixture events supplied in different scheduling orders must produce identical per-server and global outcomes.
+- **Cross-Server Duplicates**: Duplicate event IDs that appear under different server scopes are treated as distinct work, not duplicates.
+- **Skewed Burst**: A heavy server is backpressured to its per-server quota while a light server in the same window remains unaffected.
 
 ## Metrics & Assumptions
 
@@ -16,6 +20,14 @@ All modeled metrics (`modeledRows`, `cfDurationMs`, `modeledEstimateUsd`) are de
 
 - `cfDurationMs` is a simulated Durable Object wall-time assumption.
 - `modeledEstimateUsd` is a derived cost estimate under the above assumptions.
+
+### Per-server metrics
+
+Every global counter is mirrored into `counts.perServer[<serverId>]`, so quota pressure, backlog and recovery transitions are measured **separately per server**. A noisy server's rate-limited work is charged only to that server's counters; an unrelated server's outcomes are read from its own entry. Events without an explicit `serverId` fall back to a single `default` server, preserving the legacy single-scope behavior.
+
+### Simulation vs. measured usage
+
+The harness reports only simulated, assumption-driven figures. Nothing it prints is measured Cloudflare usage: no Durable Object duration meter, request meter, or billing data is read or implied. To correlate a replay with real usage, treat its modeled values as hypotheses and compare them against a separate, operator-collected measurement of the deployed class — they are deliberately not interchangeable.
 
 ## Budget Limits & Failures
 

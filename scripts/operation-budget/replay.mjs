@@ -27,6 +27,11 @@ try {
       console.log(`  Estimate:   $${report.counts.modeledEstimateUsd.toFixed(8)} (pricing assumption)`);
       if (report.counts.rateLimited) console.log(`  Rate Limit: ${report.counts.rateLimited}`);
       if (report.counts.outages)     console.log(`  Outages:    ${report.counts.outages}`);
+      
+      for (const [serverId, s] of Object.entries(report.counts.perServer)) {
+        console.log(`  Server: ${serverId}`);
+        console.log(`    Applied: ${s.applied}, Backlog: ${s.backlog}`);
+      }
       console.log('');
     }
   }
