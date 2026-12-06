@@ -15,3 +15,4 @@
 - codex/scheduled-statistics-channels adds optional per-channel refresh schedules on top of codex/reaction-role-grants.
 - codex/announcement-artwork-layers adds custom positioning, layering and per-layer styles on top of codex/scheduled-statistics-channels.
 - codex/role-delivery-readback verifies current roles after uncertain join grants, without resending. codex/community-automation-release is the combined, non-deploying review branch.
+- codex/announcement-banner-studio is the per-event editor and personalized banner upgrade. It preserves existing rules and needs no new production migration.

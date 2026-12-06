@@ -1,3 +1,4 @@
+import { bannerProfile, type BannerProfile } from './announcement-profile';
 export const COMMUNITY_EVENT_KINDS = ['member_join', 'member_leave', 'member_update', 'ban_add', 'ban_remove'] as const;
 export type CommunityEventKind = typeof COMMUNITY_EVENT_KINDS[number];
 
@@ -9,6 +10,7 @@ export interface CommunityEvent {
   observedAt: number;
   sessionId: string;
   sequence: number;
+  profile?: BannerProfile;
   member: { displayName?: string; bot: boolean; pending: boolean | null; joinedAt: string | null; premiumSince: string | null; boostKnown: boolean } | null;
 }
 
@@ -37,6 +39,10 @@ export function isCommunityEvent(value: unknown): value is CommunityEvent {
       typeof event.sessionId !== 'string' || !/^[\w-]{1,128}$/.test(event.sessionId) ||
       typeof event.sequence !== 'number' || !Number.isSafeInteger(event.sequence) || event.sequence < 0 ||
       typeof event.observedAt !== 'number' || !Number.isSafeInteger(event.observedAt) || event.observedAt <= 0) return false;
+  if(event.profile !== undefined){
+    const raw=record(event.profile), clean=bannerProfile(event.profile) as Record<string,unknown>;
+    if(!raw||Object.entries(raw).some(([k,v])=>!Object.hasOwn(clean,k)||v!==clean[k]))return false;
+  }
   if (event.kind !== 'member_join' && event.kind !== 'member_update') return event.member === null;
   const member = record(event.member);
   return !!member && typeof member.bot === 'boolean' && typeof member.boostKnown === 'boolean' &&
@@ -57,6 +63,8 @@ export function normalizeCommunityDispatch(frame: unknown, sessionId: string, ob
 
   const event = {
     version: 1, guildId: data.guild_id, kind, subjectId: user.id, observedAt, sessionId, sequence: dispatch.s,
+    profile: bannerProfile({displayName:data.nick??user.global_name??user.username,username:user.username,
+      avatarHash:user.avatar,guildAvatarHash:data.avatar,discriminator:user.discriminator}),
     member: kind === 'member_join' || kind === 'member_update' ? {
       displayName: [data.nick, user.global_name, user.username].map(safeAnnouncementMemberName).find(Boolean),
       bot: user.bot === true,
@@ -66,7 +74,9 @@ export function normalizeCommunityDispatch(frame: unknown, sessionId: string, ob
       boostKnown: data.premium_since === null || instant(data.premium_since),
     } : null,
   };
-  return isCommunityEvent(event) ? event : null;
+  const {profile,...base} = event;
+  const result = Object.keys(profile).length ? event : base;
+  return isCommunityEvent(result) ? result : null;
 }
 
 export function communityEventKey(event: CommunityEvent): string {

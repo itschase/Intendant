@@ -4,7 +4,7 @@ import { defaultOptions } from '@jsquash/webp/meta.js';
 
 let encoder: Promise<WebPModule> | undefined;
 
-export async function encodeAnnouncementWebp(rows: Uint8Array, width: number, height: number): Promise<Uint8Array> {
+export async function encodeAnnouncementWebp(rows: Uint8Array, width: number, height: number, rgbaRows = false, photographic = false): Promise<Uint8Array> {
   // Import a compiled module instead of compiling downloaded bytes at request time.
   const module = await (encoder ??= createEncoder({
     noInitialRun: true,
@@ -18,19 +18,20 @@ export async function encodeAnnouncementWebp(rows: Uint8Array, width: number, he
     throw error;
   }));
   const pixels = new Uint8Array(width * height * 4);
-  const stride = width * 3 + 1;
+  const channels=rgbaRows?4:3;
+  const stride = width * channels + 1;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      const rgb = y * stride + 1 + x * 3;
+      const rgb = y * stride + 1 + x * channels;
       const rgba = (y * width + x) * 4;
       pixels[rgba] = rows[rgb];
       pixels[rgba + 1] = rows[rgb + 1];
       pixels[rgba + 2] = rows[rgb + 2];
-      pixels[rgba + 3] = 255;
+      pixels[rgba + 3] = rgbaRows?rows[rgb+3]:255;
     }
   }
   const result = module.encode(pixels, width, height, {
-    ...defaultOptions, method: 0, quality: 60, lossless: 1, thread_level: 0,
+    ...defaultOptions, method: 0, quality: photographic ? 87 : 60, lossless: photographic ? 0 : 1, alpha_quality:100, thread_level: 0,
   });
   if (!result || result.length < 16 || result.length > 512 * 1024 ||
       new TextDecoder().decode(result.subarray(0, 4)) !== 'RIFF' ||

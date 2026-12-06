@@ -754,6 +754,40 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     await db.prepare('DELETE FROM oauth_states').run();
   });
 
+  it('saves event-specific plain messages and uploaded canvas art, previews them without a Discord send, and toggles the saved event',async()=>{
+    const owner=await signInUser('code-user-a');
+    const app='https://staging.example.workers.dev',path=app+'/api/guilds/'+ALDER_ID+'/announcements';
+    const handler=createWorkerHandler({fetcher:mockFetcher,nowMs});
+    const headers={Cookie:owner.sessionCookie,Origin:app,'X-CSRF-Token':owner.csrfToken,'Content-Type':'application/json'};
+    const channel=ALDER_ID.slice(0,15)+'901';
+    const generated=await (await import('../worker/lib/announcement-artwork')).renderAnnouncementArtwork({
+      width:320,height:180,format:'png',layout:'text-only',background:'#26528a',foreground:'#ffffff',accent:'#111111',edge:'none',
+    },{title:''});
+    const upload=await handler.fetch(new Request(path+'?background=Fixture+image',{method:'POST',
+      headers:{...headers,'Content-Type':'image/png'},body:Uint8Array.from(generated.bytes)}),env);
+    expect(upload.status).toBe(201);
+    const {id}=await upload.json() as {id:string};
+    const art={width:320,height:180,format:'png',layout:'text-only',background:'#111111',foreground:'#ffffff',accent:'#222222',
+      backgroundImage:{assetId:id},canvasRadius:22};
+    const send=async(method:string,body:unknown)=>handler.fetch(new Request(path,{method,headers,body:JSON.stringify(body)}),env);
+    const saved=await send('POST',{kind:'boost',defaultEvent:true,name:'Boost',channelId:channel,inlineMessage:'Thanks {member.name}!',
+      enabled:false,artwork:art});
+    expect(saved.status).toBe(201);
+    expect(await saved.json()).toEqual({id:'announcement-boost'});
+    const preview=await send('POST',{preview:true,kind:'boost',name:'Boost',artwork:art});
+    expect(preview.status).toBe(200);expect(preview.headers.get('content-type')).toBe('image/png');
+    const pixels=await (await import('../worker/lib/announcement-png-input')).decodeBannerPng(new Uint8Array(await preview.arrayBuffer()));
+    expect(pixels?.rgba[3]).toBe(0);
+    expect([...pixels!.rgba.slice((20*320+20)*4,(20*320+20)*4+4)]).toEqual([38,82,138,255]);
+    expect((await send('PATCH',{id:'announcement-boost',enabled:true,toggleOnly:true})).status).toBe(204);
+    const workspace=await handler.fetch(new Request(path,{headers}),env);
+    expect(workspace.status).toBe(200);
+    expect(await workspace.json()).toMatchObject({rules:[],eventRules:[{id:'announcement-boost',enabled:1,inline_message:'Thanks {member.name}!'}]});
+    expect((await send('PATCH',{id:'announcement-boost',enabled:false,toggleOnly:true})).status).toBe(204);
+    expect(await db.prepare('SELECT enabled FROM announcement_rules WHERE guild_id=? AND id=?').bind(ALDER_ID,'announcement-boost').first()).toEqual({enabled:0});
+    expect(channelMessagePostCount).toBe(0);
+  });
+
   it('lets only a verified guild owner remember or forget an already-held neutral role without Discord writes', async () => {
     const owner = await signInUser('code-user-a');
     const manager = await signInUser('code-user-b');

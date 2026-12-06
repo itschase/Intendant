@@ -117,8 +117,8 @@ it('edits, reorders, and reopens saved custom artwork layers', async () => {
   fireEvent.click(screen.getByText('Layer 3: Text'));
   fireEvent.change(screen.getByLabelText('Layer 3 text'), { target: { value: 'Hello, {member.name}' } });
   expect(screen.getByText('Hello, Aster Lin')).toBeInTheDocument();
-  fireEvent.click(screen.getByText('Layer 2: Member initials'));
-  const box = screen.getByText('Layer 2: Member initials').closest('details')!;
+  fireEvent.click(screen.getByText('Layer 2: Profile picture'));
+  const box = screen.getByText('Layer 2: Profile picture').closest('details')!;
   const forward = Array.from(box.querySelectorAll('button')).find(button => button.textContent === 'Move forward')!;
   fireEvent.click(forward);
   expect(screen.getByText('Layer 2: Text')).toBeInTheDocument();
@@ -131,4 +131,34 @@ it('edits, reorders, and reopens saved custom artwork layers', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
   expect(screen.getByText('Layer 2: Text')).toBeInTheDocument();
   expect(screen.getByText('Hello, Aster Lin')).toBeInTheDocument();
+});
+
+it('sets up each announcement directly, leaves it off until enabled, and retains the banner controls', async () => {
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const guild = (await adapter.listGuilds())[0].id;
+  const workspace = await adapter.getEmbedsWorkspace(guild);
+  const channel = workspace.availableChannels.find(c => !c.isThread && c.botCanSend)!;
+  const view = render(<AnnouncementsView guildId={guild} adapter={adapter} owner />);
+  for (const [label,event] of [['Welcome','join'],['Goodbye','leave'],['Server Boost','boost'],['Ban','ban']]) {
+    fireEvent.click(await screen.findByRole('button',{name:label}));
+    const toggle=screen.getByRole('switch',{name:label+' announcement'});
+    expect(toggle).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText('Destination'),{target:{value:channel.id}});
+    fireEvent.change(screen.getByLabelText('Message text'),{target:{value:'Hello {member.name} · '+event}});
+    fireEvent.change(screen.getByLabelText('Banner corner radius (px)'),{target:{value:'24'}});
+    expect(screen.getByLabelText('Member picture')).toHaveValue('avatar');
+    fireEvent.click(screen.getByRole('button',{name:'Save announcement'}));
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    expect(toggle).toBeChecked();
+  }
+  view.unmount();
+  render(<AnnouncementsView guildId={guild} adapter={adapter} owner />);
+  fireEvent.click(await screen.findByRole('button',{name:'Ban'}));
+  expect(screen.getByRole('switch',{name:'Ban announcement'})).toBeChecked();
+  expect(screen.getByLabelText('Message text')).toHaveValue('Hello {member.name} · ban');
+  expect(screen.getByLabelText('Banner corner radius (px)')).toHaveValue(24);
+  fireEvent.click(screen.getByRole('switch',{name:'Ban announcement'}));
+  expect(screen.getByRole('switch',{name:'Ban announcement'})).not.toBeChecked();
+  expect(screen.getByRole('switch',{name:'Welcome announcement'})).toBeChecked();
 });

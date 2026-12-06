@@ -79,10 +79,11 @@ export async function handleCommunityIngest(request: Request, env: Env, now = Da
       event.observedAt <= now - retention) return new Response(null, { status: 400 });
 
   // Persist only the validated member fields. This inbox never issues Discord writes.
-  const member = event.member && {
-    displayName: event.member.displayName, bot: event.member.bot, pending: event.member.pending, joinedAt: event.member.joinedAt,
-    premiumSince: event.member.premiumSince, boostKnown: event.member.boostKnown,
-  };
+  const member = event.member || event.profile ? {
+    profile: event.profile,
+    displayName: event.member?.displayName ?? event.profile?.displayName, bot: event.member?.bot, pending: event.member?.pending, joinedAt: event.member?.joinedAt,
+    premiumSince: event.member?.premiumSince, boostKnown: event.member?.boostKnown,
+  } : null;
   const eventKey = communityEventKey(event);
   await env.DB.batch([
     env.DB.prepare(`INSERT INTO community_event_inbox

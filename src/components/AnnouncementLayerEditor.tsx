@@ -1,18 +1,26 @@
+import { BannerNumber, BannerPhotoControls, BannerTypeControls, BannerVariablePicker } from './BannerDesignControls';
+import { bannerTextDefaults, photoDefaults } from '../../shared/announcement-design';
+import { useState } from 'react';
+import type { GuildMediaAsset } from '../../shared/types';
 import { announcementLayerMax, announcementLayerPaintBudget, newArtworkLayer, starterArtworkLayers,
   substituteArtworkVariables, type ArtworkLayer, type ArtworkVariables } from '../../shared/announcement-layers';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
-const kinds: Record<ArtworkLayer['kind'], string> = { rectangle: 'Rectangle', ellipse: 'Ellipse', text: 'Text', initials: 'Member initials' };
+const kinds: Record<ArtworkLayer['kind'], string> = { rectangle: 'Rectangle', ellipse: 'Ellipse', text: 'Text', initials: 'Member initials', avatar: 'Profile picture', image: 'Image', diamond:'Diamond', triangle:'Triangle' };
 const controls = 'grid min-w-0 gap-1 text-sm';
 
-export function AnnouncementLayerEditor({ layers, foreground, accent, onChange }: {
-  layers?: ArtworkLayer[]; foreground: string; accent: string; onChange(next?: ArtworkLayer[]): void;
+export function AnnouncementLayerEditor({ layers, foreground, accent, onChange, media=[] }: {
+  layers?: ArtworkLayer[]; foreground: string; accent: string; onChange(next?: ArtworkLayer[]): void; media?: GuildMediaAsset[];
 }) {
-  const add = (kind: ArtworkLayer['kind']) => onChange([...(layers ?? []), newArtworkLayer(kind, foreground, accent)]);
+  const add = (kind: ArtworkLayer['kind']) => {
+    const item=newArtworkLayer(kind,foreground,accent);
+    const first = media.find(a=>a.sourceType==='uploaded'&&a.contentType==='image/png');
+    onChange([...(layers??[]),kind==='image'?{...item,assetId:first?.id??''}:item]);
+  };
   const controlsDisabled = !layers || layers.length >= announcementLayerMax;
   const painted = (layers ?? []).reduce((sum, layer) => sum +
-    ((layer.kind === 'rectangle' || layer.kind === 'ellipse') ? layer.width * layer.height : 0), 0);
+    ((['rectangle','ellipse','diamond','triangle','avatar','image'].includes(layer.kind)) ? layer.width * layer.height : 0), 0);
   const setLayer = (index: number, patch: Partial<ArtworkLayer>) => {
     if (!layers) return;
     onChange(layers.map((layer, i) => i !== index ? layer : { ...layer, ...patch }));
@@ -24,7 +32,8 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange }
     onChange(next);
   };
 
-  return <div className="grid gap-3 sm:col-span-2">
+  return <div className="grid gap-3 rounded-md border p-3 sm:col-span-2">
+    <h3 className="text-sm font-medium">Layers</h3>
     <div className="flex flex-wrap items-center gap-2">
       {layers ? <Button type="button" variant="outline" size="sm" onClick={() => onChange(undefined)}>Use preset layout</Button> :
         <Button type="button" variant="outline" size="sm" onClick={() => onChange(starterArtworkLayers(foreground, accent))}>Use custom layers</Button>}
@@ -70,9 +79,17 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange }
                   </label>
                 </div>
                 {layer.kind === 'text' && <label className={controls}>Layer text
-                  <Input value={layer.text ?? ''} aria-label={label + ' text'} maxLength={120}
+                  <Input value={layer.text ?? ''} aria-label={label + ' text'} maxLength={600}
                     onChange={e => setLayer(index, { text: e.target.value })} />
                 </label>}
+                {layer.kind==='text'&&<BannerVariablePicker onInsert={token=>setLayer(index,{text:(layer.text??'')+token})}/>}
+                {layer.kind==='image'&&<label className={controls}>Image layer source
+                  <select className="min-h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm" value={layer.assetId??''} onChange={e=>setLayer(index,{assetId:e.target.value})}>
+                    <option value="">Choose an uploaded image</option>{media.filter(a=>a.sourceType==='uploaded'&&a.contentType==='image/png')
+                      .map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
+                </label>}
+                {(layer.kind==='avatar'||layer.kind==='image')&&<BannerPhotoControls prefix={layer.kind==='image'?'Image layer':'Avatar layer'} value={layer.photo??{...photoDefaults,radius:100}} patch={next=>setLayer(index,{photo:{...photoDefaults,radius:100,...layer.photo,...next}})}/>}
+                {layer.kind==='rectangle'&&<BannerNumber name={label+' corner radius (px)'} min={0} max={600} value={layer.radius??0} onChange={radius=>setLayer(index,{radius})}/>}
                 {(layer.kind === 'text' || layer.kind === 'initials') && <div className="grid gap-2 sm:grid-cols-2">
                   <label className={controls}>Horizontal alignment
                     <select className="w-full rounded-md border bg-background px-2 py-1.5" value={layer.align ?? 'center'}
@@ -80,14 +97,15 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange }
                       <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
                     </select>
                   </label>
-                  <label className={controls}>Text size ({layer.size ?? 70}%)
-                    <input type="range" min={10} max={100} value={layer.size ?? 70}
-                      onChange={e => setLayer(index, { size: Number(e.target.value) })} />
-                  </label>
+                  <div className="sm:col-span-2"><BannerTypeControls prefix={label} value={layer.typography??bannerTextDefaults}
+                    patch={next=>setLayer(index,{typography:{...bannerTextDefaults,...layer.typography,...next}})}/></div>
                 </div>}
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" size="sm" variant="outline" disabled={index === 0} onClick={() => move(index, -1)}>Move back</Button>
                   <Button type="button" size="sm" variant="outline" disabled={index >= layers.length - 1} onClick={() => move(index, 1)}>Move forward</Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setLayer(index, {x:Math.floor((100-layer.width)/2),y:Math.floor((100-layer.height)/2)})}>Center layer</Button>
+                  <Button type="button" size="sm" variant="outline" aria-pressed={Boolean(layer.locked)}
+                    onClick={()=>setLayer(index,{locked:!layer.locked})}>{layer.locked?'Unlock position':'Lock position'}</Button>
                   <Button type="button" size="sm" variant="outline" onClick={() => setLayer(index, {
                     x: Math.min(100 - layer.width, Math.round(layer.x / 5) * 5),
                     y: Math.min(100 - layer.height, Math.round(layer.y / 5) * 5),
@@ -107,17 +125,51 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange }
   </div>;
 }
 
-export function AnnouncementLayerPreview({ layers, variables }: { layers: ArtworkLayer[]; variables: ArtworkVariables }) {
-  return <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-label="Layered artwork preview">
+export function AnnouncementLayerPreview({ layers, variables, avatarUrl, onMove, canvasWidth, imageFor }: { layers: ArtworkLayer[]; variables: ArtworkVariables;
+  avatarUrl?: string; onMove?(index:number,x:number,y:number):void; canvasWidth:number; imageFor?(id:string):string|undefined }) {
+  const [drag,setDrag]=useState<{index:number;left:number;top:number;pointerX:number;pointerY:number;pageWidth:number;pageHeight:number}>();
+  const [snapping,setSnapping]=useState(true);
+  return <div className="absolute inset-0 overflow-hidden" aria-label="Layered artwork preview">
     {layers.map((layer, i) => {
-      const shape = layer.kind === 'rectangle' || layer.kind === 'ellipse';
-      return <div key={i} className="absolute flex min-w-0 items-center overflow-hidden whitespace-nowrap font-semibold"
-        style={{ left: layer.x + '%', top: layer.y + '%', width: layer.width + '%', height: layer.height + '%',
+      const shape = ['rectangle','ellipse','diamond','triangle'].includes(layer.kind);
+      const source=layer.kind==='image'?(layer.assetId?imageFor?.(layer.assetId):undefined):avatarUrl;
+      const photo=layer.photo;
+      const options=layer.typography;
+      const active=drag?.index===i;
+      const position=(x:number,y:number)=>{
+        const round=(v:number)=>snapping?Math.round(v/5)*5:Math.round(v);
+        return [Math.max(0,Math.min(100-layer.width,round(x))),Math.max(0,Math.min(100-layer.height,round(y)))];
+      };
+      return <div key={i} tabIndex={onMove?0:undefined} aria-label={'Canvas layer '+(i+1)+': '+kinds[layer.kind]}
+        className={'absolute flex min-w-0 items-center overflow-hidden whitespace-nowrap font-semibold '+(onMove?'touch-none cursor-move focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring':'')}
+        onPointerDown={e=>{
+          const rect=e.currentTarget.parentElement?.getBoundingClientRect();if(!onMove||!rect||layer.locked)return;
+          e.currentTarget.setPointerCapture(e.pointerId);setDrag({index:i,left:layer.x,top:layer.y,pointerX:e.clientX,pointerY:e.clientY,pageWidth:rect.width,pageHeight:rect.height});
+        }}
+        onPointerMove={e=>{if(!active||!drag)return;const [left,top]=position(layer.x+(e.clientX-drag.pointerX)*100/drag.pageWidth,layer.y+(e.clientY-drag.pointerY)*100/drag.pageHeight);
+          setDrag({...drag,left,top});}}
+        onPointerUp={()=>{if(active&&drag){onMove?.(i,drag.left,drag.top);setDrag(undefined);}}}
+        onPointerCancel={()=>setDrag(undefined)}
+        onKeyDown={e=>{const arrows:Record<string,[number,number]>={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};if(!onMove||!arrows[e.key]||layer.locked)return;
+          e.preventDefault();const [x,y]=arrows[e.key],step=e.shiftKey?5:1;
+          onMove(i,Math.max(0,Math.min(100-layer.width,layer.x+x*step)),Math.max(0,Math.min(100-layer.height,layer.y+y*step)));}}
+        style={{ left: (active?drag!.left:layer.x) + '%', top: (active?drag!.top:layer.y) + '%', width: layer.width + '%', height: layer.height + '%',
           opacity: layer.opacity / 100, backgroundColor: shape ? layer.color : undefined, color: layer.color,
-          borderRadius: layer.kind === 'ellipse' ? '50%' : undefined, fontSize: Math.max(0.65, (layer.size ?? 70) / 60) + 'rem',
+          clipPath:layer.kind==='diamond'?'polygon(50% 0,100% 50%,50% 100%,0 50%)':layer.kind==='triangle'?'polygon(50% 0,100% 100%,0 100%)':undefined,
+          borderRadius: layer.kind === 'ellipse' ? '50%' : layer.radius ? layer.radius/canvasWidth*100+'cqw' : undefined,
+          fontSize: options?options.fontSize/canvasWidth*100+'cqw':Math.max(0.65, (layer.size ?? 70)/60)+'rem',
+          fontFamily:options?.font==='serif'?'Georgia, serif':options?.font==='mono'?'monospace':undefined,
+          fontWeight:options?.fontWeight, fontStyle:options?.italic?'italic':undefined, letterSpacing:options?options.tracking/canvasWidth*100+'cqw':undefined,
+          textTransform:options?.casing, whiteSpace:options?.wrap?'normal':undefined,
           justifyContent: layer.align === 'left' ? 'flex-start' : layer.align === 'right' ? 'flex-end' : 'center' }}>
-        {layer.kind === 'initials' ? 'AL' : layer.kind === 'text' ? substituteArtworkVariables(layer.text ?? '', variables) : null}
+        {(layer.kind==='avatar'||layer.kind==='image')?(source?<img alt="" draggable={false} src={source} className="h-full w-full"
+          style={{objectFit:photo?.fit==='stretch'?'fill':photo?.fit??'cover',objectPosition:(photo?.focalX??50)+'% '+(photo?.focalY??50)+'%',
+            borderRadius:photo?.corners?photo.corners.map(r=>r/canvasWidth*100+'cqw').join(' '):photo?(photo.radius/canvasWidth*100)+'cqw':layer.kind==='avatar'?'50%':undefined,opacity:(photo?.opacity??100)/100,transform:'rotate('+(photo?.rotation??0)+'deg)'}}/>:<span>{layer.kind==='avatar'?'AL':''}</span>):
+          layer.kind === 'initials' ? 'AL' : layer.kind === 'text' ? substituteArtworkVariables(layer.text ?? '', variables) : null}
       </div>;
     })}
+    {onMove&&<label className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-background/90 px-2 py-1 text-[11px] text-foreground">
+      <input type="checkbox" checked={snapping} onChange={e=>setSnapping(e.target.checked)}/> Snap
+    </label>}
   </div>;
 }

@@ -1,3 +1,7 @@
+import { bannerInlineTemplateId, renderBannerMessage } from '../../shared/announcement-design';
+import { isBannerEvent } from '../../shared/announcement-design';
+import { bannerProfile, type BannerProfile } from '../../shared/announcement-profile';
+import { bannerVariables, loadBannerInputs } from './announcement-inputs';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { Env } from '../types';
 import { computeBotChannelCapabilities, createDiscordBotMessage, fetchDiscordGuildLiveContext,
@@ -11,7 +15,7 @@ import { safeAnnouncementMemberName } from '../../shared/community-events';
 /** Drain a bounded batch for an explicitly enabled guild. Safe to invoke concurrently. */
 export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetcher: FetchLike = fetch, now = Date.now()) {
   const { DB: db } = env;
-  const pending = await db.prepare(`SELECT d.*, r.kind, r.name, r.published_by, e.member_json FROM announcement_deliveries d
+  const pending = await db.prepare(`SELECT d.*, r.kind, r.name, r.published_by, e.member_json, e.observed_at FROM announcement_deliveries d
     LEFT JOIN community_event_inbox e ON e.guild_id = d.guild_id AND e.event_key = d.event_key AND e.subject_id = d.subject_id
     JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1
     JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
@@ -19,7 +23,7 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
     ORDER BY d.queued_at, d.rule_id, d.event_key LIMIT 10`)
     .bind(guildId, now, now).all<{ rule_id: string; event_key: string; channel_id: string; template_id: string;
-      revision_id: string; kind: string; name: string; published_by: string; attempt_count: number; artwork_json: string | null; member_json: string | null }>();
+      revision_id: string; subject_id:string; kind: string; name: string; published_by: string; attempt_count: number; artwork_json: string | null; member_json: string | null; observed_at: number | null }>();
   if (!pending.results.length) return 0;
 
   const context = await fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher);
@@ -35,16 +39,26 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
       (row.kind !== 'ban' || explicitlyHidesChannelFromEveryone(channel, guildId)) && computeBotChannelCapabilities({
       channel, guild: context.guild, botMember: context.botMember,
     }).canSend && (!row.artwork_json || capabilities?.canAttach);
-    const bundle = allowed ? await getGuildTemplateAndRevision(db, guildId, row.template_id, row.revision_id) : null;
+    const bundle = allowed ? await getGuildTemplateAndRevision(db, guildId, row.template_id, row.revision_id, row.template_id===bannerInlineTemplateId(guildId)) : null;
     const revision = bundle?.revision;
     let memberName: string | undefined;
+    let profile: BannerProfile = {};
     try {
-      const member = row.member_json ? JSON.parse(row.member_json) as { displayName?: unknown } : null;
+      const member = row.member_json ? JSON.parse(row.member_json) as { displayName?: unknown; profile?: unknown } : null;
       memberName = safeAnnouncementMemberName(member?.displayName);
+      profile = bannerProfile(member?.profile);
     } catch { /* A missing or older event can still use generic artwork. */ }
+    const kind = isBannerEvent(row.kind) ? row.kind : 'join';
+    const serialized = (revision ? JSON.stringify(revision.payload) : '') + (row.artwork_json ?? '');
+    const counts = /\{server\.(?:members|boosts)/.test(serialized) ? await fetcher('https://discord.com/api/v10/guilds/'+guildId+'?with_counts=true',{
+      headers:{Authorization:'Bot '+env.DISCORD_BOT_TOKEN},signal:AbortSignal.timeout(3000),redirect:'error',
+    }).then(r=>r.ok?r.json() as Promise<{approximate_member_count?:number;premium_subscription_count?:number}>:null).catch(()=>null) : null;
+    const values = bannerVariables({memberId:row.subject_id,profile,guildId,guildName:context.guild.name,kind,title:row.name,
+      at:row.observed_at??now,members:counts?.approximate_member_count,boosts:counts?.premium_subscription_count,fallbackName:memberName});
+    memberName=values['member.name'];
     const rendered = revision && !bundle.template.archivedAt ? validateAndRenderEmbedDraft({
-      messageMode: revision.messageMode, draft: revision.payload,
-      variables: { 'server.id': guildId, 'server.name': context.guild.name, 'event.type': row.kind, 'event.title': row.name, 'member.name': memberName ?? 'Member' },
+      messageMode: revision.messageMode, draft:row.template_id===bannerInlineTemplateId(guildId) ? { ...revision.payload,content:renderBannerMessage(revision.payload.content,values)|| (row.artwork_json?'\u200b' :'') } : revision.payload,
+      variables: values,
       senderMode: 'bot',
     }) : null;
     const claim = await db.prepare(`UPDATE announcement_deliveries SET status = 'sending', attempted_at = ?, attempt_count = attempt_count + 1
@@ -66,9 +80,11 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
       try {
         const card = parseAnnouncementArtwork(JSON.parse(row.artwork_json));
         if (!card) throw new Error('Invalid artwork');
-        const variables = { member: memberName, server: context.guild.name, rule: row.name };
+        const variables = { member: memberName, server: context.guild.name, rule: row.name, values };
+        const images = await loadBannerInputs(db,guildId,card,row.subject_id,profile,fetcher);
+        if(images.missing)throw new Error('Missing background');
         attachment = await renderAnnouncementArtwork(card, {
-          ...resolveAnnouncementArtworkText(card, variables), variables,
+          ...resolveAnnouncementArtworkText(card, variables), variables, ...images, kind,
           initials: memberName?.split(' ').slice(0, 2).map(part => Array.from(part)[0]).join(''),
         });
         payload = announcementArtworkPayload(rendered, attachment.filename, card.placement);

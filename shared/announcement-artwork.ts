@@ -1,3 +1,4 @@
+import { parseBannerBackground, parseBannerPhoto, parseBannerTypography, type BannerBackground, type PhotoStyle, type BannerTypography } from './announcement-design';
 import { parseArtworkLayers, substituteArtworkVariables, validArtworkLine, type ArtworkLayer, type ArtworkVariables } from './announcement-layers';
 import { DISCORD_IS_COMPONENTS_V2_FLAG, DISCORD_LIMITS, type EmbedValidationResult } from './embed-validation';
 
@@ -18,7 +19,12 @@ export interface AnnouncementArtworkSettings {
   textAlign?: 'left' | 'center' | 'right';
   edge?: 'bottom' | 'top' | 'frame' | 'none';
   badge?: 'circle' | 'square' | 'hidden';
-  placement?: 'above' | 'below';
+  placement?: 'above' | 'below' | 'embed' | 'auto';
+  backgroundImage?: BannerBackground;
+  avatar?: PhotoStyle;
+  canvasRadius?: number;
+  titleStyle?: BannerTypography;
+  subtitleStyle?: BannerTypography;
   textSize?: 'small' | 'standard' | 'large';
   layers?: ArtworkLayer[];
   title?: string;
@@ -37,10 +43,10 @@ export const defaultAnnouncementArtwork: AnnouncementArtworkSettings = {
 
 export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSettings | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const { format, width, height, layout, background, foreground, accent, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle } = input as Record<string, unknown>;
+  const { format, width, height, layout, background, foreground, accent, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, titleStyle, subtitleStyle } = input as Record<string, unknown>;
   if (typeof width !== 'number' || !Number.isInteger(width) || width < 320 || width > 1200 ||
       typeof height !== 'number' || !Number.isInteger(height) || height < 180 || height > 600 ||
-      width * height > 480_000 ||
+      width * height > 600_000 ||
       (layout !== 'centered' && layout !== 'left' && layout !== 'right' && layout !== 'text-only') ||
       (format !== undefined && format !== 'webp' && format !== 'png') ||
       !isHexColor(background) || !isHexColor(foreground) || !isHexColor(accent)) return null;
@@ -53,9 +59,16 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
       (textAlign !== undefined && textAlign !== 'left' && textAlign !== 'center' && textAlign !== 'right') ||
       (edge !== undefined && edge !== 'bottom' && edge !== 'top' && edge !== 'frame' && edge !== 'none') ||
       (badge !== undefined && badge !== 'circle' && badge !== 'square' && badge !== 'hidden') ||
-      (placement !== undefined && placement !== 'above' && placement !== 'below') ||
+      (placement !== undefined && placement !== 'above' && placement !== 'below' && placement !== 'embed' && placement !== 'auto') ||
       (textSize !== undefined && textSize !== 'small' && textSize !== 'standard' && textSize !== 'large') ||
-      (title !== undefined && !validArtworkLine(title)) || (subtitle !== undefined && !validArtworkLine(subtitle))) return null;
+      (title !== undefined && (!validArtworkLine(title) || title.length > 120)) || (subtitle !== undefined && (!validArtworkLine(subtitle) || subtitle.length > 120))) return null;
+  const bg=backgroundImage === undefined ? null : parseBannerBackground(backgroundImage);
+  const photo=avatar === undefined ? null : parseBannerPhoto(avatar);
+  const titleTypography=titleStyle === undefined ? null : parseBannerTypography(titleStyle);
+  const subtitleTypography=subtitleStyle === undefined ? null : parseBannerTypography(subtitleStyle);
+  if ((backgroundImage !== undefined && !bg) || (avatar !== undefined && !photo) ||
+      (titleStyle !== undefined && !titleTypography) || (subtitleStyle !== undefined && !subtitleTypography) ||
+      (canvasRadius !== undefined && (typeof canvasRadius !== 'number' || !Number.isInteger(canvasRadius) || canvasRadius < 0 || canvasRadius > 300))) return null;
   const custom = layers === undefined ? null : parseArtworkLayers(layers);
   if (layers !== undefined && !custom) return null;
   return { format: format === 'png' ? 'png' : 'webp', width, height, layout, background, foreground, accent,
@@ -64,7 +77,8 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
     ...(patternColor === undefined ? {} : { patternColor }), ...(patternSpacing === undefined ? {} : { patternSpacing }),
     ...(patternOpacity === undefined ? {} : { patternOpacity }), ...(textAlign === undefined ? {} : { textAlign }),
     ...(badge === undefined ? {} : { badge }), ...(placement === undefined ? {} : { placement }), ...(textSize === undefined ? {} : { textSize }),
-    ...(custom ? { layers: custom } : {}), ...(title === undefined ? {} : { title }), ...(subtitle === undefined ? {} : { subtitle }) };
+    ...(custom ? { layers: custom } : {}), ...(bg ? {backgroundImage:bg}:{}), ...(photo ? {avatar:photo}:{}),
+    ...(canvasRadius === undefined ? {} : {canvasRadius}), ...(titleTypography ? {titleStyle:titleTypography}:{}), ...(subtitleTypography ? {subtitleStyle:subtitleTypography}:{}), ...(title === undefined ? {} : { title }), ...(subtitle === undefined ? {} : { subtitle }) };
 }
 
 export function announcementTextAlignment(card: AnnouncementArtworkSettings) {
@@ -127,7 +141,12 @@ export function announcementArtworkPayload(message: EmbedValidationResult, filen
   placement?: AnnouncementArtworkSettings['placement']): Record<string, unknown> {
   if (announcementMessageIssue(message, true)) throw new Error('This message cannot include a generated card.');
   const payload = message.discordPayload;
-  if (payload.flags !== DISCORD_IS_COMPONENTS_V2_FLAG || !Array.isArray(payload.components)) return payload;
+  if (payload.flags !== DISCORD_IS_COMPONENTS_V2_FLAG || !Array.isArray(payload.components)) {
+    const embeds = Array.isArray(payload.embeds) ? payload.embeds : [];
+    if (placement !== 'embed' && (placement !== 'auto' || !embeds.length)) return payload;
+    const image = {url:'attachment://'+filename};
+    return {...payload, embeds: embeds.length ? [{...embeds[0],image},...embeds.slice(1)] : [{image}]};
+  }
   const gallery = { type: 12, items: [{ media: { url: 'attachment://' + filename } }] };
   return { ...payload, components: placement === 'above' ? [gallery, ...payload.components] : [...payload.components, gallery] };
 }

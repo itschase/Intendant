@@ -1,3 +1,6 @@
+import { photoDefaults, bannerTextDefaults, type BannerEvent } from '../../shared/announcement-design';
+import { paintBannerText, paintPhoto, radiusAlpha } from './announcement-design-render';
+import type { BannerRaster } from './announcement-png-input';
 import { announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
 import { substituteArtworkVariables, type ArtworkVariables } from '../../shared/announcement-layers';
 import { encodeAnnouncementWebp } from './announcement-webp';
@@ -59,11 +62,12 @@ function pngChunk(type: string, data: Uint8Array) {
   return result;
 }
 
-export async function renderAnnouncementArtwork(settings: unknown, input: { title: string; subtitle?: string; initials?: string; variables?: ArtworkVariables },
+export async function renderAnnouncementArtwork(settings: unknown, input: { title: string; subtitle?: string; initials?: string; variables?: ArtworkVariables; background?: BannerRaster | null; imageLayers?: Record<string,BannerRaster>; avatar?: BannerRaster | null; kind?: BannerEvent },
   encodeWebp = encodeAnnouncementWebp) {
   const card = parseAnnouncementArtwork(settings);
   if (!card) throw new Error('Invalid announcement artwork settings.');
   const { width, height, layout } = card;
+  const filename = input.kind === 'leave' ? 'goodbye-card' : input.kind === 'boost' ? 'boost-card' : input.kind === 'ban' ? 'ban-card' : 'welcome-card';
   const foreground = rgb(card.foreground);
   const accent = rgb(card.accent);
   const background = rgb(card.background);
@@ -108,6 +112,17 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     }
   }
 
+  const paint = (x:number,y:number,ink:readonly number[],opacity:number) => {
+    if(x<0||y<0||x>=width||y>=height||opacity<=0)return;
+    const pixel=y*stride+1+x*3;
+    if(opacity>=1){rows[pixel]=ink[0];rows[pixel+1]=ink[1];rows[pixel+2]=ink[2];return;}
+    for(let i=0;i<3;i++)rows[pixel+i]=Math.round(rows[pixel+i]+(ink[i]-rows[pixel+i])*opacity);
+  };
+  if(card.backgroundImage && input.background) {
+    paintPhoto(paint,input.background,0,0,width,height,card.backgroundImage,width,height);
+    if(card.backgroundImage.overlayOpacity)rectangle(0,0,width,height,rgb(card.backgroundImage.overlayColor),card.backgroundImage.overlayOpacity/100);
+  }
+
   function draw(text: ReturnType<typeof fitText>, x: number, y: number, color = foreground, opacity = 1) {
     for (const [index, char] of text.text.entries()) {
       for (const [row, bits] of glyphs[char].entries()) {
@@ -127,17 +142,32 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
       const h = Math.round(height * (layer.y + layer.height) / 100) - y;
       const color = rgb(layer.color);
       const alpha = layer.opacity / 100;
-      if (layer.kind === 'rectangle') {
-        rectangle(x, y, w, h, color, alpha);
-      } else if (layer.kind === 'ellipse') {
+      if(layer.kind==='image'){
+        const image=layer.assetId?input.imageLayers?.[layer.assetId]:undefined;
+        if(image)paintPhoto(paint,image,x,y,w,h,{...photoDefaults,...layer.photo,opacity:(layer.photo?.opacity??100)*alpha},width,height);
+      } else if (layer.kind === 'avatar') {
+        if(input.avatar)paintPhoto(paint,input.avatar,x,y,w,h,{...photoDefaults,radius:100,...layer.photo,opacity:(layer.photo?.opacity??100)*alpha},width,height);
+        else {
+          for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)paint(x+xx,y+yy,color,alpha*radiusAlpha(xx,yy,w,h,layer.photo?.radius??100));
+          await paintBannerText(paint,input.initials??'',{x,y,w,h},foreground,{...bannerTextDefaults,fontSize:Math.max(10,Math.floor(h*.38))},'center',alpha);
+        }
+      } else if (layer.kind === 'rectangle') {
+        if(layer.radius)for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++)paint(x+xx,y+yy,color,alpha*radiusAlpha(xx,yy,w,h,layer.radius));
+        else rectangle(x, y, w, h, color, alpha);
+      } else if (layer.kind === 'ellipse'||layer.kind==='triangle'||layer.kind==='diamond') {
         for (let dy = 0; dy < h; dy++) {
           const offset = (dy + 0.5 - h / 2) / (h / 2);
-          const half = w / 2 * Math.sqrt(Math.max(0, 1 - offset * offset));
+          const half = w / 2 * (layer.kind==='triangle'?(dy+.5)/h:layer.kind==='diamond'?1-Math.abs(offset):Math.sqrt(Math.max(0, 1 - offset * offset)));
           const left = Math.max(0, Math.ceil(w / 2 - half - 0.5));
           const right = Math.min(w, Math.floor(w / 2 + half - 0.5) + 1);
           rectangle(x + left, y + dy, right - left, 1, color, alpha);
         }
       } else if (w >= 5 && h >= 7) {
+        if(layer.typography&&layer.typography.font!=='pixel'){
+          await paintBannerText(paint,layer.kind==='initials'?(input.initials??''):substituteArtworkVariables(layer.text??'',variables),
+            {x,y,w,h},color,layer.typography,layer.align??'center',alpha);
+          continue;
+        }
         const value = layer.kind === 'initials' ? cardText(input.initials ?? '').slice(0, 2) :
           cardText(substituteArtworkVariables(layer.text ?? '', variables));
         const text = fitText(value, w, Math.max(1, Math.floor(h * (layer.size ?? 70) / 700)), 1);
@@ -156,25 +186,32 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     const scale = card.textSize === 'small' ? 0.75 : card.textSize === 'large' ? 1.3 : 1;
     const title = fitText(cardText(input.title), available, Math.max(3, Math.floor(height * scale / 36)), 2);
     const subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height * scale / 63)), 2);
-    const lineOffset = title.width ? title.scale * 7 + (subtitle.width ? gap : 0) : 0;
-    const textHeight = lineOffset + (subtitle.width ? subtitle.scale * 7 : 0);
+    const titleHeight=input.title?(card.titleStyle ? Math.min(Math.floor(height*.38),Math.max(card.titleStyle.fontSize,28)*1.25) : title.scale*7):0;
+    const subtitleHeight=input.subtitle?(card.subtitleStyle ? Math.min(Math.floor(height*.3),Math.max(card.subtitleStyle.fontSize,20)*1.25) : subtitle.scale*7):0;
+    const lineOffset = Math.floor(titleHeight + (titleHeight&&subtitleHeight?gap:0));
+    const textHeight = lineOffset + Math.floor(subtitleHeight);
     const badgeOffset = hasBadge && layout === 'centered' ? radius * 2 + (textHeight ? gap : 0) : 0;
     const startY = Math.floor((height - textHeight - badgeOffset) / 2) + badgeOffset;
     const left = side && layout === 'left' ? padding + radius * 2 + gap : padding;
     const alignment = announcementTextAlignment(card);
     const textX = (size: number) => left + (alignment === 'right' ? available - size :
       alignment === 'center' ? Math.floor((available - size) / 2) : 0);
-    draw(title, textX(title.width), startY);
-    draw(subtitle, textX(subtitle.width), startY + lineOffset);
+    if(card.titleStyle&&card.titleStyle.font!=='pixel')await paintBannerText(paint,input.title,{x:left,y:startY,w:available,h:Math.floor(titleHeight)},foreground,card.titleStyle,alignment);
+    else draw(title, textX(title.width), startY);
+    if(card.subtitleStyle&&card.subtitleStyle.font!=='pixel')await paintBannerText(paint,input.subtitle??'',{x:left,y:startY+lineOffset,w:available,h:Math.floor(subtitleHeight)},foreground,card.subtitleStyle,alignment);
+    else draw(subtitle, textX(subtitle.width), startY + lineOffset);
     if (hasBadge) {
       const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
       const y = layout === 'centered' ? startY - (textHeight ? gap : 0) - radius : Math.floor(height / 2);
+      if(card.avatar && input.avatar)paintPhoto(paint,input.avatar,x-radius,y-radius,radius*2,radius*2,card.avatar,width,height);
+      else {
       for (let dy = -radius; dy <= radius; dy += 1) {
         const halfWidth = card.badge === 'square' ? radius : Math.floor(Math.sqrt(radius * radius - dy * dy));
         rectangle(x - halfWidth, y + dy, halfWidth * 2 + 1, 1, accent);
       }
       const initials = fitText(cardText(input.initials ?? '').slice(0, 2), Math.floor(radius * 1.35), Math.floor(radius / 5), 2);
       draw(initials, x - Math.floor(initials.width / 2), y - Math.floor(initials.scale * 7 / 2));
+      }
     }
 
   }
@@ -187,10 +224,20 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
   }
 
 
+  let rgbaRows: Uint8Array | undefined;
+  if(card.canvasRadius) {
+    const rgbaStride=width*4+1;
+    rgbaRows=new Uint8Array(rgbaStride*height);
+    for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
+      const src=y*stride+1+x*3,dst=y*rgbaStride+1+x*4;
+      rgbaRows[dst]=rows[src];rgbaRows[dst+1]=rows[src+1];rgbaRows[dst+2]=rows[src+2];
+      rgbaRows[dst+3]=Math.round(radiusAlpha(x,y,width,height,card.canvasRadius)*255);
+    }
+  }
   if (card.format === 'webp') {
     try {
-      const bytes = await encodeWebp(rows, width, height);
-      return { filename: 'welcome-card.webp', contentType: 'image/webp', bytes } as const;
+      const bytes = await encodeWebp(rgbaRows??rows, width, height, Boolean(rgbaRows), Boolean(input.background || input.avatar || Object.keys(input.imageLayers??{}).length));
+      return { filename: filename+'.webp', contentType: 'image/webp', bytes } as const;
     } catch {
       // Fall back in memory before making any Discord write.
     }
@@ -200,8 +247,8 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
   const dimensions = new DataView(header.buffer);
   dimensions.setUint32(0, width);
   dimensions.setUint32(4, height);
-  header.set([8, 2], 8);
-  const stream = new Response(rows).body!.pipeThrough(new CompressionStream('deflate'));
+  header.set([8, rgbaRows?6:2], 8);
+  const stream = new Response(rgbaRows??rows).body!.pipeThrough(new CompressionStream('deflate'));
   const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
   const parts = [Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), pngChunk('IHDR', header), pngChunk('IDAT', compressed),
     pngChunk('IEND', new Uint8Array())];
@@ -211,6 +258,6 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     bytes.set(part, position);
     position += part.length;
   }
-  return { filename: 'welcome-card.png', contentType: 'image/png', bytes } as const;
+  return { filename: filename+'.png', contentType: 'image/png', bytes } as const;
 }
 
