@@ -219,6 +219,99 @@ type StudioEditorDraft = {
   changeNote: string;
 };
 
+type SendDiagnostic = { heading: string; next: string };
+const confirmationUnclear: SendDiagnostic = {
+  heading: 'Delivery not confirmed',
+  next: 'Check the requested destination in Discord and Publication history before sending again. The message may already be there.',
+};
+const sendDiagnostics: Record<string, SendDiagnostic> = {
+  DISCORD_UPSTREAM_5XX: confirmationUnclear,
+  MISSING_MESSAGE_ID: confirmationUnclear,
+  NETWORK_TIMEOUT: confirmationUnclear,
+  DELIVERY_RECONCILIATION_REQUIRED: confirmationUnclear,
+  DELIVERY_IN_PROGRESS: {
+    heading: 'Delivery in progress',
+    next: 'Check Publication history before sending again. A second attempt could duplicate the message.',
+  },
+  DISCORD_RATE_LIMITED: {
+    heading: 'Discord rate limit',
+    next: 'Wait for the time shown below, or give Discord a moment if no time was provided. Studio will not resend it automatically.',
+  },
+  REVISION_NOT_FOUND: {
+    heading: 'Published revision unavailable',
+    next: 'Choose an available published revision or publish a new revision before sending.',
+  },
+  EMBED_VALIDATION_FAILED: {
+    heading: 'Published revision did not pass validation',
+    next: 'Review the validation detail and publish a corrected revision. Saving an editor draft does not change which revision is sent.',
+  },
+  DISCORD_REJECTED_PAYLOAD: {
+    heading: 'Discord rejected this message',
+    next: 'Review the selected published revision’s format and content. Publish a corrected revision before sending it again.',
+  },
+  BOT_NOT_INSTALLED: {
+    heading: 'Intendant installation could not be verified',
+    next: 'Check this server in Setup before sending again.',
+  },
+  BOT_ADMINISTRATOR_REQUIRED: {
+    heading: 'Administrator permission required',
+    next: 'Check the Intendant bot in Setup before sending as the bot.',
+  },
+  DISCORD_API_UNAVAILABLE: {
+    heading: 'Discord destination check unavailable',
+    next: 'Wait briefly, then refresh Studio to check channel access before trying again.',
+  },
+  CHANNEL_ACCESS_DENIED: {
+    heading: 'Channel not available to this account',
+    next: 'Choose a visible text channel on this server or check your channel access in Discord.',
+  },
+  THREAD_NOT_FOUND: {
+    heading: 'Thread is not available on this channel',
+    next: 'Choose an active thread under the selected channel or select Post directly to channel.',
+  },
+  MISSING_CHANNEL_PERMISSIONS: {
+    heading: 'Intendant cannot send to this channel',
+    next: 'Check the destination’s Discord permissions or choose another channel.',
+  },
+  DISCORD_FORBIDDEN: {
+    heading: 'Discord refused this sender',
+    next: 'Check the bot’s channel permissions or whether the selected webhook is still active.',
+  },
+  TARGET_NOT_FOUND: {
+    heading: 'Discord did not find this destination',
+    next: 'Check whether the channel, thread, or webhook still exists before selecting it again.',
+  },
+  WEBHOOK_REQUIRED: {
+    heading: 'A verified webhook is required',
+    next: 'Select an active verified webhook for the chosen channel.',
+  },
+  WEBHOOK_NOT_FOUND: {
+    heading: 'Webhook not available on this server',
+    next: 'Refresh the saved webhook list and choose an active webhook for the selected channel.',
+  },
+  WEBHOOK_INACTIVE: {
+    heading: 'Selected webhook is inactive',
+    next: 'Choose an active webhook or re-verify the one on this channel.',
+  },
+  WEBHOOK_CHANNEL_MISMATCH: {
+    heading: 'Webhook and channel do not match',
+    next: 'Choose a webhook for this channel or change to the channel that owns it.',
+  },
+  WEBHOOK_MODE_MISMATCH: {
+    heading: 'Webhook and sender identity do not match',
+    next: 'Choose a managed webhook or switch to the verified existing webhook sender.',
+  },
+  WEBHOOK_DESTINATION_CHANGED: {
+    heading: 'Webhook destination has changed',
+    next: 'Re-verify the webhook’s current channel before sending.',
+  },
+  WEBHOOK_VERIFICATION_FAILED: {
+    heading: 'Discord could not verify the webhook',
+    next: 'Re-verify the webhook for the selected channel before sending.',
+  },
+};
+type SendFeedback = { isTest: boolean; target: string; version: number; code?: string; error?: string };
+
 export function EmbedStudioView(props: EmbedStudioViewProps) {
   // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
   const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
@@ -382,6 +475,7 @@ function EmbedStudioBody({
   const [allowedRoleIds, setAllowedRoleIds] = useState<string[]>([]);
   const [selectedRevisionId, setSelectedRevisionId] = useState<string>('draft');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [sendFeedback, setSendFeedback] = useState<SendFeedback | null>(null);
 
   // Schedule controls
   const [schedRecurrence, setSchedRecurrence] = useState<'once' | 'daily' | 'weekly'>('once');
@@ -828,6 +922,9 @@ function EmbedStudioBody({
       setLocalError('Publish Revision #1 first before sending a live or test Discord message.');
       return;
     }
+    setSendFeedback(null);
+    const target = selectedThreadId !== 'none' && selectedThread
+      ? selectedThread.name : selectedChannelObj ? '#' + selectedChannelObj.name : 'Selected channel';
     const res = await onPublishToDiscord({
       templateId: activeTemplate.id,
       revisionId: publishedSelection.id,
@@ -842,10 +939,12 @@ function EmbedStudioBody({
       variables: sampleVars,
       isTest,
     });
-    if (!res.ok && res.error) {
-      setLocalError(res.error);
+    if (!res.ok) {
+      setSendFeedback({ isTest, target, version: publishedSelection.version, code: res.code, error: res.error });
     }
   };
+  const sendDiagnostic = sendFeedback?.code && Object.hasOwn(sendDiagnostics, sendFeedback.code)
+    ? sendDiagnostics[sendFeedback.code] : confirmationUnclear;
 
   return (
     <div className="space-y-6">
@@ -2218,6 +2317,17 @@ function EmbedStudioBody({
                     <span>Publish to Discord</span>
                   </Button>
                 </div>
+                {sendFeedback && (
+                  <Alert variant="destructive" role="alert" aria-label="Discord send result" className="min-w-0 break-words">
+                    <AlertTitle>{sendDiagnostic.heading}</AlertTitle>
+                    <AlertDescription className="space-y-1">
+                      <p>{sendFeedback.isTest ? 'Test send' : 'Live publish'} · {sendFeedback.target} · Revision v{sendFeedback.version}</p>
+                      <p>{sendDiagnostic.next}</p>
+                      {sendFeedback.error && <p>{sendFeedback.error}</p>}
+                      {sendFeedback.code && <p className="font-mono text-xs">Code: {sendFeedback.code}</p>}
+                    </AlertDescription>
+                  </Alert>
+                )}
                 {!publishedSelection ? <p className="text-xs text-muted-foreground">Publish a revision before sending.</p> : null}
                 {sendValidation && !sendValidation.valid ? <p role="alert" className="break-words text-xs text-destructive">{sendValidation.errors[0]?.message}</p> : null}
               </CardContent>

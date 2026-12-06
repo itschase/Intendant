@@ -2021,9 +2021,8 @@ export default function App({
             } catch (err) {
               if (!handleGuildAuthError(err)) {
                 const msg = err instanceof Error ? err.message : 'Publish failed.';
-                setActionError(msg);
                 toast.error(msg);
-                return { ok: false, error: msg };
+                return { ok: false, error: msg, code: err instanceof AdapterError ? err.code : undefined };
               }
               return { ok: false };
             } finally {

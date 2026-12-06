@@ -26,3 +26,13 @@ or bot access is reported as unverified, not as permission denial.
 The preflight does not switch channels or senders, save a draft, schedule a job,
 or send a message. Existing publication controls and server-side verification
 remain unchanged.
+
+## Send results
+
+A rejected or unconfirmed send is shown next to the send controls with the
+original destination, revision, and test/live context. An uncertain response
+or missing message ID does not prove that Discord rejected the message. Check
+the Discord destination and Publication history before attempting another send.
+The diagnostic distinguishes in-progress sends, rate-limit waits, and known
+destination/sender blockers. It does not retry, modify drafts, or issue extra
+requests.
