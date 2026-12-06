@@ -15,7 +15,6 @@ import {
   buildGuildMemberAvatarCdnUrl,
   buildGuildMemberBannerCdnUrl,
   buildGuildSplashCdnUrl,
-  fetchDiscordGuildLiveContext,
   inspectBotInstallation,
   patchBotGuildProfile,
   patchBotMemberNickname,
@@ -153,38 +152,36 @@ async function buildAppearanceResponse(params: {
   env: Env;
   guildId: string;
   authzGuild: { name: string; icon: string | null; banner?: string | null; splash?: string | null; reason: 'owner' | 'administrator' | 'manage_guild' };
-  viewerUserId: string;
   fetcher: FetchLike;
   partialGuild: import('../types').DiscordPartialGuild;
 }): Promise<GuildAppearanceResponse> {
-  const { requestUrl, env, guildId, viewerUserId, fetcher, partialGuild } = params;
+  const { requestUrl, env, guildId, fetcher, partialGuild } = params;
   const appOrigin = resolveWorkerAppOrigin(requestUrl, env);
 
-  const [storedGuild, settings, storedBotProfile, context, botInspection, senderProfiles, mediaAssets, webhookOptionRows] =
+  const [storedGuild, settings, storedBotProfile, botInspection, senderProfiles, mediaAssets, webhookOptionRows] =
     await Promise.all([
       getAuthorizedGuildRecord(env.DB, guildId),
       getStoredAppearance(env.DB, guildId),
       getStoredBotProfile(env.DB, guildId),
-      fetchDiscordGuildLiveContext(env, guildId, viewerUserId, partialGuild, fetcher),
-      inspectBotInstallation(env, guildId, fetcher),
+      inspectBotInstallation(env, guildId, fetcher, undefined, true),
       listSenderProfiles(env.DB, guildId),
       listGuildMediaAssets(env.DB, guildId, appOrigin),
       env.DB.prepare('SELECT id, name FROM guild_webhooks WHERE guild_id = ? ORDER BY updated_at DESC')
         .bind(guildId).all<{ id: string; name: string }>(),
     ]);
 
-  const iconHash = context.guild?.icon ?? storedGuild?.icon_hash ?? partialGuild.icon;
-  const bannerHash = context.guild?.banner ?? storedGuild?.banner_hash ?? partialGuild.banner ?? null;
-  const splashHash = context.guild?.splash ?? storedGuild?.splash_hash ?? partialGuild.splash ?? null;
+  const iconHash = botInspection.guildIconFromBot ?? storedGuild?.icon_hash ?? partialGuild.icon;
+  const bannerHash = botInspection.guildBannerFromBot ?? storedGuild?.banner_hash ?? partialGuild.banner ?? null;
+  const splashHash = botInspection.guildSplashFromBot ?? storedGuild?.splash_hash ?? partialGuild.splash ?? null;
 
   const canEditBotProfile =
     botInspection.installationStatus === 'installed' && botInspection.hasAdministratorGrant === true;
 
   const botClientId = env.DISCORD_CLIENT_ID ?? '';
-  const liveNick = context.botMember?.nick ?? storedBotProfile?.nick ?? null;
-  const liveBio = context.botMember?.bio ?? storedBotProfile?.bio ?? null;
-  const liveAvatarHash = context.botMember?.avatar ?? storedBotProfile?.avatar_hash ?? null;
-  const liveBannerHash = context.botMember?.banner ?? storedBotProfile?.banner_hash ?? null;
+  const liveNick = botInspection.observedBotProfile?.nick ?? storedBotProfile?.nick ?? null;
+  const liveBio = botInspection.observedBotProfile?.bio ?? storedBotProfile?.bio ?? null;
+  const liveAvatarHash = botInspection.observedBotProfile?.avatar ?? storedBotProfile?.avatar_hash ?? null;
+  const liveBannerHash = botInspection.observedBotProfile?.banner ?? storedBotProfile?.banner_hash ?? null;
   let lastFieldOutcomes: Record<string, BotProfileFieldOutcome> | null = null;
   if (storedBotProfile?.field_outcomes_json) {
     try {
@@ -200,7 +197,7 @@ async function buildAppearanceResponse(params: {
   return {
     guild: {
       id: guildId,
-      name: context.guild?.name ?? storedGuild?.name ?? partialGuild.name,
+      name: botInspection.guildNameFromBot ?? storedGuild?.name ?? partialGuild.name,
       iconHash,
       bannerHash,
       splashHash,
@@ -269,7 +266,6 @@ export async function handleGetGuildAppearance(
     env,
     guildId,
     authzGuild: { ...authz.guild, reason: authz.reason as 'owner' | 'administrator' | 'manage_guild' },
-    viewerUserId: auth.session.user_id,
     fetcher,
     partialGuild: authz.guild,
   });
@@ -630,7 +626,6 @@ export async function handleUpdateGuildAppearance(
     env,
     guildId,
     authzGuild: { ...authz.guild, reason: authz.reason as 'owner' | 'administrator' | 'manage_guild' },
-    viewerUserId: auth.session.user_id,
     fetcher,
     partialGuild: authz.guild,
   });
@@ -708,7 +703,6 @@ export async function handleResetGuildAppearance(
     env,
     guildId,
     authzGuild: { ...authz.guild, reason: authz.reason as 'owner' | 'administrator' | 'manage_guild' },
-    viewerUserId: auth.session.user_id,
     fetcher,
     partialGuild: authz.guild,
   });

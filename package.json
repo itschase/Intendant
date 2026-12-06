@@ -10,6 +10,7 @@
     "check:cloudflare-quota": "node scripts/check-cloudflare-quota.mjs",
     "prebuild": "npm run check:cloudflare-quota && npm run check:release-lockfiles",
     "build": "vite build",
+    "postbuild": "node scripts/check-dashboard-budget.mjs",
     "build:community-gateway": "vite build --config vite.gateway.config.ts",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "lint": "eslint .",
