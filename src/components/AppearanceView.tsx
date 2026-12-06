@@ -82,7 +82,7 @@ interface AppearanceViewProps {
     name: string;
     avatarUrl?: string | null;
     defaultWebhookId?: string | null;
-  }) => Promise<void> | void;
+  }) => Promise<boolean>;
   onDeleteSenderProfile?: (profileId: string) => Promise<void> | void;
   onReset: () => Promise<void> | void;
 }
@@ -634,12 +634,14 @@ function AppearanceViewBody({
           {onSaveSenderProfile ? (
             <div className="grid gap-2 sm:grid-cols-4">
               <Input
+                aria-label="Sender display name"
                 placeholder="Sender display name"
                 value={senderName}
                 onChange={(e) => setSenderName(e.target.value)}
               />
               <Input
                 className="sm:col-span-2"
+                aria-label="Webhook avatar URL"
                 placeholder="Avatar HTTPS URL (non-SVG)"
                 value={senderAvatarUrl}
                 onChange={(e) => setSenderAvatarUrl(e.target.value)}
@@ -663,11 +665,12 @@ function AppearanceViewBody({
                   size="sm"
                   disabled={!senderName.trim() || Boolean(senderUrlError) || saving}
                   onClick={async () => {
-                    await onSaveSenderProfile({
+                    const saved = await onSaveSenderProfile({
                       name: senderName.trim(),
                       avatarUrl: senderAvatarUrl.trim() || null,
                       defaultWebhookId: senderDefaultHookId === 'none' ? null : senderDefaultHookId,
                     });
+                    if (!saved) return;
                     setSenderName('');
                     setSenderAvatarUrl('');
                   }}
