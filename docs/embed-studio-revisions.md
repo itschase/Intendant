@@ -57,9 +57,13 @@ loaded records** reveals more of those results without a new request.
 
 ## Scheduled publication diagnostics
 
-A new schedule pins the current published revision; draft edits and the
-separate send-now revision selector do not change what is scheduled. The ISO
-timestamp determines the first run. Daily and weekly jobs advance by fixed
+Use **Scheduled revision** to pin a published version. The default is
+**Latest published**, resolved to an exact revision when the schedule is
+created, or choose a specific older revision. Draft edits and the separate
+send-now revision selector do not affect the schedule. An explicit older
+choice stays selected while Studio is open; if it is no longer loaded, choose
+another revision or refresh before scheduling. Later publishes do not change an
+existing schedule. The ISO timestamp determines the first run. Daily and weekly jobs advance by fixed
 24-hour and seven-day intervals rather than shifting with the saved timezone
 label. The schedule cards display browser-local timestamps separately from
 that label.

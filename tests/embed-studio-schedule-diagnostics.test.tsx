@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { EmbedStudioView } from '../src/components/EmbedStudioView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
-import type { EmbedPublicationRecord, ScheduledPublicationRecord } from '../shared/types';
+import type { EmbedPublicationRecord, EmbedsWorkspaceResponse, ScheduledPublicationRecord } from '../shared/types';
 
 const guildId='100000000000000001';
 const channelId='100000000000000101';
@@ -12,10 +12,12 @@ const threadId='100000000000000102';
 const messageId='100000000000000103';
 const lastRunAt='2026-12-06T07:00:00Z';
 const nextRunAt='2026-12-07T07:00:00Z';
+beforeAll(()=>{Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:()=>undefined});});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
 async function open(isFixture=false) {
-  const workspace=await new FixturePreviewAdapter('dual_operator','normal').getEmbedsWorkspace(guildId);
+  const adapter=new FixturePreviewAdapter('dual_operator','normal');
+  const workspace=await adapter.getEmbedsWorkspace(guildId);
   const original=workspace.templates.find(item=>item.revisions.length>0)!;
   const revision={...original.revisions[0],id:'old-revision',version:1};
   const latest={...revision,id:'latest-revision',version:2};
@@ -46,20 +48,25 @@ async function open(isFixture=false) {
     {...base,id:'failure',status:'failed',recurrence:'once',channelName:'failed once',lastRunAt,lastPublicationId:'not-loaded',lastError:'The destination changed.'},
     {...base,id:'cancelled',status:'cancelled',recurrence:'once',channelName:'cancelled'},
   ];
-  const schedule=vi.fn(async()=>{});
+  const schedule=vi.fn(async (input:Parameters<FixturePreviewAdapter['scheduleEmbedPublication']>[1])=>{
+    await adapter.scheduleEmbedPublication(guildId,input);
+  });
   const toggle=vi.fn(async()=>{});
   const remove=vi.fn(async()=>{});
   const fetcher=vi.fn(async()=>{throw new Error('Schedule diagnostics cannot fetch.');});
   vi.stubGlobal('fetch',fetcher);
-  render(<EmbedStudioView workspace={workspace} selectedTemplateId={template.id} onSelectTemplate={()=>{}}
+  const view=(data:EmbedsWorkspaceResponse)=><EmbedStudioView workspace={data} selectedTemplateId={template.id} onSelectTemplate={()=>{}}
     error={null} loading={false} mutating={false} searchQuery="" showArchived={false} previewWidth="mobile" isFixture={isFixture} botHasAdministrator={true}
     onSearchChange={()=>{}} onShowArchivedChange={()=>{}} onPreviewWidthChange={()=>{}} onRefresh={()=>{}}
     onCreateTemplate={async()=>null} onUpdateTemplate={async()=>{}} onPublishRevision={async()=>{}} onDuplicateTemplate={async()=>{}}
     onExportTemplate={async()=>null} onPublishToDiscord={async()=>({ok:true})} onEditPublication={async()=>({ok:true})} onDeletePublication={async()=>{}}
     onReconcilePublication={async()=>{}} onSchedulePublication={schedule} onToggleScheduledJob={toggle} onDeleteScheduledJob={remove}
-    onCreateManagedWebhook={async()=>{}} onVerifyExistingWebhook={async()=>{}} onUploadMedia={async()=>{}} onDeleteMedia={async()=>{}} />);
-  const pane=within(screen.getByRole('region',{name:'Schedule publication'}));
-  return {pane,row:(destination:string)=>within(pane.getByRole('article',{name:'Release notes to #'+destination})),schedule,toggle,remove,fetcher};
+    onCreateManagedWebhook={async()=>{}} onVerifyExistingWebhook={async()=>{}} onUploadMedia={async()=>{}} onDeleteMedia={async()=>{}} />;
+  const mounted=render(view(workspace));
+  const schedulePane=()=>within(screen.getByRole('region',{name:'Schedule publication'}));
+  const pane=schedulePane();
+  return {adapter,workspace,template,revision,latest,pane,schedulePane,update:(data:EmbedsWorkspaceResponse)=>mounted.rerender(view(data)),
+    row:(destination:string)=>within(pane.getByRole('article',{name:'Release notes to #'+destination})),schedule,toggle,remove,fetcher};
 }
 
 it('distinguishes recurring schedule state from the last attempt and labels the stored timezone separately',async()=>{
@@ -102,4 +109,54 @@ it('keeps fixture schedule history simulated and offers no live Discord links',a
   const {pane,row}=await open(true);
   expect(row('announcements / rollout').getByText('Last publication: Simulated sent.')).toBeInTheDocument();
   expect(pane.queryByRole('link')).not.toBeInTheDocument();
+});
+
+async function pick(label:string, option:string|RegExp) {
+  const field=screen.getByRole('combobox',{name:label});
+  field.focus();
+  fireEvent.keyDown(field,{key:'ArrowDown'});
+  fireEvent.keyDown(await screen.findByRole('option',{name:option}),{key:'Enter'});
+}
+
+it('defaults to the latest revision, independently of the send-now selector, and persists its exact ID',async()=>{
+  const {adapter,pane,latest,schedule,fetcher}=await open();
+  expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Latest published (v2)');
+  await pick('Revision to send',/Revision v1/);
+  expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Latest published (v2)');
+  expect(schedule).not.toHaveBeenCalled();
+  fireEvent.click(pane.getByRole('button',{name:'Add schedule'}));
+  expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({revisionId:latest.id}));
+  await waitFor(async()=>expect((await adapter.getEmbedsWorkspace(guildId)).scheduledJobs[0].revisionId).toBe(latest.id));
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('keeps an explicitly pinned older revision across a newer saved version and persists only that revision',async()=>{
+  const {adapter,workspace,template,revision,latest,update,schedulePane,schedule,fetcher}=await open();
+  await pick('Scheduled revision',/Revision v1/);
+  const newer={...latest,id:'newer-revision',version:3};
+  update({...workspace,templates:[{...template,updatedAt:'2026-12-06T09:00:00Z',publishedRevisionId:newer.id,publishedVersion:3,revisions:[newer,latest,revision]}]});
+  const pane=schedulePane();
+  expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Revision v1');
+  expect(pane.getByText(/keep revision v1 even after later revisions/)).toBeInTheDocument();
+  fireEvent.click(pane.getByRole('button',{name:'Add schedule'}));
+  expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({revisionId:revision.id}));
+  await waitFor(async()=>expect((await adapter.getEmbedsWorkspace(guildId)).scheduledJobs[0].revisionId).toBe(revision.id));
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('never falls back to latest when a pinned revision disappears and blocks unpublished templates',async()=>{
+  const {workspace,template,latest,update,schedulePane,schedule}=await open();
+  await pick('Scheduled revision',/Revision v1/);
+  update({...workspace,templates:[{...template,updatedAt:'2026-12-06T09:00:00Z',revisions:[latest]}]});
+  let pane=schedulePane();
+  expect(pane.getByText(/selected revision is not loaded/)).toBeInTheDocument();
+  expect(pane.getByRole('button',{name:'Add schedule'})).toBeDisabled();
+  await pick('Scheduled revision',/Latest published/);
+  expect(pane.getByRole('button',{name:'Add schedule'})).toBeEnabled();
+  update({...workspace,templates:[{...template,updatedAt:'2026-12-06T10:00:00Z',publishedRevisionId:null,publishedVersion:0,revisions:[]}]});
+  pane=schedulePane();
+  expect(pane.getByText(/No published revision is loaded/)).toBeInTheDocument();
+  expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toBeDisabled();
+  expect(pane.getByRole('button',{name:'Add schedule'})).toBeDisabled();
+  expect(schedule).not.toHaveBeenCalled();
 });

@@ -365,6 +365,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
   const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
   const [publicationHistory, setPublicationHistory] = useState(defaultPublicationHistory);
+  const [scheduleRevisions, setScheduleRevisions] = useState<Record<string, string>>({});
   const { workspace, loading, error, onRefresh } = props;
 
   if (loading && !workspace) {
@@ -443,6 +444,8 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       updateEditor={updateEditor}
       publicationHistory={publicationHistory}
       setPublicationHistory={setPublicationHistory}
+      scheduleRevisionChoice={scheduleRevisions[scope] ?? 'latest'}
+      onScheduleRevisionChange={(choice) => setScheduleRevisions(prev => ({ ...prev, [scope]: choice }))}
       hasLocalEdits={local?.version === version && JSON.stringify(editor) !== JSON.stringify(savedEditor)}
       {...props}
       workspace={workspace}
@@ -460,6 +463,8 @@ function EmbedStudioBody({
   updateEditor,
   publicationHistory,
   setPublicationHistory,
+  scheduleRevisionChoice,
+  onScheduleRevisionChange,
   hasLocalEdits,
   searchQuery,
   showArchived,
@@ -497,6 +502,8 @@ function EmbedStudioBody({
   updateEditor: (update: (draft: StudioEditorDraft) => StudioEditorDraft) => void;
   publicationHistory: PublicationHistoryView;
   setPublicationHistory: (update: SetStateAction<PublicationHistoryView>) => void;
+  scheduleRevisionChoice: string;
+  onScheduleRevisionChange: (choice: string) => void;
   hasLocalEdits: boolean;
 }) {
   const { name, description, category, messageMode, draftPayload, sampleVars, changeNote } = editor;
@@ -544,6 +551,11 @@ function EmbedStudioBody({
   const [schedRecurrence, setSchedRecurrence] = useState<'once' | 'daily' | 'weekly'>('once');
   const [schedRunAt, setSchedRunAt] = useState('2026-12-15T18:00:00Z');
   const [schedTimezone, setSchedTimezone] = useState('UTC');
+  const availableScheduleRevisions = activeTemplate?.revisions.filter(rev => rev.templateId === activeTemplate.id && rev.guildId === workspace.guild.id) ?? [];
+  const latestScheduleRevision = availableScheduleRevisions.find(rev => rev.id === activeTemplate?.publishedRevisionId);
+  const scheduledRevision = scheduleRevisionChoice === 'latest' ? latestScheduleRevision
+    : availableScheduleRevisions.find(rev => rev.id === scheduleRevisionChoice);
+  const scheduleRevisionMissing = scheduleRevisionChoice !== 'latest' && !scheduledRevision;
 
   // Dialogs
   const [newTplOpen, setNewTplOpen] = useState(false);
@@ -2455,9 +2467,32 @@ function EmbedStudioBody({
                 <CardTitle className="text-[17px] font-semibold">
                   Schedule publication
                 </CardTitle>
-                <CardDescription>Save a time to send the latest published revision. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>
+                <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="schedule-revision-select">Scheduled revision</Label>
+                  <Select value={scheduleRevisionChoice} onValueChange={onScheduleRevisionChange} disabled={!availableScheduleRevisions.length || mutating}>
+                    <SelectTrigger id="schedule-revision-select" aria-describedby="schedule-revision-note" className="max-w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="latest" disabled={!latestScheduleRevision}>
+                        {latestScheduleRevision ? `Latest published (v${latestScheduleRevision.version})` : 'Latest published revision not loaded'}
+                      </SelectItem>
+                      {scheduleRevisionMissing && <SelectItem value={scheduleRevisionChoice} disabled>Previously selected revision not loaded</SelectItem>}
+                      {availableScheduleRevisions.map(revision => <SelectItem key={revision.id} value={revision.id}>
+                        Revision v{revision.version} ({revision.messageMode === 'classic' ? 'Classic' : 'Components V2'})
+                      </SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <p id="schedule-revision-note" role="status" className="text-xs text-muted-foreground">
+                    {scheduledRevision ? `This schedule will keep revision v${scheduledRevision.version} even after later revisions are published.`
+                      : scheduleRevisionMissing ? 'The selected revision is not loaded. Choose another published revision or refresh Studio.'
+                      : availableScheduleRevisions.length ? 'Latest published revision is not loaded. Choose a loaded revision or refresh Studio.'
+                      : 'No published revision is loaded. Publish a revision or refresh Studio before scheduling.'}
+                  </p>
+                </div>
                 <div className="grid gap-2 sm:grid-cols-3">
                   <Select
                     value={schedRecurrence}
@@ -2492,11 +2527,12 @@ function EmbedStudioBody({
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={mutating || !activeTemplate.publishedRevisionId || !selectedChannelId}
-                  onClick={() =>
+                  disabled={mutating || !scheduledRevision || !selectedChannelId}
+                  onClick={() => {
+                    if (!scheduledRevision || !selectedChannelId || mutating) return;
                     void onSchedulePublication({
                       templateId: activeTemplate.id,
-                      revisionId: activeTemplate.publishedRevisionId,
+                      revisionId: scheduledRevision.id,
                       channelId: selectedChannelId,
                       channelName: selectedChannelObj?.name ?? 'channel',
                       threadId: selectedThreadId === 'none' ? null : selectedThreadId,
@@ -2511,8 +2547,8 @@ function EmbedStudioBody({
                       timezone: schedTimezone,
                       nextRunAt: schedRunAt,
                       recurrence: schedRecurrence,
-                    })
-                  }
+                    });
+                  }}
                 >
                   <CalendarTime className="size-3.5" aria-hidden="true" />
                   <span>Add schedule</span>
