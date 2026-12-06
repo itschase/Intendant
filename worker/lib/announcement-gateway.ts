@@ -66,7 +66,7 @@ export class AnnouncementGateway extends DurableObject<Env> {
     this.reason = 'connecting';
     const storage = this.ctx.storage;
     const guildId = this.env.COMMUNITY_GATEWAY_GUILD_ID!;
-    const token = this.env.DISCORD_BOT_TOKEN!;
+    const token = this.env.DISCORD_BOT_TOKEN!.trim();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), cycleMs);
     let nextDelay = 1_000;
@@ -84,26 +84,64 @@ export class AnnouncementGateway extends DurableObject<Env> {
         nextDelay = 60_000;
         return;
       }
+      let hasCheckpoint = false;
+      let identifyPermit = false;
       await runGatewayCompanion({
         token, url: defaultGateway, shard: [0, 1], intents,
-        connect: (url, signal) => this.openSocket(url, signal),
-        acquireIdentify: async (_shard, signal) => {
-          const now = Date.now();
-          const lastIdentify = await storage.get<number>('lastIdentify') ?? 0;
-          if (now - lastIdentify < 60_000) throw new Error('Identify cooldown');
-          const res = await fetch('https://discord.com/api/v10/gateway/bot', {
-            headers: { Authorization: 'Bot ' + token }, redirect: 'error',
-            signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
-          });
-          if (!res.ok) { await res.body?.cancel(); throw new Error('Gateway budget unavailable'); }
-          const budget = await res.json() as { shards?: number; session_start_limit?: { remaining?: number } };
-          if (budget.shards !== 1 || !(Number(budget.session_start_limit?.remaining) > 0)) throw new Error('Gateway identify unavailable');
-          await storage.put('lastIdentify', now);
+        connect: async (url, signal) => {
+          identifyPermit = false;
+          if (!hasCheckpoint) {
+            // Acquire the budget in the alarm/RPC before opening a socket. The HELLO
+            // callback can then send IDENTIFY without network or storage I/O.
+            const now = Date.now();
+            const lastIdentify = await storage.get<number>('lastIdentify') ?? 0;
+            if (now - lastIdentify < 15_000) {
+              this.reason = 'identify_cooldown';
+              throw new Error('Identify cooldown');
+            }
+            this.reason = 'identify_budget_check';
+            let res: Response;
+            try {
+              res = await fetch('https://discord.com/api/v10/gateway/bot', {
+                headers: { Authorization: 'Bot ' + token },
+                redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+              });
+            } catch {
+              this.reason = 'identify_budget_network';
+              throw new Error('Gateway budget lookup failed');
+            }
+            if (!res.ok) {
+              this.reason = 'identify_budget_http_' + res.status;
+              await res.body?.cancel();
+              throw new Error('Gateway budget unavailable');
+            }
+            const budget = await res.json() as { shards?: number; session_start_limit?: { remaining?: number } };
+            if (budget.shards !== 1 || !Number.isSafeInteger(budget.session_start_limit?.remaining)) {
+              this.reason = 'identify_budget_invalid';
+              throw new Error('Unexpected Gateway shard configuration');
+            }
+            if (!(Number(budget.session_start_limit?.remaining) > 0)) {
+              this.reason = 'identify_budget_exhausted';
+              throw new Error('Gateway session-start budget exhausted');
+            }
+            await storage.put('lastIdentify', now);
+            identifyPermit = true;
+          }
+          return this.openSocket(url, signal);
         },
-        loadCheckpoint: async () => await storage.get<GatewayCheckpoint>('checkpoint') ?? null,
+        acquireIdentify: async () => {
+          if (!identifyPermit) throw new Error('Missing reserved Gateway session permit');
+          identifyPermit = false;
+        },
+        loadCheckpoint: async () => {
+          const saved = await storage.get<GatewayCheckpoint>('checkpoint') ?? null;
+          hasCheckpoint = Boolean(saved);
+          return saved;
+        },
         saveCheckpoint: async (checkpoint) => {
           if (checkpoint) await storage.put('checkpoint', checkpoint);
           else await storage.delete('checkpoint');
+          hasCheckpoint = Boolean(checkpoint);
         },
         deliver: async (event, signal) => {
           if (event.guildId !== guildId || signal.aborted) return;
@@ -122,7 +160,7 @@ export class AnnouncementGateway extends DurableObject<Env> {
         },
         onDisconnect: () => { this.lastAck = 0; },
         report: (state, reason) => {
-          if (reason !== 'transport_closed' || !this.reason.startsWith('socket_')) this.reason = reason;
+          if (reason !== 'transport_closed' || !/^(socket_|identify_)/.test(this.reason)) this.reason = reason;
           if (state === 'blocked') {
             nextDelay = 5 * 60_000;
             console.warn('Announcement Gateway blocked', reason);
