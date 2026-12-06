@@ -476,6 +476,57 @@ function EmbedStudioBody({
   const selectedChannelObj = workspace.availableChannels.find(
     (c) => c.id === selectedChannelId,
   );
+  const selectedThread = threads.find(thread => thread.id === selectedThreadId);
+  const destinationIssues: string[] = [];
+  const verificationUnavailable = workspace.channelsStatus === 'unavailable' ||
+    (workspace.channelsStatus === 'available' && senderMode === 'bot' && botHasAdministrator === null);
+
+  if (workspace.channelsStatus === 'not_installed') {
+    destinationIssues.push('Intendant is not installed on this server. Check Setup, then refresh Studio.');
+  } else if (workspace.channelsStatus === 'unavailable') {
+    destinationIssues.push('Channel access could not be checked. Refresh Studio before relying on this destination.');
+  } else if (!selectedChannelObj || selectedChannelObj.isThread) {
+    destinationIssues.push(selectedChannelId
+      ? 'The selected channel is no longer in the available list. Choose an available channel or refresh Studio.'
+      : 'Choose a Discord channel under Channel.');
+  } else {
+    if (selectedThreadId !== 'none' && selectedThread?.parentId !== selectedChannelObj.id) {
+      destinationIssues.push(selectedThread
+        ? 'The selected thread belongs to a different channel. Choose that channel, select one of this channel’s threads, or post directly to the channel.'
+        : 'The selected thread is no longer in the active list. Refresh Studio or choose Post directly to channel.');
+    }
+    if (senderMode === 'bot') {
+      if (botHasAdministrator === false) {
+        destinationIssues.push('Sending as Intendant requires Administrator. Check the bot in Setup and refresh Studio.');
+      } else if (botHasAdministrator === null) {
+        destinationIssues.push('Administrator has not been verified. Check Setup and refresh Studio.');
+      }
+      const thread = selectedThread?.parentId === selectedChannelObj.id ? selectedThread : undefined;
+      const target = selectedThreadId === 'none' ? selectedChannelObj : thread;
+      if (!selectedChannelObj.botCanSend) {
+        destinationIssues.push('Intendant cannot post to this channel. Check View Channel and Send Messages in Discord or select another channel.');
+      } else if (thread && !thread.botCanSend) {
+        destinationIssues.push('Intendant cannot post to this thread. Check Send Messages in Threads or post directly to the channel.');
+      }
+      if (sendValidation?.valid && sendValidation.rendered.embeds.length > 0 && target && !target.botCanEmbed) {
+        destinationIssues.push('The selected revision contains embeds. Check Embed Links for this destination or choose another one.');
+      }
+      if (sendValidation?.valid && sendValidation.rendered.attachments.length > 0 && target && !target.botCanAttach) {
+        destinationIssues.push('The selected revision contains attachments. Check Attach Files for this destination or choose another one.');
+      }
+    } else if (!selectedWebhook) {
+      destinationIssues.push('Choose a verified webhook for the selected channel.');
+    } else if (selectedWebhook.status !== 'active') {
+      destinationIssues.push(`The selected webhook is marked ${selectedWebhook.status}. Select an active webhook or re-verify it.`);
+    } else if (selectedWebhook.channelId !== selectedChannelObj.id) {
+      destinationIssues.push(`The selected webhook belongs to #${selectedWebhook.channelName}. Select a webhook for this channel or choose its channel.`);
+    } else if (senderMode === 'managed_webhook' && !selectedWebhook.managedByIntendant) {
+      destinationIssues.push('The selected webhook is not managed by Intendant. Choose a managed webhook or switch to the verified existing webhook sender.');
+    }
+  }
+  const destinationStatus = destinationIssues.length ? verificationUnavailable
+    ? 'Destination checks incomplete' : 'Destination needs attention'
+    : 'No destination blocker found';
 
   const updateEmbedAt = (idx: number, patch: Partial<ClassicEmbedSpec>) => {
     setDraftPayload((prev) => ({
@@ -1964,16 +2015,11 @@ function EmbedStudioBody({
                       {primaryChannels.map((ch) => (
                         <SelectItem key={ch.id} value={ch.id}>
                           #{ch.name}{' '}
-                          {!ch.botCanSend ? '(bot lacks Send)' : ''}
+                          {senderMode === 'bot' && !ch.botCanSend ? '(bot cannot send)' : ''}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  {selectedChannelObj && !selectedChannelObj.botCanSend && senderMode === 'bot' ? (
-                    <p className="text-xs text-[var(--status-warning-fg)]">
-                      Intendant currently lacks Send Messages or Administrator in #{selectedChannelObj.name}.
-                    </p>
-                  ) : null}
                 </div>
 
                 {threads.length > 0 ? (
@@ -2138,6 +2184,18 @@ function EmbedStudioBody({
                     </div>
                   </div>
                 ) : null}
+
+                <section aria-label="Destination preflight" className="space-y-1.5 rounded-md border border-border px-3 py-2">
+                  <p role="status" className="text-sm font-medium">{destinationStatus}</p>
+                  {destinationIssues.length > 0 && (
+                    <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                      {destinationIssues.map(issue => <li key={issue}>{issue}</li>)}
+                    </ul>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    {isFixture ? 'Fixture data only. No Discord message will be sent.' : 'Based on the last loaded channel and webhook details. Discord is checked again if you send.'}
+                  </p>
+                </section>
 
                 <div className="flex flex-wrap gap-2 pt-1">
                   <Button

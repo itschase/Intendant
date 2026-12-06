@@ -13,3 +13,16 @@ Selecting another template preserves independent in-memory draft text, formattin
 This is not browser storage or a successful save. Reloading or leaving the workspace can discard edits; save anything you want to keep. If the server presents a newer saved version, the old local edits are not applied over it. Separate server workspaces do not share a draft.
 
 Reproduce using two fixture templates: edit A without saving, edit B, return to A and then B. Check both values and verify no save or publish was called. Replace the server-side baseline for A in the mock and verify that the older local edit is not substituted.
+
+## Destination preflight
+
+The Publish to Discord card describes the selected channel, the selected active
+thread’s parent, bot permissions required by the selected published revision,
+and the saved webhook’s channel and status. These are observations from the
+loaded workspace, not a live Discord check or a delivery receipt. A bot’s
+channel permissions do not determine webhook eligibility. Unavailable channel
+or bot access is reported as unverified, not as permission denial.
+
+The preflight does not switch channels or senders, save a draft, schedule a job,
+or send a message. Existing publication controls and server-side verification
+remain unchanged.
