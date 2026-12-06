@@ -494,6 +494,7 @@ export interface BotInspectionResult {
   summary: string;
   permissions: PermissionDiagnosticItem[];
   roleHierarchy?: GuildDetail['botAccess']['roleHierarchy'];
+  observedBotProfile?: Pick<DiscordMember, 'nick' | 'bio' | 'avatar' | 'banner'>;
   guildNameFromBot: string | null;
   guildIconFromBot: string | null;
   guildBannerFromBot: string | null;
@@ -505,6 +506,7 @@ export async function inspectBotInstallation(
   guildId: string,
   fetcher: FetchLike = fetch,
   timeoutMs = 3500,
+  includeBotProfile = false,
 ): Promise<BotInspectionResult> {
   if (!isConfiguredValue(env.DISCORD_BOT_TOKEN) || !isConfiguredValue(env.DISCORD_CLIENT_ID)) {
     return {
@@ -632,6 +634,7 @@ export async function inspectBotInstallation(
       summary: evaluated.summary,
       permissions: evaluated.permissions,
       roleHierarchy,
+      ...(includeBotProfile ? { observedBotProfile: { nick: member.nick, bio: member.bio, avatar: member.avatar, banner: member.banner } } : {}),
       guildNameFromBot: guild.name,
       guildIconFromBot: guild.icon,
       guildBannerFromBot: guild.banner ?? null,

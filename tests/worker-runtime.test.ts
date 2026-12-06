@@ -2891,11 +2891,22 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const managedHookJson = JSON.parse(managedHookText) as { webhook: { id: string } };
 
     const appearanceUrl = `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/appearance`;
-    const readAppearance = (sessionCookie: string) => handler.fetch(new Request(appearanceUrl, {
+
+    const appearanceReadPaths: string[] = [];
+    const appearanceHandler = createWorkerHandler({ fetcher: (input, init) => {
+      const discord = new URL(String(input));
+      const guildPath = '/api/v10/guilds/' + ALDER_ID;
+      if (discord.hostname === 'discord.com' && discord.pathname.startsWith(guildPath)) appearanceReadPaths.push(discord.pathname);
+      return mockFetcher(input, init);
+    } });
+    const readAppearance = (sessionCookie: string) => appearanceHandler.fetch(new Request(appearanceUrl, {
       headers: { Cookie: sessionCookie },
     }), env);
     const appearance = await readAppearance(alice.sessionCookie);
     expect(appearance.status).toBe(200);
+    expect(appearanceReadPaths).toEqual([
+      '/api/v10/guilds/' + ALDER_ID, '/api/v10/guilds/' + ALDER_ID + '/members/' + env.DISCORD_CLIENT_ID,
+    ]);
     const appearanceText = await appearance.text();
     expect(JSON.parse(appearanceText).webhookOptions).toEqual([
       { id: managedHookJson.webhook.id, name: 'Alder Relay Hook' },
