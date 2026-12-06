@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AnnouncementsView } from '../src/components/AnnouncementsView';
+import { AnnouncementDeliveryIssues } from '../src/components/AnnouncementDeliveryIssues';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 
 const guildId = '100000000000000001';
@@ -35,48 +36,48 @@ async function open(workspace: unknown) {
   });
   vi.stubGlobal('fetch', fetcher);
   render(<AnnouncementsView guildId={guildId} adapter={adapter} owner />);
-  const readiness = within(await screen.findByRole('region', { name: 'Delivery readiness' }));
+  const readiness = within(await screen.findByRole('region', { name: 'Delivery status' }));
   return { readiness, setWorkspace: (next: unknown) => { current = next; }, fetcher };
 }
 
-it('distinguishes a connected managed Gateway from delivery not enabled for this server', async () => {
-  const { readiness } = await open({ ...ready, dispatchEnabled: false, dispatchBlockReason: 'outside_managed_guild' });
-  expect(readiness.getByText('Delivery paused')).toBeInTheDocument();
-  expect(readiness.getByText('Managed')).toBeInTheDocument();
-  expect(readiness.getByText('Connected')).toBeInTheDocument();
-  expect(readiness.getByText('Not enabled for this server')).toBeInTheDocument();
-  expect(readiness.getByText(/Saving or previewing does not send a message/)).toBeInTheDocument();
+it('shows a single scoped warning and sends troubleshooting to Issues without losing the draft', async () => {
+  const { readiness, fetcher } = await open({ ...ready, dispatchEnabled: false, dispatchBlockReason: 'outside_managed_guild' });
+  expect(readiness.getByRole('status')).toHaveTextContent('Delivery not enabled for this server');
+  const link=readiness.getByRole('link',{name:'View delivery in Issues (new tab)'});
+  expect(link).toHaveAttribute('href', '/app/servers/'+guildId+'/issues#announcement-delivery');
+  expect(link).toHaveAttribute('target','_blank');
+  expect(readiness.queryByText('Connected')).not.toBeInTheDocument();
+  expect(readiness.queryByText(/Next steps|Last checked|Refresh delivery status/)).not.toBeInTheDocument();
+  const draft=screen.getByRole('textbox',{name:/Message text/i});
+  fireEvent.change(draft,{target:{value:'Keep this draft {member.name}'}});
+  expect(draft).toHaveValue('Keep this draft {member.name}');
+  expect(screen.getByText('Unsaved settings · Saved: Off')).toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
-it('does not claim a configured external receiver is connected', async () => {
-  const { readiness } = await open({ ...ready, receiverMode: 'external', gatewayStatus: undefined });
-  expect(readiness.getByText('Delivery connection not confirmed')).toBeInTheDocument();
-  expect(readiness.getByText('External')).toBeInTheDocument();
-  expect(readiness.getByText('Not verified')).toBeInTheDocument();
-  expect(readiness.getByText(/Intendant does not verify the external receiver/)).toBeInTheDocument();
+it('checks scoped readiness in Issues and clears details after denied access',async()=>{
+  let forbidden=false;
+  const fetcher=vi.fn(async()=>forbidden?new Response(null,{status:403}):Response.json({...ready,dispatchEnabled:false,
+    dispatchBlockReason:'outside_managed_guild'}));
+  vi.stubGlobal('fetch',fetcher);
+  render(<AnnouncementDeliveryIssues guildId={guildId} fixture={false}/>);
+  const issue=within(screen.getByRole('region',{name:'Announcement delivery'}));
+  expect(await issue.findByText('Delivery not enabled for this server')).toBeInTheDocument();
+  expect(issue.getByText('Connected')).toBeInTheDocument();
+  expect(issue.getByText(/outside the current delivery rollout/)).toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith('/api/guilds/'+guildId+'/announcements?readiness=1',expect.objectContaining({credentials:'same-origin'}));
+  forbidden=true;
+  fireEvent.click(issue.getByRole('button',{name:'Refresh delivery status'}));
+  expect(await issue.findByText('Owner access required')).toBeInTheDocument();
+  expect(issue.queryByText('Connected')).not.toBeInTheDocument();
 });
 
-it('refreshes delivery status without posting or overwriting a draft, then labels a failed check as stale', async () => {
-  const { readiness, setWorkspace, fetcher } = await open(ready);
-  expect(readiness.getByText('Delivery infrastructure ready')).toBeInTheDocument();
-  const draft = screen.getByRole('textbox', { name: /Message text/i });
-  fireEvent.change(draft, { target: { value: 'Still editing {member.name}' } });
-  fireEvent.click(screen.getByRole('switch', { name: 'Welcome announcement' }));
-  expect(screen.getByText(/Saved rule: Not created/)).toBeInTheDocument();
-
-  setWorkspace({ ...ready, gatewayStatus: { ready: false, reason: 'socket_close_4014' } });
-  const refresh = readiness.getByRole('button', { name: 'Refresh delivery status' });
-  fireEvent.click(refresh);
-  expect(await readiness.findByText('Intent rejected')).toBeInTheDocument();
-  expect(readiness.getByText(/Server Members Intent/)).toBeInTheDocument();
-  expect(draft).toHaveValue('Still editing {member.name}');
-  expect(screen.getByRole('switch', { name: 'Welcome announcement' })).toBeChecked();
-
-  setWorkspace(Response.json({ error: 'Status unavailable' }, { status: 503 }));
-  fireEvent.click(refresh);
-  expect(await readiness.findByText('Readiness check failed')).toBeInTheDocument();
-  expect(readiness.getByText(/Showing the last successful check/)).toBeInTheDocument();
-  expect(fetcher.mock.calls.every(([url]) => url.includes('/announcements?'))).toBe(true);
+it('does not report an external receiver as a verified Gateway',async()=>{
+  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({...ready,receiverMode:'external',gatewayStatus:undefined})));
+  render(<AnnouncementDeliveryIssues guildId={guildId} fixture={false}/>);
+  expect(await screen.findByText('Delivery connection not verified')).toBeInTheDocument();
+  expect(screen.getByText('External')).toBeInTheDocument();
+  expect(screen.getByText(/Check the external receiver separately/)).toBeInTheDocument();
 });
 
 it('distinguishes pending, interrupted, and sent receipts and links only the sent message', async () => {
@@ -103,8 +104,7 @@ it('distinguishes pending, interrupted, and sent receipts and links only the sen
 
 it('labels the actual fixture as non-posting rather than a live readiness check', async () => {
   render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator', 'normal')} owner />);
-  const readiness = within(await screen.findByRole('region', { name: 'Delivery readiness' }));
-  expect(readiness.getByText('Preview fixture')).toBeInTheDocument();
-  expect(readiness.getByText('Settings and previews here cannot send Discord messages.')).toBeInTheDocument();
+  const readiness = within(await screen.findByRole('region', { name: 'Delivery status' }));
+  expect(readiness.getByText('Preview only')).toBeInTheDocument();
   expect(readiness.queryByRole('button', { name: 'Refresh delivery status' })).not.toBeInTheDocument();
 });

@@ -784,6 +784,16 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     }
     expect((await request('invalid')).status).toBe(400);
     expect((await request(receipt,manager.sessionCookie)).status).toBe(403);
+    const check=(cookie?:string)=>handler.fetch(new Request(url+'?readiness=1',cookie ? {headers:{Cookie:cookie}} : {}),env);
+    const readiness=await check(owner.sessionCookie);
+    expect(readiness.status).toBe(200);
+    expect(readiness.headers.get('Cache-Control')).toBe('no-store');
+    const status=await readiness.json();
+    expect(status).toMatchObject({intakeEnabled:false,receiverMode:'none',receiverConfigured:false,dispatchEnabled:false});
+    expect(status).not.toHaveProperty('recentDeliveries');
+    expect(status).not.toHaveProperty('eventRules');
+    expect((await check(manager.sessionCookie)).status).toBe(403);
+    expect((await check()).status).toBe(401);
     const plan=await db.prepare('EXPLAIN QUERY PLAN '+announcementReceiptLookupSql).bind(ALDER_ID,receipt).all<{detail:string}>();
     expect(plan.results.some(row=>/SEARCH announcement_deliveries USING INDEX announcement_deliveries_by_queued \(guild_id=\?\)/.test(row.detail))).toBe(true);
     expect(plan.results.some(row=>row.detail.includes('MATERIALIZE recent'))).toBe(true);
@@ -1244,7 +1254,15 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       dispatchEnabled: true, dispatchBlockReason: null,
     });
     expect(getByName).toHaveBeenCalledOnce();
-    expect(health).toHaveBeenCalledOnce();
+    expect(health).toHaveBeenCalledExactlyOnceWith(true);
+    const issueCheck = await handler.fetch(new Request(
+      'https://staging.example.workers.dev/api/guilds/'+ALDER_ID+'/announcements?readiness=1',
+      { headers:{Cookie:owner.sessionCookie} },
+    ), { ...externallyConfigured, ANNOUNCEMENT_GATEWAY: receiver,
+      COMMUNITY_GATEWAY_GUILD_ID: ALDER_ID, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true' });
+    expect(issueCheck.status).toBe(200);
+    expect(await issueCheck.json()).toMatchObject({gatewayStatus:{ready:true,reason:'connected'}});
+    expect(health).toHaveBeenLastCalledWith(false);
     expect(channelMessagePostCount).toBe(0);
   });
 

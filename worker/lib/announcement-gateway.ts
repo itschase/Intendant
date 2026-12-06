@@ -22,9 +22,9 @@ export class AnnouncementGateway extends DurableObject<Env> {
     this.ctx.waitUntil(this.requestDispatch());
   });
 
-  async health() {
-    // An authenticated workspace check can wake the receiver during initial cron propagation.
-    await this.ensureRunning();
+  async health(wake = true) {
+    // The existing editor may wake the receiver; the Issues status check never does.
+    if (wake) await this.ensureRunning();
     const ready = this.running && this.lastAck > 0 && Date.now() - this.lastAck < readyWindowMs;
     return { ready, reason: ready ? 'connected' : this.reason };
   }

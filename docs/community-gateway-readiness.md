@@ -16,7 +16,7 @@ Production uses one SQLite Durable Object for shard 0. The receiver immediately 
 
 ### Reading the workspace status
 
-Keep the receiver, intake, dispatcher, and saved event rule distinct. Managed receiver health reflects the connection check for the configured guild. External intake credentials only prove that the endpoint is configured; the owner workspace cannot confirm an external listener is connected. A configured receiver cannot dispatch for a guild outside the deployment scope. The preview and save actions do not post to Discord. An attempted send, including one with an unconfirmed outcome, is not a delivery receipt: use the recorded Discord message ID as the confirmation signal.
+Keep the receiver, intake, dispatcher, and saved announcement settings distinct. Managed receiver health reflects the connection check for the configured guild. External intake credentials only prove that the endpoint is configured; the owner workspace cannot confirm an external listener is connected. A configured receiver cannot dispatch for a guild outside the deployment scope. The preview and save actions do not post to Discord. An attempted send, including one with an unconfirmed outcome, is not a delivery receipt: use the recorded Discord message ID as the confirmation signal.
 
 ## Goodbye when departures are staggered
 
@@ -45,7 +45,7 @@ The companion transport fixture delays checkpoint persistence to prove the wake 
 
 Delivery history and the selected event distinguish normal queueing, a Discord rate-limit retry, and exhausted retries. A pending rate-limited item can show its stored lower bound, not a promise that it will post at that time. A terminal failure shows no retry deadline. This uses existing history data and does not trigger a new attempt.
 
-A terminal destination failure identifies what was observed at send time: changed owner, missing or unsupported destination, a Ban channel whose privacy could no longer be confirmed, or missing send or attachment capability. The selected event and history show the associated repair action. Older records retain their original generic reason. Review and save the rule for future events; repairing the destination does not resend an old failed announcement.
+A terminal destination failure identifies what was observed at send time: changed owner, missing or unsupported destination, a Ban channel whose privacy could no longer be confirmed, or missing send or attachment capability. The selected event and history show the associated repair action. Older records retain their original generic reason. Review and save the settings for future events; repairing the destination does not resend an old failed announcement.
 
 ### Look up a recent announcement receipt
 
@@ -62,8 +62,18 @@ Fixture lookup uses loaded sample data only.
 
 An explicit session or owner denial closes the editor and delivery history,
 including any open receipt lookup. Unsaved edits from that open workspace are
-cleared; saved rules are not modified. Sign in again if prompted, then use
+cleared; saved settings are not modified. Sign in again if prompted, then use
 **Retry access check** to load a fresh workspace. Temporary history errors
 still label the previous result rather than clearing a valid draft, and a
 destination-specific save error stays in the editor for correction. The access
 check itself does not send, retry, or change any Discord message.
+
+### Where to check delivery
+
+**Announcements** is for settings, previews, and delivery history. It shows one
+status line. Use **View in Issues** to see the receiver, Discord connection,
+server intake, dispatcher, and the next action without closing any unsaved
+edits. The Issues check is owner-only and reads only delivery status. It
+does not modify settings or fetch message history. History and receipt lookup
+remain available in Announcements. An off Welcome setting and a server being
+outside the delivery rollout are separate blockers.
