@@ -1,5 +1,5 @@
 import { PaletteLibrary } from '@/components/PaletteLibrary';
-import { useMemo, useRef, useState, type ChangeEvent, type SetStateAction } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type SetStateAction } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
   IconArchive as Archive,
@@ -513,6 +513,13 @@ function EmbedStudioBody({
   const [pendingDraftRevision, setPendingDraftRevision] = useState<EmbedTemplateRecord['revisions'][number] | null>(null);
   const [loadedRevisionVersion, setLoadedRevisionVersion] = useState<number | null>(null);
   const revisionLoadTrigger = useRef<HTMLButtonElement>(null);
+  const [copySourceRevision, setCopySourceRevision] = useState<EmbedTemplateRecord['revisions'][number] | null>(null);
+  const [revisionCopyName, setRevisionCopyName] = useState('');
+  const [revisionCopyError, setRevisionCopyError] = useState('');
+  const [copyingRevision, setCopyingRevision] = useState(false);
+  const revisionCopyTrigger = useRef<HTMLButtonElement>(null);
+  const revisionCopyAttempt = useRef<object | null>(null);
+  useEffect(() => () => { revisionCopyAttempt.current = null; }, []);
 
   // Publishing controls state
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
@@ -830,6 +837,49 @@ function EmbedStudioBody({
       return;
     }
     loadRevisionDraft(revision);
+  }
+
+  function openRevisionCopy(revision: EmbedTemplateRecord['revisions'][number], trigger: HTMLButtonElement) {
+    if (!activeTemplate || mutating) return;
+    const suffix = ` (v${revision.version} copy)`;
+    revisionCopyTrigger.current = trigger;
+    setRevisionCopyName(activeTemplate.name.slice(0, 80 - suffix.length).trimEnd() + suffix);
+    setRevisionCopyError('');
+    setCopySourceRevision(revision);
+  }
+
+  async function saveRevisionCopy() {
+    const name = revisionCopyName.trim();
+    if (!activeTemplate || !copySourceRevision || !name || mutating || revisionCopyAttempt.current) return;
+    const attempt = {};
+    revisionCopyAttempt.current = attempt;
+    setCopyingRevision(true);
+    setRevisionCopyError('');
+    try {
+      const created = await onCreateTemplate({
+        name,
+        description: activeTemplate.description,
+        category: activeTemplate.category,
+        messageMode: copySourceRevision.messageMode,
+        payload: structuredClone(copySourceRevision.payload),
+        sampleVars: { ...copySourceRevision.sampleVars },
+        publishInitialRevision: false,
+      });
+      if (revisionCopyAttempt.current !== attempt) return;
+      if (!created) {
+        setRevisionCopyError('Could not create the new draft. Your name and original edits are unchanged.');
+        return;
+      }
+      setCopySourceRevision(null);
+      onSelectTemplate(created.id);
+    } catch {
+      if (revisionCopyAttempt.current === attempt) setRevisionCopyError('Could not create the new draft. Your name and original edits are unchanged.');
+    } finally {
+      if (revisionCopyAttempt.current === attempt) {
+        revisionCopyAttempt.current = null;
+        setCopyingRevision(false);
+      }
+    }
   }
 
   const handleSaveDraft = async () => {
@@ -1160,7 +1210,7 @@ function EmbedStudioBody({
                       onClick={() => void onDuplicateTemplate(activeTemplate.id)}
                     >
                       <DuplicateIcon className="size-3.5" aria-hidden="true" />
-                      <span>Duplicate</span>
+                      <span>Duplicate saved draft</span>
                     </Button>
                     <Button
                       type="button"
@@ -2093,14 +2143,15 @@ function EmbedStudioBody({
                               {rev.changeNote || 'No change note'} · {formatLocalTime(rev.createdAt)}
                             </p>
                           </div>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={(event) => requestRevisionDraft(rev, event.currentTarget)}
-                          >
-                            Load into editor
-                          </Button>
+                          <div className="flex flex-wrap gap-2">
+                            <Button type="button" variant="outline" size="sm" onClick={(event) => requestRevisionDraft(rev, event.currentTarget)}>
+                              Load into editor
+                            </Button>
+                            <Button type="button" variant="outline" size="sm" disabled={mutating}
+                              aria-label={`Copy revision v${rev.version} as new draft`} onClick={(event) => openRevisionCopy(rev, event.currentTarget)}>
+                              Copy as new draft
+                            </Button>
+                          </div>
                         </div>
                       ))
                     )}
@@ -2674,6 +2725,30 @@ function EmbedStudioBody({
           </div>
         </div>
       ) : null}
+
+      <Dialog open={copySourceRevision !== null} onOpenChange={(open) => { if (!open && !copyingRevision) setCopySourceRevision(null); }}>
+        <DialogContent onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          revisionCopyTrigger.current?.focus();
+        }}>
+          <DialogHeader>
+            <DialogTitle>Copy revision v{copySourceRevision?.version} as new draft</DialogTitle>
+            <DialogDescription>Creates a separate unpublished template from this revision. It leaves the original and your edits unchanged, and does not copy schedules, publish a revision, or send a Discord message.</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" aria-busy={copyingRevision} onSubmit={(event) => { event.preventDefault(); void saveRevisionCopy(); }}>
+            <div className="space-y-1">
+              <Label htmlFor="revision-copy-name">New draft name</Label>
+              <Input id="revision-copy-name" value={revisionCopyName} required maxLength={80} disabled={copyingRevision}
+                onChange={(event) => setRevisionCopyName(event.target.value)} />
+            </div>
+            {revisionCopyError && <p role="alert" className="text-sm text-destructive">{revisionCopyError}</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={copyingRevision} onClick={() => setCopySourceRevision(null)}>Cancel</Button>
+              <Button type="submit" disabled={copyingRevision || mutating || !revisionCopyName.trim()}>{copyingRevision ? 'Creating draft…' : 'Create draft copy'}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* New template dialog */}
       <Dialog open={newTplOpen} onOpenChange={setNewTplOpen}>

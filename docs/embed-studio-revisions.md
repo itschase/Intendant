@@ -71,3 +71,15 @@ attempt, so its last issue is shown separately. Last-publication evidence
 comes only from the records loaded with Studio; when no receipt is available
 in that window, the card does not infer delivery. Fixture cards do not link
 to real messages.
+
+## Reusing a published revision
+
+**Duplicate saved draft** copies the template’s saved editable draft. To reuse
+a specific historical version instead, open **Revisions** and choose **Copy
+as new draft** on that version. Name the new draft and confirm. The copy uses
+that revision’s message format, content and sample variables, not edits
+currently open in the source editor. It retains the source template’s saved
+category and description. It gets a new template ID with no published version,
+schedules or publication history. Creating it does not send to Discord or
+change the original. Same-server media references remain references; this
+does not copy media files or move a template between servers.
