@@ -175,6 +175,7 @@ export default function App({
   );
   const [guildDetail, setGuildDetail] = useState<GuildDetail | null>(null);
   const [rolesData, setRolesData] = useState<GuildRolesResponse | null>(null);
+  const [roleAuditTarget, setRoleAuditTarget] = useState<{ guildId:string; roleId:string } | null>(null);
   const [discordAuditData, setDiscordAuditData] = useState<DiscordNativeAuditResponse | null>(null);
   const [notificationsData, setNotificationsData] = useState<NotificationsWorkspaceResponse | null>(null);
   const [membersData, setMembersData] = useState<GuildMembersResponse | null>(null);
@@ -296,6 +297,7 @@ export default function App({
     },
     options?: { replace?: boolean; updateUrl?: boolean },
   ) => {
+    setRoleAuditTarget(null);
     const cleanQuery = next.query ?? {};
     routeStateRef.current = {
       guildId: next.guildId,
@@ -714,6 +716,7 @@ export default function App({
   };
 
   const returnToServerHome = (updateUrl = true) => {
+    setRoleAuditTarget(null);
     detailRequestSeqRef.current += 1;
     resetGuildScopedBuffers();
     routeStateRef.current = {
@@ -1713,6 +1716,14 @@ export default function App({
               }
             }}
             onNavigateSetup={() => handleSelectTab('setup')}
+            onReviewRoleAudit={(roleId) => {
+              if (!selectedGuildId || !activeRolesData?.userAuthority.authorized ||
+                activeRolesData.installationStatus !== 'installed' || isRoleConfigurationPaused ||
+                !activeRolesData.roles.some((role) => role.id === roleId)) return;
+              navigateToRoute({guildId:selectedGuildId, tab:'activity', query:{source:'discord'}});
+              setRoleAuditTarget({guildId:selectedGuildId, roleId});
+              void loadDiscordAudit(selectedGuildId);
+            }}
           />
           {selectedGuildId && activeRolesData?.userAuthority.authorized && activeRolesData.userAuthority.reason === 'owner' && (
             <section key={'role-automation:' + selectedGuildId} aria-label="Role automation">
@@ -2021,9 +2032,8 @@ export default function App({
             } catch (err) {
               if (!handleGuildAuthError(err)) {
                 const msg = err instanceof Error ? err.message : 'Publish failed.';
-                setActionError(msg);
                 toast.error(msg);
-                return { ok: false, error: msg };
+                return { ok: false, error: msg, code: err instanceof AdapterError ? err.code : undefined };
               }
               return { ok: false };
             } finally {
@@ -2101,16 +2111,21 @@ export default function App({
             setMutatingEmbeds(true);
             try {
               const res = await adapter.scheduleEmbedPublication(selectedGuildId, input);
+              if (!res.ok) return { ok: false };
               setEmbedsData((prev) =>
                 prev && prev.guild.id === selectedGuildId
                   ? { ...prev, scheduledJobs: res.scheduledJobs }
                   : prev,
               );
               toast.success('Scheduled send created');
+              return { ok: true };
             } catch (err) {
               if (!handleGuildAuthError(err)) {
-                toast.error(err instanceof Error ? err.message : 'Could not create schedule.');
+                const error = err instanceof Error ? err.message : 'Could not create schedule.';
+                toast.error(error);
+                return { ok: false, error };
               }
+              return { ok: false };
             } finally {
               setMutatingEmbeds(false);
             }
@@ -2552,6 +2567,7 @@ export default function App({
         source={routeQuery.source ?? 'intendant'}
         outcomeFilter={routeQuery.outcome ?? 'all'}
         searchQuery={routeQuery.q ?? ''}
+        initialRoleAuditTarget={roleAuditTarget?.guildId === guildDetail.guild.id ? roleAuditTarget.roleId : undefined}
         page={routeQuery.page ?? 1}
         discordAudit={
           discordAuditData?.guildId === guildDetail.guild.id

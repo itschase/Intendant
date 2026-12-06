@@ -854,7 +854,8 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       variables: sampleVars,
       mediaAssets: ws.mediaAssets,
     });
-    if (!check.valid && input.payload) {
+    // Unpublished templates can hold incomplete work, just like the Worker store.
+    if (!check.valid && input.publishInitialRevision) {
       throw new AdapterError(400, 'EMBED_VALIDATION_FAILED', check.errors[0]?.message ?? 'Invalid template payload.');
     }
     const nowIso = new Date().toISOString();

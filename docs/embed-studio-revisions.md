@@ -1,0 +1,112 @@
+# Embed Studio: opening an older revision
+
+An Embed Studio draft is separate from the saved draft and published revisions. In **Revisions**, **Load into editor** copies that revision’s message, format, and sample variables into the editor without saving or posting. Template metadata such as the edited name is not replaced.
+
+When the editor contains unsaved message edits that would be lost, choose **Keep editing** to leave them intact or **Replace with revision** to load the selected revision. The safer option receives keyboard focus first. After loading, a status message identifies the revision and confirms that nothing was saved or published.
+
+Reproduce in a fixture or mock with a template that has a published revision: edit the message, open Revisions, try loading a revision and cancel, then verify that the local draft is intact. Load again and confirm replacement. Verify no save or Discord publishing call. Also test loading with only an edited template name; it should not prompt if the message is unchanged.
+
+## Move between templates without discarding edits
+
+Selecting another template preserves independent in-memory draft text, formatting, metadata, and sample values while Embed Studio stays open. Return to the original template to continue editing. The editor labels an unsaved local draft separately from the saved version.
+
+This is not browser storage or a successful save. Reloading or leaving the workspace can discard edits; save anything you want to keep. If the server presents a newer saved version, the old local edits are not applied over it. Separate server workspaces do not share a draft.
+
+Reproduce using two fixture templates: edit A without saving, edit B, return to A and then B. Check both values and verify no save or publish was called. Replace the server-side baseline for A in the mock and verify that the older local edit is not substituted.
+
+## Destination preflight
+
+The Publish to Discord card describes the selected channel, the selected active
+thread’s parent, bot permissions required by the selected published revision,
+and the saved webhook’s channel and status. These are observations from the
+loaded workspace, not a live Discord check or a delivery receipt. A bot’s
+channel permissions do not determine webhook eligibility. Unavailable channel
+or bot access is reported as unverified, not as permission denial.
+
+The preflight does not switch channels or senders, save a draft, schedule a job,
+or send a message. Existing publication controls and server-side verification
+remain unchanged.
+
+## Send results
+
+A rejected or unconfirmed send is shown next to the send controls with the
+original destination, revision, and test/live context. An uncertain response
+or missing message ID does not prove that Discord rejected the message. Check
+the Discord destination and Publication history before attempting another send.
+The diagnostic distinguishes in-progress sends, rate-limit waits, and known
+destination/sender blockers. It does not retry, modify drafts, or issue extra
+requests.
+
+## Publication history evidence
+
+History labels test sends and live publishes separately and identifies the
+recorded channel or thread. A sent or edited row gets a Discord message link
+only when its stored message ID and the selected server destination are valid.
+A manually reconciled row without a receipt is labeled **Recorded without
+receipt**. It remains distinct from a Discord-confirmed post. Check the
+destination before reconciling an ambiguous attempt; reconciliation does not
+verify the message or resend it. Fixture history never links to a live Discord
+destination.
+
+The history filters combine send type (test or live) with outcome. **With
+receipt** uses the same receipt evidence as message links. **Needs review**
+includes ambiguous, failed, rate-limited, permission-blocked, and recorded
+attempts without a receipt, not pending or deleted rows. Filters apply to the
+workspace’s loaded publication window, not to all server history. **Show more
+loaded records** reveals more of those results without a new request.
+
+## Scheduled publication diagnostics
+
+Use **Scheduled revision** to pin a published version. The default is
+**Latest published**, resolved to an exact revision when the schedule is
+created, or choose a specific older revision. Draft edits and the separate
+send-now revision selector do not affect the schedule. An explicit older
+choice stays selected while Studio is open; if it is no longer loaded, choose
+another revision or refresh before scheduling. Later publishes do not change an
+existing schedule. Choose a future **Run date** and **Run time** in the displayed
+browser timezone. Studio converts that choice to UTC for storage and the server
+rejects elapsed times. If the clocks skip the chosen time, choose a different
+one; if the time occurs twice, choose its UTC offset. Daily and weekly jobs
+advance by fixed 24-hour and seven-day intervals, so their local times can shift
+when the clocks change. Existing schedule rows keep their stored times and
+timezone labels.
+
+**Review schedule** shows the channel or thread, sender, allowed role mentions (not guaranteed pings), pinned revision, first
+run in local time and UTC, and the recurrence for both one-time and repeating
+jobs. Nothing is created until **Confirm schedule**. Going back keeps the form
+values. If a reviewed detail changes or the first run time passes, review the
+inputs again before confirming. While saving, Studio prevents a second
+confirmation. A rejected or unconfirmed request keeps the inputs; check saved
+schedules before retrying.
+
+Only scheduled and paused jobs have Pause or Resume controls and a planned
+or stored run time. Completed, failed, and cancelled jobs do not have another
+planned run. A recurring schedule can remain scheduled after a failed
+attempt, so its last issue is shown separately. Last-publication evidence
+comes only from the records loaded with Studio; when no receipt is available
+in that window, the card does not infer delivery. Fixture cards do not link
+to real messages.
+
+## Reusing a published revision
+
+**Duplicate saved draft** copies the template’s saved editable draft. To reuse
+a specific historical version instead, open **Revisions** and choose **Copy
+as new draft** on that version. Name the new draft and confirm. The copy uses
+that revision’s message format, content and sample variables, not edits
+currently open in the source editor. It retains the source template’s saved
+category and description. It gets a new template ID with no published version,
+schedules or publication history. Creating it does not send to Discord or
+change the original. Same-server media references remain references; this
+does not copy media files or move a template between servers.
+
+## Copying the current editor draft
+
+**Copy editor draft** names a separate unpublished template from what is open
+in the editor, including unsaved content, formatting, description, category,
+and sample variables. It keeps material from both message formats so you do not
+lose content when switching modes. Same-server media attachments are retained
+as references. The original template and its unsaved changes remain untouched.
+Unlike **Duplicate saved draft**, this uses the current editor, and unlike
+copying a revision, it does not use a historical published snapshot. It copies
+no Discord destinations, sender choices, role mention settings, schedules, or
+publication history, and sends nothing. Literal mention text stays as written.

@@ -1,5 +1,6 @@
 import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent } from '../../shared/announcement-design';
 import { activeAnnouncementDraft, announcementComposerIssue, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
+import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, parseAnnouncementHistoryCursor } from '../../shared/announcement-history';
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
 import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
@@ -16,6 +17,20 @@ import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncement
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
 import { limitedBytes } from '../lib/announcement-png-input';
 
+// The index matches each part of the inner ordering. Materialization caps rows
+// considered before the unindexed message ID is tested, including on a miss.
+export const announcementReceiptLookupSql = `WITH recent AS MATERIALIZED (
+  SELECT rule_id, event_key, channel_id, queued_at, discord_message_id, status
+  FROM announcement_deliveries INDEXED BY announcement_deliveries_by_queued
+  WHERE guild_id = ?
+  ORDER BY queued_at DESC, rule_id, event_key
+  LIMIT ${announcementReceiptLookupLimit}
+)
+SELECT rule_id, channel_id, queued_at, discord_message_id FROM recent
+WHERE status = 'sent' AND discord_message_id = ?
+ORDER BY queued_at DESC, rule_id, event_key
+LIMIT 1`;
+
 export async function handleAnnouncements(request: Request, env: Env, guildId: string, fetcher: FetchLike) {
   if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
   const auth = await resolveAuthenticatedSession(request, env);
@@ -25,6 +40,12 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
   if (!authorization.guild.owner) return errorResponse(403, 'Announcement settings require the server owner.', 'OWNER_REQUIRED');
 
   if (request.method === 'GET') {
+    const receiptId = request.headers.get(announcementReceiptLookupHeader);
+    if (receiptId !== null) {
+      if (!isValidSnowflake(receiptId)) return errorResponse(400, 'Enter a Discord message ID.', 'INVALID_MESSAGE_ID');
+      const receipt = await env.DB.prepare(announcementReceiptLookupSql).bind(guildId, receiptId).first();
+      return jsonResponse({ receipt });
+    }
     const query = new URL(request.url).searchParams;
     if (query.get('resources')==='1') {
       const [context,mediaAssets]=await Promise.all([
@@ -45,16 +66,26 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     }
     const rulesOffset = parsePageOffset(query.get('rulesOffset'));
     const historyOffset = parsePageOffset(query.get('historyOffset'));
-    if (rulesOffset === null || historyOffset === null) return errorResponse(400, 'Invalid page.', 'INVALID_PAGE');
+    const historyAfter = request.headers.get(announcementHistoryCursorHeader);
+    const cursor = historyAfter === null ? null : parseAnnouncementHistoryCursor(historyAfter);
+    if (rulesOffset === null || historyOffset === null || (historyAfter !== null && !cursor)) {
+      return errorResponse(400, 'Invalid page.', 'INVALID_PAGE');
+    }
+    const deliverySelect = `SELECT rule_id, event_key, channel_id, revision_id, status, discord_message_id, error_code, queued_at,
+          attempted_at, attempt_count, next_attempt_at FROM announcement_deliveries WHERE guild_id = ?`;
+    const deliveryOrder = ' ORDER BY queued_at DESC, rule_id, event_key LIMIT 21';
+    // queued_at range can use the existing guild/queued index. IDs break ties in that same ordering.
+    const deliveryHistory = cursor
+      ? env.DB.prepare(deliverySelect + ' AND queued_at <= ? AND (queued_at < ? OR (rule_id,event_key) > (?,?))' + deliveryOrder)
+        .bind(guildId, cursor.queued_at, cursor.queued_at, cursor.rule_id, cursor.event_key)
+      : env.DB.prepare(deliverySelect + deliveryOrder + ' OFFSET ?').bind(guildId, historyOffset);
     const select = `SELECT r.*, CASE WHEN r.template_id = ? AND v.message_mode='classic' THEN json_extract(v.payload_json, '$.content') END AS inline_message,
       v.message_mode AS saved_mode, v.payload_json AS saved_payload, v.sample_vars_json AS saved_vars
       FROM announcement_rules r JOIN embed_template_revisions v ON v.id=r.revision_id AND v.guild_id=r.guild_id AND v.template_id=r.template_id WHERE r.guild_id=?`;
     const [rules, deliveries, intake, eventRules] = await env.DB.batch<Record<string,unknown>>([
       env.DB.prepare(select+' AND r.id NOT IN (?,?,?,?) ORDER BY r.published_at DESC,r.id LIMIT 21 OFFSET ?')
         .bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k),rulesOffset),
-      env.DB.prepare(`SELECT rule_id, event_key, channel_id, revision_id, status, discord_message_id, error_code, queued_at,
-          attempted_at, attempt_count
-        FROM announcement_deliveries WHERE guild_id = ? ORDER BY queued_at DESC, rule_id, event_key LIMIT 21 OFFSET ?`).bind(guildId, historyOffset),
+      deliveryHistory,
       env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(guildId),
       env.DB.prepare(select+' AND r.id IN (?,?,?,?)').bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k)),
     ]);

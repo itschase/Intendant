@@ -1,3 +1,4 @@
+import { announcementReceiptLookupSql } from '../worker/routes/announcements';
 import { solidPng } from './banner-png-fixture';
 import { decodeBannerWebp } from './banner-webp-helpers';
 import type { FetchLike } from '../worker/lib/discord-api';
@@ -19,6 +20,7 @@ import { runAnnouncementTick } from '../worker/lib/announcement-tick';
 import { createDiscordBotMessage } from '../worker/lib/discord-api';
 import { ensureStarterTemplatesForGuild } from '../worker/lib/embeds-store';
 import type { Env } from '../worker/types';
+import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, encodeAnnouncementHistoryCursor, type AnnouncementHistoryCursor } from '../shared/announcement-history';
 
 const ALDER_ID = '100000000000000001';
 const BIRCH_ID = '200000000000000002';
@@ -689,6 +691,104 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     await mf.dispose();
   });
 
+
+  it('pages announcement history past a stable boundary when newer rows arrive', async () => {
+    const owner=await signInUser('code-user-a');
+    const manager=await signInUser('code-user-b');
+    const handler=createWorkerHandler({fetcher:mockFetcher,nowMs});
+    const url='https://staging.example.workers.dev/api/guilds/'+ALDER_ID+'/announcements';
+    const channel='100000000000009901';
+    const when=new Date(nowMs).toISOString();
+    for(const guild of [ALDER_ID,BIRCH_ID]){
+      await db.prepare('INSERT OR IGNORE INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)').bind(guild,'History fixture',when,when).run();
+      await ensureStarterTemplatesForGuild(db,{guildId:guild,guildName:'Fixture',iconHash:null,actorUserId:'fixture'});
+      const revision=(await db.prepare('SELECT id, template_id FROM embed_template_revisions WHERE guild_id=? LIMIT 1').bind(guild).first<{id:string;template_id:string}>())!;
+      for(const kind of ['join','boost']){
+        await db.prepare(`INSERT INTO announcement_rules
+          (guild_id,id,name,kind,channel_id,template_id,revision_id,published_by,published_at)
+          VALUES (?,?,?,?,?,?,?,?,?)`).bind(guild,'announcement-'+kind,kind,kind,channel,revision.template_id,revision.id,'fixture',nowMs).run();
+      }
+    }
+    async function insert(key:string,queued:number,guild=ALDER_ID,kind='join'){
+      await db.prepare(`INSERT INTO announcement_deliveries
+        (guild_id,rule_id,event_key,subject_id,channel_id,template_id,revision_id,queued_at)
+        SELECT guild_id,id,?, 'synthetic-subject', channel_id, template_id, revision_id, ?
+        FROM announcement_rules WHERE guild_id=? AND id=?`).bind(key,queued,guild,'announcement-'+kind).run();
+    }
+    for(let i=0;i<25;i++) await insert('event-'+String(i).padStart(2,'0'),nowMs);
+    await insert('separate-rule',nowMs,ALDER_ID,'boost');
+    await insert('separate-guild',nowMs,BIRCH_ID);
+    const request=(historyAfter?:string,cookie=owner.sessionCookie,offset=0)=>handler.fetch(
+      new Request(url+'?historyOffset='+offset,{headers:{Cookie:cookie,...historyAfter?{
+        [announcementHistoryCursorHeader]:historyAfter,
+      }:{}}}),env);
+    const first=await request();
+    expect(first.status).toBe(200);
+    expect(first.headers.get('Cache-Control')).toBe('no-store');
+    const firstPage=await first.json() as {recentDeliveries:AnnouncementHistoryCursor[];moreDeliveries:boolean};
+    expect(firstPage.moreDeliveries).toBe(true);
+    expect(firstPage.recentDeliveries.map(row=>row.event_key)).toEqual([
+      'separate-rule',...Array.from({length:19},(_,i)=>'event-'+String(i).padStart(2,'0')),
+    ]);
+    const cursor=encodeAnnouncementHistoryCursor(firstPage.recentDeliveries[19]);
+    await insert('newer-event',nowMs+1);
+    const legacy=await request(undefined,owner.sessionCookie,20);
+    expect(((await legacy.json()) as typeof firstPage).recentDeliveries[0].event_key).toBe('event-18');
+    const next=await request(cursor,owner.sessionCookie,20);
+    expect(next.status).toBe(200);
+    const nextPage=await next.json() as typeof firstPage;
+    expect(nextPage.moreDeliveries).toBe(false);
+    expect(nextPage.recentDeliveries.map(row=>row.event_key)).toEqual(['event-19','event-20','event-21','event-22','event-23','event-24']);
+    expect((await request('%XX')).status).toBe(400);
+    expect((await request(cursor,manager.sessionCookie)).status).toBe(403);
+    expect(channelMessagePostCount).toBe(0);
+  });
+
+  it('looks up a confirmed message only inside the indexed newest receipt window of the owner guild', async () => {
+    const owner=await signInUser('code-user-a');
+    const manager=await signInUser('code-user-b');
+    const handler=createWorkerHandler({fetcher:mockFetcher,nowMs});
+    const url='https://staging.example.workers.dev/api/guilds/'+ALDER_ID+'/announcements';
+    const channel='100000000000009901';
+    const receipt='100000000000009902', outside='100000000000009903', otherGuild='100000000000009904', ambiguous='100000000000009905';
+    const when=new Date(nowMs).toISOString();
+    for (const guild of [ALDER_ID, BIRCH_ID]) {
+      await db.prepare('INSERT OR IGNORE INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)').bind(guild,'Receipt fixture',when,when).run();
+      await ensureStarterTemplatesForGuild(db,{guildId:guild,guildName:'Fixture',iconHash:null,actorUserId:'fixture'});
+      const revision=(await db.prepare('SELECT id, template_id FROM embed_template_revisions WHERE guild_id=? LIMIT 1').bind(guild).first<{id:string;template_id:string}>())!;
+      await db.prepare(`INSERT INTO announcement_rules
+        (guild_id,id,name,kind,channel_id,template_id,revision_id,published_by,published_at)
+        VALUES (?,?,?,?,?,?,?,?,?)`).bind(guild,'announcement-join','Welcome','join',channel,revision.template_id,revision.id,'fixture',nowMs).run();
+    }
+    const row=(guild:string,key:string,queued:number,id:string|null,status:string)=>db.prepare(`INSERT INTO announcement_deliveries
+      (guild_id,rule_id,event_key,subject_id,channel_id,template_id,revision_id,queued_at,discord_message_id,status)
+      SELECT guild_id,id,?, 'synthetic-subject',channel_id,template_id,revision_id,?,?,?
+      FROM announcement_rules WHERE guild_id=? AND id='announcement-join'`).bind(key,queued,id,status,guild);
+    await db.batch([
+      row(ALDER_ID,'found',nowMs+101,receipt,'sent'),row(ALDER_ID,'ambiguous',nowMs+100,ambiguous,'ambiguous'),
+      ...Array.from({length:99},(_,i)=>row(ALDER_ID,'entry-'+i,nowMs+i,null,'pending')),
+      row(ALDER_ID,'too-old',nowMs-1,outside,'sent'),row(BIRCH_ID,'other-server',nowMs+102,otherGuild,'sent'),
+    ]);
+    const request=(id:string,cookie=owner.sessionCookie)=>handler.fetch(new Request(url,{
+      headers:{Cookie:cookie,[announcementReceiptLookupHeader]:id},
+    }),env);
+    const found=await request(receipt);
+    expect(found.status).toBe(200);
+    expect(found.headers.get('Cache-Control')).toBe('no-store');
+    expect(await found.json()).toEqual({receipt:{rule_id:'announcement-join',channel_id:channel,queued_at:nowMs+101,discord_message_id:receipt}});
+    for (const id of [outside,otherGuild,ambiguous]) {
+      const miss=await request(id);
+      expect(miss.status).toBe(200);
+      expect(await miss.json()).toEqual({receipt:null});
+    }
+    expect((await request('invalid')).status).toBe(400);
+    expect((await request(receipt,manager.sessionCookie)).status).toBe(403);
+    const plan=await db.prepare('EXPLAIN QUERY PLAN '+announcementReceiptLookupSql).bind(ALDER_ID,receipt).all<{detail:string}>();
+    expect(plan.results.some(row=>/SEARCH announcement_deliveries USING INDEX announcement_deliveries_by_queued \(guild_id=\?\)/.test(row.detail))).toBe(true);
+    expect(plan.results.some(row=>row.detail.includes('MATERIALIZE recent'))).toBe(true);
+    expect(channelMessagePostCount).toBe(0);
+  });
+
   beforeEach(async () => {
     nowMs = Date.now();
     discordGuildsStatus = 200;
@@ -755,6 +855,27 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     await db.prepare('DELETE FROM guilds').run();
     await db.prepare('DELETE FROM sessions').run();
     await db.prepare('DELETE FROM oauth_states').run();
+  });
+
+  it('rejects elapsed and ambiguous schedule timestamps before creating any schedule', async () => {
+    const owner = await signInUser('code-user-a');
+    const app = 'https://staging.example.workers.dev';
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const headers = { Cookie:owner.sessionCookie, Origin:app, 'X-CSRF-Token':owner.csrfToken, 'Content-Type':'application/json' };
+    const create = (nextRunAt:string) => handler.fetch(new Request(app+'/api/guilds/'+ALDER_ID+'/embeds/schedule', {
+      method:'POST',headers,body:JSON.stringify({ templateId:'missing-template',channelId:ALDER_ID.slice(0,15)+'901',nextRunAt }),
+    }), env);
+    const past = await create('2001-02-03T06:00:00Z');
+    expect(past.status).toBe(400);
+    expect(await past.json()).toMatchObject({code:'SCHEDULE_TIME_NOT_FUTURE'});
+    const noOffset = await create('2099-11-01T01:30');
+    expect(noOffset.status).toBe(400);
+    expect(await noOffset.json()).toMatchObject({code:'INVALID_SCHEDULE'});
+    const future = await create('2099-11-01T01:30:00-05:00');
+    expect(future.status).toBe(400);
+    expect(await future.json()).toMatchObject({code:'REVISION_NOT_FOUND'});
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM scheduled_publications').first()).toEqual({count:0});
+    expect(channelMessagePostCount).toBe(0);
   });
 
   it('saves event-specific plain messages and uploaded canvas art, previews them without a Discord send, and toggles the saved event',async()=>{
@@ -1256,7 +1377,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const history = await handler.fetch(new Request(announcementsUrl, { headers: ownerHeaders }), activeEnv);
     expect(history.status).toBe(200);
     expect(await history.json()).toMatchObject({ recentDeliveries: [{
-      status: 'ambiguous', attempt_count: 1, attempted_at: nowMs + 1, error_code: 'SEND_INTERRUPTED',
+      status: 'ambiguous', attempt_count: 1, attempted_at: nowMs + 1, next_attempt_at: 0, error_code: 'SEND_INTERRUPTED',
     }] });
     const preview = await handler.fetch(new Request(announcementsUrl, { method: 'POST', headers: ownerHeaders,
       body: JSON.stringify({ preview: true, name: 'Welcome', artwork: { width: 320, height: 180, layout: 'left',
