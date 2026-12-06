@@ -33,7 +33,7 @@ The local member-announcement test uses a mock response arriving 2.5 seconds int
 
 ## Same-slot backlog recovery
 
-A managed wake can run a second bounded pass if the first fills its planning or delivery batch. Eleven Goodbyes due in the same slot can now post in that wake rather than leaving the eleventh to the minute recovery schedule. A wake still makes at most two passes; excess work remains durable. Due-time, cooldown, intake, destination, and uncertain-send checks still apply.
+A managed wake can run a second bounded pass if the first fills its planning or delivery batch. Eleven Goodbyes due in the same slot can now post in that wake rather than leaving the eleventh to the minute recovery schedule. Backlog alone earns at most two passes; excess work remains durable. If a new wake signal arrives during the second pass, it gets one final pass, without overlapping the current send. Signals during that final pass rely on the next wake or periodic recovery. Due-time, cooldown, intake, destination, and uncertain-send checks still apply.
 
 The isolated D1 and mocked Discord cases in `tests/member-announcement-delivery.test.ts` verify eleven same-slot departures and a 21-departure backlog, with no real posts.
 
