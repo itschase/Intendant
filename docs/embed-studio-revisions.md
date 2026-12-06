@@ -110,3 +110,15 @@ Unlike **Duplicate saved draft**, this uses the current editor, and unlike
 copying a revision, it does not use a historical published snapshot. It copies
 no Discord destinations, sender choices, role mention settings, schedules, or
 publication history, and sends nothing. Literal mention text stays as written.
+
+## Review unsaved drafts before leaving
+
+The message library lists all unsaved drafts in the open Studio, even if a
+search or archive filter hides their saved templates. **Resume draft** returns
+to an edited template. **Discard edits** asks first and clears only the chosen
+local changes; the saved draft and published revisions are untouched.
+
+While at least one current draft has edits, Studio requests the browser's
+standard warning on reload or close. Browsers may suppress that warning, and
+it does not intercept navigation inside the dashboard. Save before leaving;
+Studio does not put unsaved message content in persistent browser storage.
