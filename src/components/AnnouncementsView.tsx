@@ -166,6 +166,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
   const [historyEvent, setHistoryEvent] = useState<HistoryEventFilter>('all');
   const allHistoryButton = useRef<HTMLButtonElement>(null);
+  const historyDetails = useRef<HTMLDetailsElement>(null);
+  const historySummary = useRef<HTMLElement>(null);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [checkedAt, setCheckedAt] = useState<number>();
   const [resources, setResources] = useState<AnnouncementResources>();
@@ -477,6 +479,14 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   }));
   const visibleHistory=history.filter(({event,outcome})=>
     (historyEvent==='all'||event===historyEvent) && (historyFilter==='all'||outcome.filter===historyFilter));
+  const currentEventDelivery=history.find(({event})=>event===kind);
+  const eventEvidenceLabel=loadError?'Last successful history check':paging?'Previous history page':'On this history page';
+  function reviewCurrentEventHistory() {
+    setHistoryEvent(kind);
+    setHistoryFilter('all');
+    if (historyDetails.current) historyDetails.current.open = true;
+    historySummary.current?.focus();
+  }
   if (!owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
   return <main className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 md:p-6 2xl:px-8">
     <header className="flex flex-col gap-1"><h1 className="text-2xl font-semibold tracking-tight">Announcements</h1><p className="text-sm text-muted-foreground">Automatic Discord messages for member events.</p></header>
@@ -503,6 +513,15 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           </label>
         </CardHeader><CardContent className="grid gap-2">
           <p className="text-xs text-muted-foreground">Saved rule: {saved ? (baseline.enabled ? 'On' : 'Off') : 'Not created'}{dirty ? '. Save changes to update the rule Discord events use.' : '.'}</p>
+          <section aria-label={eventInfo[kind].label+' delivery evidence'} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg border border-border px-3 py-2">
+            <div className="space-y-1 text-xs">
+              <p className="font-medium">{eventEvidenceLabel}: {currentEventDelivery?.outcome.label??'No matching delivery recorded'}</p>
+              <p className="text-muted-foreground">{currentEventDelivery?.outcome.detail??'An empty page does not show whether Discord sent an event.'}</p>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={reviewCurrentEventHistory}>
+              Review {eventInfo[kind].label} history
+            </Button>
+          </section>
           <StudioSelect className="max-w-xl" label="Destination" disabled={!resources||resources.channelsStatus!=='available'||working}
             value={channelId} onChange={channelId=>update({channelId})}
             placeholder={resources?.channelsStatus==='available'?(destinations.length?'Choose a channel':kind==='ban'?'No eligible private channels':'No writable channels'):resources?'Channels unavailable':'Loading channels'}
@@ -743,8 +762,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         </div>
       </TabsContent>
     </Tabs>}
-    {workspace&&<details className="rounded-lg border border-border p-3">
-      <summary className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
+    {workspace&&<details ref={historyDetails} className="rounded-lg border border-border p-3">
+      <summary ref={historySummary} className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
       <div className="mt-3 grid gap-2" aria-busy={paging}>
       <div role="group" aria-label="Filter history by event" className="flex flex-wrap gap-1.5">
         <Button type="button" size="sm" variant={historyEvent==='all'?'secondary':'outline'}

@@ -117,3 +117,39 @@ it('isolates one member event and delivery outcome without changing the editor o
   expect(draft).toHaveValue('My untouched Welcome draft');
   expect(fetcher.mock.calls.length).toBe(initialRequests);
 });
+
+it('opens selected-event evidence from the editor without reloading, posting, or changing a draft', async () => {
+  const fetcher=vi.fn();
+  vi.stubGlobal('fetch',fetcher);
+  localStorage.setItem('intendant:fixture:announcements:'+guildId,JSON.stringify({
+    ...workspace,recentDeliveries:[
+      {...row('sent',messageId),rule_id:'announcement-ban',event_key:'ban'},
+      {...row('sending'),event_key:'join'},
+    ],
+  }));
+  render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
+  const evidence=await screen.findByRole('region',{name:'Welcome delivery evidence'});
+  expect(within(evidence).getByText('On this history page: Sending')).toBeInTheDocument();
+  expect(within(evidence).getByText(/Discord has not confirmed/)).toBeInTheDocument();
+  const requests=fetcher.mock.calls.length;
+  const draft=screen.getByRole('textbox',{name:/Message text/i});
+  fireEvent.change(draft,{target:{value:'Existing message draft'}});
+  const summary=screen.getByText('Delivery history');
+  expect(summary.closest('details')).not.toHaveAttribute('open');
+  fireEvent.click(within(evidence).getByRole('button',{name:'Review Welcome history'}));
+  expect(summary.closest('details')).toHaveAttribute('open');
+  expect(summary).toHaveFocus();
+  const history=within(summary.closest('details')!);
+  expect(history.getByRole('status')).toHaveTextContent('Showing 1 of 2');
+  expect(history.getByRole('button',{name:'Welcome'})).toHaveAttribute('aria-pressed','true');
+  expect(history.queryByRole('link',{name:'Open Discord message'})).not.toBeInTheDocument();
+  expect(draft).toHaveValue('Existing message draft');
+  expect(fetcher.mock.calls.length).toBe(requests);
+});
+
+it('does not infer the absence of Discord events from an empty loaded history page', async () => {
+  render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
+  const evidence=await screen.findByRole('region',{name:'Welcome delivery evidence'});
+  expect(within(evidence).getByText(/No matching delivery recorded/)).toBeInTheDocument();
+  expect(within(evidence).getByText(/does not show whether Discord sent an event/)).toBeInTheDocument();
+});
