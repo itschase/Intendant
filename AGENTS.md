@@ -6,7 +6,7 @@ For a workflow change, check every linked entry point, server state, reload beha
 
 Test Discord effects using fixtures or mocks unless separately authorized to send or remove a real message. Keep deploys on the established production flow in README; do not replace existing configuration or secrets as part of an unrelated change.
 
-Follow [the branch workflow](docs/branch-workflow.md): use "codex/<feature>" for feature work; keep main for verified releases.
+Follow [the branch workflow](docs/branch-workflow.md): maintain `announcements` and `embed-studio` independently. Begin distinct module work in its own named lane and isolated worktree when implementation starts. Preserve legacy refs, avoid force updates, and use separate verified release integration into `main`, the only production deployment source.
 
 ## Project skills
 
