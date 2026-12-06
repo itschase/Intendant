@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import App from '../App';
+import { ExampleModerationCase } from './ExampleModerationCase';
 import { FixturePreviewAdapter } from './fixture-adapter';
 import { FIXTURE_PERSONAS, type FixturePersonaId, type FixtureReviewState } from './fixture-data';
 import {
@@ -41,6 +42,7 @@ export function FixtureAppRoot() {
     <App
       key={`${personaId}:${reviewState}`}
       adapter={adapter}
+      renderNativeAuditAccessory={(props) => <ExampleModerationCase {...props} />}
       fixtureBanner={<FixturePreviewBanner />}
       fixtureToolbar={
         <FixturePreviewToolbar

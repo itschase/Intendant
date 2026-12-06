@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { IconHistory as History, IconRefresh as RefreshCw, IconSearch as Search } from '@tabler/icons-react';
 import type {
   AuditOutcome,
   AuditRecord,
+  DiscordNativeAuditEntry,
   DiscordNativeAuditResponse,
   GuildDetail,
 } from '../../shared/types';
@@ -53,6 +54,7 @@ interface ActivityViewProps {
   onSearchChange?: (q: string) => void;
   onPageChange?: (page: number) => void;
   onRefreshDiscordAudit?: () => void;
+  renderNativeAuditAccessory?: (props: { guildId: string; entry: DiscordNativeAuditEntry }) => ReactNode;
   onSelectAudit: (record: AuditRecord) => void;
 }
 
@@ -77,6 +79,7 @@ export function ActivityView({
   onSearchChange,
   onPageChange,
   onRefreshDiscordAudit,
+  renderNativeAuditAccessory,
   onSelectAudit,
 }: ActivityViewProps) {
   const [localSource, setLocalSource] = useState<ActivitySourceFilter>('intendant');
@@ -502,6 +505,12 @@ export function ActivityView({
                         <div className="text-[13px] text-muted-foreground wrap-anywhere">
                           {entry.reason ? 'Reason: ' + entry.reason : 'No reason logged'}
                         </div>
+                        {isFixture && source === 'discord' && renderNativeAuditAccessory &&
+                          entry.source === 'discord_native' && MODERATION_ACTION_TYPES.has(entry.actionType) ? (
+                            <Fragment key={guildId + ':' + entry.id}>
+                              {renderNativeAuditAccessory({ guildId, entry })}
+                            </Fragment>
+                          ) : null}
                       </TableCell>
                       <TableCell className="text-sm text-foreground">{entry.actorLabel}</TableCell>
                       <TableCell>

@@ -2,9 +2,9 @@
 
 The roadmap is delivered as small verified slices. Keep the separate workstreams (operator UI, delivery, access, verification) isolated until integration. Keep changes compatible with the last production dashboard and Worker. Check the current main revision and production Worker version separately: being listed here does not mean a change is deployed.
 
-## Current slice: read-only moderation review
+## Live: read-only moderation review
 
-**Release evidence:** Use the GitHub commit and its Cloudflare Workers Builds check to confirm production deployment. Local verification: all 265 tests (including three focused moderation UI tests), lint, typecheck, and production build passed. A Brave fixture run verified the direct Activity route, three moderation rows, hidden role changes, and a visible target and reason on the same entry. No live audit contents or moderation actions are required for this check.
+**Release evidence:** [Commit 9c5b2c5](https://github.com/itschase/Intendant/commit/9c5b2c521878afa2bbd92a55e6037c4271f3022b) passed [Cloudflare Workers Builds](https://github.com/itschase/Intendant/runs/145976920017) and served the new dashboard bundle at 100% traffic. Local verification: all 265 tests (including three focused moderation UI tests), lint, typecheck, and production build passed. A Brave fixture run verified the direct Activity route, three moderation rows, hidden role changes, and a visible target and reason on the same entry. No live audit contents or moderation actions are required for this check.
 
 In the selected server, open **Activity → Discord native audit → Moderation**. Choose **All actions** to remove the moderation filter. With the search box clear, that shows the unfiltered recent entries. **Moderation** shows only Discord kick, ban, and unban actions already present in the latest batch of up to 25 mixed audit entries. It is not a complete moderation history or a search of older Discord audit entries.
 
@@ -27,8 +27,8 @@ Use fixture accounts or mocked Discord for write flow tests. Compare the build o
 
 ## Follow-on slices
 
-1. Staff review: start with a read-only authority and case contract plus a fixture-only prototype. Define who can read and record staff cases, a stable server-scoped case ID, retention, duplicate handling, and what to display when Discord provides no receipt. Verify in fixtures that access revocation and server switches hide cases. Keep live actions and durable private notes out until those gates pass.
-2. Scoped log and role follow-through: test revoked permissions, stale reads, wrong-guild selections, and idempotent actions. Keep management read-only when permission has not been verified.
+1. Staff review (fixture-only): [fixture-only Case preview and production decision gates](staff-case-visibility.md). Open a synthetic preview from an existing moderation audit row. No live case interface, transport, case storage, private notes, or Discord actions. All 269 tests, lint, typecheck and the production build passed. Brave verified the synthetic reference, keyboard open and close, and return focus. The production bundle was checked for absence of the example-case control and dialog labels; no real case data or Discord actions were used.
+2. Scoped role/log follow-through (planned): clarify verified role and channel access using the existing Roles & Permissions reads, then evaluate whether existing native audit events can clarify recent role changes. Test revoked permissions, stale reads, and wrong-guild selections. Do not change any roles or add private case logging.
 3. Ticket intake: add only once transcript visibility, retention, audit, and close/reopen rules have an agreed contract. Leave broad integrations and paid infrastructure out unless required and approved.
 
 ## Evidence expected at handoff

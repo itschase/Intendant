@@ -9,6 +9,7 @@ import {
 import { toast } from 'sonner';
 import type {
   AuditRecord,
+  DiscordNativeAuditEntry,
   DiscordNativeAuditResponse,
   EmbedsWorkspaceResponse,
   GuildAppearanceResponse,
@@ -85,6 +86,7 @@ interface AppProps {
   adapter: IntendantAdapter;
   fixtureBanner?: ReactNode;
   fixtureToolbar?: ReactNode;
+  renderNativeAuditAccessory?: (props: { guildId: string; entry: DiscordNativeAuditEntry }) => ReactNode;
 }
 
 function getInitialTheme(): 'dark' | 'light' {
@@ -142,6 +144,7 @@ export default function App({
   adapter,
   fixtureBanner,
   fixtureToolbar,
+  renderNativeAuditAccessory,
 }: AppProps) {
   const isFixture = adapter.mode === 'fixture';
   const initialRoute = parseDashboardUrl(
@@ -2522,6 +2525,7 @@ export default function App({
             ? discordAuditData
             : null
         }
+        renderNativeAuditAccessory={isFixture ? renderNativeAuditAccessory : undefined}
         loadingDiscordAudit={loadingDiscordAudit}
         discordAuditError={discordAuditError}
         onSourceChange={(source) => {
