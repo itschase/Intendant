@@ -191,6 +191,24 @@ function makeBlankClassicEmbed(): ClassicEmbedSpec {
   };
 }
 
+const PUBLICATION_BATCH_SIZE = 12;
+const publicationKindFilters = [
+  { value: 'all', label: 'All sends' },
+  { value: 'test', label: 'Test sends' },
+  { value: 'live', label: 'Live publishes' },
+] as const;
+const publicationOutcomeFilters = [
+  { value: 'all', label: 'All outcomes' },
+  { value: 'review', label: 'Needs review' },
+  { value: 'receipt', label: 'With receipt' },
+] as const;
+type PublicationHistoryView = {
+  kind: typeof publicationKindFilters[number]['value'];
+  outcome: typeof publicationOutcomeFilters[number]['value'];
+  limit: number;
+};
+const defaultPublicationHistory: PublicationHistoryView = { kind: 'all', outcome: 'all', limit: PUBLICATION_BATCH_SIZE };
+
 const publicationStatusLabel: Record<EmbedPublicationRecord['status'], string> = {
   pending: 'Awaiting confirmation',
   sent: 'Sent',
@@ -213,6 +231,7 @@ function describePublication(pub: EmbedPublicationRecord, guildId: string, isFix
   return {
     hasReceipt,
     missingReceipt,
+    needsReview: missingReceipt || ['ambiguous', 'failed', 'rate_limited', 'blocked_permissions'].includes(pub.status),
     label: missingReceipt ? 'Recorded without receipt'
       : isFixture && hasReceipt ? `Simulated ${pub.status}` : publicationStatusLabel[pub.status] ?? 'Status unknown',
     tone: missingReceipt ? 'warning' as const : isFixture && hasReceipt ? 'unknown' as const : pubStatusTone(pub.status),
@@ -345,6 +364,7 @@ type SendFeedback = { isTest: boolean; target: string; version: number; code?: s
 export function EmbedStudioView(props: EmbedStudioViewProps) {
   // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
   const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
+  const [publicationHistory, setPublicationHistory] = useState(defaultPublicationHistory);
   const { workspace, loading, error, onRefresh } = props;
 
   if (loading && !workspace) {
@@ -421,6 +441,8 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       key={`${scope}:${version}`}
       editor={editor}
       updateEditor={updateEditor}
+      publicationHistory={publicationHistory}
+      setPublicationHistory={setPublicationHistory}
       hasLocalEdits={local?.version === version && JSON.stringify(editor) !== JSON.stringify(savedEditor)}
       {...props}
       workspace={workspace}
@@ -436,6 +458,8 @@ function EmbedStudioBody({
   activeTemplate,
   editor,
   updateEditor,
+  publicationHistory,
+  setPublicationHistory,
   hasLocalEdits,
   searchQuery,
   showArchived,
@@ -471,6 +495,8 @@ function EmbedStudioBody({
   activeTemplate: EmbedTemplateRecord | null;
   editor: StudioEditorDraft;
   updateEditor: (update: (draft: StudioEditorDraft) => StudioEditorDraft) => void;
+  publicationHistory: PublicationHistoryView;
+  setPublicationHistory: (update: SetStateAction<PublicationHistoryView>) => void;
   hasLocalEdits: boolean;
 }) {
   const { name, description, category, messageMode, draftPayload, sampleVars, changeNote } = editor;
@@ -975,6 +1001,15 @@ function EmbedStudioBody({
   };
   const sendDiagnostic = sendFeedback?.code && Object.hasOwn(sendDiagnostics, sendFeedback.code)
     ? sendDiagnostics[sendFeedback.code] : confirmationUnclear;
+  const allHistoryKinds = useRef<HTMLButtonElement>(null);
+  const historyCount = useRef<HTMLParagraphElement>(null);
+  const matchingPublications = workspace.publications
+    .filter(pub => publicationHistory.kind === 'all' || pub.isTest === (publicationHistory.kind === 'test'))
+    .map(pub => ({ pub, evidence: describePublication(pub, workspace.guild.id, isFixture) }))
+    .filter(({ evidence }) => publicationHistory.outcome === 'all' ||
+      (publicationHistory.outcome === 'receipt' ? evidence.hasReceipt : evidence.needsReview));
+  const visiblePublications = matchingPublications.slice(0, publicationHistory.limit);
+  const morePublications = Math.min(PUBLICATION_BATCH_SIZE, matchingPublications.length - visiblePublications.length);
 
   return (
     <div className="space-y-6">
@@ -2484,11 +2519,33 @@ function EmbedStudioBody({
               <CardContent className="space-y-3">
                 {workspace.publications.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
-                    No publication attempts recorded in Embed Studio yet.
+                    No publication attempts are loaded.
                   </p>
                 ) : (
-                  workspace.publications.slice(0, 12).map((pub) => {
-                    const evidence = describePublication(pub, workspace.guild.id, isFixture);
+                  <>
+                    <div role="group" aria-label="Filter publications by send type" className="flex flex-wrap gap-1.5">
+                      {publicationKindFilters.map(({ value, label }) => <Button key={value} ref={value === 'all' ? allHistoryKinds : undefined}
+                        type="button" size="sm" variant={publicationHistory.kind === value ? 'secondary' : 'outline'} aria-pressed={publicationHistory.kind === value}
+                        onClick={() => setPublicationHistory(prev => ({ ...prev, kind: value, limit: PUBLICATION_BATCH_SIZE }))}>{label}</Button>)}
+                    </div>
+                    <div role="group" aria-label="Filter publications by outcome" className="flex flex-wrap gap-1.5">
+                      {publicationOutcomeFilters.map(({ value, label }) => <Button key={value}
+                        type="button" size="sm" variant={publicationHistory.outcome === value ? 'secondary' : 'outline'} aria-pressed={publicationHistory.outcome === value}
+                        onClick={() => setPublicationHistory(prev => ({ ...prev, outcome: value, limit: PUBLICATION_BATCH_SIZE }))}>
+                        {isFixture && value === 'receipt' ? 'With sample receipt' : label}
+                      </Button>)}
+                    </div>
+                    <p ref={historyCount} role="status" tabIndex={-1} className="text-xs text-muted-foreground">
+                      Showing {visiblePublications.length} of {matchingPublications.length} matches in {workspace.publications.length} loaded records.
+                    </p>
+                    {matchingPublications.length === 0 && <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm text-muted-foreground">No loaded publications match these filters.</p>
+                      <Button type="button" size="sm" variant="outline" onClick={() => {
+                        setPublicationHistory(defaultPublicationHistory);
+                        allHistoryKinds.current?.focus();
+                      }}>Clear filters</Button>
+                    </div>}
+                    {visiblePublications.map(({ pub, evidence }) => {
                     const compatibleRevision = workspace.templates.find((template) => template.id === pub.templateId)
                       ?.revisions.find((revision) => revision.messageMode === pub.messageMode);
                     return (
@@ -2592,7 +2649,12 @@ function EmbedStudioBody({
                       </div>
                     </div>
                     );
-                  })
+                    })}
+                    {morePublications > 0 && <Button type="button" size="sm" variant="outline" onClick={() => {
+                      if (matchingPublications.length - visiblePublications.length <= PUBLICATION_BATCH_SIZE) historyCount.current?.focus();
+                      setPublicationHistory(prev => ({ ...prev, limit: prev.limit + PUBLICATION_BATCH_SIZE }));
+                    }}>Show {morePublications} more loaded records</Button>}
+                  </>
                 )}
               </CardContent>
             </Card>

@@ -47,3 +47,10 @@ receipt**. It remains distinct from a Discord-confirmed post. Check the
 destination before reconciling an ambiguous attempt; reconciliation does not
 verify the message or resend it. Fixture history never links to a live Discord
 destination.
+
+The history filters combine send type (test or live) with outcome. **With
+receipt** uses the same receipt evidence as message links. **Needs review**
+includes ambiguous, failed, rate-limited, permission-blocked, and recorded
+attempts without a receipt, not pending or deleted rows. Filters apply to the
+workspace’s loaded publication window, not to all server history. **Show more
+loaded records** reveals more of those results without a new request.
