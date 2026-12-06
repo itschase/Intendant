@@ -40,3 +40,9 @@ No candidate commit changes Worker runtime code, dashboard wiring, dependency de
 | Font expansion, 08f0a9a | Hold as a separate older Studio experiment; reconcile font/parity coverage before release. |
 | Original and older artwork/project-skills checkouts | Preserve working files. Earlier comparison found many overlaps with newer main; no bulk commit or copy. |
 | Lock-recovery precursor | Same lock repair reproduced on the verified remote base; no need to merge the old recovery worktree. |
+
+## Verification results
+
+Validated candidate code at f906d81; the follow-up commit recording these results changes documentation only. Clean npm ci installed 584 packages on Windows. The npm manifest check and frozen Bun lock check passed. TypeScript passed; ESLint passed with three existing warnings. Full Vitest run passed 460 tests in 88 files. Worker and client production builds passed; Vite reported its large-client-chunk warning. The fresh-install checkout also passed 44 focused tests. Git diff --check passed. GitHub Node 24 CI and production smoke were not run; they remain promotion steps.
+
+Separate hold-branch checks: event-driven Welcome passed 13 local tests and role-menu preview passed 8 dry-run tests. These do not remove the integration, scope, or Goodbye gates above. Test-send ran five tests and failed four.
