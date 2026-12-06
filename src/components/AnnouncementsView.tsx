@@ -34,6 +34,17 @@ type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channel
   guild:{id:string;name:string}; availableChannels:(DestinationChannelOption & {privateForEveryone?:boolean})[];
 };
 type Props = { guildId: string; adapter: IntendantAdapter; owner: boolean };
+type AccessDenial = 401 | 403;
+type OnAccessDenied = (status: AccessDenial) => void;
+
+function stopForReadAccess(response: Response, onAccessDenied: OnAccessDenied) {
+  if (response.status === 401 || response.status === 403) onAccessDenied(response.status);
+}
+
+function stopForWriteAccess(status: number, code: string | undefined, onAccessDenied: OnAccessDenied) {
+  if (status === 401) onAccessDenied(401);
+  if (status === 403 && (code === 'OWNER_REQUIRED' || code === 'GUILD_ACCESS_DENIED')) onAccessDenied(403);
+}
 type Draft = { enabled: boolean; channelId: string; message: AnnouncementMessage; artwork: boolean; design: AnnouncementArtworkSettings };
 const empty: Workspace = { eventRules: [], recentDeliveries: [], intakeEnabled: false, dispatchEnabled: false };
 const eventInfo = {
@@ -90,8 +101,9 @@ function confirmedDiscordMessageUrl(guildId: string, channelId: string, outcome:
 
 type ReceiptLookupResult = { receipt: AnnouncementReceipt | null } | { error: true };
 
-function AnnouncementReceiptLookup({ path, guildId, fixture, deliveries, channels }: {
+function AnnouncementReceiptLookup({ path, guildId, fixture, deliveries, channels, onAccessDenied }: {
   path: string; guildId: string; fixture: boolean; deliveries: Delivery[]; channels?: AnnouncementResources['availableChannels'];
+  onAccessDenied: OnAccessDenied;
 }) {
   const [input, setInput] = useState('');
   const [looking, setLooking] = useState(false);
@@ -116,7 +128,10 @@ function AnnouncementReceiptLookup({ path, guildId, fixture, deliveries, channel
         const response = await fetch(path, {
           credentials:'same-origin', headers:{[announcementReceiptLookupHeader]:messageId}, signal:request.signal,
         });
-        if (!response.ok) throw new Error('Lookup unavailable');
+        if (!response.ok) {
+          if (!request.signal.aborted) stopForReadAccess(response, onAccessDenied);
+          throw new Error('Lookup unavailable');
+        }
         const data=await response.json() as {receipt?:AnnouncementReceipt|null};
         if (data.receipt === undefined || (data.receipt !== null && data.receipt.discord_message_id !== messageId)) {
           throw new Error('Unexpected lookup result');
@@ -277,7 +292,36 @@ function fromSaved(kind: BannerEvent, saved?: SavedEvent): Draft {
     design: design ?? saved?.disabled_artwork ?? newDesign, message: saved?.inline_message != null && !saved.message ? {...message,draft:{...message.draft,content:saved.inline_message}} : message };
 }
 
-export function AnnouncementsView({ guildId, adapter, owner }: Props) {
+export function AnnouncementsView(props: Props) {
+  if (!props.owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
+  return <AnnouncementAccessGate key={props.guildId} {...props} />;
+}
+
+function AnnouncementAccessGate(props: Props) {
+  const [denial, setDenial] = useState<AccessDenial | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const currentAttempt = useRef(0);
+  const onAccessDenied = useCallback((status: AccessDenial) => {
+    if (attempt !== currentAttempt.current) return;
+    setDenial(current => current === 401 ? 401 : status);
+  }, [attempt]);
+  if (denial) return <section className="space-y-3 p-6">
+    <h1 className="text-2xl font-semibold">Announcements</h1>
+    <Alert role="alert"><AlertDescription className="flex flex-wrap items-center gap-2">
+      {denial === 401 ? 'Your session is no longer authorized. Sign in again before retrying.' : 'Server owner access could not be confirmed.'}
+      {' '}The editor and delivery history were closed. Unsaved edits were cleared.
+      <Button type="button" variant="outline" size="sm" onClick={() => {
+        currentAttempt.current += 1;
+        setAttempt(currentAttempt.current);
+        setDenial(null);
+      }}>Retry access check</Button>
+    </AlertDescription></Alert>
+  </section>;
+  // Unmount on a definite denial rather than carrying forward data from a previous owner check.
+  return <AnnouncementWorkspace key={attempt} {...props} onAccessDenied={onAccessDenied} />;
+}
+
+function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Props & { onAccessDenied: OnAccessDenied }) {
   const tabKey = 'intendant:announcement-tab:' + guildId;
   const [kind, setKind] = useState<BannerEvent>(() => { try { const key = sessionStorage.getItem(tabKey); return isBannerEvent(key) ? key : 'join'; } catch { return 'join'; } });
   const [historyPaging, setHistoryPaging] = useState<{page:number; cursors:string[]}>({page:0,cursors:[]});
@@ -439,6 +483,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         const response = await fetch(path+'?'+new URLSearchParams({ historyOffset:String(requestedHistory*20) }), { credentials:'same-origin',
           headers:cursor ? {[announcementHistoryCursorHeader]:cursor} : undefined });
         if (!response.ok) {
+          if (current()) stopForReadAccess(response, onAccessDenied);
           const data = await response.json().catch(() => ({})) as { error?: string; message?: string };
           throw new Error(data.message ?? data.error ?? 'Could not load announcements ('+response.status+').');
         }
@@ -448,22 +493,25 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     } catch (err) {
       if (current()) setLoadError(err instanceof Error ? err.message : 'Could not load announcements.');
     } finally { if (current()) setPaging(false); }
-  }, [adapter.mode, owner, path, storageKey]);
+  }, [adapter.mode, onAccessDenied, owner, path, storageKey]);
   useEffect(() => {
     let current=true;
     void Promise.resolve().then(() => load(historyPage, historyCursor, () => current));
     return () => { current=false; };
   }, [load,revision,historyPage,historyCursor]);
-  const loadResources=useCallback(async ():Promise<AnnouncementResources>=>{
+  const loadResources=useCallback(async (current: () => boolean):Promise<AnnouncementResources>=>{
     if(adapter.mode==='fixture') return adapter.getEmbedsWorkspace(guildId);
     const result=await fetch(path+'?resources=1',{credentials:'same-origin'});
-    if(!result.ok)throw new Error('Could not load Discord channels or uploaded images.');
+    if(!result.ok){
+      if(current()) stopForReadAccess(result, onAccessDenied);
+      throw new Error('Could not load Discord channels or uploaded images.');
+    }
     return await result.json() as AnnouncementResources;
-  },[adapter,guildId,path]);
+  },[adapter,guildId,onAccessDenied,path]);
   useEffect(() => {
     if (!owner) return;
     let current=true;
-    void loadResources().then(value=>{if(current){setResources(value);setChannelError('');}},
+    void loadResources(()=>current).then(value=>{if(current){setResources(value);setChannelError('');}},
       ()=>{if(current)setChannelError('Could not load Discord channels or uploaded images.');});
     return () => {current=false;};
   }, [loadResources,owner,revision]);
@@ -510,11 +558,12 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     const session=await adapter.getSession();
     const response=await fetch(path+'?'+new URLSearchParams({background:filename}),{method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'image/png','X-CSRF-Token':session.csrfToken??''},body:blob});
-    const answer=await response.json().catch(()=>null) as {id?:string;error?:string}|null;
+    const answer=await response.json().catch(()=>null) as {id?:string;error?:string;code?:string}|null;
+    if(!response.ok) stopForWriteAccess(response.status,answer?.code,onAccessDenied);
     if(!response.ok||!answer?.id)throw new Error(answer?.error??'Background upload failed.');
     const id=answer.id, local=URL.createObjectURL(blob);
     localUrls.current.push(local); setAssetUrls(prev=>({...prev,[id]:local}));
-    void loadResources().then(setResources).catch(()=>{});
+    void loadResources(()=>true).then(setResources).catch(()=>{});
     return id;
   }
   const previewCard=useCallback(async (effectSignal?:AbortSignal)=>{
@@ -539,6 +588,10 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         const base64=await bannerBrowserAvatarPng(avatarUrl,signal);
         if(base64&&!signal?.aborted){
           const fallback=await ask(base64).catch(()=>null);
+          if(fallback && !fallback.ok && !signal.aborted) {
+            const error = await fallback.json().catch(()=>({})) as {code?:string};
+            if (!signal.aborted) stopForWriteAccess(fallback.status,error.code,onAccessDenied);
+          }
           if(fallback?.ok&&fallback.headers.get('X-Intendant-Preview-Avatar')==='browser'){
             previewAvatarCache.current={url:avatarUrl,base64};
             void reply.body?.cancel().catch(()=>{});
@@ -547,7 +600,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         }
       }
       if(!reply.ok){
-        const data=await reply.json().catch(()=>({})) as {error?:string};
+        const data=await reply.json().catch(()=>({})) as {error?:string;code?:string};
+        if(!signal.aborted) stopForWriteAccess(reply.status,data.code,onAccessDenied);
         throw new Error(data.error || `Could not generate the exact preview (HTTP ${reply.status}).`);
       }
       const blob=await reply.blob();
@@ -555,7 +609,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
       if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,kind,width:design.width,height:design.height,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
     }catch(err){if(!signal?.aborted)setArtPreviewError(err instanceof Error?err.message:'Could not generate this preview.');}
     finally{if(activePreview.current===controller){activePreview.current=null;setPreviewing(false);}}
-  },[adapter,artworkPreviewKey,avatarUrl,kind,name,path,previewAt]);
+  },[adapter,artworkPreviewKey,avatarUrl,kind,name,onAccessDenied,path,previewAt]);
   useEffect(()=>{
     const panel=previewPanel.current;
     if(!artwork||!panel||typeof IntersectionObserver==='undefined')return;
@@ -582,7 +636,11 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         const body=disableOnly?{id,enabled:false,toggleOnly:true}:saved?{...input,id}:input;
         const response=await fetch(path,{method:saved?'PATCH':'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''},
           body:JSON.stringify(body)});
-        if(!response.ok){const data=await response.json().catch(()=>({})) as {error?:string;message?:string};throw new Error(data.message??data.error??'Could not save ('+response.status+').');}
+        if(!response.ok){
+          const data=await response.json().catch(()=>({})) as {error?:string;message?:string;code?:string};
+          stopForWriteAccess(response.status,data.code,onAccessDenied);
+          throw new Error(data.message??data.error??'Could not save ('+response.status+').');
+        }
       }
       const row:SavedEvent=disableOnly&&saved?{...saved,enabled:0}:{id,name,kind,enabled:Number(input.enabled),channel_id:channelId,
         wait_for_screening:Number(input.waitForScreening), message, artwork_json:input.artwork?JSON.stringify(input.artwork):null,disabled_artwork:input.disabledArtwork};
@@ -916,7 +974,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
       <summary ref={historySummary} className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
       <div className="mt-3 grid gap-2" aria-busy={paging}>
       <AnnouncementReceiptLookup key={guildId} path={path} guildId={guildId} fixture={adapter.mode==='fixture'}
-        deliveries={workspace.recentDeliveries} channels={resources?.availableChannels}/>
+        deliveries={workspace.recentDeliveries} channels={resources?.availableChannels} onAccessDenied={onAccessDenied}/>
       <div role="group" aria-label="Filter history by event" className="flex flex-wrap gap-1.5">
         <Button type="button" size="sm" variant={historyEvent==='all'?'secondary':'outline'}
           aria-pressed={historyEvent==='all'} onClick={()=>setHistoryEvent('all')}>All events</Button>

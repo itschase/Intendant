@@ -57,3 +57,13 @@ received the message. The ID goes in the authenticated request header, not
 the URL. The lookup uses the existing server and queue-time index, does not
 advance history pages, and does not verify or send anything on Discord.
 Fixture lookup uses loaded sample data only.
+
+### If Announcements can no longer verify owner access
+
+An explicit session or owner denial closes the editor and delivery history,
+including any open receipt lookup. Unsaved edits from that open workspace are
+cleared; saved rules are not modified. Sign in again if prompted, then use
+**Retry access check** to load a fresh workspace. Temporary history errors
+still label the previous result rather than clearing a valid draft, and a
+destination-specific save error stays in the editor for correction. The access
+check itself does not send, retry, or change any Discord message.
