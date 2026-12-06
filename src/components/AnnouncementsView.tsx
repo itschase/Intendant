@@ -1,4 +1,4 @@
-import { announcementDeliveryLabel, type AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
+import type { AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, encodeAnnouncementHistoryCursor, type AnnouncementReceipt } from '../../shared/announcement-history';
 import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
@@ -632,13 +632,12 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   }
   if (!owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
   return <main className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 md:p-6 2xl:px-8">
-    <header className="flex flex-col gap-1"><h1 className="text-2xl font-semibold tracking-tight">Announcements</h1><p className="text-sm text-muted-foreground">Automatic Discord messages for member events.</p></header>
-    {(loadError || channelError) && <Alert role="alert"><AlertDescription className="flex flex-wrap items-center gap-2">{loadError || channelError}<Button variant="outline" size="sm" onClick={() => refresh(n => n + 1)}>Retry</Button></AlertDescription></Alert>}
-    {workspace && <section className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" aria-label="Delivery status">
-      <p role="status" className="text-muted-foreground">{adapter.mode==='fixture'?'Preview only':loadError?'Delivery check unavailable':announcementDeliveryLabel(workspace)}</p>
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h1 className="text-2xl font-semibold tracking-tight">Announcements</h1>
       <a href={buildDashboardPath({guildId,tab:'issues'})+'#announcement-delivery'} target="_blank" rel="noreferrer"
-        className="underline underline-offset-4" aria-label="View delivery in Issues (new tab)">View in Issues</a>
-    </section>}
+        className="text-xs text-muted-foreground underline underline-offset-4" aria-label="View delivery in Issues (new tab)">Issues</a>
+    </header>
+    {(loadError || channelError) && <Alert role="alert"><AlertDescription className="flex flex-wrap items-center gap-2">{loadError || channelError}<Button variant="outline" size="sm" onClick={() => refresh(n => n + 1)}>Retry</Button></AlertDescription></Alert>}
     {!workspace ? !loadError && <section className="grid gap-4" aria-label="Loading announcements"><Skeleton className="h-10 w-full" /><Skeleton className="h-48 w-full" /></section> :
     <Tabs value={kind} onValueChange={selectEvent} className="w-full min-w-0 gap-4">
       <TabsList aria-label="Announcement types" variant="line" className="grid h-auto w-full max-w-full grid-cols-4 border-b px-0 pb-1">

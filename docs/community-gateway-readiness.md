@@ -70,9 +70,9 @@ check itself does not send, retry, or change any Discord message.
 
 ### Where to check delivery
 
-**Announcements** is for settings, previews, and delivery history. It shows one
-status line. Use **View in Issues** to see the receiver, Discord connection,
-server intake, dispatcher, and the next action without closing any unsaved
+**Announcements** is for settings, previews, and delivery history. Use **Issues**
+to check the Discord connection, whether Intendant is listening and can post,
+and the next action without closing any unsaved
 edits. The Issues check is owner-only and reads only delivery status. It
 does not modify settings or fetch message history. History and receipt lookup
 remain available in Announcements. An off Welcome setting and a server being
