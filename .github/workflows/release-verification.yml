@@ -24,6 +24,8 @@ jobs:
       - run: npm ci
       - name: Check quota guard against unsafe configurations
         run: node --test scripts/check-cloudflare-quota.test.mjs
+      - name: Lint application and Worker
+        run: npm run lint -- --max-warnings=0
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
