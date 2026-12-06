@@ -1,5 +1,8 @@
+import { communityInboxRetentionMs } from '../../shared/community-ingest-auth';
 import { communityEventKey, isCommunityEvent, type CommunityEvent } from '../../shared/community-events';
 import { previewCommunityRoleAction, type CommunityRoleAction } from './community-role-actions';
+
+export const autoRoleReadyWindowMs = 15 * 60_000;
 
 export interface AutoRoleSettings { role_id: string; enabled: number; enabled_since: number; revision: number; updated_by: string }
 export interface AutoRoleDiscord {
@@ -37,9 +40,11 @@ export async function previewAutoRole(db: D1Database, discord: AutoRoleDiscord, 
 }
 
 /** Only verified, newly observed, completed human joins may enter. Unknown membership screening is skipped. */
-export async function processAutoRoleJoin(db: D1Database, discord: AutoRoleDiscord, event: CommunityEvent, now: number, requireIntake = false) {
+export async function processAutoRoleJoin(db: D1Database, discord: AutoRoleDiscord, event: CommunityEvent, now: number, requireIntake = false, screeningReadyAt?: number) {
+  const readyAt = requireIntake ? screeningReadyAt ?? event.observedAt : event.observedAt;
   if (!isCommunityEvent(event) || event.kind !== 'member_join' || !event.member || event.member.bot ||
-      event.member.pending !== false || !event.member.joinedAt || event.observedAt > now || now - event.observedAt > 300_000) return { status: 'skipped' as const };
+      event.member.pending !== false || !event.member.joinedAt || readyAt > now || readyAt < event.observedAt ||
+      now - readyAt > autoRoleReadyWindowMs || now - event.observedAt > communityInboxRetentionMs) return { status: 'skipped' as const };
   const config = await getAutoRole(db, event.guildId);
   if (!config?.enabled || event.observedAt < config.enabled_since) return { status: 'skipped' as const };
   if (requireIntake && !await intakeActive(db, event.guildId)) return { status: 'skipped' as const };

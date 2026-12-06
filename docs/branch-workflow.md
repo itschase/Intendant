@@ -6,3 +6,4 @@
 - codex/community-auto-roles is the related role feature branch, based on the community automation branch. Review its feature changes against codex/community-automation-webp, not as though it were an independent production change.
 - Do not rename, delete, or force-push other published branches. Use fast-forward updates or ordinary pull requests. Merge production only after shared tests, migration compatibility and applicable production gates pass.
 - codex/community-color-palettes adds a shared color library on top of codex/community-auto-roles. Review against that branch while the community release is still stacked.
+- codex/auto-role-screening hardens delayed screening on top of codex/community-color-palettes. It does not change production activation.

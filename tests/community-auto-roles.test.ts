@@ -107,11 +107,39 @@ describe('auto roles with durable D1 receipts', () => {
       .bind(guild, key, kind, member, at, at, JSON.stringify({ ...event().member, joinedAt, pending })).run();
     await writeEvent('join:' + member + ':' + started, 'member_join', started, true);
     expect(await runAutoRoleTick(env, fetcher, started + 1)).toBe(0);
-    await writeEvent('screened:1', 'member_update', started + 2, false);
-    expect(await runAutoRoleTick({ ...env, COMMUNITY_AUTO_ROLES_ENABLED: undefined }, fetcher, started + 3)).toBe(0);
-    await Promise.all([runAutoRoleTick(env, fetcher, started + 3), runAutoRoleTick(env, fetcher, started + 3)]);
+    const completed = started + 24 * 60 * 60_000;
+    expect(await runAutoRoleTick(env, fetcher, completed)).toBe(0);
+    await writeEvent('screened:1', 'member_update', completed, false);
+    expect(await runAutoRoleTick({ ...env, COMMUNITY_AUTO_ROLES_ENABLED: undefined }, fetcher, completed + 3)).toBe(0);
+    await Promise.all([runAutoRoleTick(env, fetcher, completed + 3), runAutoRoleTick(env, fetcher, completed + 3)]);
     expect(put).toHaveBeenCalledOnce();
-    expect(await runAutoRoleTick(env, fetcher, started + 4)).toBe(0);
+    expect(await runAutoRoleTick(env, fetcher, completed + 4)).toBe(0);
+  });
+
+  it('does not revive an expired screening completion or confuse a previous join with a later one', async () => {
+    const start = now + 3 * 24 * 60 * 60_000;
+    const owner = '500000000000000001';
+    const guildId = other;
+    await setAutoRole(db, guildId, role, true, owner, start - 1);
+    await db.prepare('INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)').bind(guildId).run();
+    const first = '200000000000000002', second = '200000000000000003';
+    const evidence = (user: string, key: string, type: string, at: number, join: number, pending: boolean) =>
+      db.prepare(`INSERT INTO community_event_inbox
+        (guild_id,event_key,kind,subject_id,observed_at,received_at,member_json) VALUES (?,?,?,?,?,?,?)`)
+        .bind(guildId, key, type, user, at, at, type === 'member_leave' ? null :
+          JSON.stringify({ ...event().member, joinedAt: new Date(join).toISOString(), pending })).run();
+    await evidence(first, 'join:' + first + ':' + start, 'member_join', start, start, true);
+    await evidence(first, 'old-finished', 'member_update', start + 5, start, false);
+    await evidence(first, 'unrelated-profile-update', 'member_update', start + 950_000, start, false);
+    await evidence(second, 'join:' + second + ':' + start, 'member_join', start, start, true);
+    await evidence(second, 'left', 'member_leave', start + 30, start, true);
+    const rejoinAt = start + 900_000;
+    await evidence(second, 'join:' + second + ':' + rejoinAt, 'member_join', rejoinAt, rejoinAt, true);
+    await evidence(second, 'previous-join-update', 'member_update', start + 950_000, start, false);
+    const fetcher = vi.fn();
+    const env = { DB: db, COMMUNITY_AUTO_ROLES_ENABLED: 'true' } as Env;
+    expect(await runAutoRoleTick(env, fetcher, start + 950_001)).toBe(0);
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
 });
