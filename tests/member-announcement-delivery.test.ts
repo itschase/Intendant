@@ -250,6 +250,37 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     expect(unexpectedDiscordCalls).toEqual([]);
   });
 
+  it('records distinct destination failures without posting after Discord state changes', async () => {
+    await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });
+    await runAnnouncementTick(env, async (input, init) => {
+      if (new URL(String(input)).pathname.endsWith('/channels')) return Response.json([]);
+      return fetcher(input, init);
+    }, start);
+
+    await frame('GUILD_BAN_ADD', 2, 2, start + 1);
+    await runAnnouncementTick(env, async (input, init) => {
+      if (new URL(String(input)).pathname.endsWith('/channels')) {
+        return Response.json([{ id: privateChannel, guild_id: guild, type: 0, permission_overwrites: [] }]);
+      }
+      return fetcher(input, init);
+    }, start + 1);
+
+    await frame('GUILD_MEMBER_UPDATE', 3, 3, start + 2, { joined_at: rootTime, premium_since: rootTime });
+    await runAnnouncementTick(env, async (input, init) => {
+      const response = await fetcher(input, init);
+      if (new URL(String(input)).pathname.endsWith('/guilds/' + guild)) {
+        return Response.json({ ...await response.json() as object, owner_id: '200000000000000009' });
+      }
+      return response;
+    }, start + 2);
+
+    expect((await db.prepare('SELECT status, error_code, discord_message_id FROM announcement_deliveries ORDER BY queued_at').all()).results)
+      .toEqual(['ANNOUNCEMENT_CHANNEL_UNAVAILABLE', 'ANNOUNCEMENT_BAN_CHANNEL_NOT_PRIVATE', 'ANNOUNCEMENT_OWNER_CHANGED']
+        .map(error_code => ({ status: 'failed', error_code, discord_message_id: null })));
+    expect(posts).toHaveLength(0);
+    expect(unexpectedDiscordCalls).toEqual([]);
+  });
+
   it('anchors a definite Discord 429 to response receipt, even when an event wakes dispatch early', async () => {
     let elapsed = 0;
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => elapsed);

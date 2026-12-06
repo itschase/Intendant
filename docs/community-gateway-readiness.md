@@ -44,3 +44,5 @@ On a successful [Discord Gateway resume](https://docs.discord.com/developers/eve
 The companion transport fixture delays checkpoint persistence to prove the wake is not signaled early. The local D1 fixture verifies that eligible Welcome and Boost can post but a replayed join followed by a departure does not. Both use mocked transport only.
 
 Delivery history and the selected event distinguish normal queueing, a Discord rate-limit retry, and exhausted retries. A pending rate-limited item can show its stored lower bound, not a promise that it will post at that time. A terminal failure shows no retry deadline. This uses existing history data and does not trigger a new attempt.
+
+A terminal destination failure identifies what was observed at send time: changed owner, missing or unsupported destination, a Ban channel whose privacy could no longer be confirmed, or missing send or attachment capability. The selected event and history show the associated repair action. Older records retain their original generic reason. Review and save the rule for future events; repairing the destination does not resend an old failed announcement.

@@ -43,10 +43,13 @@ export async function dispatchGuildAnnouncements(
   for (const row of pending.results) {
     const channel = context.channels.find((item) => item.id === row.channel_id && (item.type === 0 || item.type === 5));
     const capabilities = channel ? computeBotChannelCapabilities({ channel, guild: context.guild, botMember: context.botMember }) : null;
-    const allowed = row.published_by === context.guild.owner_id && channel &&
-      (row.kind !== 'ban' || explicitlyHidesChannelFromEveryone(channel, guildId)) && computeBotChannelCapabilities({
-      channel, guild: context.guild, botMember: context.botMember,
-    }).canSend && (!row.artwork_json || capabilities?.canAttach);
+    const destinationBlock = row.published_by !== context.guild.owner_id ? 'ANNOUNCEMENT_OWNER_CHANGED'
+      : !channel ? 'ANNOUNCEMENT_CHANNEL_UNAVAILABLE'
+      : row.kind === 'ban' && !explicitlyHidesChannelFromEveryone(channel, guildId) ? 'ANNOUNCEMENT_BAN_CHANNEL_NOT_PRIVATE'
+      : !capabilities?.canSend ? 'ANNOUNCEMENT_CHANNEL_CANNOT_SEND'
+      : row.artwork_json && !capabilities.canAttach ? 'ANNOUNCEMENT_CHANNEL_CANNOT_ATTACH'
+      : null;
+    const allowed = destinationBlock === null;
     const inline = row.template_id===bannerInlineTemplateId(guildId);
     const bundle = allowed && !inline ? await getGuildTemplateAndRevision(db, guildId, row.template_id, row.revision_id) : null;
     const revision = bundle?.revision;
@@ -68,7 +71,7 @@ export async function dispatchGuildAnnouncements(
     } catch { /* A missing or older event can still use generic artwork. */ }
     const kind = isBannerEvent(row.kind) ? row.kind : 'join';
     const serialized = (snapshot?.payload_json ?? (revision ? JSON.stringify(revision.payload) : '')) + (row.artwork_json ?? '');
-    const counts = /\{\s*(?:server\.(?:members|boosts)|membercount\b)/.test(serialized) ? await fetcher('https://discord.com/api/v10/guilds/'+guildId+'?with_counts=true',{
+    const counts = allowed && /\{\s*(?:server\.(?:members|boosts)|membercount\b)/.test(serialized) ? await fetcher('https://discord.com/api/v10/guilds/'+guildId+'?with_counts=true',{
       headers:{Authorization:'Bot '+env.DISCORD_BOT_TOKEN},signal:AbortSignal.timeout(3000),redirect:'error',
     }).then(r=>r.ok?r.json() as Promise<{approximate_member_count?:number;premium_subscription_count?:number}>:null).catch(()=>null) : null;
     const observedAt=row.observed_at??now;
@@ -93,7 +96,7 @@ export async function dispatchGuildAnnouncements(
     attempted += 1;
 
     if (!rendered || (message ? announcementComposerIssue(rendered,Boolean(row.artwork_json)) : announcementMessageIssue(rendered,Boolean(row.artwork_json)))) {
-      await finish('failed', null, !allowed ? 'DESTINATION_OR_OWNER_CHANGED' : 'INVALID_OR_UNSUPPORTED_MESSAGE');
+      await finish('failed', null, destinationBlock ?? 'INVALID_OR_UNSUPPORTED_MESSAGE');
       continue;
     }
     let attachment: Awaited<ReturnType<typeof renderAnnouncementArtwork>> | undefined;

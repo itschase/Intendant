@@ -94,9 +94,18 @@ const deliveryReasons: Record<string, string> = {
   RULE_UPDATED: 'The announcement was edited after this delivery was queued.',
   EVENT_EXPIRED: 'The event became too old to post.',
   DESTINATION_OR_OWNER_CHANGED: 'The owner or channel permissions changed.',
+  ANNOUNCEMENT_OWNER_CHANGED: 'The current server owner must review and save this rule before future events can post.',
+  ANNOUNCEMENT_CHANNEL_UNAVAILABLE: 'The saved channel is no longer an available text or announcement channel. Choose another destination and save the rule.',
+  ANNOUNCEMENT_BAN_CHANNEL_NOT_PRIVATE: 'The saved Ban channel does not explicitly deny View Channel to @everyone. Choose a private moderation channel or restore its privacy, then review and save the rule.',
+  ANNOUNCEMENT_CHANNEL_CANNOT_SEND: 'Intendant could not post to the saved channel. Check View Channel and Send Messages, or choose another destination.',
+  ANNOUNCEMENT_CHANNEL_CANNOT_ATTACH: 'Intendant could not attach the banner in the saved channel. Check Attach Files or choose another destination.',
   INVALID_OR_UNSUPPORTED_MESSAGE: 'The saved message could not be prepared.',
   ARTWORK_RENDER_FAILED: 'The banner could not be rendered or a required image was unavailable.',
 };
+
+function describeDeliveryReason(code: string | null) {
+  return code && code !== 'DISCORD_RATE_LIMITED' && Object.hasOwn(deliveryReasons, code) ? deliveryReasons[code] : null;
+}
 
 function describeGateway(workspace: Workspace) {
   const status=workspace.gatewayStatus;
@@ -494,6 +503,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const visibleHistory=history.filter(({event,outcome})=>
     (historyEvent==='all'||event===historyEvent) && (historyFilter==='all'||outcome.filter===historyFilter));
   const currentEventDelivery=history.find(({event})=>event===kind);
+  const currentEventReason=describeDeliveryReason(currentEventDelivery?.delivery.error_code??null);
   const eventEvidenceLabel=loadError?'Last successful history check':paging?'Previous history page':'On this history page';
   function reviewCurrentEventHistory() {
     setHistoryEvent(kind);
@@ -532,6 +542,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
               <p className="font-medium">{eventEvidenceLabel}: {currentEventDelivery?.outcome.label??'No matching delivery recorded'}</p>
               <p className="text-muted-foreground">{currentEventDelivery?.outcome.detail??'An empty page does not show whether Discord sent an event.'}</p>
               {currentEventDelivery && <DeliveryRetryDeadline delivery={currentEventDelivery.delivery} />}
+              {currentEventReason && <p className="text-muted-foreground">{currentEventReason}</p>}
             </div>
             <Button type="button" variant="outline" size="sm" onClick={reviewCurrentEventHistory}>
               Review {eventInfo[kind].label} history
@@ -796,7 +807,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
       {visibleHistory.length ? visibleHistory.map(({delivery:d,event,outcome})=>{
         const label=event?eventInfo[event].label:'Announcement';
         const channelName=resources?.availableChannels.find(candidate=>candidate.id===d.channel_id)?.name;
-        const reason=d.error_code&&d.error_code!=='DISCORD_RATE_LIMITED'&&Object.hasOwn(deliveryReasons,d.error_code)?deliveryReasons[d.error_code]:null;
+        const reason=describeDeliveryReason(d.error_code);
         return <div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
           <p className="font-medium">{label} · {outcome.label}</p>
           <p className="text-xs text-muted-foreground">{channelName?'#'+channelName:'Channel '+d.channel_id} · Queued {new Date(d.queued_at).toLocaleString('en-US')}</p>

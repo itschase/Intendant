@@ -180,3 +180,17 @@ it('separates a rate-limited retry from normal queueing and terminal failure', a
   expect(history.getByText(/will not retry automatically/)).toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('shows the current event’s repair reason without changing or resending the rule', async () => {
+  const fetcher=vi.fn();
+  vi.stubGlobal('fetch',fetcher);
+  localStorage.setItem('intendant:fixture:announcements:'+guildId,JSON.stringify({
+    ...workspace,recentDeliveries:[{...row('failed'),error_code:'ANNOUNCEMENT_OWNER_CHANGED'}],
+  }));
+  render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
+  const evidence=await screen.findByRole('region',{name:'Welcome delivery evidence'});
+  expect(within(evidence).getByText(/current server owner must review and save/)).toBeVisible();
+  const history=await historyPanel();
+  expect(history.getByText(/current server owner must review and save/)).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+});
