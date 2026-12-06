@@ -12,11 +12,12 @@ it('previews the actual local family for each font before selection',async()=>{
   render(<BannerTypeControls prefix="Title" value={bannerTextDefaults} patch={patch} />);
   fireEvent.keyDown(screen.getByRole('combobox',{name:'Title font'}),{key:'Enter'});
   const option=await screen.findByRole('option',{name:'Pacifico'});
-  expect(within(option).getByText('Aa 123')).toHaveStyle({fontFamily:'"Intendant Banner pacifico", "Intendant Banner sans", sans-serif'});
-  expect(within(screen.getByRole('option',{name:'Oswald'})).getByText('Aa 123')).toHaveStyle({fontFamily:'"Intendant Banner oswald", "Intendant Banner sans", sans-serif'});
+  expect(screen.getAllByRole('option')).toHaveLength(22);
+  expect(within(option).getByText('Welcome')).toHaveStyle({fontFamily:'"Intendant Banner pacifico", "Intendant Banner sans", sans-serif'});
+  expect(within(screen.getByRole('option',{name:'Oswald'})).getByText('CHASE')).toHaveStyle({fontFamily:'"Intendant Banner oswald", "Intendant Banner sans", sans-serif'});
   expect(patch).not.toHaveBeenCalled();
   fireEvent.keyDown(option,{key:'Enter'});
-  expect(patch).toHaveBeenCalledWith({font:'pacifico'});
+  expect(patch).toHaveBeenCalledWith({font:'pacifico',fontWeight:400});
 });
 it('shows distinct blur and darken controls and provides a one-click starting look',()=>{
   const patch=vi.fn();
