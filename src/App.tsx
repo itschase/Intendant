@@ -86,6 +86,7 @@ interface AppProps {
   adapter: IntendantAdapter;
   fixtureBanner?: ReactNode;
   fixtureToolbar?: ReactNode;
+  renderFixtureWorkspaceTools?: (props: { guildId: string; guildName: string }) => ReactNode;
   renderNativeAuditAccessory?: (props: { guildId: string; entry: DiscordNativeAuditEntry }) => ReactNode;
 }
 
@@ -144,6 +145,7 @@ export default function App({
   adapter,
   fixtureBanner,
   fixtureToolbar,
+  renderFixtureWorkspaceTools,
   renderNativeAuditAccessory,
 }: AppProps) {
   const isFixture = adapter.mode === 'fixture';
@@ -2782,6 +2784,13 @@ export default function App({
             </header>
 
             {fixtureToolbar}
+            {isFixture && renderFixtureWorkspaceTools && !viewError && !loadingDetail &&
+              selectedGuildId && guildDetail?.guild.id === selectedGuildId &&
+              guildDetail.userAuthority.authorized && (
+                <div className="mx-auto flex w-full min-w-0 max-w-5xl justify-end px-4 pt-3 sm:px-6">
+                  {renderFixtureWorkspaceTools({ guildId: guildDetail.guild.id, guildName: guildDetail.guild.name })}
+                </div>
+              )}
 
             <main
               id="main-content"

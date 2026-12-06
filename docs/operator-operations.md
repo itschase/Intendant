@@ -8,6 +8,11 @@ Start in the server workspace. Each surface answers a different question: what D
 | **Activity → Discord native audit → Roles & channels** | Role creation, edits and deletions; changes to a member's roles; and creation, edits and removal of channel permission overrides in the loaded batch. Search by action, actor, target ID or reason. | The latest 25 mixed Discord entries are not a complete history, or proof that Intendant performed an action. Role reorders, general channel updates, and inferred role assignments are outside this filter. |
 | **Announcements → Delivery history** | Filter the loaded page by **Confirmed sent**, **Needs attention**, **Queued or sending**, or **Cancelled**. Use **All** or **Clear filter** to restore the list. A confirmed send has a valid Discord message receipt ID; uncertain or missing receipts belong under **Needs attention**. | Counts apply only to the loaded page, not the server's full history. A saved draft, preview, attempt or queued item is not a confirmed delivery. |
 
+## Check a draft before enabling delivery
+
+In **Announcements**, **Rule draft preflight** checks the current destination, message, and any banner settings. It distinguishes a draft that is off, a request to turn an existing rule off, unavailable destination data, and a draft ready to save. **Draft ready to save** does not mean that the event receiver or dispatcher is ready.
+
+Use **Next steps** in delivery readiness for the receiver, Gateway connection, server intake, or dispatcher. A channel webhook cannot receive member events. When the bot is known to be missing and Setup is needed, the same-server Setup link opens in a new tab, leaving the draft where it is. These checks never save the draft, post an announcement, or change production activation.
 ## If a check fails
 
 - If only the bot-side roles lookup fails and the dashboard can still verify the same person's server authority, prior role information can remain visible for reference; stale channel detail is not shown. Role editing is paused in the interface without altering saved rules. A successful eligible refresh restores the controls.

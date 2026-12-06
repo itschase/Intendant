@@ -16,7 +16,7 @@ The filter does not carry out moderation, change provider authorization, permiss
 
 **Reproduce locally:** Run `npm run dev -- --host 127.0.0.1 --port 3000 --strictPort`, open `http://127.0.0.1:3000`, and confirm the fixture banner. Select **Alder Community** for mixed native audit entries, or open the fixture route `/app/servers/100000000000000001/activity?source=discord`. Open **Activity → Discord native audit**, note the visible actions, choose **Moderation**, then choose **All actions**. Check that kick, ban, and unban remain in the original order and that **All actions** restores the mixed list when search is clear. Use **Birch Workshop** for unavailable access. Cover no-match and empty states with fixtures or mocks; do not generate live Discord events to create test data.
 
-## Operations batch: role observations, audit, and delivery
+## Live: role observations, audit, and delivery
 
 Use the [operator guide](operator-operations.md) for exact navigation and fixture reproduction. This batch ties three existing reads into an operator workflow without adding provider requests to filters, changing authorization, or writing to Discord.
 
@@ -24,9 +24,15 @@ Use the [operator guide](operator-operations.md) for exact navigation and fixtur
 - Audit: classify role and channel permission events using the existing Discord native audit response; keep search and filters local to the selected server.
 - Delivery: filter the currently loaded history page by receipt-backed outcome, with separate cancelled and in-flight states.
 
-**Verification:** 279 tests passed, alongside lint, typecheck and a production build. The browser fixture confirmed roles refresh and return to Roles observed, role-change filtering without a kick in view, and announcement outcome selection with a loaded-page count. The automated suites cover receipt semantics, phase transitions, server scoping, and draft retention without live Discord writes.
+**Release evidence:** [Commit ee8bd11](https://github.com/itschase/Intendant/commit/ee8bd11f21c15949d723b1fbfafba7b058faa764) deployed to the production Worker. Local verification: 279 tests passed, alongside lint, typecheck and a production build. The browser fixture confirmed roles refresh and return to Roles observed, role-change filtering without a kick in view, and announcement outcome selection with a loaded-page count. The automated suites cover receipt semantics, phase transitions, server scoping, and draft retention without live Discord writes.
 
-Next independent candidates: guide operators from a failed delivery to the right repair screen; validate announcement rules and image output against fixture-only posting scenarios; create a synthetic ticket intake and lifecycle flow before proposing access, retention or production activation.
+## Current wave: announcement repair and example tickets
+
+**Verification:** 287 tests, lint, typecheck, and the production build passed. The browser fixture displayed Draft off and opened, claimed, closed, and reopened a synthetic ticket. The production build was checked to exclude ticket UI labels. Production deployment is tracked separately by this commit and its Cloudflare check.
+
+- Announcement repair: guide an operator from Announcements delivery readiness or a draft preflight warning to the right next step. Distinguish receiver, per-server intake, dispatcher and Gateway conditions. When the bot is known to be absent, open Setup for that server separately without losing the draft. Navigating does not retry or send a post, change settings, or add a provider read.
+- Ticket intake: the [example ticket workflow](ticket-intake-fixture.md) exercises open, claim, close, and reopen in synthetic fixture data only. Keep it out of the live dashboard and do not add ticket storage, transport, or Discord actions.
+
 ## First operator slice
 
 - Setup: make the current installation and permission observations legible and point operators toward a concrete next step.
@@ -39,8 +45,8 @@ Use fixture accounts or mocked Discord for write flow tests. Compare the build o
 ## Follow-on slices
 
 1. Staff review (fixture-only): [fixture-only Case preview and production decision gates](staff-case-visibility.md). Open a synthetic preview from an existing moderation audit row. No live case interface, transport, case storage, private notes, or Discord actions. All 269 tests, lint, typecheck and the production build passed. Brave verified the synthetic reference, keyboard open and close, and return focus. The production bundle was checked for absence of the example-case control and dialog labels; no real case data or Discord actions were used.
-2. Scoped role/log follow-through (planned): clarify verified role and channel access using the existing Roles & Permissions reads, then evaluate whether existing native audit events can clarify recent role changes. Test revoked permissions, stale reads, and wrong-guild selections. Do not change any roles or add private case logging.
-3. Ticket intake: add only once transcript visibility, retention, audit, and close/reopen rules have an agreed contract. Leave broad integrations and paid infrastructure out unless required and approved.
+2. Scoped role/log follow-through: role observation freshness and role/channel audit filters are in the live operations batch above. Future work must retain the same authority and server isolation.
+3. Production ticket intake: blocked until [the ticket decisions](ticket-intake-fixture.md#decisions-required-before-production) are approved and verified. Leave broad integrations and paid infrastructure out unless required and approved.
 
 ## Evidence expected at handoff
 

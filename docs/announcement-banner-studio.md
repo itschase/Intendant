@@ -15,6 +15,8 @@ The signed-in Koya guild dashboard was used to inspect and capture all event cho
 - Use the banner’s automatic placement, attach it after a message, embed it inside a Classic message, or place it directly in a Classic image or V2 gallery with the generated-banner option. Where the banner is referenced explicitly, there is no duplicate generated attachment display.
 - Ban announcements require a private Discord destination explicitly hidden from @everyone. Mention notifications remain off. Sending requires the destination and the bot's permissions to still be valid when the event is processed.
 
+Before saving an enabled announcement, check its destination and content in **Rule draft preflight**. Actual delivery readiness is separate: use **Next steps** for receiver, Gateway, intake, or dispatcher guidance. See [announcement repair](operator-operations.md#check-a-draft-before-enabling-delivery).
+
 ## Editing the banner
 
 - Use the member’s Discord profile photo with a custom background. Upload a supported image, select an already uploaded image from this server, or import from a public HTTPS URL whose host allows browser access. GIF inputs use a static frame. Only the original bounded image asset is stored; the processed art leaves Intendant as a Discord attachment or an explicit download.

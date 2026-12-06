@@ -17,6 +17,7 @@ import { allowanceForPhotoShadows, announcementBackgroundPreview, announcementPr
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { buildDashboardPath } from '@/lib/routing';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
@@ -80,22 +81,29 @@ const deliveryReasons: Record<string, string> = {
 
 function describeGateway(workspace: Workspace) {
   const status=workspace.gatewayStatus;
-  if (!status) return { label: 'Not verified', note: workspace.receiverConfigured === false ? 'Configure the event receiver before checking the connection.' : workspace.receiverMode==='external' ? 'Intendant does not verify the external receiver’s Gateway connection here.' : 'This workspace did not report an active Gateway connection.' };
+  if (!status) return { label: 'Not verified', note: workspace.receiverConfigured === false ? 'Ask the Intendant operator to configure a receiver for this server. A Discord channel webhook does not receive member events.' : workspace.receiverMode==='external' ? 'Intendant does not verify the external receiver’s Gateway connection here. Ask the Intendant operator to confirm the external listener is connected.' : 'Refresh to look for an active Gateway connection. If none is reported, ask the Intendant operator to check the receiver.' };
   if (status.ready) return { label: 'Connected', note: '' };
   const reason=status.reason;
-  if (reason === 'no_enabled_rules') return { label: 'Idle', note: 'The receiver is waiting for an enabled announcement.' };
-  if (/^(?:gateway|socket)_close_4014$/.test(reason)) return { label: 'Intent rejected', note: 'Check Server Members Intent in the Discord Developer Portal.' };
+  if (reason === 'no_enabled_rules') return { label: 'Idle', note: 'The receiver is waiting for an enabled announcement. Save an enabled rule with a valid destination, then refresh delivery status.' };
+  if (/^(?:gateway|socket)_close_4014$/.test(reason)) return { label: 'Intent rejected', note: 'Check Server Members Intent in the Discord Developer Portal, or ask the operator who manages the bot application.' };
   if (/^(?:gateway|socket)_close_4004$/.test(reason)) return { label: 'Credentials rejected', note: 'Ask the Intendant operator to check the bot credentials.' };
   if (reason === 'receiver_unreachable') return { label: 'Unavailable', note: 'Intendant could not check the Gateway. Refresh to try again.' };
   if (reason === 'configuration_missing') return { label: 'Not configured', note: 'Ask the Intendant operator to configure the Gateway.' };
-  if (/^(?:starting|connecting|receiver_retry|socket_open(?:ing)?|socket_waiting_for_.*|identify_cooldown)$/.test(reason)) return { label: 'Connecting', note: 'Discord has not confirmed an active Gateway session yet.' };
-  return { label: 'Disconnected', note: 'Intendant has not confirmed an active Gateway session.' };
+  if (/^(?:starting|connecting|receiver_retry|socket_open(?:ing)?|socket_waiting_for_.*|identify_cooldown)$/.test(reason)) return { label: 'Connecting', note: 'Discord has not confirmed an active Gateway session yet. Wait briefly, then refresh delivery status.' };
+  return { label: 'Disconnected', note: 'Refresh to recheck the Gateway. If it stays disconnected, ask the Intendant operator to check the receiver.' };
 }
 
 function DeliveryReadiness({ workspace, fixture, checking, stale, checkedAt, onRefresh }: { workspace: Workspace; fixture: boolean; checking: boolean; stale: boolean; checkedAt?: number; onRefresh: () => void }) {
   const gateway=describeGateway(workspace);
   const paused=workspace.receiverConfigured===false || !workspace.intakeEnabled || !workspace.dispatchEnabled;
   const status=fixture ? 'Preview fixture' : stale ? 'Readiness check failed' : checking ? 'Checking delivery' : paused ? 'Delivery paused' : workspace.gatewayStatus?.ready && workspace.receiverConfigured===true ? 'Delivery infrastructure ready' : 'Delivery connection not confirmed';
+  const intakeStep=workspace.receiverMode==='managed'
+    ? workspace.gatewayStatus?.reason==='no_enabled_rules' ? '' : 'Server intake is off. For a managed receiver, save an enabled rule and refresh. If it stays off, ask the Intendant operator to verify intake.'
+    : 'Server intake is off. Ask the Intendant operator to verify that intake is enabled for this server.';
+  const dispatchStep=workspace.dispatchBlockReason==='outside_managed_guild'
+    ? 'This server is outside the configured dispatcher scope. Ask the Intendant operator whether this server can be included.'
+    : 'Ask the Intendant operator to check whether the announcement dispatcher is enabled.';
+  const nextSteps=[gateway.note,...(!workspace.intakeEnabled&&intakeStep?[intakeStep]:[]),...(!workspace.dispatchEnabled?[dispatchStep]:[])].filter(Boolean);
   const steps=[
     { name:'Event receiver', value:workspace.receiverMode==='managed'?'Managed':workspace.receiverMode==='external'?'External':workspace.receiverConfigured===true?'Configured':workspace.receiverConfigured===false?'Not configured':'Not verified' },
     { name:'Discord Gateway', value:gateway.label },
@@ -113,8 +121,19 @@ function DeliveryReadiness({ workspace, fixture, checking, stale, checkedAt, onR
     <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 lg:grid-cols-4">
       {steps.map(step=><div key={step.name} className="min-w-0"><dt className="text-xs text-muted-foreground">{step.name}</dt><dd className="text-sm font-medium">{step.value}</dd></div>)}
     </dl>
-    {!fixture && !stale && gateway.note && <p className="mt-2 text-xs text-muted-foreground">{gateway.note}</p>}
+    {!fixture && !stale && !checking && nextSteps.length>0 && <div className="mt-3 space-y-1 text-xs">
+      <h3 className="font-medium">Next steps</h3>
+      <ul className="list-disc space-y-1 pl-4 text-muted-foreground">{nextSteps.map(step=><li key={step}>{step}</li>)}</ul>
+    </div>}
     {!fixture && checkedAt!==undefined && <p className="mt-2 text-xs text-muted-foreground">Last checked <time dateTime={new Date(checkedAt).toISOString()}>{new Date(checkedAt).toLocaleString('en-US')}</time></p>}
+  </section>;
+}
+function DraftPreflight({ label, details, setupPath }: { label:string; details:string[]; setupPath?:string }) {
+  return <section aria-label="Rule draft preflight" className="rounded-lg border border-border px-3 py-2 text-xs">
+    <p className="font-medium" role="status">{label}</p>
+    <ul className="mt-1 space-y-1 text-muted-foreground">{details.map(detail=><li key={detail}>{detail}</li>)}</ul>
+    {setupPath&&<a href={setupPath} target="_blank" rel="noreferrer" className="mt-1 inline-block underline underline-offset-4">Check this server in Setup (new tab)</a>}
+    <p className="mt-1 text-muted-foreground">These checks do not save or send anything.</p>
   </section>;
 }
 function bannerTypePreset(style:'name'|'eyebrow'|'event'):Partial<AnnouncementArtworkSettings>{
@@ -322,6 +341,24 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const disableOnly = Boolean(saved?.enabled && !draft.enabled && channelId === baseline.channelId && artwork === baseline.artwork &&
     JSON.stringify(message) === JSON.stringify(baseline.message) && JSON.stringify(artworkDraft) === JSON.stringify(baseline.design));
   const canSave = Boolean(workspace && dirty && !working && (disableOnly || (!channelIssue && !messageIssue && (!artwork || artworkSettings))));
+  const checkingDestinations=!resources&&!channelError;
+  const destinationsUnavailable=Boolean(channelError || (resources && resources.channelsStatus!=='available'));
+  const draftDestinationIssue=checkingDestinations?'Waiting for Discord channel information.'
+    : destinationsUnavailable?'Refresh delivery status to check channel access again.'
+    : !destinations.length?(kind==='ban'?'Choose a private moderation channel the bot can post in. No eligible channel was found.':'No channel that the bot can post in was found. Check the bot’s channel access in Discord.')
+    : !channel?(channelId?'The selected channel is unavailable. Choose another destination.':'Choose a Discord channel from Destination.')
+    : channelIssue;
+  const draftDetails=[draftDestinationIssue,messageIssue,artwork&&!artworkSettings?'Correct the invalid settings in Banner.':''].filter((issue):issue is string=>Boolean(issue));
+  const draftLabel=disableOnly?'Ready to turn off'
+    : !draft.enabled?'Draft off'
+    : checkingDestinations?'Checking destinations'
+    : destinationsUnavailable?'Destinations unavailable'
+    : draftDestinationIssue?'Destination needs attention'
+    : draftDetails.length?'Message or banner needs attention'
+    : dirty?'Draft ready to save':'Saved rule on';
+  const draftSteps=disableOnly?['Saving turns off the current rule. Until you save, the current saved rule is still on.']
+    : !draft.enabled?['This draft will not post when saved.',...(dirty?draftDetails:[])]
+    : draftDetails.length?draftDetails:['The destination and content pass the available checks. This does not confirm live delivery.'];
   async function uploadBackground(blob: Blob, filename:string) {
     if (adapter.mode === 'fixture') {
       const id=crypto.randomUUID(), local=URL.createObjectURL(blob);
@@ -451,7 +488,9 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
               ...destinations.map(c=>({value:c.id,label:'#'+c.name}))]}/>
           {resources && resources.channelsStatus!=='available' && <p className="text-xs text-muted-foreground">{resources.channelsNote || 'Discord channels are not available.'}</p>}
           {kind==='ban' && <p className="text-xs text-muted-foreground">Choose a private moderation channel that hides messages from @everyone.</p>}
-          {channel && channelIssue && <p role="alert" className="text-xs text-destructive">{channelIssue}</p>}
+          <DraftPreflight label={draftLabel} details={draftSteps}
+            setupPath={adapter.mode!=='fixture' && !disableOnly && (draft.enabled||dirty) && resources?.channelsStatus==='not_installed'
+              ? buildDashboardPath({guildId,tab:'setup'}) : undefined}/>
         </CardContent></Card>
         <Card className="overflow-visible"><CardHeader><CardTitle>Message</CardTitle></CardHeader>
           <CardContent className="min-w-0"><fieldset disabled={working} className="min-w-0"><AnnouncementMessageBuilder key={kind} value={message} onChange={next=>update({message:next})} variables={sampleVariables.values} hasArtwork={artwork} mediaAssets={resources?.mediaAssets} bannerPreviewUrl={artwork && imagePreview?.key===artworkPreviewKey ? imagePreview.url : undefined}/></fieldset></CardContent>
