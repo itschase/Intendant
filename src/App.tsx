@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell as Bell,
   IconLogout as LogOut,
@@ -53,6 +53,8 @@ import {
 } from '@/components/StateScreens';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -203,6 +205,18 @@ export default function App({
   const [sendingNotificationCat, setSendingNotificationCat] = useState<'test' | 'digest' | null>(null);
   const [savingAppearance, setSavingAppearance] = useState(false);
   const [mutatingEmbeds, setMutatingEmbeds] = useState(false);
+  const [studioDraftScope, setStudioDraftScope] = useState<{guildId:string;count:number} | null>(null);
+  const [pendingStudioLeave, setPendingStudioLeave] = useState<{
+    guildId:string; userId:string; intent: {kind:'home'} | {kind:'tab';tab:NavTab} | {kind:'guild';guildId:string};
+  } | null>(null);
+  const studioLeaveTrigger = useRef<HTMLElement | null>(null);
+  const studioLeaveConfirmed = useRef(false);
+  const reportStudioDrafts = useCallback((guildId:string,count:number) => {
+    setStudioDraftScope(current => count > 0
+      ? (current?.guildId===guildId && current.count===count ? current : {guildId,count})
+      : current?.guildId===guildId ? null : current);
+    if (count===0) setPendingStudioLeave(current=>current?.guildId===guildId ? null : current);
+  }, [setStudioDraftScope, setPendingStudioLeave]);
   const [mutatingSocial, setMutatingSocial] = useState(false);
 
   const [viewError, setViewError] = useState<AdapterError | null>(null);
@@ -297,6 +311,7 @@ export default function App({
     },
     options?: { replace?: boolean; updateUrl?: boolean },
   ) => {
+    setPendingStudioLeave(null);
     setRoleAuditTarget(null);
     const cleanQuery = next.query ?? {};
     routeStateRef.current = {
@@ -396,6 +411,8 @@ export default function App({
         err.code === 'DISCORD_SESSION_REVOKED' ||
         err.code === 'UNAUTHENTICATED')
     ) {
+      setPendingStudioLeave(null);
+      setStudioDraftScope(null);
       setViewError(err);
       setGuildDetail(null);
       setRolesData(null);
@@ -716,6 +733,7 @@ export default function App({
   };
 
   const returnToServerHome = (updateUrl = true) => {
+    setPendingStudioLeave(null);
     setRoleAuditTarget(null);
     detailRequestSeqRef.current += 1;
     resetGuildScopedBuffers();
@@ -746,7 +764,7 @@ export default function App({
     if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey ||
         event.altKey || event.defaultPrevented || loadingSession || loadingGuilds) return;
     event.preventDefault();
-    returnToServerHome();
+    requestStudioNavigation({kind:'home'},event.currentTarget);
   };
 
   const loadManagedGuilds = async (explicitId?: string) => {
@@ -952,6 +970,7 @@ export default function App({
   const popstateHandlerRef = useRef<() => void>(() => {});
   useEffect(() => {
     popstateHandlerRef.current = () => {
+      setPendingStudioLeave(null);
       if (!session?.authenticated) return;
       const parsed = parseDashboardUrl(
         window.location.pathname,
@@ -1137,6 +1156,46 @@ export default function App({
       }
     }
   };
+
+  type StudioLeaveIntent = NonNullable<typeof pendingStudioLeave>['intent'];
+  const studioLeaveIntent = pendingStudioLeave?.intent;
+  const studioLeaveDestination = studioLeaveIntent?.kind==='home' ? 'Your servers'
+    : studioLeaveIntent?.kind==='tab' ? SECTION_LABELS[studioLeaveIntent.tab]
+    : studioLeaveIntent?.kind==='guild' ? guilds.find(guild=>guild.id===studioLeaveIntent.guildId)?.name : null;
+  const canConfirmStudioLeave = Boolean(session?.authenticated && !viewError && selectedGuildId &&
+    activeTab==='embeds' && pendingStudioLeave?.guildId===selectedGuildId && pendingStudioLeave.userId===session.user?.id &&
+    studioDraftScope?.guildId===selectedGuildId);
+
+  function applyStudioNavigation(intent: StudioLeaveIntent) {
+    if (intent.kind==='home') returnToServerHome();
+    else if (intent.kind==='guild') handleSelectGuild(intent.guildId);
+    else handleSelectTab(intent.tab);
+  }
+
+  function requestStudioNavigation(intent: StudioLeaveIntent, trigger?: HTMLElement) {
+    const leavesEditor = intent.kind==='home' || (intent.kind==='tab' ? intent.tab!=='embeds' : intent.guildId!==selectedGuildId);
+    if (!leavesEditor || activeTab!=='embeds' || !session?.authenticated || !session.user || viewError || !selectedGuildId ||
+        studioDraftScope?.guildId!==selectedGuildId) {
+      applyStudioNavigation(intent);
+      return;
+    }
+    const focused=document.activeElement;
+    studioLeaveTrigger.current=trigger ?? (focused instanceof HTMLElement && focused.closest('[data-sidebar]') ? focused : null);
+    studioLeaveConfirmed.current=false;
+    setPendingStudioLeave({guildId:selectedGuildId,userId:session.user.id,intent});
+  }
+
+  function confirmStudioNavigation() {
+    const pending=pendingStudioLeave;
+    const intent=pending?.intent;
+    if (!canConfirmStudioLeave || !pending || routeStateRef.current.guildId!==pending.guildId || routeStateRef.current.tab!=='embeds' ||
+        (intent?.kind==='guild' && !guilds.some(guild=>guild.id===intent.guildId))) {
+      setPendingStudioLeave(null);
+      return;
+    }
+    studioLeaveConfirmed.current=true;
+    applyStudioNavigation(pending.intent);
+  }
 
   const handleInviteOpened = (
     mode: InstallPermissionMode,
@@ -1509,6 +1568,7 @@ export default function App({
   };
 
   const handleSignOut = async () => {
+    setPendingStudioLeave(null);
     guildsRequestSeqRef.current += 1;
     detailRequestSeqRef.current += 1;
     recoveredServer.current = undefined;
@@ -1880,6 +1940,7 @@ export default function App({
         <EmbedStudioView
           key={selectedGuildId}
           workspace={activeEmbeds}
+          onUnsavedDraftsChange={reportStudioDrafts}
           loading={loadingEmbeds}
           error={embedsError}
           selectedTemplateId={selectedTemplateId}
@@ -2680,9 +2741,9 @@ export default function App({
             isRefreshingServers={refreshingServers}
             issueCount={currentIssueCount}
             unreadNotificationCount={currentUnreadNotifCount}
-            onSelectGuild={handleSelectGuild}
+            onSelectGuild={guildId=>requestStudioNavigation({kind:'guild',guildId})}
             onHomeLink={handleHomeLink}
-            onSelectTab={handleSelectTab}
+            onSelectTab={tab=>requestStudioNavigation({kind:'tab',tab})}
             onRefreshServers={() => void refreshServersAndSelection()}
             onOpenAddToDiscord={() => openAddToDiscord(null)}
             onInviteGuild={(guild) =>
@@ -2740,7 +2801,7 @@ export default function App({
                             ? `Server issues (${currentIssueCount})`
                             : 'Server issues'
                         }
-                        onClick={() => handleSelectTab('issues')}
+                        onClick={event => requestStudioNavigation({kind:'tab',tab:'issues'},event.currentTarget)}
                       >
                         <Bell className="size-4" aria-hidden="true" />
                         {currentIssueCount > 0 && (
@@ -2810,6 +2871,7 @@ export default function App({
 
             <main
               id="main-content"
+              tabIndex={-1}
               data-appearance-preset={activeAppearanceSettings?.presetId ?? 'neutral_graphite'}
               className={activeTab==='announcements'?'w-full min-w-0 flex-1 space-y-4':'mx-auto w-full min-w-0 max-w-5xl flex-1 px-4 py-6 sm:px-6 space-y-4'}
             >
@@ -2840,6 +2902,30 @@ export default function App({
         </SidebarProvider>
 
         {installDialog}
+
+        <AlertDialog open={canConfirmStudioLeave} onOpenChange={open=>{if(!open)setPendingStudioLeave(null);}}>
+          <AlertDialogContent onCloseAutoFocus={event=>{
+            event.preventDefault();
+            const trigger=studioLeaveTrigger.current;
+            if (!studioLeaveConfirmed.current && trigger?.isConnected) trigger.focus();
+            if (studioLeaveConfirmed.current || !trigger || document.activeElement!==trigger) {
+              document.getElementById('main-content')?.focus();
+            }
+            studioLeaveTrigger.current=null;
+            studioLeaveConfirmed.current=false;
+          }}>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Leave Embed Studio?</AlertDialogTitle>
+              <AlertDialogDescription>
+                {studioLeaveDestination ? `Going to ${studioLeaveDestination} discards ` : 'Leaving discards '}{studioDraftScope?.count===1 ? 'one unsaved draft' : `changes in ${studioDraftScope?.count ?? 0} unsaved drafts`} from this Studio. Saved drafts and published revisions stay unchanged.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Keep editing</AlertDialogCancel>
+              <AlertDialogAction variant="destructive" onClick={confirmStudioNavigation}>Leave and discard edits</AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
         <AuditDetailDialog
           record={resolvedSelectedAudit}
