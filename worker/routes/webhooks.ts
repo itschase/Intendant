@@ -484,6 +484,7 @@ export async function handleSenderProfiles(
     return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON');
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return errorResponse(400, 'Invalid sender profile.', 'INVALID_SENDER_PROFILE');
   const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
   if (!name) return errorResponse(400, 'Sender display name is required.', 'INVALID_SENDER_NAME');
 
@@ -494,15 +495,24 @@ export async function handleSenderProfiles(
     avatarUrl = urlCheck.url.toString();
   }
 
+  const defaultWebhook = body.defaultWebhookId;
+  if (defaultWebhook != null && (typeof defaultWebhook !== 'string' || !defaultWebhook.trim() || defaultWebhook.length > 120)) {
+    return errorResponse(400, 'Choose a webhook in this server or leave it unset.', 'INVALID_DEFAULT_WEBHOOK');
+  }
+  const defaultWebhookId = typeof defaultWebhook === 'string' ? defaultWebhook.trim() : null;
   const nowIso = new Date().toISOString();
   await ensureGuildParentRow(env.DB, guildId, authz.guild.name, authz.guild.icon, nowIso);
   const id = typeof body.id === 'string' && body.id.trim() ? body.id.trim() : `sp_${crypto.randomUUID()}`;
 
-  await env.DB.prepare(
+  // Check webhook ownership in the write, so deletion or a tenant mismatch
+  // cannot leave a newly saved sender with an unusable default.
+  const saved = await env.DB.prepare(
     `INSERT INTO sender_profiles (
        id, guild_id, name, avatar_url, default_webhook_id,
        created_by_user_id, updated_by_user_id, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     )
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+     WHERE ? IS NULL OR EXISTS (SELECT 1 FROM guild_webhooks WHERE guild_id = ? AND id = ?)
      ON CONFLICT(id) DO UPDATE SET
        name = excluded.name,
        avatar_url = excluded.avatar_url,
@@ -511,18 +521,12 @@ export async function handleSenderProfiles(
        updated_at = excluded.updated_at
      WHERE sender_profiles.guild_id = excluded.guild_id`,
   )
-    .bind(
-      id,
-      guildId,
-      name,
-      avatarUrl,
-      typeof body.defaultWebhookId === 'string' ? body.defaultWebhookId : null,
-      auth.session.user_id,
-      auth.session.user_id,
-      nowIso,
-      nowIso,
-    )
+    .bind(id, guildId, name, avatarUrl, defaultWebhookId, auth.session.user_id,
+      auth.session.user_id, nowIso, nowIso, defaultWebhookId, guildId, defaultWebhookId)
     .run();
+  if (saved.meta.changes !== 1) {
+    return errorResponse(409, 'Refresh sender identities and choose a webhook in this server.', 'SENDER_PROFILE_NOT_SAVED');
+  }
 
   const profiles = await listSenderProfiles(env.DB, guildId);
   return jsonResponse({ profile: profiles.find((p) => p.id === id), senderProfiles: profiles }, { status: 201 });
