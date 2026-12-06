@@ -16,7 +16,8 @@
   },
   "triggers": { "crons": ["* * * * *"] },
   "durable_objects": {
-    "bindings": [{ "name": "ANNOUNCEMENT_GATEWAY", "class_name": "AnnouncementGateway" }]
+    "bindings": [{ "name": "ANNOUNCEMENT_GATEWAY", "class_name": "AnnouncementGateway" }],
+    "code_update_strategy": { "mode": "immediate" }
   },
   "migrations": [{ "tag": "announcements-gateway-v1", "new_sqlite_classes": ["AnnouncementGateway"] }],
   "d1_databases": [

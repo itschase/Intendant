@@ -15,6 +15,9 @@ export class AnnouncementGateway extends DurableObject<Env> {
   private running = false;
   private lastAck = 0;
   private reason = 'starting';
+  private dispatching?: Promise<void>;
+  private dispatchRequested = false;
+  private departureTimer?: ReturnType<typeof setTimeout>;
 
   async health() {
     // An authenticated workspace check can wake the receiver during initial cron propagation.
@@ -26,8 +29,19 @@ export class AnnouncementGateway extends DurableObject<Env> {
   async serviceTick() {
     if (!this.configured()) return;
     await this.ensureRunning();
-    // Render on the Durable Object CPU budget, not the Free Worker cron budget.
-    await runAnnouncementTick(this.env);
+    // Recover queued work and bounded retries even if the live event signal was interrupted.
+    await this.requestDispatch();
+  }
+
+  private requestDispatch() {
+    this.dispatchRequested = true;
+    // Serialize the live and scheduled paths. D1 also claims each delivery before sending.
+    return this.dispatching ??= (async () => {
+      for (let pass = 0; this.dispatchRequested && pass < 2; pass++) {
+        this.dispatchRequested = false;
+        await runAnnouncementTick(this.env);
+      }
+    })().finally(() => { this.dispatching = undefined; });
   }
 
   private async ensureRunning() {
@@ -90,6 +104,17 @@ export class AnnouncementGateway extends DurableObject<Env> {
         deliver: async (event, signal) => {
           if (event.guildId !== guildId || signal.aborted) return;
           await persistCommunityMemberEvent(this.env, event, Date.now(), true);
+          if (event.replayed) return;
+          if (event.kind === 'member_leave') {
+            // Give a corresponding ban time to arrive before classifying it as Goodbye.
+            this.departureTimer ??= setTimeout(() => {
+              this.departureTimer = undefined;
+              this.ctx.waitUntil(this.requestDispatch());
+            }, 30_100);
+          } else {
+            // Start Welcome, Boost, and Ban immediately after durable intake.
+            this.ctx.waitUntil(this.requestDispatch());
+          }
         },
         onDisconnect: () => { this.lastAck = 0; },
         report: (state, reason) => {
