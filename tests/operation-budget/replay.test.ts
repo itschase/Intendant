@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-// @ts-ignore - harness.mjs has no types
 import {
   DeterministicClock,
   FakeAdapter,
