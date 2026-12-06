@@ -1,5 +1,5 @@
 import { evaluateCommunityRoleChange } from '../lib/community-role-policy';
-import { getAutoRole, previewAutoRole, setAutoRole, type AutoRoleDiscord } from '../lib/community-auto-roles';
+import { listAutoRoles, previewAutoRole, setAutoRole, type AutoRoleDiscord } from '../lib/community-auto-roles';
 import { fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
@@ -17,16 +17,19 @@ export async function handleCommunityAutoRoles(request: Request, env: Env, guild
   if (!access.ok) return access.response;
   if (!access.guild.owner) return errorResponse(403, 'Only the server owner can manage Auto Roles.', 'OWNER_REQUIRED');
   if (request.method === 'GET') {
-    const memberId = new URL(request.url).searchParams.get('memberId');
+    const params = new URL(request.url).searchParams;
+    const memberId = params.get('memberId');
     if (memberId !== null) {
       if (!isValidSnowflake(memberId)) return errorResponse(400, 'Invalid member ID.', 'INVALID_MEMBER_ID');
-      return jsonResponse(await previewAutoRole(env.DB, discord, guildId, memberId));
+      const roleId = params.get('roleId');
+      if (!roleId || !isValidSnowflake(roleId)) return errorResponse(400, 'Choose a saved role.', 'INVALID_ROLE_ID');
+      return jsonResponse(await previewAutoRole(env.DB, discord, guildId, memberId, roleId));
     }
     const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?')
       .bind(guildId).first<number>('enabled');
-    const recent = await env.DB.prepare(`SELECT status, created_at FROM community_auto_role_receipts
+    const recent = await env.DB.prepare(`SELECT role_id, status, created_at FROM community_auto_role_receipts
       WHERE guild_id = ? ORDER BY created_at DESC LIMIT 5`).bind(guildId).all();
-    return jsonResponse({ settings: await getAutoRole(env.DB, guildId), recent: recent.results,
+    return jsonResponse({ rules: await listAutoRoles(env.DB, guildId), recent: recent.results,
       active: env.COMMUNITY_AUTO_ROLES_ENABLED === 'true' && intake === 1 });
   }
   if (request.method !== 'PATCH') return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
@@ -53,5 +56,5 @@ export async function handleCommunityAutoRoles(request: Request, env: Env, guild
   }
   await ensureGuildParentRow(env.DB, guildId, access.guild.name, access.guild.icon ?? null, new Date(now).toISOString());
   await setAutoRole(env.DB, guildId, body.roleId, body.enabled, auth.session.user_id, now);
-  return jsonResponse({ settings: await getAutoRole(env.DB, guildId) });
+  return jsonResponse({ rules: await listAutoRoles(env.DB, guildId) });
 }

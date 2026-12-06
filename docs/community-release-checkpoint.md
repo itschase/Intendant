@@ -30,3 +30,11 @@ Still outside this release: advanced layer editor and avatars/custom backgrounds
 1. Verify the combined local tree (typecheck, tests, lint, build) and apply `0006`–`0011` on local D1 only. Rehearse upgrade from `0005` with representative stored data. Include the signed-ingest replay test and inspect its one successful Discord receipt, plus the ambiguous receipt with no automatic resend.
 2. Before a live release, get an explicit decision on a dormant dashboard rollout versus a functioning pilot. The dormant release still needs additive production migrations before shipping routes that read them. Review D1 backup and rollback, and leave intake, schedules, stats collection and role writes disabled.
 3. Before a functioning pilot, select a Gateway host and spending ceiling, configure required intents for an authorized test server, exercise durable checkpoint and scheduler behavior, then obtain authorization for a real Discord send in the selected channel. See [Gateway readiness](community-gateway-readiness.md). Never conflate mocked delivery with live activation.
+
+## December 6 continuation
+
+The stack now includes a shared server palette library, delayed screening protection, and separate role rules. See [branch review order](branch-workflow.md). Migration 0016 preserves existing role settings and receipts while giving every join/role pair its own claim. A rule can be disabled without affecting another rule or removing any Discord roles.
+
+Discord [documents](https://docs.discord.com/developers/resources/guild#membership-screening-object) the pending join followed by the completed update. The Worker still requires fresh Discord evidence for the exact member, tenant, hierarchy, and join timestamp. A missing REST screening field remains a live-pilot gate rather than permission to grant. Discarding old join events and limiting the ready queue protect against unwanted retroactive activity. Verify burst capacity under live rate limits before enabling. Budget the tracked message and voice minutes on the reserved one-server pilot; measure D1 writes rather than assuming any aggregate collection is free.
+
+No production resources changed. Remaining release gates include the actual Gateway and scheduler, an authorized live Discord pilot, and broader role, artwork, and statistics features. Do not merge early or claim parity.

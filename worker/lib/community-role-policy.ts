@@ -1,10 +1,6 @@
+import { hasNeutralAutoRolePermissions } from '../../shared/auto-role-permissions';
 import type { DiscordChannel, DiscordGuild, DiscordMember, DiscordRole } from '../types';
 import { FULL_DISCORD_PERMISSIONS as permissions, isRoleStrictlyLowerThan } from './roles';
-
-// Only ordinary participation bits are eligible. Newly introduced permissions
-// require an explicit policy decision before an automation may assign them.
-const participation = permissions.VIEW_CHANNEL | permissions.SEND_MESSAGES | permissions.EMBED_LINKS |
-  permissions.READ_MESSAGE_HISTORY | permissions.CONNECT | permissions.SPEAK;
 
 type Denial = 'unconfigured_role' | 'unverified_state' | 'managed_role' | 'protected_role' | 'protected_member' |
   'bot_permission' | 'hierarchy' | 'guild_privilege' | 'channel_privilege' | 'unowned_assignment';
@@ -49,8 +45,7 @@ export function evaluateCommunityRoleChange(options: {
     return { ok: false, reason: 'hierarchy' };
   }
 
-  const candidateBits = BigInt(candidate.permissions);
-  if ((candidateBits & ~(publicBits & participation)) !== 0n) return { ok: false, reason: 'guild_privilege' };
+  if (!hasNeutralAutoRolePermissions(candidate.permissions, everyone.permissions)) return { ok: false, reason: 'guild_privilege' };
   for (const channel of channels) {
     if (!channel.permission_overwrites) return { ok: false, reason: 'unverified_state' };
     const relevant = channel.permission_overwrites.filter((entry) => entry.type === 0 && (entry.id === candidate.id || entry.id === guild.id));

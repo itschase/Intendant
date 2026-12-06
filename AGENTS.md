@@ -6,3 +6,4 @@ For a workflow change, check every linked entry point, server state, reload beha
 
 Test Discord effects using fixtures or mocks unless separately authorized to send or remove a real message. Keep deploys on the established production flow in README; do not replace existing configuration or secrets as part of an unrelated change.
 
+Follow [the branch workflow](docs/branch-workflow.md): use "codex/<feature>" for feature work; keep main for verified releases.

@@ -33,7 +33,7 @@ describe('auto roles with durable D1 receipts', () => {
   beforeAll(async () => {
     mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'roles-test' } });
     db = await mf.getD1Database('DB') as unknown as D1Database;
-    for (const file of ['0001_initial.sql', '0006_community_event_inbox.sql', '0010_community_auto_roles.sql', '0014_auto_role_join_dispatch.sql']) {
+    for (const file of ['0001_initial.sql', '0006_community_event_inbox.sql', '0010_community_auto_roles.sql', '0014_auto_role_join_dispatch.sql', '0016_multiple_auto_role_rules.sql']) {
       const sql = await readFile(fileURLToPath(new URL(`../migrations/${file}`, import.meta.url)), 'utf8');
       for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter((s) => s.trim())) await db.prepare(statement).run();
     }
@@ -85,19 +85,22 @@ describe('auto roles with durable D1 receipts', () => {
   it('uses signed-ingest records and assigns only after matching screening and a fresh Discord check', async () => {
     const started = now + 600_000;
     const owner = '500000000000000001';
+    const secondRole = '300000000000000009';
     const joinedAt = new Date(started).toISOString();
     await setAutoRole(db, guild, role, true, owner, started - 1);
+    await setAutoRole(db, guild, secondRole, true, owner, started - 1);
     await db.prepare('INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)').bind(guild).run();
-    const put = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const put = vi.fn<(path: string) => Promise<Response>>().mockImplementation(async () => new Response(null, { status: 204 }));
     const fetcher: FetchLike = async (input, options) => {
       const path = new URL(String(input)).pathname;
-      if (options?.method === 'PUT') { expect(path).toBe('/api/v10/guilds/' + guild + '/members/' + member + '/roles/' + role); return put(); }
+      if (options?.method === 'PUT') return put(path);
       if (path.endsWith('/members/' + member)) return Response.json({ user: { id: member }, roles: [], pending: false, joined_at: joinedAt });
       if (path.endsWith('/members/' + bot)) return Response.json({ user: { id: bot }, roles: [botRole] });
       if (path.endsWith('/channels')) return Response.json([{ id: '600000000000000001', type: 0, permission_overwrites: [] }]);
       return Response.json({ id: guild, owner_id: owner, roles: [
         { id: guild, name: '@everyone', position: 0, permissions: '1024' },
         { id: role, name: 'Members', position: 1, permissions: '0' },
+        { id: secondRole, name: 'Regulars', position: 1, permissions: '0' },
         { id: botRole, name: 'Bot', position: 2, permissions: '8' },
       ] });
     };
@@ -112,7 +115,8 @@ describe('auto roles with durable D1 receipts', () => {
     await writeEvent('screened:1', 'member_update', completed, false);
     expect(await runAutoRoleTick({ ...env, COMMUNITY_AUTO_ROLES_ENABLED: undefined }, fetcher, completed + 3)).toBe(0);
     await Promise.all([runAutoRoleTick(env, fetcher, completed + 3), runAutoRoleTick(env, fetcher, completed + 3)]);
-    expect(put).toHaveBeenCalledOnce();
+    const prefix = '/api/v10/guilds/' + guild + '/members/' + member + '/roles/';
+    expect(put.mock.calls.flat().sort()).toEqual([prefix + role, prefix + secondRole]);
     expect(await runAutoRoleTick(env, fetcher, completed + 4)).toBe(0);
   });
 
