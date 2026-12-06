@@ -322,6 +322,15 @@ const typeMetrics:Record<Exclude<BannerFont,'pixel'>,readonly [number,number]>={
   spartan:[.700,.220], oxanium:[.790,.210], cormorant:[.924,.287], greatvibes:[.851,.401], mrdafoe:[.981,.416], kalam:[1.063,.531],
 };
 
+// Fallback advances in em for common typography spaces not in a face atlas.
+// Missing separators must not turn into visible question-mark glyphs.
+const typographySpaceEm: Readonly<Record<string, number>> = {
+  '\u2000': .5, '\u2001': 1, '\u2002': .5, '\u2003': 1,
+  '\u2004': 1/3, '\u2005': .25, '\u2006': 1/6,
+  '\u2009': .2, '\u200a': .1, '\u202f': .2, '\u205f': 4/18, '\u3000': 1,
+};
+const blankTypographyGlyph: Glyph = [0,0,0,0,0,0];
+
 export async function measureBannerText(input:string,w:number,availableHeight:number,style:BannerTypography) {
   const weight=style.font==='sans'?(style.fontWeight>=825?900:style.fontWeight>=575?700:400):bannerFontNativeWeight(style.font);
   const fontId=style.font==='pixel'?'mono':style.font==='sans'&&weight!==400?(weight===900?'sansHeavy':'sansBold'):style.font;
@@ -339,6 +348,18 @@ export async function measureBannerText(input:string,w:number,availableHeight:nu
     if(!font.map[key]){
       face=fallback;
       if(!fallback.map[key]){
+        if(style.font!=='pixel'){
+          // No-break space follows the selected face's normal space width;
+          // figure and punctuation spaces follow the face's digit and period.
+          const equivalent=c==='\u00a0'?' ':c==='\u2007'?'0':c==='\u2008'?'.':undefined;
+          const metric=equivalent?(font.map[equivalent]??fallback.map[equivalent]):undefined;
+          const space=metric?metric[0]*scale/64:style.fontSize*typographySpaceEm[c];
+          if(Number.isFinite(space)){
+            const result={c,info:blankTypographyGlyph,ink:font.mask,density:48,
+              advance:Math.max(1,space+style.tracking),left:0,right:0};
+            prepared.set(c,result);return result;
+          }
+        }
         // Handle a grapheme with a supported Latin/Greek/Cyrillic base as one
         // unit. Unsupported emoji/scripts use one missing-glyph box, not one
         // question mark per surrogate, joiner or combining mark.

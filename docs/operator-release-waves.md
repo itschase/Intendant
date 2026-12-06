@@ -26,13 +26,20 @@ Use the [operator guide](operator-operations.md) for exact navigation and fixtur
 
 **Release evidence:** [Commit ee8bd11](https://github.com/itschase/Intendant/commit/ee8bd11f21c15949d723b1fbfafba7b058faa764) deployed to the production Worker. Local verification: 279 tests passed, alongside lint, typecheck and a production build. The browser fixture confirmed roles refresh and return to Roles observed, role-change filtering without a kick in view, and announcement outcome selection with a loaded-page count. The automated suites cover receipt semantics, phase transitions, server scoping, and draft retention without live Discord writes.
 
-## Current wave: announcement repair and example tickets
+## Announcement repair and example tickets
 
 **Verification:** 287 tests, lint, typecheck, and the production build passed. The browser fixture displayed Draft off and opened, claimed, closed, and reopened a synthetic ticket. The production build was checked to exclude ticket UI labels. Production deployment is tracked separately by this commit and its Cloudflare check.
 
 - Announcement repair: guide an operator from Announcements delivery readiness or a draft preflight warning to the right next step. Distinguish receiver, per-server intake, dispatcher and Gateway conditions. When the bot is known to be absent, open Setup for that server separately without losing the draft. Navigating does not retry or send a post, change settings, or add a provider read.
 - Ticket intake: the [example ticket workflow](ticket-intake-fixture.md) exercises open, claim, close, and reopen in synthetic fixture data only. Keep it out of the live dashboard and do not add ticket storage, transport, or Discord actions.
 
+## Banner quality and permission-scope handoff
+
+**Verification:** All 295 tests passed, lint and typecheck completed, and the production build succeeded. The browser fixture confirmed no Fit upscaling at desktop width or page overflow on mobile; exact-output tests independently verify native dimensions and lossless bytes.
+
+Use [banner quality checks](banner-quality-checks.md) for exact-size reproduction and the codec/raster distinction. The editor labels the current exact WebP separately from its editable preview and does not show an older exact image as the current draft. Fit avoids enlarging a smaller banner, while 1:1 uses one CSS pixel per image pixel. Missing typography spaces stay blank instead of falling back to visible punctuation.
+
+Setup now distinguishes the server-wide permission check from channel overrides and links eligible operators to Roles & Permissions for the same server. This is read-only guidance, not proof the bot can post to a particular channel. Neither improvement changes guild activation, saved draft settings, or Discord permissions.
 ## First operator slice
 
 - Setup: make the current installation and permission observations legible and point operators toward a concrete next step.

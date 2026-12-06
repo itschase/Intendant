@@ -220,9 +220,22 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const avatarDiameter=2*radius;
   const canvasPx=(n:number)=>(n/Math.max(1,artworkDraft.width)*100)+'cqw';
   const avatarSize=canvasPx(avatarDiameter);
-  const exact=showExport&&imagePreview?.kind===kind?imagePreview:undefined;
-  const isCurrent=Boolean(exact?.key===artworkPreviewKey);
   const hasCurrentRender=imagePreview?.key===artworkPreviewKey;
+  const exact=showExport&&hasCurrentRender?imagePreview:undefined;
+  const isCurrent=Boolean(exact);
+  const nativeView=Boolean(exact&&actualPixels);
+  const oldRender=showExport&&imagePreview?.kind===kind&&!hasCurrentRender;
+  const previewWidth=exact?.width??artworkDraft.width;
+  const previewLabel=isCurrent?'Exact Discord attachment preview':'Editable canvas preview';
+  const previewExplanation=isCurrent
+    ? nativeView?'1:1 uses one CSS pixel per image pixel. Scroll sideways if the banner is wider than this panel.':'Fit shrinks the image when needed. Use 1:1 to inspect the unscaled render.'
+    : adapter.mode==='fixture'?'Simulated layout. Exact output is unavailable in fixture mode.'
+    : !showExport?'Simulated layout. Render exact to see the WebP for this draft.'
+    : artPreviewError?'Simulated layout. The exact render is unavailable; retry to produce a new WebP.'
+    : !artworkSettings?'Simulated layout. Correct the banner settings before rendering.'
+    : previewing?'Simulated layout while the exact preview renders.'
+    : oldRender?'The last exact preview is out of date. Showing the current draft’s simulated layout.'
+    : 'Simulated layout. Render exact to inspect text and transparency in the WebP.';
   const titleBelow=artworkDraft.textOrder==='subtitle-first';
   const centered=artworkDraft.layout==='centered';
   const vertical=artworkDraft.verticalAlign==='top'?'flex-start':artworkDraft.verticalAlign==='bottom'?'flex-end':'center';
@@ -636,7 +649,11 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         </Tabs>
         <div ref={previewPanel} className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <div><h3 className="text-sm font-semibold">Banner preview</h3><p className="text-xs text-muted-foreground">{isCurrent?'Exact Discord attachment':exact?(autoRender&&!artPreviewError?'Last render · updating after edits':'Last render · not current'):artPreviewError?'Canvas preview · exact render unavailable':showExport&&adapter.mode!=='fixture'?'Canvas preview · preparing exact output':'Editable canvas'}</p></div>
+            <div className="min-w-0 space-y-1">
+              <h3 className="text-sm font-semibold">Banner preview</h3>
+              <p role="status" className="text-xs font-medium">{previewLabel}</p>
+              <p className="text-xs text-muted-foreground">{previewExplanation}</p>
+            </div>
             {adapter.mode!=='fixture'&&<div className="flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant="outline" aria-pressed={!showExport} onClick={()=>{setShowExport(false);setActualPixels(false);}}>Edit canvas</Button>
               <Button type="button" size="sm" variant="outline" aria-pressed={showExport} disabled={!artworkSettings||previewing}
@@ -645,10 +662,10 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           </div>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1" aria-label="Preview zoom">
-              <Button type="button" variant="ghost" size="sm" disabled={!actualPixels&&zoom<=50} onClick={()=>{setActualPixels(false);setZoom(v=>v>50?v-25:v);}} aria-label="Zoom out">-</Button>
-              <Button type="button" variant="outline" size="sm" onClick={()=>{setActualPixels(false);setZoom(100);}}>{zoom===100||actualPixels?'Fit':zoom+'% (Fit)'}</Button>
-              <Button type="button" variant="ghost" size="sm" disabled={!actualPixels&&zoom>=225} onClick={()=>{setActualPixels(false);setZoom(v=>v<225?v+25:v);}} aria-label="Zoom in">+</Button>
-              {exact&&<Button type="button" size="sm" variant="outline" aria-label="Actual pixels (1:1)" aria-pressed={actualPixels} onClick={()=>setActualPixels(v=>!v)}>1:1</Button>}
+              <Button type="button" variant="ghost" size="sm" disabled={!nativeView&&zoom<=50} onClick={()=>{setActualPixels(false);setZoom(v=>v>50?v-25:v);}} aria-label="Zoom out">-</Button>
+              <Button type="button" variant="outline" size="sm" onClick={()=>{setActualPixels(false);setZoom(100);}}>{zoom===100||nativeView?'Fit':zoom+'% of fit'}</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={!nativeView&&zoom>=225} onClick={()=>{setActualPixels(false);setZoom(v=>v<225?v+25:v);}} aria-label="Zoom in">+</Button>
+              {exact&&<Button type="button" size="sm" variant="outline" aria-label="Actual pixels (1:1)" aria-pressed={nativeView} onClick={()=>setActualPixels(v=>!v)}>1:1</Button>}
             </div>
             <div className="flex flex-wrap items-center gap-1" aria-label="Design history">
               <Button type="button" variant="ghost" size="sm" disabled={!undo.length} onClick={()=>changeHistory(true)}>Undo</Button>
@@ -658,8 +675,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           {adapter.mode!=='fixture'&&<label className="mb-3 flex items-center gap-2 text-xs text-muted-foreground"><Switch size="sm" checked={autoRender}
             onCheckedChange={enabled=>{setAutoRender(enabled);if(enabled)setShowExport(true);}}/>Keep preview matched to export</label>}
           {artPreviewError && <p className="mb-2 text-xs text-destructive" role="alert">{artPreviewError} Your draft is still available.</p>}
-          {isCurrent && Boolean(artworkDraft.canvasRadius) && <p className="mb-2 text-pretty text-xs text-muted-foreground">The checkerboard shows transparent corners. It won’t be part of the download.</p>}
-          <div className="min-w-0"><div className="overflow-x-auto"><div className={"[container-type:inline-size]"+(isCurrent&&artworkDraft.canvasRadius?" banner-transparency-grid":"")} style={{width:exact&&actualPixels?exact.width:zoom+'%'}}>
+          {Boolean(artworkDraft.canvasRadius) && <p className="mb-2 text-pretty text-xs text-muted-foreground">The checkerboard shows transparent corners. It won’t be part of the download.</p>}
+          <div className="min-w-0"><div role="region" aria-label="Banner image viewport" tabIndex={nativeView||zoom>100?0:undefined} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring"><div className={"[container-type:inline-size]"+(artworkDraft.canvasRadius?" banner-transparency-grid":"")} style={{width:nativeView?previewWidth:`min(${zoom}%, ${previewWidth*zoom/100}px)`}}>
           {exact ? <img src={exact.url} alt="Rendered announcement banner" width={exact.width} height={exact.height} className="block h-auto w-full" /> : <div className="relative flex w-full items-center justify-center overflow-hidden"
             style={{ ...announcementBackgroundPreview(artworkSettings ?? defaultAnnouncementArtwork),
               borderRadius:artworkDraft.canvasRadius?(artworkDraft.canvasRadius/artworkDraft.width*100)+'cqw':undefined,

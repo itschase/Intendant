@@ -1,6 +1,6 @@
 # Operating Roles, Discord audit, and announcement delivery
 
-Start in the server workspace. Each surface answers a different question: what Discord last let Intendant inspect, what Discord recorded, and what happened to an Intendant announcement.
+Start in the server workspace. In Setup, the bot permission breakdown describes server-wide grants and links to Roles & Permissions for the same server. A server-wide grant is not proof the bot can post in a specific channel. Each surface answers a different question: what Discord last let Intendant inspect, what Discord recorded, and what happened to an Intendant announcement.
 
 | Where | What to look for | What it does not prove |
 | --- | --- | --- |

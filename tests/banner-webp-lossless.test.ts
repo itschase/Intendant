@@ -64,3 +64,43 @@ it('rasterizes every offered font in a headline and a smaller line',async()=>{
     }
   }
 });
+
+it('keeps native-size accented typography intact through opaque and transparent lossless exports', async () => {
+  const width = 640, height = 320;
+  const samples = [
+    { font: 'baskerville', size: 24, weight: 400, radius: 0, title: 'Renée Ávila' },
+    { font: 'oswald', size: 96, weight: 700, radius: 34, title: 'Renée Ávila' },
+    { font: 'caveat', size: 68, weight: 400, radius: 30, title: 'Zoë Đorđe' },
+  ] as const;
+  for (const sample of samples) {
+    const titleStyle = { ...bannerTextDefaults, font: sample.font, fontSize: sample.size, fontWeight: sample.weight, opacity: 100, shadowOpacity: 0, outline: 0 };
+    let beforeEncoding: Uint8Array | undefined;
+    const artwork = {
+      ...defaultAnnouncementArtwork, width, height, edge: 'none' as const, layout: 'text-only' as const,
+      canvasRadius: sample.radius, foreground: '#ffffff', background: '#111111', titleStyle,
+    };
+    const result = await renderAnnouncementArtwork(artwork, { title: sample.title }, (rows, w, h, alpha) => {
+      expect(alpha).toBe(sample.radius > 0);
+      const channels = alpha ? 4 : 3;
+      const stride = w * channels + 1;
+      const original = new Uint8Array(w * h * 4);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const source = y * stride + 1 + x * channels;
+          const target = (y * w + x) * 4;
+          original.set(rows.subarray(source, source + channels), target);
+          if (!alpha) original[target + 3] = 255;
+        }
+      }
+      beforeEncoding = original;
+      return encodeAnnouncementWebp(rows, w, h, alpha);
+    });
+    expect(Buffer.from(result.bytes).subarray(8, 16).toString()).toBe('WEBPVP8L');
+    const decoded = await decodeBannerWebp(result.bytes);
+    expect([decoded.width, decoded.height]).toEqual([width, height]);
+    expect(Buffer.compare(Buffer.from(decoded.rgba), Buffer.from(beforeEncoding!)), sample.font).toBe(0);
+    expect(decoded.rgba[3]).toBe(sample.radius > 0 ? 0 : 255);
+    expect(decoded.rgba[(width * Math.floor(height / 2) + Math.floor(width / 2)) * 4 + 3]).toBe(255);
+    expect(decoded.rgba.some((component, i) => i % 4 === 0 && component > 200), sample.font).toBe(true);
+  }
+});

@@ -85,7 +85,7 @@ it('inspects the exact raster at its original dimensions without adding a rounde
   expect(button).toHaveAttribute('aria-pressed','true');
   expect(image.parentElement).toHaveStyle({width:width+'px'});
   fireEvent.click(screen.getByRole('button',{name:'Fit'}));
-  expect(image.parentElement).toHaveStyle({width:'100%'});
+  expect(image.parentElement).toHaveStyle({width:'min(100%, '+width+'px)'});
   expect(screen.getByRole('link',{name:'Download preview'})).toHaveAttribute('href',image.getAttribute('src'));
   expect(renders).toHaveLength(1);
 });

@@ -529,16 +529,30 @@ export function SetupView({
         aria-labelledby="bot-permissions-heading"
         className="rounded-lg border border-border bg-card"
       >
-        <div className="px-5 py-3.5 space-y-1">
-          <h2
-            id="bot-permissions-heading"
-            className="text-[17px] sm:text-[18px] leading-[1.35] font-semibold text-foreground"
-          >
-            Bot permissions breakdown
-          </h2>
-          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-            {isCheckStale ? 'Run a check to verify the bot’s current permissions.' : detail.botAccess.channelScopeNote}
-          </p>
+        <div className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 space-y-1">
+            <h2
+              id="bot-permissions-heading"
+              className="text-[17px] sm:text-[18px] leading-[1.35] font-semibold text-foreground"
+            >
+              Bot permissions breakdown
+            </h2>
+            <p className="text-sm leading-relaxed text-muted-foreground">
+              Setup checks the bot’s server-level permissions. It does not verify channel overwrites or confirm that the bot can post in a particular channel.
+            </p>
+            {hasAuthority && isInstalled ? (
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                Roles &amp; Permissions shows role overwrites only for channels you can view. It does not determine a specific member’s effective access.
+              </p>
+            ) : null}
+          </div>
+          {hasAuthority && isInstalled ? (
+            <Button variant="outline" size="sm" className="w-fit shrink-0" asChild>
+              <a href={buildDashboardPath({ guildId: detail.guild.id, tab: 'roles' })}>
+                Open Roles &amp; Permissions
+              </a>
+            </Button>
+          ) : null}
         </div>
         <Separator />
 
