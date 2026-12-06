@@ -178,6 +178,17 @@ interface EmbedStudioViewProps {
   onDeleteMedia: (assetId: string) => Promise<void>;
 }
 
+type LiveSendReview = {
+  guildId: string;
+  input: Parameters<EmbedStudioViewProps['onPublishToDiscord']>[0];
+  destination: string;
+  template: string;
+  version: number;
+  sender: string;
+  effectiveAvatar: string | undefined;
+  allowedMentions: string[];
+};
+
 type ScheduleReview = {
   guildId: string;
   input: Parameters<EmbedStudioViewProps['onSchedulePublication']>[0];
@@ -723,7 +734,12 @@ function EmbedStudioBody({
   const [mediaKind, setMediaKind] = useState<GuildMediaAssetKind>('thumbnail');
   const [brandedModalOpen, setBrandedModalOpen] = useState(false);
 
-  const [confirmLivePublishOpen, setConfirmLivePublishOpen] = useState(false);
+  const [liveReview, setLiveReview] = useState<LiveSendReview | null>(null);
+  const liveReviewButton = useRef<HTMLButtonElement>(null);
+  const liveSendRequest = useRef(false);
+  const [sendingLive, setSendingLive] = useState(false);
+  const livePendingNotice = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (sendingLive) livePendingNotice.current?.focus(); }, [sendingLive]);
   const [confirmDeletePubId, setConfirmDeletePubId] = useState<string | null>(null);
 
   const selectedProfile = workspace.senderProfiles.find(
@@ -907,9 +923,57 @@ function EmbedStudioBody({
       destinationIssues.push('The selected webhook is not managed by Intendant. Choose a managed webhook or switch to the verified existing webhook sender.');
     }
   }
+  if (senderMode !== 'bot' && selectedSenderProfileId !== 'none' && !selectedProfile) {
+    destinationIssues.push('The selected sender profile is no longer available. Choose another profile or Webhook default.');
+  }
   const destinationStatus = destinationIssues.length ? verificationUnavailable
     ? 'Destination checks incomplete' : 'Destination needs attention'
     : 'No destination blocker found';
+
+  const currentLiveReview: LiveSendReview | null = activeTemplate && publishedSelection && selectedChannelObj &&
+    sendValidation?.valid && destinationIssues.length === 0 ? {
+      guildId: workspace.guild.id,
+      input: {
+        templateId: activeTemplate.id, revisionId: publishedSelection.id,
+        channelId: selectedChannelObj.id, threadId: selectedThread?.id ?? null,
+        senderMode, webhookId: senderMode === 'bot' ? null : selectedWebhook?.id ?? null,
+        senderProfileId: selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
+        senderNameOverride: senderNameOverride.trim() || null,
+        senderAvatarOverride: senderAvatarOverride.trim() || null,
+        allowedRoleIds: [...allowedRoleIds], variables: { ...sampleVars }, isTest: false,
+      },
+      destination: '#' + selectedChannelObj.name + (selectedThread ? ' / ' +
+        selectedThread.name.replace(selectedChannelObj.name + ' / ', '') : ''),
+      template: activeTemplate.name, version: publishedSelection.version,
+      sender: senderMode === 'bot' ? 'Intendant (bot)' :
+        effectiveSenderName + ' (' + (senderMode === 'managed_webhook' ? 'Intendant-managed webhook' : 'Verified webhook') + ')',
+      effectiveAvatar: effectiveSenderAvatar,
+      allowedMentions: allowedRoleIds.map(id => {
+        const role = workspace.roles.find(item => item.id === id);
+        return role ? '@' + role.name : 'Role ID ' + id;
+      }),
+    } : null;
+  const liveReviewChanged = Boolean(liveReview && JSON.stringify(liveReview) !== JSON.stringify(currentLiveReview));
+
+  async function confirmLiveSend() {
+    if (!liveReview || liveReviewChanged || mutating || liveSendRequest.current) return;
+    liveSendRequest.current = true;
+    setSendingLive(true);
+    setLocalError(null);
+    setSendFeedback(null);
+    try {
+      const res = await onPublishToDiscord(liveReview.input);
+      if (!res.ok) setSendFeedback({ isTest: false, target: liveReview.destination,
+        version: liveReview.version, code: res.code, error: res.error });
+    } catch {
+      setSendFeedback({ isTest: false, target: liveReview.destination,
+        version: liveReview.version, error: 'The send result could not be checked.' });
+    } finally {
+      liveSendRequest.current = false;
+      setSendingLive(false);
+      setLiveReview(null);
+    }
+  }
 
   const updateEmbedAt = (idx: number, patch: Partial<ClassicEmbedSpec>) => {
     setDraftPayload((prev) => ({
@@ -2699,8 +2763,9 @@ function EmbedStudioBody({
                   <Button
                     type="button"
                     size="sm"
-                    disabled={mutating || !sendValidation?.valid || !selectedChannelId}
-                    onClick={() => setConfirmLivePublishOpen(true)}
+                    ref={liveReviewButton}
+                    disabled={mutating || sendingLive || !currentLiveReview}
+                    onClick={() => setLiveReview(currentLiveReview)}
                   >
                     <Send className="size-3.5" aria-hidden="true" />
                     <span>Publish to Discord</span>
@@ -3340,24 +3405,42 @@ function EmbedStudioBody({
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog open={confirmLivePublishOpen} onOpenChange={setConfirmLivePublishOpen}>
-        <AlertDialogContent>
+      <AlertDialog open={liveReview !== null} onOpenChange={open => {
+        if (!open && !liveSendRequest.current) setLiveReview(null);
+      }}>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto" onEscapeKeyDown={event => {
+          if (liveSendRequest.current) event.preventDefault();
+        }} onCloseAutoFocus={event => {
+          const trigger = liveReviewButton.current;
+          event.preventDefault();
+          if (trigger?.isConnected && !trigger.disabled) trigger.focus();
+          else document.getElementById('main-content')?.focus();
+        }}>
           <AlertDialogHeader>
             <AlertDialogTitle>Publish message to Discord?</AlertDialogTitle>
             <AlertDialogDescription>
-              Sends this rendered message to #{selectedChannelObj?.name ?? 'selected channel'} using {effectiveSenderName}.
+              This sends the selected published revision, not unsaved editor changes.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {liveReview && <>
+            <dl className="grid min-w-0 gap-2 text-sm">
+              <div><dt className="text-xs text-muted-foreground">Destination</dt><dd className="break-words">{liveReview.destination}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Sender</dt><dd className="break-words">{liveReview.sender}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Published revision</dt><dd className="break-words">{liveReview.template} / v{liveReview.version}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Allowed role mentions</dt><dd className="break-words">
+                {liveReview.allowedMentions.length ? liveReview.allowedMentions.join(', ') + ' (allowed, not guaranteed to ping).' : 'No role mentions allowed.'}
+              </dd></div>
+            </dl>
+            {sendingLive ? <p ref={livePendingNotice} role="status" tabIndex={-1} className="text-sm text-muted-foreground">Sending to Discord.</p>
+              : liveReviewChanged && <p role="alert" className="text-sm text-destructive">
+                Send details changed. Close this review and check the current destination and revision.
+              </p>}
+          </>}
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                setConfirmLivePublishOpen(false);
-                void handlePublishInvoke(false);
-              }}
-            >
+            <AlertDialogCancel disabled={sendingLive}>Cancel</AlertDialogCancel>
+            <Button type="button" disabled={sendingLive || mutating || liveReviewChanged} onClick={() => void confirmLiveSend()}>
               Publish now
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

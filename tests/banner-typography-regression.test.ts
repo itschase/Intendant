@@ -56,3 +56,43 @@ it('exports two clean letter strokes, not an extra question mark, at native WebP
   expect(inkGroups(actualRaster.rgba)).toBe(2);
   expect(inkGroups(literalRaster.rgba)).toBe(3);
 });
+it('keeps a supported accent when an additional combining mark is not in the face atlas', async () => {
+  const style = { ...bannerTextDefaults, font: 'archivo' as const, fontSize: 24 };
+  const plain = await measureBannerText('Jose', 400, 60, style);
+  const accented = await measureBannerText('Jos\u00e9', 400, 60, style);
+  const extended = await measureBannerText('Jose\u0301\u0304', 400, 60, style);
+  const last = (plan: typeof plain) => plan.glyphLines[0].at(-1)!;
+  expect(extended.glyphLines[0]).toHaveLength(4);
+  expect(last(extended).c).toBe('\u00e9\u0304');
+  expect(last(accented).info).not.toEqual(last(plain).info);
+  expect(last(extended).info).toEqual(last(accented).info);
+  expect(extended.widths).toEqual(accented.widths);
+});
+
+it('preserves that accent in a native lossless WebP with transparent corners', async () => {
+  const art = {
+    ...defaultAnnouncementArtwork, width: 720, height: 320, format: 'webp' as const,
+    layout: 'text-only' as const, edge: 'none' as const, canvasRadius: 32,
+    background: '#000000', foreground: '#ffffff',
+    titleStyle: {
+      ...bannerTextDefaults, font: 'archivo' as const, fontSize: 68,
+      fontWeight: 400, outline: 0, shadowOpacity: 0,
+    },
+  };
+  let composited: Uint8Array | undefined;
+  const actual = await renderAnnouncementArtwork(art, { title: 'Jose\u0301\u0304' }, (rows, w, h, hasAlpha) => {
+    expect(hasAlpha).toBe(true);
+    composited = new Uint8Array(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      composited.set(rows.subarray(y * (w * 4 + 1) + 1, (y + 1) * (w * 4 + 1)), y * w * 4);
+    }
+    return encodeAnnouncementWebp(rows, w, h, hasAlpha);
+  });
+  const expected = await renderAnnouncementArtwork(art, { title: 'Jos\u00e9' });
+  const plain = await renderAnnouncementArtwork(art, { title: 'Jose' });
+  const raster = await decodeBannerWebp(actual.bytes);
+  expect([raster.width, raster.height, raster.rgba[3]]).toEqual([720, 320, 0]);
+  expect(Buffer.compare(Buffer.from(raster.rgba), Buffer.from(composited!))).toBe(0);
+  expect(actual.bytes).not.toEqual(plain.bytes);
+  expect(actual.bytes).toEqual(expected.bytes);
+});
