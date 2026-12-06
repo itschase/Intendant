@@ -1,4 +1,4 @@
-import { BannerNumber, BannerPhotoControls, BannerTypeControls, BannerVariablePicker } from './BannerDesignControls';
+import { BannerNumber, BannerPhotoControls, BannerPhotoEffects, BannerTypeControls, BannerVariablePicker } from './BannerDesignControls';
 import { bannerTextDefaults, photoDefaults } from '../../shared/announcement-design';
 import { useState } from 'react';
 import type { GuildMediaAsset } from '../../shared/types';
@@ -6,6 +6,7 @@ import { announcementLayerMax, announcementLayerPaintBudget, newArtworkLayer, st
   substituteArtworkVariables, type ArtworkLayer, type ArtworkVariables } from '../../shared/announcement-layers';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { bannerPhotoPreviewStyle, bannerTypePreviewStyle } from '@/lib/banner-preview';
 
 const kinds: Record<ArtworkLayer['kind'], string> = { rectangle: 'Rectangle', ellipse: 'Ellipse', text: 'Text', initials: 'Member initials', avatar: 'Profile picture', image: 'Image', diamond:'Diamond', triangle:'Triangle' };
 const controls = 'grid min-w-0 gap-1 text-sm';
@@ -88,7 +89,13 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange, 
                     <option value="">Choose an uploaded image</option>{media.filter(a=>a.sourceType==='uploaded'&&a.contentType==='image/png')
                       .map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
                 </label>}
-                {(layer.kind==='avatar'||layer.kind==='image')&&<BannerPhotoControls prefix={layer.kind==='image'?'Image layer':'Avatar layer'} value={layer.photo??{...photoDefaults,radius:100}} patch={next=>setLayer(index,{photo:{...photoDefaults,radius:100,...layer.photo,...next}})}/>}
+                {(layer.kind==='avatar'||layer.kind==='image')&&<>
+                  <BannerPhotoControls prefix={layer.kind==='image'?'Image layer':'Avatar layer'} value={layer.photo??{...photoDefaults,radius:layer.kind==='avatar'?100:0}} patch={next=>setLayer(index,{photo:{...photoDefaults,radius:layer.kind==='avatar'?100:0,...layer.photo,...next}})}/>
+                  <details className="rounded-md border border-border/70 p-3">
+                    <summary className="cursor-pointer text-sm font-medium">Layer photo adjustments</summary>
+                    <div className="mt-3"><BannerPhotoEffects prefix={layer.kind==='image'?'Image layer':'Avatar layer'} value={layer.photo??photoDefaults} patch={next=>setLayer(index,{photo:{...photoDefaults,radius:layer.kind==='avatar'?100:0,...layer.photo,...next}})}/></div>
+                  </details>
+                </>}
                 {layer.kind==='rectangle'&&<BannerNumber name={label+' corner radius (px)'} min={0} max={600} value={layer.radius??0} onChange={radius=>setLayer(index,{radius})}/>}
                 {(layer.kind === 'text' || layer.kind === 'initials') && <div className="grid gap-2 sm:grid-cols-2">
                   <label className={controls}>Horizontal alignment
@@ -157,14 +164,12 @@ export function AnnouncementLayerPreview({ layers, variables, avatarUrl, onMove,
           opacity: layer.opacity / 100, backgroundColor: shape ? layer.color : undefined, color: layer.color,
           clipPath:layer.kind==='diamond'?'polygon(50% 0,100% 50%,50% 100%,0 50%)':layer.kind==='triangle'?'polygon(50% 0,100% 100%,0 100%)':undefined,
           borderRadius: layer.kind === 'ellipse' ? '50%' : layer.radius ? layer.radius/canvasWidth*100+'cqw' : undefined,
-          fontSize: options?options.fontSize/canvasWidth*100+'cqw':Math.max(0.65, (layer.size ?? 70)/60)+'rem',
-          fontFamily:options?.font==='serif'?'Georgia, serif':options?.font==='mono'?'monospace':undefined,
-          fontWeight:options?.fontWeight, fontStyle:options?.italic?'italic':undefined, letterSpacing:options?options.tracking/canvasWidth*100+'cqw':undefined,
-          textTransform:options?.casing, whiteSpace:options?.wrap?'normal':undefined,
+          fontSize:Math.max(0.65, (layer.size ?? 70)/60)+'rem',
+          ...bannerTypePreviewStyle(options,canvasWidth),
+          textAlign:layer.align??'center',
           justifyContent: layer.align === 'left' ? 'flex-start' : layer.align === 'right' ? 'flex-end' : 'center' }}>
         {(layer.kind==='avatar'||layer.kind==='image')?(source?<img alt="" draggable={false} src={source} className="h-full w-full"
-          style={{objectFit:photo?.fit==='stretch'?'fill':photo?.fit??'cover',objectPosition:(photo?.focalX??50)+'% '+(photo?.focalY??50)+'%',
-            borderRadius:photo?.corners?photo.corners.map(r=>r/canvasWidth*100+'cqw').join(' '):photo?(photo.radius/canvasWidth*100)+'cqw':layer.kind==='avatar'?'50%':undefined,opacity:(photo?.opacity??100)/100,transform:'rotate('+(photo?.rotation??0)+'deg)'}}/>:<span>{layer.kind==='avatar'?'AL':''}</span>):
+          style={bannerPhotoPreviewStyle(photo??{...photoDefaults,radius:layer.kind==='avatar'?100:0},canvasWidth)}/>:<span>{layer.kind==='avatar'?'AL':''}</span>):
           layer.kind === 'initials' ? 'AL' : layer.kind === 'text' ? substituteArtworkVariables(layer.text ?? '', variables) : null}
       </div>;
     })}

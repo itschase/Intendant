@@ -94,7 +94,7 @@ export async function handleCommunityIngest(request: Request, env: Env, now = Da
     env.DB.prepare(`INSERT INTO announcement_work (guild_id, event_key, subject_id, due_at)
       SELECT guild_id, event_key, subject_id, ? FROM community_event_inbox
       WHERE guild_id = ? AND event_key = ? AND changes() = 1
-        AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND enabled = 1)
+        AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND enabled = 1 AND id = 'announcement-' || kind)
       ON CONFLICT(guild_id, event_key) DO NOTHING`)
       .bind(Math.max(now, event.observedAt + (event.kind === 'member_leave' ? departureCorrelationMs : 0)), guild, eventKey, guild),
     ...(event.kind === 'ban_add' ? [retirePersistentRolesForBan(env.DB, guild, event.subjectId, eventKey, event.observedAt)] : []),

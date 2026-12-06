@@ -115,6 +115,7 @@ const SECTION_LABELS: Record<NavTab, string> = {
 };
 
 const IssuesView = lazy(() => import('@/components/IssuesView'));
+const AnnouncementsView = lazy(() => import('@/components/AnnouncementsView').then(module => ({ default: module.AnnouncementsView })));
 
 function getRecoveredServer(userId: string | undefined): string | undefined {
   if (!userId) return undefined;

@@ -1,10 +1,13 @@
-"""Generate deterministic glyph atlases from unmodified Noto OFL font files (Pillow, fontTools)."""
+"""Generate announcement glyph atlases and web preview fonts from locally supplied OFL sources."""
 from pathlib import Path
 from base64 import b64encode
 from gzip import compress
 from json import dumps
 from struct import pack
 from sys import argv
+from io import BytesIO
+from fontTools import subset
+from fontTools.varLib.instancer import instantiateVariableFont
 from PIL import Image, ImageDraw, ImageFont
 from fontTools.ttLib import TTFont
 
@@ -12,22 +15,63 @@ font_dir = Path(argv[1]) if len(argv) > 1 else Path('/usr/share/fonts/truetype/n
 out = Path(__file__).resolve().parent.parent / 'worker/lib/announcement-font-data'
 out.mkdir(exist_ok=True)
 chars = set(range(32, 0x180)) | set(range(0x370, 0x400)) | set(range(0x400, 0x500)) | {0x2013, 0x2014, 0x2018, 0x2019, 0x201c, 0x201d, 0x2022, 0x2026, 0x20ac, 0x25a1}
-for name, stem in [('sans', 'NotoSans'), ('serif', 'NotoSerif'), ('mono', 'NotoSansMono')]:
-    path = font_dir / f'{stem}-Regular.ttf'
-    font = ImageFont.truetype(str(path), 48)
-    with TTFont(path) as tt:
+web = Path(__file__).resolve().parent.parent / 'src/assets/banner-fonts'
+web.mkdir(parents=True, exist_ok=True)
+noto = [('sans', 'NotoSans-Regular.ttf'), ('serif', 'NotoSerif-Regular.ttf'), ('mono', 'NotoSansMono-Regular.ttf')]
+extra = [
+    ('manrope', 'Manrope[wght].ttf'),
+    ('oswald', 'Oswald[wght].ttf'),
+    ('baskerville', 'LibreBaskerville[wght].ttf'),
+    ('playfair', 'PlayfairDisplay[wght].ttf'),
+    ('pacifico', 'Pacifico-Regular.ttf'),
+    ('space', 'SpaceGrotesk[wght].ttf'),
+]
+for name, filename in noto + extra:
+    path = font_dir / filename
+    if not path.exists() and (name, filename) in noto:
+        # Allow building only the extended collection with existing Noto atlases.
+        continue
+    with TTFont(path, recalcTimestamp=False) as tt:
         supported = tt.getBestCmap()
-    glyphs, pixels = {}, bytearray()
-    for code in sorted(chars & supported.keys()):
-        char = chr(code)
-        x, y, right, bottom = font.getbbox(char, anchor='ls')
-        w, h = right - x, bottom - y
-        glyphs[char] = [round(font.getlength(char) * 64), x, y, w, h, len(pixels)]
-        if w and h:
-            glyph = Image.new('L', (w, h))
-            ImageDraw.Draw(glyph).text((-x, -y), char, font=font, fill=255, anchor='ls')
-            pixels.extend(glyph.tobytes())
-    metadata = dumps(glyphs, ensure_ascii=False, separators=(',', ':')).encode()
-    encoded = b64encode(compress(pack('>I', len(metadata)) + metadata + pixels, mtime=0)).decode()
-    chunks = [encoded[i:i+1000] for i in range(0, len(encoded), 1000)]
-    (out / f'{name}.ts').write_text('// Generated from '+stem+' Regular, SIL OFL. See docs/announcement-font-license.txt.\nexport default [\n' + ''.join('  "'+value+'",\n' for value in chunks) + '].join("");\n')
+        # The renderer uses its own weight and italic treatment at runtime.
+        if 'fvar' in tt:
+            instantiateVariableFont(tt, {axis.axisTag: (400 if axis.axisTag == 'wght' else axis.defaultValue)
+                                        for axis in tt['fvar'].axes}, inplace=True)
+        static = BytesIO()
+        tt.save(static)
+        static.seek(0)
+        font = ImageFont.truetype(static, 48)
+        glyphs, pixels = {}, bytearray()
+        for code in sorted(chars & supported.keys()):
+            char = chr(code)
+            x, y, right, bottom = font.getbbox(char, anchor='ls')
+            w, h = right - x, bottom - y
+            glyphs[char] = [round(font.getlength(char) * 64), x, y, w, h, len(pixels)]
+            if w and h:
+                glyph = Image.new('L', (w, h))
+                ImageDraw.Draw(glyph).text((-x, -y), char, font=font, fill=255, anchor='ls')
+                pixels.extend(glyph.tobytes())
+        metadata = dumps(glyphs, ensure_ascii=False, separators=(',', ':')).encode()
+        # Keep existing Noto atlas pixels stable; only emit their browser faces.
+        if (name, filename) not in noto or '--rebuild-noto' in argv:
+            encoded = b64encode(compress(pack('>I', len(metadata)) + metadata + pixels, mtime=0)).decode()
+            chunks = [encoded[i:i+1000] for i in range(0, len(encoded), 1000)]
+            (out / f'{name}.ts').write_text(
+                '// Generated from ' + filename + ', SIL OFL. See docs/announcement-font-licenses/.\nexport default [\n'
+                + ''.join('  "' + value + '",\n' for value in chunks) + '].join("");\n', encoding='utf-8', newline='\n')
+        # OFL reserves some upstream names. Rename modified, subset preview faces.
+        short = 'Intendant Banner ' + name
+        names = {1:short, 2:'Regular', 3:short+' Regular', 4:short+' Regular', 6:short.replace(' ', '') + '-Regular',
+                 16:short, 17:'Regular', 18:short+' Regular', 20:short.replace(' ', '') + '-Regular',
+                 21:short, 22:'Regular', 25:short.replace(' ', '')}
+        for record in tt['name'].names:
+            if record.nameID in names:
+                record.string = names[record.nameID]
+        options = subset.Options()
+        options.name_IDs = ['*']
+        options.layout_features = []
+        subsetter = subset.Subsetter(options=options)
+        subsetter.populate(unicodes=chars)
+        subsetter.subset(tt)
+        tt.flavor = 'woff2'
+        tt.save(web / f'{name}.woff2')

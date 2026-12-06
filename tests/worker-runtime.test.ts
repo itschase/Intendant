@@ -788,6 +788,39 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(channelMessagePostCount).toBe(0);
   });
 
+  it('saves and returns an independent inline Classic and V2 message without creating a manual template', async()=>{
+    const owner=await signInUser('code-user-a');
+    const base='https://staging.example.workers.dev',path=base+'/api/guilds/'+ALDER_ID+'/announcements';
+    const handler=createWorkerHandler({fetcher:mockFetcher,nowMs});
+    const headers={Cookie:owner.sessionCookie,Origin:base,'X-CSRF-Token':owner.csrfToken,'Content-Type':'application/json'};
+    const channel=ALDER_ID.slice(0,15)+'901';
+    const send=(method:string,body?:unknown,search='')=>handler.fetch(new Request(path+search,{method,headers,
+      body:body===undefined?undefined:JSON.stringify(body)}),env);
+    const resources=await send('GET',undefined,'?resources=1');
+    expect(resources.status).toBe(200);
+    expect(await resources.json()).toMatchObject({guild:{id:ALDER_ID},channelsStatus:'available',
+      availableChannels:expect.arrayContaining([expect.objectContaining({id:channel,name:expect.any(String),privateForEveryone:expect.any(Boolean)})])});
+    expect(await db.prepare('SELECT COUNT(*) AS total FROM embed_templates').first()).toEqual({total:0});
+    const fields={content:'Welcome {member.mention}',embeds:[{id:'welcome',title:'Welcome to {server.name}',fields:[]}],
+      linkButtons:[],attachments:[],componentsV2:[]};
+    const setup={kind:'join',defaultEvent:true,name:'Welcome',channelId:channel,waitForScreening:false};
+    const classic={mode:'classic',draft:fields};
+    const saved=await send('POST',{...setup,enabled:true,message:classic});
+    expect(saved.status).toBe(201);
+    expect(await (await send('GET')).json()).toMatchObject({eventRules:[{id:'announcement-join',enabled:1,message:classic}]});
+    const v2={mode:'components_v2',draft:{...fields,content:'',embeds:[],componentsV2:[
+      {id:'nested',type:'container',blocks:[{id:'title',type:'text_display',content:'Welcome {member.mention}'}]},
+    ]}};
+    const updated=await send('PATCH',{...setup,id:'announcement-join',enabled:false,message:v2});
+    expect(updated.status).toBe(200);
+    expect(await (await send('GET')).json()).toMatchObject({eventRules:[{id:'announcement-join',enabled:0,message:v2}]});
+    expect((await db.prepare('SELECT template_id,message_mode FROM embed_template_revisions ORDER BY version').all()).results)
+      .toEqual([{template_id:'alert_tpl_announcement_'+ALDER_ID,message_mode:'classic'},
+        {template_id:'alert_tpl_announcement_'+ALDER_ID,message_mode:'components_v2'}]);
+    expect(await db.prepare("SELECT COUNT(*) AS total FROM embed_templates WHERE id NOT GLOB 'alert_tpl_*'").first()).toEqual({total:0});
+    expect(channelMessagePostCount).toBe(0);
+  });
+
   it('lets only a verified guild owner remember or forget an already-held neutral role without Discord writes', async () => {
     const owner = await signInUser('code-user-a');
     const manager = await signInUser('code-user-b');
@@ -1036,16 +1069,34 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       componentsV2: mode === 'components_v2' ? [{ id: 'greeting', type: 'text_display', content: 'Welcome to {{server.name}}' }] : [],
     }), revision!.id).run();
     const subject = frame.d.user.id;
-    for (const [id, enabled, publishedAt] of [['active', 1, nowMs - 1], ['off', 0, nowMs - 1], ['later', 1, nowMs + 1]]) {
+    const owner=await signInUser('code-user-a');
+    const base='https://staging.example.workers.dev';
+    const announcementsUrl=`${base}/api/guilds/${ALDER_ID}/announcements`;
+    const ownerHeaders={Cookie:owner.sessionCookie,Origin:base,'X-CSRF-Token':owner.csrfToken,'Content-Type':'application/json'};
+    const payload={
+      content:mode==='classic'?'Welcome to {server.name}, {member.mention}!':'',embeds:[],linkButtons:[],attachments:[],
+      componentsV2:mode==='components_v2'?[
+        {id:'greeting',type:'text_display',content:'Welcome to {server.name}, {member.mention}!'},
+        {id:'container',type:'container',blocks:[{id:'gallery',type:'media_gallery',items:[{id:'art',url:'{announcement.image}'}]}]},
+      ]:[],
+    };
+    const inlineSaved=await handler.fetch(new Request(announcementsUrl,{method:'POST',headers:ownerHeaders,body:JSON.stringify({
+      defaultEvent:true,kind:'join',name:'Welcome',channelId:channel,enabled:true,waitForScreening:true,
+      message:{mode,draft:payload},artwork:{width:320,height:180,layout:'left',background:'#20232b',foreground:'#f6f7fb',accent:'#3f5678'},
+    })}),scopedEnv);
+    expect(inlineSaved.status).toBe(201);
+    await db.prepare("UPDATE announcement_rules SET published_at=? WHERE guild_id=? AND id='announcement-join'")
+      .bind(nowMs-1,ALDER_ID).run();
+    const canonical = await db.prepare("SELECT revision_id FROM announcement_rules WHERE guild_id=? AND id='announcement-join'")
+      .bind(ALDER_ID).first<{revision_id:string}>();
+    expect(canonical?.revision_id).toBeTruthy();
+    for (const [id, enabled, publishedAt] of [['legacy-enabled', 1, nowMs - 1], ['off', 0, nowMs - 1], ['later', 1, nowMs + 1]]) {
       await db.prepare(`INSERT INTO announcement_rules
         (guild_id,id,name,kind,enabled,channel_id,template_id,revision_id,published_by,published_at)
         VALUES (?, ?, ?, 'join', ?, ?, ?, ?, ?, ?)`).bind(
         ALDER_ID, id, id, enabled, channel, revision!.template_id, revision!.id, '500000000000000001', publishedAt,
       ).run();
     }
-    await db.prepare('UPDATE announcement_rules SET artwork_json = ? WHERE guild_id = ? AND id = ?')
-      .bind(JSON.stringify({ width: 320, height: 180, layout: 'left', background: '#20232b',
-        foreground: '#f6f7fb', accent: '#3f5678' }), ALDER_ID, 'active').run();
     expect(await enqueueSubjectAnnouncements(db, ALDER_ID, subject, nowMs)).toEqual({ queued: 0, truncated: false });
     const screening = { ...frame, t: 'GUILD_MEMBER_UPDATE', s: 9, d: { ...frame.d, pending: false } };
     expect((await handler.fetch(await signedRequest('initial', ALDER_ID, nowMs, screening, nowMs + 1), scopedEnv)).status).toBe(204);
@@ -1056,9 +1107,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     ]);
     expect(planned.reduce((total, result) => total + result.queued, 0)).toBe(1);
     expect((await db.prepare('SELECT rule_id, channel_id, revision_id, status FROM announcement_deliveries').all()).results)
-      .toEqual([{ rule_id: 'active', channel_id: channel, revision_id: revision!.id, status: 'pending' }]);
+      .toEqual([{ rule_id: 'announcement-join', channel_id: channel, revision_id: canonical!.revision_id, status: 'pending' }]);
     await db.prepare('UPDATE announcement_rules SET artwork_json = NULL WHERE guild_id = ? AND id = ?')
-      .bind(ALDER_ID, 'active').run();
+      .bind(ALDER_ID, 'announcement-join').run();
     await runAnnouncementTick(scopedEnv, mockFetcher, nowMs + 1);
     expect(channelMessagePostCount).toBe(0);
     const activeEnv = { ...scopedEnv, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true' };
@@ -1070,7 +1121,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       attachments: [{ id: 0, filename: 'welcome-card.webp' }] });
     if (mode === 'components_v2') expect(lastPostedChannelMessageBody).toMatchObject({ flags: 32768, components: [
       { type: 10, content: expect.stringContaining('Welcome to ') },
-      { type: 12, items: [{ media: { url: 'attachment://welcome-card.webp' } }] },
+      { type: 17, components: [{type: 12, items: [{media: {url: 'attachment://welcome-card.webp'}}]}] },
     ] });
     expect(lastPostedChannelAttachment).toMatchObject({ name: 'welcome-card.webp', type: 'image/webp' });
     const card = Buffer.from(await lastPostedChannelAttachment!.arrayBuffer());
@@ -1078,7 +1129,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(card.toString('ascii', 8, 16)).toBe('WEBPVP8L');
     expect(await db.prepare('SELECT COUNT(*) AS count FROM guild_media_assets').first()).toEqual({ count: 0 });
     expect(await db.prepare('SELECT status FROM announcement_deliveries').first()).toEqual({ status: 'sent' });
-    await db.prepare("UPDATE announcement_deliveries SET status = 'sending' WHERE rule_id = 'active'").run();
+    await db.prepare("UPDATE announcement_deliveries SET status = 'sending' WHERE rule_id = 'announcement-join'").run();
     await runAnnouncementTick(activeEnv, mockFetcher, nowMs + 61_000);
     expect(channelMessagePostCount).toBe(1);
     expect(await db.prepare('SELECT status, error_code FROM announcement_deliveries').first())
@@ -1087,10 +1138,6 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       .toEqual({ queued: 0, truncated: false });
     await runAnnouncementTick(activeEnv, mockFetcher, nowMs + 62_000);
     expect(channelMessagePostCount).toBe(1);
-    const owner = await signInUser('code-user-a');
-    const announcementsUrl = `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/announcements`;
-    const ownerHeaders = { Cookie: owner.sessionCookie, Origin: 'https://staging.example.workers.dev',
-      'X-CSRF-Token': owner.csrfToken, 'Content-Type': 'application/json' };
     const history = await handler.fetch(new Request(announcementsUrl, { headers: ownerHeaders }), activeEnv);
     expect(history.status).toBe(200);
     expect(await history.json()).toMatchObject({ recentDeliveries: [{ status: 'ambiguous' }] });

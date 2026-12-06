@@ -21,7 +21,7 @@ export async function runAnnouncementTick(env: Env, fetcher: FetchLike = fetch, 
     .bind(now - 60_000).run();
   const pending = await db.prepare(`SELECT d.guild_id FROM announcement_deliveries d
     JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
-    JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1
+    JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1 AND r.id = 'announcement-' || r.kind
     WHERE d.status = 'pending' AND d.next_attempt_at <= ?
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
     GROUP BY d.guild_id ORDER BY MIN(d.queued_at) LIMIT 3`)

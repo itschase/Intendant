@@ -1,9 +1,12 @@
-import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent, renderBannerMessage } from '../../shared/announcement-design';
+import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent } from '../../shared/announcement-design';
+import { activeAnnouncementDraft, announcementComposerIssue, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
+import type { EmbedMessageMode } from '../../shared/types';
 import { bannerProfile } from '../../shared/announcement-profile';
 import { bannerVariables, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
 import { computeBotChannelCapabilities, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
-import { ensureGuildParentRow, getGuildTemplateAndRevision } from '../lib/embeds-store';
+import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
+import { resolveWorkerAppOrigin } from '../lib/publisher';
 import { explicitlyHidesChannelFromEveryone } from '../lib/roles';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
@@ -22,12 +25,30 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
 
   if (request.method === 'GET') {
     const query = new URL(request.url).searchParams;
+    if (query.get('resources')==='1') {
+      const [context,mediaAssets]=await Promise.all([
+        fetchDiscordGuildLiveContext(env,guildId,auth.session.user_id,authorization.guild,fetcher),
+        listGuildMediaAssets(env.DB,guildId,resolveWorkerAppOrigin(request.url,env)),
+      ]);
+      const {guild,channels,botMember}=context;
+      if (guild && guild.owner_id!==auth.session.user_id) return errorResponse(403,'Announcement settings require the server owner.','OWNER_REQUIRED');
+      const availableChannels=(guild&&channels&&botMember ? channels.filter(c=>c.type===0||c.type===5).map(channel=>{
+        const permissions=computeBotChannelCapabilities({channel,guild,botMember});
+        return {id:channel.id,name:channel.name??channel.id,type:channel.type,parentId:channel.parent_id??null,isThread:false,botCanSend:permissions.canSend,
+          botCanAttach:permissions.canAttach,botCanEmbed:permissions.canEmbed,botCanManageWebhooks:permissions.canManageWebhooks,
+          privateForEveryone:explicitlyHidesChannelFromEveryone(channel,guildId)};
+      }) : []).sort((a,b)=>a.name.localeCompare(b.name));
+      return jsonResponse({guild:{id:guildId,name:guild?.name??authorization.guild.name},mediaAssets,availableChannels,
+        channelsStatus:guild&&channels&&botMember?'available':context.status==='not_installed'?'not_installed':'unavailable',
+        channelsNote:guild&&channels&&!botMember?'Could not verify the bot’s channel permissions.':context.statusMessage});
+    }
     const rulesOffset = parsePageOffset(query.get('rulesOffset'));
     const historyOffset = parsePageOffset(query.get('historyOffset'));
     if (rulesOffset === null || historyOffset === null) return errorResponse(400, 'Invalid page.', 'INVALID_PAGE');
-    const select = `SELECT r.*, CASE WHEN r.template_id = ? THEN json_extract(v.payload_json, '$.content') END AS inline_message
-      FROM announcement_rules r JOIN embed_template_revisions v ON v.id=r.revision_id AND v.guild_id=r.guild_id WHERE r.guild_id=?`;
-    const [rules, deliveries, intake, eventRules] = await env.DB.batch([
+    const select = `SELECT r.*, CASE WHEN r.template_id = ? AND v.message_mode='classic' THEN json_extract(v.payload_json, '$.content') END AS inline_message,
+      v.message_mode AS saved_mode, v.payload_json AS saved_payload, v.sample_vars_json AS saved_vars
+      FROM announcement_rules r JOIN embed_template_revisions v ON v.id=r.revision_id AND v.guild_id=r.guild_id AND v.template_id=r.template_id WHERE r.guild_id=?`;
+    const [rules, deliveries, intake, eventRules] = await env.DB.batch<Record<string,unknown>>([
       env.DB.prepare(select+' AND r.id NOT IN (?,?,?,?) ORDER BY r.published_at DESC,r.id LIMIT 21 OFFSET ?')
         .bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k),rulesOffset),
       env.DB.prepare(`SELECT rule_id, event_key, channel_id, revision_id, status, discord_message_id, error_code, queued_at
@@ -35,7 +56,21 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(guildId),
       env.DB.prepare(select+' AND r.id IN (?,?,?,?)').bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k)),
     ]);
-    return jsonResponse({ rules: rules.results.slice(0, 20), eventRules:eventRules.results, recentDeliveries: deliveries.results.slice(0, 20),
+    const eventSettings = eventRules.results.map(({saved_mode,saved_payload,saved_vars,...rule})=>{
+      try {
+        const payload:unknown = JSON.parse(String(saved_payload));
+        const savedMode:unknown = JSON.parse(String(saved_vars))?.__announcementMode;
+        const message = rule.template_id===bannerInlineTemplateId(guildId) && savedMode
+          ? parseAnnouncementMessage({mode:savedMode,draft:payload})
+          : announcementMessageFromRevision(saved_mode as EmbedMessageMode,payload);
+        return {...rule,message};
+      } catch { return {...rule,message:null}; }
+    });
+    const legacyRows = rules.results.slice(0,20).map(({saved_mode,saved_payload,saved_vars,...row})=>{
+      void saved_mode; void saved_payload; void saved_vars;
+      return row;
+    });
+    return jsonResponse({ rules:legacyRows, eventRules:eventSettings, recentDeliveries: deliveries.results.slice(0, 20),
       moreRules: rules.results.length > 20, moreDeliveries: deliveries.results.length > 20,
       intakeEnabled: (intake.results[0] as { enabled?: number } | undefined)?.enabled === 1,
       dispatchEnabled: env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' });
@@ -104,21 +139,26 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
   const { kind, channelId } = data;
   const inline=typeof data.inlineMessage==='string'?data.inlineMessage.trim():null;
   if(inline!==null && inline.length>2000)return errorResponse(400,'Discord messages must be 2,000 characters or fewer.','INVALID_ANNOUNCEMENT_MESSAGE');
-  const templateId=inline!==null?bannerInlineTemplateId(guildId):data.templateId;
-  const revisionId=inline!==null?crypto.randomUUID():data.revisionId;
+  const message = data.message === undefined ? (inline === null ? null : {mode:'plain' as const,draft:bannerPlainDraft(inline)}) : parseAnnouncementMessage(data.message);
+  if (data.message!==undefined && (!message || JSON.stringify(message.draft).length>60_000 || (!editing && data.defaultEvent!==true))) {
+    return errorResponse(400,'Choose a supported announcement message format.','INVALID_ANNOUNCEMENT_MESSAGE');
+  }
+  const templateId=message?bannerInlineTemplateId(guildId):data.templateId;
+  const revisionId=message?crypto.randomUUID():data.revisionId;
   const artwork = data.artwork == null ? null : parseAnnouncementArtwork(data.artwork);
   if (data.artwork != null && !artwork) return errorResponse(400, 'Invalid announcement artwork.', 'INVALID_ARTWORK');
   const name = typeof data.name === 'string' ? data.name.trim() : '';
   if (!name || name.length > 100 || !isBannerEvent(kind) ||
       typeof channelId !== 'string' || !isValidSnowflake(channelId) || typeof templateId !== 'string' || typeof revisionId !== 'string') {
-    return errorResponse(400, 'Choose an event, channel and published message revision.', 'INVALID_RULE');
+    return errorResponse(400, 'Choose an announcement type, channel, and message.', 'INVALID_RULE');
   }
   const context = await fetchDiscordGuildLiveContext(env, guildId, auth.session.user_id, authorization.guild, fetcher);
   if (!context.guild || !context.channels) return errorResponse(503, 'Could not verify the Discord destination.', 'DISCORD_UNAVAILABLE');
   const channel = context.channels.find((item) => item.id === channelId && (item.type === 0 || item.type === 5));
-  if (context.guild.owner_id !== auth.session.user_id || !channel || !computeBotChannelCapabilities({
-    channel, guild: context.guild, botMember: context.botMember,
-  }).canSend) return errorResponse(403, 'The owner must select a channel Intendant can post in.', 'DESTINATION_DENIED');
+  const access=channel?computeBotChannelCapabilities({channel,guild:context.guild,botMember:context.botMember}):null;
+  if (context.guild.owner_id !== auth.session.user_id || !channel || !access?.canSend) {
+    return errorResponse(403, 'The owner must select a channel Intendant can post in.', 'DESTINATION_DENIED');
+  }
   if (kind === 'ban' && !explicitlyHidesChannelFromEveryone(channel, guildId)) {
     return errorResponse(400, 'Choose a moderation channel that explicitly denies View Channel to @everyone.', 'PRIVATE_CHANNEL_REQUIRED');
   }
@@ -129,42 +169,44 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       .bind(guildId,...imageIds).all();
     if(results.length!==imageIds.length)return errorResponse(400,'Choose uploaded images from this server.','INVALID_BACKGROUND');
   }
-  if(editing && ruleId && ruleId.startsWith('announcement-') && ruleId!==defaultBannerRuleId(kind)){
+  if(editing && ruleId && (ruleId.startsWith('announcement-') || data.message!==undefined) && ruleId!==defaultBannerRuleId(kind)){
     return errorResponse(400,'Choose the matching announcement type.','INVALID_RULE');
   }
-  if(inline!==null && !inline && !artwork)return errorResponse(400,'Write a message or attach a banner.','INVALID_ANNOUNCEMENT_MESSAGE');
-  const bundle = inline===null ? await getGuildTemplateAndRevision(env.DB, guildId, templateId, revisionId) : null;
-  if (inline===null && (!bundle?.revision || bundle.template.archivedAt)) return errorResponse(404, 'Published message revision not found.', 'REVISION_NOT_FOUND');
-  const validation = validateAndRenderEmbedDraft({
-    messageMode: bundle?.revision?.messageMode??'classic', draft: bundle?.revision?.payload??bannerPlainDraft(renderBannerMessage(inline??'',{
-      'member.name':'Aster Lin','member.username':'aster','member.mention':'@Aster Lin','server.name':context.guild.name,
-    })||(artwork?'\u200b':'')), senderMode: 'bot',
-    variables: { 'server.id': guildId, 'server.name': context.guild.name, 'event.type': kind, 'event.title': name, 'member.name': 'Aster Lin' },
+  const bundle = message ? null : await getGuildTemplateAndRevision(env.DB, guildId, templateId, revisionId);
+  if (!message && (!bundle?.revision || bundle.template.archivedAt)) return errorResponse(404, 'Published message revision not found.', 'REVISION_NOT_FOUND');
+  const values = bannerVariables({memberId:'100000000000000001',profile:{displayName:'Aster Lin',username:'aster'},guildId,
+    guildName:context.guild.name,kind,title:name,at:Date.now(),members:125,boosts:8});
+  const validation = message ? validateAnnouncementMessage(message,values,Boolean(artwork)) : validateAndRenderEmbedDraft({
+    messageMode: bundle!.revision!.messageMode, draft: bundle!.revision!.payload, senderMode:'bot', variables:values,
   });
-  const issue = announcementMessageIssue(validation, Boolean(artwork));
-  if (issue) return errorResponse(400, issue, 'INVALID_ANNOUNCEMENT_MESSAGE');
-  if (artwork && !computeBotChannelCapabilities({ channel, guild: context.guild, botMember: context.botMember }).canAttach) {
+  const issue = message ? announcementComposerIssue(validation,Boolean(artwork)) : announcementMessageIssue(validation,Boolean(artwork));
+  if (issue) return errorResponse(400, validation.errors[0]?.message ?? issue, 'INVALID_ANNOUNCEMENT_MESSAGE');
+  if ((validation.stats.embedCount || artwork?.placement==='embed') && !access.canEmbed) {
+    return errorResponse(403,'Intendant cannot embed links in this channel.','EMBED_DENIED');
+  }
+  if (artwork && !access.canAttach) {
     return errorResponse(403, 'Intendant cannot attach files in this channel.', 'ATTACHMENT_DENIED');
   }
   const now = Date.now();
   await ensureGuildParentRow(env.DB, guildId, context.guild.name, context.guild.icon ?? null, new Date(now).toISOString());
   const inlineStatements:D1PreparedStatement[]=[];
-  if(inline!==null) {
-    const at=new Date(now).toISOString(),owner=auth.session.user_id,payload=JSON.stringify(bannerPlainDraft(inline));
+  if(message) {
+    const at=new Date(now).toISOString(),owner=auth.session.user_id,payload=JSON.stringify(activeAnnouncementDraft(message));
+    const mode = message.mode === 'components_v2' ? 'components_v2' : 'classic';
     inlineStatements.push(env.DB.prepare(`INSERT OR IGNORE INTO embed_templates
       (id,guild_id,name,category,message_mode,draft_payload_json,draft_sample_vars_json,created_by_user_id,updated_by_user_id,created_at,updated_at)
       VALUES (?,?,'Announcement messages','announcement','classic','{}','{}',?,?,?,?)`).bind(templateId,guildId,owner,owner,at,at));
     inlineStatements.push(env.DB.prepare(`INSERT INTO embed_template_revisions
       (id,guild_id,template_id,version,message_mode,payload_json,sample_vars_json,created_by_user_id,created_at)
-      SELECT ?,?,?,COALESCE(MAX(version),0)+1,'classic',?,'{}',?,? FROM embed_template_revisions WHERE template_id=? AND guild_id=?`)
-      .bind(revisionId,guildId,templateId,payload,owner,at,templateId,guildId));
+      SELECT ?,?,?,COALESCE(MAX(version),0)+1,?,?,?,?,? FROM embed_template_revisions WHERE template_id=? AND guild_id=?`)
+      .bind(revisionId,guildId,templateId,mode,payload,JSON.stringify({__announcementMode:message.mode}),owner,at,templateId,guildId));
   }
   if (editing) {
     const results = await env.DB.batch([...inlineStatements,
       env.DB.prepare(`UPDATE announcement_rules SET name = ?, kind = ?, enabled = ?,
         wait_for_screening = ?, channel_id = ?, template_id = ?, revision_id = ?, published_by = ?, published_at = ?, artwork_json = ?
         WHERE guild_id = ? AND id = ?`)
-        .bind(name, kind,Number(data.keepDisabled!==true), Number(data.waitForScreening !== false), channelId, templateId, revisionId,
+        .bind(name, kind,Number(data.message!==undefined ? data.enabled===true : data.keepDisabled!==true), Number(data.waitForScreening !== false), channelId, templateId, revisionId,
           auth.session.user_id, now, artwork ? JSON.stringify(artwork) : null, guildId, ruleId),
       env.DB.prepare(`UPDATE announcement_deliveries SET status = 'cancelled', error_code = 'RULE_UPDATED'
         WHERE guild_id = ? AND rule_id = ? AND status = 'pending' AND changes() = 1`).bind(guildId, ruleId),

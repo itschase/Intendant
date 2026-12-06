@@ -15,9 +15,26 @@ export const bannerVariableChoices = [
   ['event.title', 'Announcement title'], ['event.type', 'Event type'], ['event.date', 'Event date'],
 ] as const;
 export const bannerMessageVariables = [...bannerVariableChoices, ['member.mention', 'Member mention (no ping)']] as const;
-export type PhotoStyle = {fit: 'cover'|'contain'|'stretch'; zoom: number; focalX: number; focalY: number; radius: number; opacity: number; borderWidth: number; borderColor: string; rotation: number; corners?: [number,number,number,number]};
+export const bannerFontGroups = {
+  'Sans serif': { sans: 'Noto Sans', manrope: 'Manrope', space: 'Space Grotesk', oswald: 'Oswald' },
+  'Serif': { serif: 'Noto Serif', baskerville: 'Libre Baskerville', playfair: 'Playfair Display' },
+  'Script / mono': { pacifico: 'Pacifico', mono: 'Noto Sans Mono' },
+} as const;
+type FontGroup = keyof typeof bannerFontGroups;
+export type BannerFont = { [K in FontGroup]: keyof (typeof bannerFontGroups)[K] }[FontGroup] | 'pixel';
+const bannerFontValues = Object.values(bannerFontGroups).flatMap(group => Object.keys(group)).concat('pixel');
+
+export const photoAdjustments = { blur: 0, darken: 0, exposure: 0, contrast: 100, saturation: 100 } as const;
+export type BannerPhotoAdjustments = { -readonly [K in keyof typeof photoAdjustments]: number };
+export const photoAdjustmentBounds: Record<keyof BannerPhotoAdjustments,[number,number]> = {
+  blur:[0,24], darken:[0,100], exposure:[-60,80], contrast:[25,175], saturation:[0,200],
+};
+export function photoBrightness(style: Partial<BannerPhotoAdjustments>) {
+  return (1 + (style.exposure ?? 0)/100) * (1 - (style.darken ?? 0)/100);
+}
+export type PhotoStyle = {fit: 'cover'|'contain'|'stretch'; zoom: number; focalX: number; focalY: number; radius: number; opacity: number; borderWidth: number; borderColor: string; rotation: number; corners?: [number,number,number,number]} & Partial<BannerPhotoAdjustments>;
 export type BannerBackground = PhotoStyle & {assetId: string; overlayColor: string; overlayOpacity: number};
-export type BannerTypography = { font: 'sans' | 'serif' | 'mono' | 'pixel'; fontSize: number; fontWeight: number; tracking: number; leading: number;
+export type BannerTypography = { font: BannerFont; fontSize: number; fontWeight: number; tracking: number; leading: number;
   italic: boolean; casing: 'none'|'uppercase'|'lowercase'; wrap: boolean; outline: number; outlineColor: string;
   shadowColor: string; shadowOpacity: number; shadowX: number; shadowY: number; shadowBlur: number };
 export const photoDefaults: PhotoStyle = {fit:'cover',zoom:100,focalX:50,focalY:50,radius:0,opacity:100,borderWidth:0,borderColor:'#ffffff',rotation:0};
@@ -42,6 +59,16 @@ export function parseBannerPhoto(value: unknown) {
   const base=fields(value,photoDefaults,{zoom:[100,300],focalX:[0,100],focalY:[0,100],radius:[0,600],opacity:[0,100],borderWidth:[0,32],rotation:[-180,180]},
     {fit:['cover','contain','stretch']});
   if(!base)return null;
+  const provided=value as Record<string,unknown>;
+  const effects: Partial<BannerPhotoAdjustments> = {};
+  for (const key of Object.keys(photoAdjustments) as Array<keyof BannerPhotoAdjustments>) {
+    const amount = provided[key];
+    if (amount === undefined) continue;
+    const [min,max] = photoAdjustmentBounds[key];
+    if (typeof amount !== 'number' || !Number.isInteger(amount) || amount < min || amount > max) return null;
+    effects[key] = amount;
+  }
+  Object.assign(base,effects);
   const corners=(value as Record<string,unknown>).corners;
   if(corners===undefined)return base;
   if(!Array.isArray(corners)||corners.length!==4||corners.some(r=>!Number.isInteger(r)||r<0||r>600))return null;
@@ -56,7 +83,7 @@ export function parseBannerBackground(value: unknown): BannerBackground | null {
 }
 export const parseBannerTypography = (value: unknown) => fields(value,bannerTextDefaults,
   {fontSize:[6,140],fontWeight:[100,900],tracking:[-4,30],leading:[70,220],outline:[0,5],shadowOpacity:[0,100],shadowX:[-30,30],shadowY:[-30,30],shadowBlur:[0,8]},
-  {font:['sans','serif','mono','pixel'],casing:['none','uppercase','lowercase']});
+  {font:bannerFontValues,casing:['none','uppercase','lowercase']});
 
 export const bannerVariableAliases:Readonly<Record<string,string>> = {
   user:'member.mention', 'user.mention':'member.mention', 'user.username':'member.username', 'user.id':'member.id',

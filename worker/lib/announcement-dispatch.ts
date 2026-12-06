@@ -1,4 +1,6 @@
-import { bannerInlineTemplateId, renderBannerMessage } from '../../shared/announcement-design';
+import { bannerInlineTemplateId } from '../../shared/announcement-design';
+import { announcementComposerIssue, announcementComposerPayload, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
+import type { EmbedMessageMode } from '../../shared/types';
 import { isBannerEvent } from '../../shared/announcement-design';
 import { bannerProfile, type BannerProfile } from '../../shared/announcement-profile';
 import { bannerVariables, loadBannerInputs } from './announcement-inputs';
@@ -17,7 +19,7 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
   const { DB: db } = env;
   const pending = await db.prepare(`SELECT d.*, r.kind, r.name, r.published_by, e.member_json, e.observed_at FROM announcement_deliveries d
     LEFT JOIN community_event_inbox e ON e.guild_id = d.guild_id AND e.event_key = d.event_key AND e.subject_id = d.subject_id
-    JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1
+    JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1 AND r.id = 'announcement-' || r.kind
     JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
     WHERE d.guild_id = ? AND d.status = 'pending' AND d.next_attempt_at <= ?
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
@@ -39,8 +41,18 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
       (row.kind !== 'ban' || explicitlyHidesChannelFromEveryone(channel, guildId)) && computeBotChannelCapabilities({
       channel, guild: context.guild, botMember: context.botMember,
     }).canSend && (!row.artwork_json || capabilities?.canAttach);
-    const bundle = allowed ? await getGuildTemplateAndRevision(db, guildId, row.template_id, row.revision_id, row.template_id===bannerInlineTemplateId(guildId)) : null;
+    const inline = row.template_id===bannerInlineTemplateId(guildId);
+    const bundle = allowed && !inline ? await getGuildTemplateAndRevision(db, guildId, row.template_id, row.revision_id) : null;
     const revision = bundle?.revision;
+    const snapshot = allowed && inline ? await db.prepare(`SELECT message_mode, payload_json, sample_vars_json
+      FROM embed_template_revisions WHERE guild_id=? AND template_id=? AND id=?`)
+      .bind(guildId,row.template_id,row.revision_id).first<{message_mode:EmbedMessageMode;payload_json:string;sample_vars_json:string}>() : null;
+    let message:ReturnType<typeof parseAnnouncementMessage> = null;
+    if (snapshot) try {
+      const draft:unknown=JSON.parse(snapshot.payload_json);
+      const mode:unknown=JSON.parse(snapshot.sample_vars_json)?.__announcementMode;
+      message=mode ? parseAnnouncementMessage({mode,draft}) : announcementMessageFromRevision(snapshot.message_mode,draft);
+    } catch { /* Ignore damaged snapshots; the delivery below records an actionable error. */ }
     let memberName: string | undefined;
     let profile: BannerProfile = {};
     try {
@@ -49,28 +61,29 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
       profile = bannerProfile(member?.profile);
     } catch { /* A missing or older event can still use generic artwork. */ }
     const kind = isBannerEvent(row.kind) ? row.kind : 'join';
-    const serialized = (revision ? JSON.stringify(revision.payload) : '') + (row.artwork_json ?? '');
-    const counts = /\{server\.(?:members|boosts)/.test(serialized) ? await fetcher('https://discord.com/api/v10/guilds/'+guildId+'?with_counts=true',{
+    const serialized = (snapshot?.payload_json ?? (revision ? JSON.stringify(revision.payload) : '')) + (row.artwork_json ?? '');
+    const counts = /\{\s*(?:server\.(?:members|boosts)|membercount\b)/.test(serialized) ? await fetcher('https://discord.com/api/v10/guilds/'+guildId+'?with_counts=true',{
       headers:{Authorization:'Bot '+env.DISCORD_BOT_TOKEN},signal:AbortSignal.timeout(3000),redirect:'error',
     }).then(r=>r.ok?r.json() as Promise<{approximate_member_count?:number;premium_subscription_count?:number}>:null).catch(()=>null) : null;
-    const values = bannerVariables({memberId:row.subject_id,profile,guildId,guildName:context.guild.name,kind,title:row.name,
-      at:row.observed_at??now,members:counts?.approximate_member_count,boosts:counts?.premium_subscription_count,fallbackName:memberName});
+    const observedAt=row.observed_at??now;
+    const values = {...bannerVariables({memberId:row.subject_id,profile,guildId,guildName:context.guild.name,kind,title:row.name,
+      at:observedAt,members:counts?.approximate_member_count,boosts:counts?.premium_subscription_count,fallbackName:memberName}),
+      'timestamp.iso':new Date(observedAt).toISOString()};
     memberName=values['member.name'];
-    const rendered = revision && !bundle.template.archivedAt ? validateAndRenderEmbedDraft({
-      messageMode: revision.messageMode, draft:row.template_id===bannerInlineTemplateId(guildId) ? { ...revision.payload,content:renderBannerMessage(revision.payload.content,values)|| (row.artwork_json?'\u200b' :'') } : revision.payload,
-      variables: values,
-      senderMode: 'bot',
-    }) : null;
+    const rendered = message ? validateAnnouncementMessage(message,values,Boolean(row.artwork_json)) :
+      revision && !bundle.template.archivedAt ? validateAndRenderEmbedDraft({
+        messageMode:revision.messageMode,draft:revision.payload,variables:values,senderMode:'bot',
+      }) : null;
     const claim = await db.prepare(`UPDATE announcement_deliveries SET status = 'sending', attempted_at = ?, attempt_count = attempt_count + 1
       WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'pending' AND next_attempt_at <= ?
       AND EXISTS (SELECT 1 FROM community_event_intake WHERE guild_id = ? AND enabled = 1)
       AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff WHERE guild_id = ? AND retry_at > ?)
-      AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND id = ? AND enabled = 1 AND published_by = ?)`)
+      AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND id = ? AND enabled = 1 AND published_by = ? AND id = 'announcement-' || kind)`)
       .bind(now, guildId, row.rule_id, row.event_key, now, guildId, guildId, now, guildId, row.rule_id, row.published_by).run();
     if (claim.meta.changes !== 1) continue;
     attempted += 1;
 
-    if (!rendered || announcementMessageIssue(rendered, Boolean(row.artwork_json))) {
+    if (!rendered || (message ? announcementComposerIssue(rendered,Boolean(row.artwork_json)) : announcementMessageIssue(rendered,Boolean(row.artwork_json)))) {
       await finish('failed', null, !allowed ? 'DESTINATION_OR_OWNER_CHANGED' : 'INVALID_OR_UNSUPPORTED_MESSAGE');
       continue;
     }
@@ -87,7 +100,7 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
           ...resolveAnnouncementArtworkText(card, variables), variables, ...images, kind,
           initials: memberName?.split(' ').slice(0, 2).map(part => Array.from(part)[0]).join(''),
         });
-        payload = announcementArtworkPayload(rendered, attachment.filename, card.placement);
+        payload = message ? announcementComposerPayload(rendered,attachment.filename,card.placement) : announcementArtworkPayload(rendered, attachment.filename, card.placement);
       } catch {
         await finish('failed', null, 'ARTWORK_RENDER_FAILED');
         continue;

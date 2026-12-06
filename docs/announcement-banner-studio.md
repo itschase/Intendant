@@ -1,27 +1,27 @@
-# Announcement Banner Studio
+# Announcements and Banner Studio
 
-This release keeps Intendant's existing navigation, theme and shadcn primitives. Its main Announcements screen has a card and toggle for Welcome, Goodbye, Server Boost, and Ban. Each event saves its own destination, message, banner and enabled state. Existing additional rules remain available under Advanced rules and are never overwritten. An enabled toggle is separate from global event intake and dispatch. Editing or previewing a card never posts anything to Discord.
+## Two different workflows
 
-## Koya comparison
+- **Embed Studio** is the manual publishing workspace. An authorized operator builds a message, chooses a Discord channel, and sends it. Existing templates, publishing and history are unchanged.
+- **Announcements** is for automatic member events. Welcome, Goodbye, Boost, and Ban are four tabs in one page, with one on/off switch, one Discord channel, an inline message editor, and an optional banner per event. No rule name, conditions, or published manual template is required. Changes stay in their own event tab until saved, and switching tabs preserves unfinished edits. Saving and previews do not post to Discord.
 
-On the signed-in Chadders dashboard, the four event tabs expose a separate toggle, destination, message and image. Join and Ban also offer DMs in Koya; this release intentionally retains Intendant's channel-based delivery and private-channel validation for Ban. Koya supports classic or Components V2 messages, reusable templates, variables and preview. Its image editor has position and size controls, an image gallery, layout presets, text and color controls, overlay, border radius, opacity, rotation, shapes, layer order, lock, undo/redo, zoom, and snapping. The avatar is an actual profile image layer, not a monogram. No Koya settings were saved during inspection.
+## Workflow review
 
-- [Koya Announcements](https://docs.koya.gg/en/dashboard/messaging/announcements/)
-- [Koya announcement variables](https://docs.koya.gg/en/getting-started/variables/)
+The signed-in Koya guild dashboard was used to inspect and capture all event choices, inline Classic and Components V2 builders, gallery and image presets, visual font selection, and the full-screen canvas, tools, and inspector. No Koya settings were saved. [Koya Announcements](https://docs.koya.gg/en/dashboard/messaging/announcements/) and [variables](https://docs.koya.gg/en/getting-started/variables/) describe the event-specific flow. Original Intendant Codex plans likewise distinguished manual channel sends from lifecycle events; their earlier shared authoring concept is retained without requiring a reusable manual template revision.
 
-## Intendant behavior
+## Editing a message
 
-- Configure one event without creating a named rule or publishing a message template. Write a direct message or select a Classic / V2 Embed Studio revision. The direct composer provides member, server and event variables; substituted mentions do not ping. Previewing and saving do not deliver an actual Discord message.
-- Add a custom backdrop by uploading an image, importing a public HTTPS image when the source permits browser access, or selecting an already uploaded PNG from this server. Uploads are normalized to a bounded PNG on the browser; only the source image is stored. Animated uploads use a static frame. The final WebP (or PNG fallback) goes to Discord as part of the announcement, not to Intendant media storage. Source image deletion remains effective even when a Worker has a cached decode.
-- Use the member's Discord profile picture in preset or movable avatar layers. Prefer verified server avatars when supplied by Discord, then global avatars, then Discord defaults. Profile names and image hashes come from the triggering event, so leave and ban cards do not depend on the user still being in the server. The preview uses the signed-in account’s photo and illustrative counts.
-- Style background and avatar with crop fit, zoom, focal points, rotation, opacity, border and a linked or independent corner radius. The canvas itself supports transparent rounded corners. Add extra server-uploaded photo layers and rectangle, ellipse, triangle or diamond layers. Drag or arrow-key position, snap, lock, duplicate and reorder layers; undo and redo artwork changes.
-- Customize title and subtitle separately in presets, or each text layer in custom mode. Adjust font family, pixel size, apparent weight, italic, letter spacing, line height, wrap, case, alignment, outline and shadow. The renderer uses bundled Noto glyph data (Latin, Greek, and Cyrillic coverage; unrepresented characters use a fallback). Open the rendered preview for the attachment-accurate version.
-- Classic banners can appear inline in an embed or as a separate Discord attachment. Components V2 can place the generated media gallery before or after the authored message. Delivery continues to enforce Discord permissions and safe mention handling.
+- Compare Plain, Classic embed and Components V2 formats with a Discord-style preview. Classic supports message text, embeds, author/title/description, fields, thumbnail and image, footer, timestamp, and link buttons. Components V2 supports text, separators, sections, galleries, link buttons and containers. Variables are filled with member, server and event values on delivery, and available fields enforce Discord’s limits.
+- Use the banner’s automatic placement, attach it after a message, embed it inside a Classic message, or place it directly in a Classic image or V2 gallery with the generated-banner option. Where the banner is referenced explicitly, there is no duplicate generated attachment display.
+- Ban announcements require a private Discord destination explicitly hidden from @everyone. Mention notifications remain off. Sending requires the destination and the bot's permissions to still be valid when the event is processed.
 
-## Operational bounds
+## Editing the banner
 
-No feature here is subscription-gated. Pixel, layered rendering and upload size limits protect the Worker from oversized assets; they are separate from payment or plan controls. Link import runs in the browser, never an unrestricted Worker-side image fetch. Preview and send use the same renderer. This release does not enable real events or run a live Discord pilot.
+- Use the member’s Discord profile photo with a custom background. Upload a supported image, select an already uploaded image from this server, or import from a public HTTPS URL whose host allows browser access. GIF inputs use a static frame. Only the original bounded image asset is stored; the processed art leaves Intendant as a Discord attachment or an explicit download.
+- Adjust fit, zoom, focal point, rotation, opacity, individual corner radii, borders, blur, darken, exposure, contrast, saturation, and tint overlays. Image effects are independent of text and the separate avatar layer. Use adjustment presets, canvas sizes, or copy another saved event’s banner design without its message or destination.
+- Choose one of nine bundled, licensed fonts with visual option samples in the dropdown. Adjust weight, size, spacing, line height, wrapping, style, outline and shadow. Edit titles directly or position, reorder, duplicate, lock and drag custom layers on the canvas. Native script coverage differs by font; extra faces fall back to the bundled Noto glyphs when needed. See [font licenses](announcement-font-licenses/README.md).
+- Undo and redo artwork changes. The immediate canvas simulates the output; Render preview uses the same image pipeline as Discord and offers a download. Appearance options do not require a paid plan.
 
-## Verification
+## Rollout
 
-Renderer tests decode the generated attachment and check real background pixels, independently rounded avatar corners and transparent outer corners. Worker integration tests upload a private source, generate a preview, save a direct announcement and toggle it without posting. Chromium fixtures at 390 and 1440 CSS pixels exercise background upload, avatar radius, font controls, independent event toggles, and reopening saved settings.
+The editor uses a dedicated resources endpoint. Inline messages are kept as immutable, guild-scoped internal snapshots using the existing schema; they do not become operator-visible manual templates. Prior canonical event settings can be reopened and saved into an inline message. Historical extra rules, if present, are not edited or replayed by this interface and do not qualify for dispatch. Their delivery receipts are retained. No schema changes or Cloudflare variable changes are needed, and the release does not enable intake, scheduling, dispatch, or any individual event.

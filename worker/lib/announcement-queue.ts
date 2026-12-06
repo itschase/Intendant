@@ -1,4 +1,5 @@
 import { classifyAnnouncement, type AnnouncementEventKind } from '../../shared/announcement-events';
+import { defaultBannerRuleId } from '../../shared/announcement-design';
 import type { CommunityEvent } from '../../shared/community-events';
 
 type Observation = Pick<CommunityEvent, 'guildId' | 'subjectId' | 'kind' | 'observedAt' | 'member'>;
@@ -45,8 +46,8 @@ function insertDelivery(db: D1Database, guildId: string, subjectId: string, even
       FROM announcement_rules r
       JOIN embed_templates t ON t.id = r.template_id AND t.guild_id = r.guild_id AND t.archived_at IS NULL
       JOIN embed_template_revisions v ON v.id = r.revision_id AND v.guild_id = r.guild_id AND v.template_id = t.id
-      WHERE r.guild_id = ? AND r.kind = ? AND r.enabled = 1 AND r.published_at <= ?
+      WHERE r.guild_id = ? AND r.kind = ? AND r.id = ? AND r.enabled = 1 AND r.published_at <= ?
         AND (r.wait_for_screening = 0 OR ? = 1)
     ON CONFLICT(guild_id, rule_id, event_key) DO NOTHING`)
-    .bind(eventKey, subjectId, now, guildId, kind, observedAt, Number(screened));
+    .bind(eventKey, subjectId, now, guildId, kind, defaultBannerRuleId(kind), observedAt, Number(screened));
 }
