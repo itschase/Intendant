@@ -21,5 +21,23 @@ Read the matching project-local skill before changing or validating that surface
 | Banner image generation, raster typography, exact preview/download, or transparency | [intendant-banner-quality](.agents/skills/intendant-banner-quality/SKILL.md) |
 | Discord or provider events, retries, schedules, delivery diagnosis, and replay | [intendant-event-delivery](.agents/skills/intendant-event-delivery/SKILL.md) |
 | Product research, code comparisons, reuse decisions, and evidence handoffs | [intendant-evidence-research](.agents/skills/intendant-evidence-research/SKILL.md) |
+| High-impact plan review, glossary, domain boundaries, and durable architecture decisions | [intendant-architecture-review](.agents/skills/intendant-architecture-review/SKILL.md) |
+| Real browser and fixture QA, screenshots, and reproducibility | [intendant-browser-qa](.agents/skills/intendant-browser-qa/SKILL.md) |
+| New UI or scoped design, Figma handoff, and design critique | [intendant-design-implementation](.agents/skills/intendant-design-implementation/SKILL.md) |
+| Measured browser, Worker, D1, delivery, or banner performance | [intendant-performance](.agents/skills/intendant-performance/SKILL.md) |
+| Runtime failures, reconnects, and sanitized production diagnosis | [intendant-incident-triage](.agents/skills/intendant-incident-triage/SKILL.md) |
+| PR review feedback, failed checks, and Cloudflare build triage | [intendant-pr-ci](.agents/skills/intendant-pr-ci/SKILL.md) |
+| Boundary-spanning refactors, incremental compatibility, and regressions | [intendant-safe-refactor](.agents/skills/intendant-safe-refactor/SKILL.md) |
+| Changelogs, operator docs, and user-facing status copy | [intendant-release-notes](.agents/skills/intendant-release-notes/SKILL.md) |
+| Provider contracts and proposals for new connectors, APIs or MCP surfaces | [intendant-integration-design](.agents/skills/intendant-integration-design/SKILL.md) |
+| Project CLI, developer script, or deterministic fixture generator | [intendant-developer-tools](.agents/skills/intendant-developer-tools/SKILL.md) |
+| Backlog, support evidence, and acceptance criteria | [intendant-issue-triage](.agents/skills/intendant-issue-triage/SKILL.md) |
+| Architecture diagrams, screenshots, and product demonstrations | [intendant-evidence-visuals](.agents/skills/intendant-evidence-visuals/SKILL.md) |
+| Skill updates and supply-chain review | [intendant-skill-intake](.agents/skills/intendant-skill-intake/SKILL.md) |
+| Explicit read-only planning request | [create-plan](.agents/skills/create-plan/SKILL.md) |
+| Explicit handoff request; sanitize and keep temporary notes out of Git | [handoff](.agents/skills/handoff/SKILL.md) |
+| Visual exploration for a distinct new or redesigned surface; Intendant conventions own the shipped UI | [frontend-design](.agents/skills/frontend-design/SKILL.md) |
+| Check completion claims for a release, fix, or passing check | [verification-before-completion](.agents/skills/verification-before-completion/SKILL.md) |
+| Explicit prose and release-note polish; preserve technical accuracy | [stop-slop](.agents/skills/stop-slop/SKILL.md) |
 
-Load more than one only when the work crosses those boundaries. [Skill source decisions](docs/project-skills.md) record upstream provenance and local verification.
+For narrow tasks, start with the most specific skill, not every overlapping workflow. Load more than one only when the work crosses those boundaries. Project conventions, test fixtures, and release rules take precedence over generic examples. [Skill source decisions](docs/project-skills.md) record upstream provenance and local verification.

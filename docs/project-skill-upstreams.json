@@ -1,0 +1,61 @@
+[
+  {
+    "name": "create-plan",
+    "repo": "composio-community/awesome-codex-skills",
+    "commit": "0930e1373789d2eda449039f7ac154b33031de89",
+    "path": "create-plan",
+    "license": "Apache-2.0",
+    "files": {
+      "LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "SKILL.md": "e3c1af59fe8fc6a040f50504babb5003c4489eee4fcfd987794227758f7291a3"
+    }
+  },
+  {
+    "name": "frontend-design",
+    "repo": "anthropics/skills",
+    "commit": "c82f95bc9d46711013adb11f692bcd915f559ce0",
+    "path": "skills/frontend-design",
+    "license": "Apache-2.0",
+    "files": {
+      "LICENSE.txt": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "SKILL.md": "d91970639e9f5c37682ac7ab60094d35f1c7c1f38d731bd56396563aee10c1d3"
+    }
+  },
+  {
+    "name": "handoff",
+    "repo": "mattpocock/skills",
+    "commit": "f72828b1963140a33111a18bb3c4c64ebac305bc",
+    "path": "skills/productivity/handoff",
+    "license": "MIT",
+    "files": {
+      "agents/openai.yaml": "5c479fd562c691851690e8b18c8501045bef0943c10743d636b2fae26add1d28",
+      "LICENSE": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
+      "SKILL.md": "b6976f8159ee2d55c4810f955bbf6e16183c80ffcaff6f9627c0d7b6fa96fb05"
+    }
+  },
+  {
+    "name": "verification-before-completion",
+    "repo": "obra/superpowers",
+    "commit": "22f0b463e7a5e579904dd6211a520321035526f7",
+    "path": "skills/verification-before-completion",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "a37e0e9697144819e1d965176ac4ae5bc3fa02d11e7812036bbcadf6dafe2400",
+      "SKILL.md": "2befe7fc55bcadaa3d97dd9e8efeb633d2561c0ebe74c5a8b17c4d9e7e4520b3"
+    }
+  },
+  {
+    "name": "stop-slop",
+    "repo": "hardikpandya/stop-slop",
+    "commit": "8da1f030185bdfe8471220585162991eaeb970e9",
+    "path": ".",
+    "license": "MIT",
+    "files": {
+      "LICENSE": "2e2b2beaf41cc0ce28485455a62aed81777cdcdf68702e142427aef1cd720f2c",
+      "references/examples.md": "49c592899eb4457f95d0767e15e3143569e2cef50f2927c3174e62432984cd3d",
+      "references/phrases.md": "4ca1b7e97123b5c67eff3dc97e5e977332e0b24021265c1553888a93ec33fa93",
+      "references/structures.md": "ffbf1316c7fb5aaf552de005609a64a9639b546ecd76bfb0e482864d5bbe6f58",
+      "SKILL.md": "7432a1d9ebdd42b27666da8458af252edf549f723fb14bcd4791425103930310"
+    }
+  }
+]

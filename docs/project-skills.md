@@ -2,11 +2,15 @@
 
 December 5, 2026
 
-[AGENTS.md](../AGENTS.md) routes contributors to seven project-local skills. They are written for Intendant’s existing React/shadcn dashboard, Cloudflare Workers, D1/SQLite and Discord OAuth. Each skill has a small scope and links to the owning repository instructions. A Codex client can discover them in `.agents/skills/`; opening the linked files directly supports other clients. The integration is Markdown-only. It adds no hooks, executable skill payload, MCP configuration, dependencies, or CI job. [Codex skills documentation](https://developers.openai.com/codex/skills)
+[AGENTS.md](../AGENTS.md) routes contributors to 25 project-local skills. They are written for Intendant’s existing React/shadcn dashboard, Cloudflare Workers, D1/SQLite and Discord OAuth. Each skill has a small scope and links to the owning repository instructions. A Codex client can discover them in `.agents/skills/`; opening the linked files directly supports other clients. The skills contain instructions, reference text, license notices, and optional discovery metadata. The repository adds a manifest test, not hooks, executable skill payloads, MCP configuration, dependencies, or a CI job. [Codex skills documentation](https://developers.openai.com/codex/skills)
 
-## Source decisions
+## Expansion audit
 
-GitHub source links are pinned to reviewed revisions. License links describe the corresponding upstream materials. No upstream bundles or code are vendored. Unverified names have a project-specific substitute where the work warrants one.
+See the [five-source installation audit](project-skill-source-audit.md) for each source and candidate, and the [upstream pin and license manifest](project-skill-upstreams.json) for the direct imports. Workspace skills are routed in AGENTS.md; follow the Intendant-specific workflow when it is more narrowly applicable. A skill does not grant new permissions or require an unrelated service.
+
+## Original source decisions
+
+GitHub source links are pinned to reviewed revisions. License links describe the corresponding upstream materials. The original seven skills were written locally. The expansion includes licensed, pinned Markdown/reference imports; see the audit below. Unverified names have a project-specific substitute where the work warrants one.
 
 | Requested skill or capability | Disposition in Intendant | Primary references |
 |---|---|---|
