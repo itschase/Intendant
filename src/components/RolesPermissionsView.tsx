@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import { RolePermissionComparison } from './RolePermissionComparison';
 import { formatLocalTime } from '@/lib/audit-format';
 
 type RoleFilter = 'all' | 'manageable' | 'above_bot' | 'managed' | 'elevated';
@@ -54,6 +55,7 @@ interface RolesPermissionsViewProps {
   onSearchChange?: (q: string) => void;
   onRefresh: () => void;
   onNavigateSetup: () => void;
+  onReviewRoleAudit?: (roleId: string) => void;
 }
 
 const DESKTOP_BREAKPOINT = 1024;
@@ -149,10 +151,12 @@ function RoleDetailContent({
   role,
   rolesData,
   isHistorical,
+  onReviewRoleAudit,
 }: {
   role: GuildRoleItem;
   rolesData: GuildRolesResponse;
   isHistorical: boolean;
+  onReviewRoleAudit?: (roleId: string) => void;
 }) {
   const manageBadge = manageabilityBadge(role.manageability);
 
@@ -162,6 +166,11 @@ function RoleDetailContent({
         <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
           Previous role observation. Current permissions have not been confirmed.
         </p>
+      ) : null}
+      {onReviewRoleAudit && !isHistorical && !rolesData.rateLimited && rolesData.userAuthority.authorized ? (
+        <Button type="button" variant="outline" size="sm" onClick={() => onReviewRoleAudit(role.id)}>
+          Review direct role changes
+        </Button>
       ) : null}
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -396,6 +405,7 @@ export function RolesPermissionsView({
   onSearchChange,
   onRefresh,
   onNavigateSetup,
+  onReviewRoleAudit,
 }: RolesPermissionsViewProps) {
   const isDesktop = useIsDesktopLayout();
   const [localSearchQuery, setLocalSearchQuery] = useState('');
@@ -867,6 +877,8 @@ export function RolesPermissionsView({
       </div>
 
       {/* Master-detail layout */}
+      {roles.length >= 2 && <RolePermissionComparison key={rolesData.guild.id} roles={roles} historical={Boolean(isHistorical || rolesData.rateLimited)} coverage={rolesData.channelCoverage} />}
+
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(340px,420px)]">
         <section
           aria-label="Discord role hierarchy list"
@@ -986,7 +998,7 @@ export function RolesPermissionsView({
             className="sticky top-18 rounded-lg border border-border bg-card p-5"
           >
             {activeRole ? (
-              <RoleDetailContent role={activeRole} rolesData={rolesData} isHistorical={isHistorical} />
+              <RoleDetailContent role={activeRole} rolesData={rolesData} isHistorical={isHistorical} onReviewRoleAudit={onReviewRoleAudit} />
             ) : (
               <p className="text-sm text-muted-foreground">
                 Select a role from the list to inspect its hierarchy, manageability, and plain-language permissions.
@@ -1015,7 +1027,7 @@ export function RolesPermissionsView({
             </SheetHeader>
             {activeRole ? (
               <div className="p-4">
-                <RoleDetailContent role={activeRole} rolesData={rolesData} isHistorical={isHistorical} />
+                <RoleDetailContent role={activeRole} rolesData={rolesData} isHistorical={isHistorical} onReviewRoleAudit={onReviewRoleAudit} />
               </div>
             ) : null}
           </SheetContent>

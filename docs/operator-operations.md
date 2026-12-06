@@ -31,3 +31,15 @@ Run `npm run dev -- --host 127.0.0.1 --port 3000 --strictPort`. Confirm the fixt
 3. Open **Announcements → Delivery history**. The fixture uses **Sample sent** instead of live confirmations. Try a filter with no matches, clear it, and verify the draft remains intact.
 
 See the [release record](operator-release-waves.md) for the check results and [staff-case decision gates](staff-case-visibility.md) for what remains out of production.
+
+## Compare two roles
+
+Open **Compare two roles** in Roles & Permissions and choose two roles from the loaded server. The comparison lists known direct grants unique to either role or shared by both. It is independent of role search, does not expand Administrator, and does not calculate effective member access or bot manageability. Previous observations are labeled and an unverified server shows no comparison. Selections do not follow you to another server. Neither selecting nor comparing roles refreshes Discord or changes any permissions.
+
+In **Compare two roles**, choose **Channel to compare** to compare the named allow and deny entries Discord returned for the selected visible channel. The menu includes channels with an observed overwrite for either role, not every channel in the server. A role with no listed entry is not necessarily denied access. Channel comparisons are hidden when visibility is stale or unverified. They do not calculate effective member access or inheritance and do not make new Discord requests.
+
+## Trace a Discord audit actor or target
+
+In **Activity → Discord native audit**, use **Filter actor** or **Filter target** on a row to match the exact Discord ID. Use both to isolate a single actor's actions on a target. This combines with the action category and search; clear either ID using its chip. Target IDs identify the exact target recorded in the [Discord audit entry](https://docs.discord.com/developers/resources/audit-log#audit-log-entry-object) (for example, the member on a role-assignment action), not every role or channel mentioned by the entry. Filters apply only to the 25 loaded entries and clear on server change. No additional Discord requests or audit records are created.
+
+From **Roles & Permissions**, select a role and choose **Review direct role changes** to open the current server’s Discord native audit log for that exact role. This shows only role creation, updates, and deletion among the latest 25 loaded entries. It does not show assignments or overwrite history. Discord audit access is checked as usual, and the role filter is not stored in the URL.
