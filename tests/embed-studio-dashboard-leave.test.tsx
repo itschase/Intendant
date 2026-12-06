@@ -157,3 +157,19 @@ it('loads Social Alerts from a direct server URL', async () => {
   expect(await screen.findByRole('heading', { name: 'Alert delivery history' })).toBeVisible();
   expect(fetchStudio).not.toHaveBeenCalled();
 });
+
+it('opens Appearance and loads sender options without fetching the Studio workspace', async () => {
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const readAppearance = vi.spyOn(adapter, 'getGuildAppearance');
+  const readStudio = vi.spyOn(adapter, 'getEmbedsWorkspace');
+  history.replaceState({}, '', '/app/servers/' + alder.id + '/appearance');
+
+  render(<App adapter={adapter} />);
+
+  expect(await screen.findByRole('combobox', { name: 'Default webhook' })).toBeVisible();
+  expect(readAppearance).toHaveBeenCalledExactlyOnceWith(alder.id);
+  expect(readStudio).not.toHaveBeenCalled();
+  expect((await readAppearance.mock.results[0].value).webhookOptions).toEqual([
+    { id: 'wh_alder_managed_1', name: 'Alder Broadcast' },
+  ]);
+});

@@ -655,9 +655,6 @@ export default function App({
       void loadSocialWorkspace(guildId);
     } else if (tab === 'appearance') {
       void loadAppearanceWorkspace(guildId);
-      if (embedsData?.guild.id !== guildId) {
-        void loadEmbedsWorkspace(guildId);
-      }
     }
   };
 
@@ -2512,15 +2509,10 @@ export default function App({
         appearanceData && appearanceData.guild.id === selectedGuildId
           ? appearanceData
           : null;
-      const activeWebhooks =
-        embedsData && embedsData.guild.id === selectedGuildId
-          ? embedsData.webhooks
-          : undefined;
       return (
         <AppearanceView
           key={selectedGuildId}
           appearance={activeAppearance}
-          webhooks={activeWebhooks}
           loading={loadingAppearance}
           saving={savingAppearance}
           error={appearanceError}
