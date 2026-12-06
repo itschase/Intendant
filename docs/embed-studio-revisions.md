@@ -5,3 +5,11 @@ An Embed Studio draft is separate from the saved draft and published revisions. 
 When the editor contains unsaved message edits that would be lost, choose **Keep editing** to leave them intact or **Replace with revision** to load the selected revision. The safer option receives keyboard focus first. After loading, a status message identifies the revision and confirms that nothing was saved or published.
 
 Reproduce in a fixture or mock with a template that has a published revision: edit the message, open Revisions, try loading a revision and cancel, then verify that the local draft is intact. Load again and confirm replacement. Verify no save or Discord publishing call. Also test loading with only an edited template name; it should not prompt if the message is unchanged.
+
+## Move between templates without discarding edits
+
+Selecting another template preserves independent in-memory draft text, formatting, metadata, and sample values while Embed Studio stays open. Return to the original template to continue editing. The editor labels an unsaved local draft separately from the saved version.
+
+This is not browser storage or a successful save. Reloading or leaving the workspace can discard edits; save anything you want to keep. If the server presents a newer saved version, the old local edits are not applied over it. Separate server workspaces do not share a draft.
+
+Reproduce using two fixture templates: edit A without saving, edit B, return to A and then B. Check both values and verify no save or publish was called. Replace the server-side baseline for A in the mock and verify that the older local edit is not substituted.

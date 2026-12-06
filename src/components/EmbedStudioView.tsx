@@ -1,5 +1,5 @@
 import { PaletteLibrary } from '@/components/PaletteLibrary';
-import { useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent, type SetStateAction } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
   IconArchive as Archive,
@@ -209,7 +209,19 @@ function pubStatusTone(status: EmbedPublicationRecord['status']): StatusTone {
   }
 }
 
+type StudioEditorDraft = {
+  name: string;
+  description: string;
+  category: EmbedTemplateCategory;
+  messageMode: EmbedMessageMode;
+  draftPayload: EmbedMessageDraft;
+  sampleVars: TemplateSampleVariables;
+  changeNote: string;
+};
+
 export function EmbedStudioView(props: EmbedStudioViewProps) {
+  // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
+  const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
   const { workspace, loading, error, onRefresh } = props;
 
   if (loading && !workspace) {
@@ -260,9 +272,33 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     workspace.templates[0] ??
     null;
 
+  const scope = `${workspace.guild.id}:${activeTemplate?.id ?? 'none'}`;
+  const version = activeTemplate?.updatedAt ?? '';
+  const savedEditor: StudioEditorDraft = {
+    name: activeTemplate?.name ?? '',
+    description: activeTemplate?.description ?? '',
+    category: activeTemplate?.category ?? 'custom',
+    messageMode: activeTemplate?.messageMode ?? 'classic',
+    draftPayload: activeTemplate?.draftPayload ?? { content:'', embeds:[makeBlankClassicEmbed()], linkButtons:[], attachments:[], componentsV2:[] },
+    sampleVars: activeTemplate?.draftSampleVars ?? { 'server.name':workspace.guild.name, 'server.id':workspace.guild.id, 'timestamp.iso':new Date().toISOString() },
+    changeNote: '',
+  };
+  const local = localDrafts[scope];
+  const editor = local?.version === version ? local.draft : savedEditor;
+  function updateEditor(update: (draft: StudioEditorDraft) => StudioEditorDraft) {
+    setLocalDrafts(current => {
+      const entry = current[scope];
+      const previous = entry?.version === version ? entry.draft : savedEditor;
+      return { ...current, [scope]: { version, draft: update(previous) } };
+    });
+  }
+
   return (
     <EmbedStudioBody
-      key={`${workspace.guild.id}:${activeTemplate?.id ?? 'none'}:${activeTemplate?.updatedAt ?? ''}`}
+      key={`${scope}:${version}`}
+      editor={editor}
+      updateEditor={updateEditor}
+      hasLocalEdits={local?.version === version && JSON.stringify(editor) !== JSON.stringify(savedEditor)}
       {...props}
       workspace={workspace}
       filteredTemplates={filteredTemplates}
@@ -275,6 +311,9 @@ function EmbedStudioBody({
   workspace,
   filteredTemplates,
   activeTemplate,
+  editor,
+  updateEditor,
+  hasLocalEdits,
   searchQuery,
   showArchived,
   previewWidth,
@@ -307,32 +346,21 @@ function EmbedStudioBody({
   workspace: EmbedsWorkspaceResponse;
   filteredTemplates: EmbedTemplateRecord[];
   activeTemplate: EmbedTemplateRecord | null;
+  editor: StudioEditorDraft;
+  updateEditor: (update: (draft: StudioEditorDraft) => StudioEditorDraft) => void;
+  hasLocalEdits: boolean;
 }) {
-  const [name, setName] = useState(activeTemplate?.name ?? '');
-  const [description, setDescription] = useState(activeTemplate?.description ?? '');
-  const [category, setCategory] = useState<EmbedTemplateCategory>(
-    activeTemplate?.category ?? 'custom',
-  );
-  const [messageMode, setMessageMode] = useState<EmbedMessageMode>(
-    activeTemplate?.messageMode ?? 'classic',
-  );
-  const [draftPayload, setDraftPayload] = useState<EmbedMessageDraft>(
-    activeTemplate?.draftPayload ?? {
-      content: '',
-      embeds: [makeBlankClassicEmbed()],
-      linkButtons: [],
-      attachments: [],
-      componentsV2: [],
-    },
-  );
-  const [sampleVars, setSampleVars] = useState<TemplateSampleVariables>(
-    activeTemplate?.draftSampleVars ?? {
-      'server.name': workspace.guild.name,
-      'server.id': workspace.guild.id,
-      'timestamp.iso': new Date().toISOString(),
-    },
-  );
-  const [changeNote, setChangeNote] = useState('');
+  const { name, description, category, messageMode, draftPayload, sampleVars, changeNote } = editor;
+  function setField<K extends keyof StudioEditorDraft>(key: K, update: SetStateAction<StudioEditorDraft[K]>) {
+    updateEditor(draft => ({ ...draft, [key]: typeof update === 'function' ? update(draft[key]) : update }));
+  }
+  const setName = (value: string) => setField('name', value);
+  const setDescription = (value: string) => setField('description', value);
+  const setCategory = (value: EmbedTemplateCategory) => setField('category', value);
+  const setMessageMode = (value: EmbedMessageMode) => setField('messageMode', value);
+  const setDraftPayload = (value: SetStateAction<EmbedMessageDraft>) => setField('draftPayload', value);
+  const setSampleVars = (value: SetStateAction<TemplateSampleVariables>) => setField('sampleVars', value);
+  const setChangeNote = (value: string) => setField('changeNote', value);
   const [pendingDraftRevision, setPendingDraftRevision] = useState<EmbedTemplateRecord['revisions'][number] | null>(null);
   const [loadedRevisionVersion, setLoadedRevisionVersion] = useState<number | null>(null);
   const revisionLoadTrigger = useRef<HTMLButtonElement>(null);
@@ -629,7 +657,6 @@ function EmbedStudioBody({
       draftPayload: activePayload,
       draftSampleVars: sampleVars,
     });
-    setChangeNote('');
   };
 
   const handleCreateTemplateSubmit = async () => {
@@ -862,6 +889,7 @@ function EmbedStudioBody({
                     key={tpl.id}
                     type="button"
                     onClick={() => onSelectTemplate(tpl.id)}
+                    aria-pressed={selected}
                     className={`flex min-w-0 flex-col items-start gap-1.5 rounded-md border p-3 text-left transition-colors ${
                       selected
                         ? 'border-foreground bg-muted/60'
@@ -1866,6 +1894,9 @@ function EmbedStudioBody({
 
                 <Separator />
 
+                <p role="status" className="text-xs text-muted-foreground">
+                  {hasLocalEdits ? 'Unsaved changes. Switching templates keeps this draft while Studio stays open and the saved version stays the same.' : 'No unsaved changes.'}
+                </p>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <Input
                     className="max-w-xs"
