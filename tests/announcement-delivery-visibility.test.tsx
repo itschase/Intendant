@@ -36,18 +36,18 @@ async function open(workspace: unknown) {
   });
   vi.stubGlobal('fetch', fetcher);
   render(<AnnouncementsView guildId={guildId} adapter={adapter} owner />);
-  const readiness = within(await screen.findByRole('region', { name: 'Delivery status' }));
-  return { readiness, setWorkspace: (next: unknown) => { current = next; }, fetcher };
+  await screen.findByRole('switch',{name:'Welcome announcement'});
+  return { setWorkspace: (next: unknown) => { current = next; }, fetcher };
 }
 
-it('shows a single scoped warning and sends troubleshooting to Issues without losing the draft', async () => {
-  const { readiness, fetcher } = await open({ ...ready, dispatchEnabled: false, dispatchBlockReason: 'outside_managed_guild' });
-  expect(readiness.getByRole('status')).toHaveTextContent('Delivery not enabled for this server');
-  const link=readiness.getByRole('link',{name:'View delivery in Issues (new tab)'});
+it('keeps status out of the editor and links to Issues without losing the draft', async () => {
+  const { fetcher } = await open({ ...ready, dispatchEnabled: false, dispatchBlockReason: 'outside_managed_guild' });
+  expect(screen.queryByRole('region',{name:'Delivery status'})).not.toBeInTheDocument();
+  const link=screen.getByRole('link',{name:'View delivery in Issues (new tab)'});
   expect(link).toHaveAttribute('href', '/app/servers/'+guildId+'/issues#announcement-delivery');
   expect(link).toHaveAttribute('target','_blank');
-  expect(readiness.queryByText('Connected')).not.toBeInTheDocument();
-  expect(readiness.queryByText(/Next steps|Last checked|Refresh delivery status/)).not.toBeInTheDocument();
+  expect(screen.queryByText('Delivery not enabled for this server')).not.toBeInTheDocument();
+  expect(screen.queryByText(/Next steps|Last checked|Refresh delivery status/)).not.toBeInTheDocument();
   const draft=screen.getByRole('textbox',{name:/Message text/i});
   fireEvent.change(draft,{target:{value:'Keep this draft {member.name}'}});
   expect(draft).toHaveValue('Keep this draft {member.name}');
@@ -64,7 +64,7 @@ it('checks scoped readiness in Issues and clears details after denied access',as
   const issue=within(screen.getByRole('region',{name:'Announcement delivery'}));
   expect(await issue.findByText('Delivery not enabled for this server')).toBeInTheDocument();
   expect(issue.getByText('Connected')).toBeInTheDocument();
-  expect(issue.getByText(/outside the current delivery rollout/)).toBeInTheDocument();
+  expect(issue.getByText(/isn’t set up to post in this server yet/)).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledExactlyOnceWith('/api/guilds/'+guildId+'/announcements?readiness=1',expect.objectContaining({credentials:'same-origin'}));
   forbidden=true;
   fireEvent.click(issue.getByRole('button',{name:'Refresh delivery status'}));
@@ -102,9 +102,9 @@ it('distinguishes pending, interrupted, and sent receipts and links only the sen
   expect(history.getByRole('link', { name: 'Open Discord message' })).toHaveAttribute('href', 'https://discord.com/channels/'+guildId+'/'+channelId+'/100000000000000004');
 });
 
-it('labels the actual fixture as non-posting rather than a live readiness check', async () => {
-  render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator', 'normal')} owner />);
-  const readiness = within(await screen.findByRole('region', { name: 'Delivery status' }));
-  expect(readiness.getByText('Preview only')).toBeInTheDocument();
-  expect(readiness.queryByRole('button', { name: 'Refresh delivery status' })).not.toBeInTheDocument();
+it('keeps the fixture editor free of duplicate status',async()=>{
+  render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
+  expect(await screen.findByRole('switch',{name:'Welcome announcement'})).toBeInTheDocument();
+  expect(screen.queryByText('Preview only')).not.toBeInTheDocument();
+  expect(screen.getByRole('link',{name:'View delivery in Issues (new tab)'})).toBeInTheDocument();
 });
