@@ -1,3 +1,4 @@
+import type { ReactionRoleEvent } from './reaction-role-events';
 import type { CommunityEvent } from './community-events';
 import type { StatsMinuteEnvelope } from './community-stats';
 
@@ -30,7 +31,7 @@ export async function verifyCommunitySignature(key: ArrayBuffer, guildId: string
   return crypto.subtle.verify('HMAC', await importKey(key, ['verify']), mac, signedBytes(guildId, timestamp, body));
 }
 
-export async function signCommunityEvent(event: CommunityEvent | StatsMinuteEnvelope, key: ArrayBuffer, now: number) {
+export async function signCommunityEvent(event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent, key: ArrayBuffer, now: number) {
   if (key.byteLength !== 32) throw new Error('Invalid community guild key');
   const body = JSON.stringify(event);
   const timestamp = String(now);

@@ -1,3 +1,5 @@
+import { runReactionRoleTick } from './lib/reaction-role-tick';
+import { handleReactionRoles } from './routes/reaction-roles';
 import { handleColorPalettes } from './routes/color-palettes';
 import { communityIntakePath } from '../shared/community-ingest-auth';
 import { handleCommunityIngest } from './routes/community-ingest';
@@ -98,6 +100,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (event.cron === communityAnnouncementCron) {
         await runAnnouncementTick(env, fetcher, deps.nowMs);
         await runAutoRoleTick(env, fetcher, deps.nowMs);
+        await runReactionRoleTick(env, fetcher, deps.nowMs);
         return;
       }
       if (event.cron === communityMaintenanceCron) {
@@ -130,6 +133,9 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const persistentRoles = /^\/api\/guilds\/([^/]+)\/community\/persistent-roles$/.exec(pathname);
       if (persistentRoles) return handlePersistentRoles(request, env, persistentRoles[1], fetcher,
         createAutoRoleDiscord(env, fetcher), deps.nowMs);
+
+      const reactionRoles = /^\/api\/guilds\/([^/]+)\/community\/reaction-roles$/.exec(pathname);
+      if (reactionRoles) return handleReactionRoles(request, env, reactionRoles[1], fetcher, deps.nowMs);
 
       const stats = /^\/api\/guilds\/([^/]+)\/stats$/.exec(pathname);
       if (stats) return handleCommunityStats(request, env, stats[1], fetcher, deps.nowMs);

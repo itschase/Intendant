@@ -11,3 +11,4 @@
 - codex/announcement-card-styling adds independent background texture, gradient direction, and text alignment on top of codex/community-multi-role-rules.
 - codex/auto-role-rate-limit-recovery preserves eligible Auto Roles jobs on definite Discord throttles; review it against codex/announcement-card-styling.
 - codex/persistent-role-enrollment adds owner-managed persistent role enrollments on top of codex/auto-role-rate-limit-recovery.
+- codex/reaction-role-grants adds verified, add-only Reaction Roles on top of codex/persistent-role-enrollment.

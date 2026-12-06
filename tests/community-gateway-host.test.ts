@@ -14,6 +14,8 @@ it('validates explicitly scoped keys without network access', () => {
   expect(readCommunityHostConfig(env).intents).toBe(7);
   expect(readCommunityHostConfig({ ...env, INTENDANT_MESSAGE_STATS_GUILDS: '100000000000000001',
     INTENDANT_VOICE_STATS_GUILDS: '100000000000000001' }).intents).toBe(7 | (1 << 9) | (1 << 7));
+  expect(readCommunityHostConfig({ ...env, INTENDANT_REACTION_ROLE_GUILDS: '100000000000000001' }).intents).toBe(7 | (1 << 10));
+  expect(() => readCommunityHostConfig({ ...env, INTENDANT_REACTION_ROLE_GUILDS: '100000000000000002' })).toThrow(/scoped intake keys/);
   expect(() => readCommunityHostConfig({ ...env, INTENDANT_MESSAGE_STATS_GUILDS: '100000000000000002' })).toThrow(/scoped intake keys/);
   expect(() => readCommunityHostConfig({ ...env, INTENDANT_COMMUNITY_ENDPOINT: 'http://intendant.example.org/api/internal/community/events' })).toThrow();
   expect(() => readCommunityHostConfig({ ...env, INTENDANT_COMMUNITY_GUILD_KEYS: '{"all":"abc"}' })).toThrow();

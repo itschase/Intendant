@@ -1,3 +1,4 @@
+import { reactionRoleRetentionMs } from './reaction-roles';
 import { communityInboxRetentionMs } from '../../shared/community-ingest-auth';
 import { statsDayMs, statsHourMs, statsRetentionDays } from '../../shared/community-stats';
 import type { Env } from '../types';
@@ -7,6 +8,9 @@ export async function runCommunityMaintenance(env: Env, now = Date.now()) {
   const { DB: db } = env;
   const bucketCutoff = Math.floor((now - statsRetentionDays * statsDayMs) / statsHourMs) * statsHourMs;
   await db.batch([
+    db.prepare(`DELETE FROM reaction_role_work WHERE (guild_id, event_key) IN (
+      SELECT guild_id, event_key FROM reaction_role_work WHERE received_at <= ? ORDER BY received_at LIMIT 500
+    )`).bind(now - reactionRoleRetentionMs),
     db.prepare(`DELETE FROM persistent_role_enrollments WHERE (guild_id, member_id, role_id) IN (
       SELECT guild_id, member_id, role_id FROM persistent_role_enrollments WHERE expires_at <= ?
       ORDER BY expires_at LIMIT 500)`).bind(now),

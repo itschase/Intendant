@@ -1,3 +1,4 @@
+import { normalizeReactionRoleDispatch, type ReactionRoleEvent } from './reaction-role-events';
 import { normalizeCommunityDispatch, type CommunityEvent } from './community-events';
 
 export interface GatewayCheckpoint {
@@ -13,6 +14,7 @@ export async function consumeGatewayDispatch(
   checkpoint: GatewayCheckpoint | null,
   deliver: (event: CommunityEvent) => Promise<void>,
   observedAt = Date.now(),
+  deliverReaction?: (event: ReactionRoleEvent) => Promise<void>,
 ): Promise<GatewayCheckpoint | null> {
   if (!frame || typeof frame !== 'object') return checkpoint;
   const packet = frame as { op?: unknown; s?: unknown; t?: unknown; d?: Record<string, unknown> };
@@ -32,5 +34,9 @@ export async function consumeGatewayDispatch(
 
   const event = normalizeCommunityDispatch(frame, checkpoint.sessionId, observedAt);
   if (event) await deliver(event);
+  else if (deliverReaction) {
+    const reaction = normalizeReactionRoleDispatch(frame, checkpoint.sessionId, observedAt);
+    if (reaction) await deliverReaction(reaction);
+  }
   return { ...checkpoint, sequence };
 }

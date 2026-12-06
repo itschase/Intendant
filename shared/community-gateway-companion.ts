@@ -1,4 +1,5 @@
 import { consumeGatewayDispatch, type GatewayCheckpoint } from './community-gateway';
+import type { ReactionRoleEvent } from './reaction-role-events';
 import type { CommunityEvent } from './community-events';
 
 export interface GatewaySocket {
@@ -18,6 +19,7 @@ interface CompanionOptions {
   loadCheckpoint(signal: AbortSignal): Promise<GatewayCheckpoint | null>;
   saveCheckpoint(checkpoint: GatewayCheckpoint | null, signal: AbortSignal): Promise<void>;
   deliver(event: CommunityEvent, signal: AbortSignal): Promise<void>;
+  deliverReaction?(event: ReactionRoleEvent, signal: AbortSignal): Promise<void>;
   observeLiveDispatch?(type: 'GUILD_CREATE' | 'GUILD_DELETE' | 'MESSAGE_CREATE' | 'VOICE_STATE_UPDATE', data: unknown, observedAt: number): void;
   onDisconnect?(): void;
   report?(state: 'coverage_gap' | 'blocked' | 'reconnecting', reason: string): void;
@@ -266,7 +268,8 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
         while (queue.length && !attemptSignal.aborted) {
           const next = queue.shift()!;
           const committed = await consumeGatewayDispatch(next.frame, checkpoint,
-            (event) => options.deliver(event, attemptSignal), next.observedAt);
+            (event) => options.deliver(event, attemptSignal), next.observedAt,
+            options.deliverReaction && ((event) => options.deliverReaction!(event, attemptSignal)));
           if (committed !== checkpoint && !attemptSignal.aborted) {
             await options.saveCheckpoint(committed, attemptSignal);
             checkpoint = committed;

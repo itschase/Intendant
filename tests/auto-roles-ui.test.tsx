@@ -65,3 +65,32 @@ it('remembers and forgets a role for one member separately from Auto Roles', asy
   expect(await screen.findByText('No remembered roles on this page.')).toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('configures a reaction binding from a same-server message link and remembers it after reload', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const guildId = '140000000000000001', channel = '140000000000000002', message = '140000000000000003';
+  const role = '240000000000000001';
+  const props = { guildId, csrfToken: null, fixture: true,
+    roles: [{ id: role, name: 'Participation', manageability: 'manageable', isEveryone: false,
+      hasAdministrator: false, rawPermissions: '0', channelOverwrites: [] }] as AutoRoleOption[] };
+  const view = render(<AutoRolesCard {...props} />);
+  fireEvent.change(await screen.findByLabelText('Intendant message link'), {
+    target: { value: 'https://discord.com/channels/140000000000000049/' + channel + '/' + message },
+  });
+  fireEvent.change(screen.getByLabelText('Emoji or custom emoji ID'), { target: { value: '🎨' } });
+  fireEvent.change(screen.getByLabelText('Role to grant'), { target: { value: role } });
+  expect(screen.getByRole('button', { name: 'Save reaction rule' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Intendant message link'), {
+    target: { value: 'https://discord.com/channels/' + guildId + '/' + channel + '/' + message },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Save reaction rule' }));
+  expect(await screen.findByRole('link', { name: 'Open message ' + message })).toBeInTheDocument();
+  view.unmount();
+  render(<AutoRolesCard {...props} />);
+  const remove = await screen.findByRole('button', { name: 'Remove reaction rule 🎨 from ' + message });
+  fireEvent.click(remove);
+  expect(await screen.findByText('Rule removed. Existing roles were not changed.')).toBeInTheDocument();
+  expect(await screen.findByText('No reaction rules on this page.')).toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+});

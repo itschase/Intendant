@@ -1,3 +1,4 @@
+import { ReactionRolesCard } from './ReactionRolesCard';
 import { PersistentRolesCard } from './PersistentRolesCard';
 import { hasNeutralAutoRolePermissions } from '../../shared/auto-role-permissions';
 import { useEffect, useState } from 'react';
@@ -118,5 +119,6 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
       </>}
       {!!message && <p role="status" className="text-sm">{message}</p>}
     </CardContent>
-  </Card><PersistentRolesCard key={guildId} guildId={guildId} roles={roles} csrfToken={csrfToken} fixture={fixture} /></>;
+  </Card><PersistentRolesCard key={guildId} guildId={guildId} roles={roles} csrfToken={csrfToken} fixture={fixture} />
+    <ReactionRolesCard key={'reaction-' + guildId} guildId={guildId} roles={roles} csrfToken={csrfToken} fixture={fixture} /></>;
 }

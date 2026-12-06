@@ -10,7 +10,7 @@ export interface AutoRoleSettings { role_id: string; enabled: number; enabled_si
 export interface AutoRoleDiscord {
   /** Fetch fresh guild, all channels, bot and exact member; null means unavailable. */
   load(guildId: string, memberId: string): Promise<Pick<CommunityRoleAction, 'guild' | 'channels' | 'bot' | 'member'> | null>;
-  add(guildId: string, memberId: string, roleId: string, source?: JoinRoleSource): Promise<'accepted' | 'rejected' | 'uncertain' | 'throttled'>;
+  add(guildId: string, memberId: string, roleId: string, source?: JoinRoleSource | 'reaction'): Promise<'accepted' | 'rejected' | 'uncertain' | 'throttled'>;
   /** True only once a shared backoff is durably in place. */
   backedOff?(): Promise<boolean>;
 }

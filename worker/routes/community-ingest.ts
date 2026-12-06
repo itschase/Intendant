@@ -1,3 +1,5 @@
+import { isReactionRoleEvent } from '../../shared/reaction-role-events';
+import { applyReactionRoleEvent, reactionRoleWindowMs } from '../lib/reaction-roles';
 import { departureCorrelationMs } from '../../shared/announcement-events';
 import { communityEventKey, isCommunityEvent } from '../../shared/community-events';
 import {
@@ -55,6 +57,14 @@ export async function handleCommunityIngest(request: Request, env: Env, now = Da
     event = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(body));
   } catch {
     return new Response(null, { status: 400 });
+  }
+  if (event && typeof event === 'object' && 'type' in event && event.type === 'reaction_role') {
+    if (!isReactionRoleEvent(event) || event.guildId !== guild ||
+        event.observedAt > now + clockWindow) return new Response(null, { status: 400 });
+    if (env.COMMUNITY_REACTION_ROLES_ENABLED === 'true' && event.observedAt > now - reactionRoleWindowMs) {
+      await applyReactionRoleEvent(env.DB, event, now);
+    }
+    return new Response(null, { status: 204 });
   }
   // Activity envelopes share signature verification but never enter the member-event inbox.
   if (event && typeof event === 'object' && 'version' in event && event.version === 1 &&

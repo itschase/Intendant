@@ -15,6 +15,7 @@ const gatewayUrlPattern = /^wss:\/\/gateway(?:-[a-z0-9-]+)?\.discord\.gg\/?$/;
 // Guilds + Guild Members + Guild Moderation. No Message Content intent.
 const baseIntents = (1 << 0) | (1 << 1) | (1 << 2);
 const guildMessagesIntent = 1 << 9;
+const guildReactionsIntent = 1 << 10;
 const guildVoiceStatesIntent = 1 << 7;
 type HostsEnv = Record<string, string | undefined>;
 
@@ -47,8 +48,11 @@ export function readCommunityHostConfig(env: HostsEnv) {
   }
   const messageStats = statsScope(env.INTENDANT_MESSAGE_STATS_GUILDS ?? '');
   const voiceStats = statsScope(env.INTENDANT_VOICE_STATS_GUILDS ?? '');
-  return { endpoint: url.href, storage: resolve(storage), keys, messageStats, voiceStats,
-    intents: baseIntents | (messageStats.size ? guildMessagesIntent : 0) | (voiceStats.size ? guildVoiceStatesIntent : 0) };
+  const reactionGuilds = new Set((env.INTENDANT_REACTION_ROLE_GUILDS ?? '').split(/[,\s]+/).filter(Boolean));
+  if ([...reactionGuilds].some(id => !keys.has(id))) throw new Error('Reaction Role guilds must also have scoped intake keys.');
+  return { endpoint: url.href, storage: resolve(storage), keys, messageStats, voiceStats, reactionGuilds,
+    intents: baseIntents | (messageStats.size ? guildMessagesIntent : 0) | (voiceStats.size ? guildVoiceStatesIntent : 0) |
+      (reactionGuilds.size ? guildReactionsIntent : 0) };
 }
 
 export async function openSingleHostState(storage: string, intents = baseIntents) {
@@ -163,6 +167,9 @@ async function main() {
       },
       loadCheckpoint: () => state.load(), saveCheckpoint: checkpoint => state.save(checkpoint),
       deliver,
+      deliverReaction: config.reactionGuilds.size ? async (event, signal) => {
+        if (config.reactionGuilds.has(event.guildId)) await deliver(event, signal);
+      } : undefined,
       observeLiveDispatch: activity.length ? (type, data, at) => emit(activity.flatMap(collector => collector.observe(type, data, at))) : undefined,
       onDisconnect: () => activity.forEach(collector => collector.disconnect()),
       report: (kind, reason) => console.error(JSON.stringify({ kind, reason })),

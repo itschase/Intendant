@@ -3,14 +3,15 @@ import type { CommunityEvent } from '../../shared/community-events';
 import type { Env } from '../types';
 import { createAutoRoleDiscord } from './community-auto-role-discord';
 import { autoRoleReadyWindowMs, processAutoRoleJoin, type JoinRoleSource } from './community-auto-roles';
-import { discordRetryAfterSeconds, type FetchLike } from './discord-api';
+import type { FetchLike } from './discord-api';
+import { createRoleDeliveryGuard } from './role-delivery-guard';
 
 export async function runAutoRoleTick(env: Env, fetcher: FetchLike = fetch, now = Date.now()) {
   const auto = Number(env.COMMUNITY_AUTO_ROLES_ENABLED === 'true');
   const persistent = Number(env.COMMUNITY_PERSISTENT_ROLES_ENABLED === 'true');
   if (!auto && !persistent) return 0;
   const db = env.DB;
-  const backedOff = async () => Boolean(await db.prepare('SELECT 1 FROM auto_role_dispatch_backoff WHERE id = 1 AND resume_at > ?').bind(now).first());
+  const { fetcher: guardedFetch, backedOff, stopped } = createRoleDeliveryGuard(db, fetcher, now);
   if (await backedOff()) return 0;
 
   const { results } = await db.prepare(`WITH ready_join_events AS (
@@ -55,31 +56,10 @@ export async function runAutoRoleTick(env: Env, fetcher: FetchLike = fetch, now 
     GROUP BY j.guild_id, j.event_key, j.role_id, j.subject_id, j.observed_at, j.member_json, j.ready_at
     ORDER BY j.ready_at, j.guild_id, j.event_key, j.role_id LIMIT 4`).bind(now - autoRoleReadyWindowMs, now, now - communityInboxRetentionMs, auto, persistent)
     .all<{ guild_id: string; subject_id: string; observed_at: number; member_json: string; ready_at: number; role_id: string; source: JoinRoleSource }>();
-  let pause: Promise<unknown> | undefined;
-  const guardedFetch: FetchLike = async (input, init) => {
-    if (pause) {
-      await pause;
-      return new Response(null, { status: 429 });
-    }
-    const result = await fetcher(input, init);
-    if (result.status === 429) {
-      const persist = async () => {
-        // A concurrent read may discover a longer route or global limit.
-        const seconds = await discordRetryAfterSeconds(result);
-        const retryAt = now + 1000 * Math.max(60, seconds ?? 60);
-        await db.prepare(`INSERT INTO auto_role_dispatch_backoff (id, resume_at) VALUES (1, ?)
-          ON CONFLICT(id) DO UPDATE SET resume_at=MAX(resume_at,excluded.resume_at)`).bind(retryAt).run();
-      };
-      const priorPause = pause;
-      pause = Promise.all([priorPause, persist()]);
-      await pause;
-    }
-    return result;
-  };
   const discord = { ...createAutoRoleDiscord(env, guardedFetch), backedOff };
   let processed = 0;
   for (const row of results) {
-    if (pause || await backedOff()) break;
+    if (stopped() || await backedOff()) break;
     const member = JSON.parse(row.member_json) as CommunityEvent['member'];
     if (!member) continue;
     // The queue verified the corresponding screening update. Keep the canonical join, not the update, as the receipt key.
