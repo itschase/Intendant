@@ -89,6 +89,7 @@ import type { Env } from './types';
 
 export const communityAnnouncementCron = '* * * * *';
 export const communityMaintenanceCron = '17 * * * *';
+export const scheduledTasksCron = '*/5 * * * *';
 
 export interface WorkerHandlerDeps {
   fetcher?: FetchLike;
@@ -115,12 +116,19 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       await runScheduledTasks(env, fetcher);
     },
 
-    async fetch(request: Request, env: Env): Promise<Response> {
+    async fetch(
+      request: Request,
+      env: Env,
+      ctx?: { waitUntil(promise: Promise<unknown>): void },
+    ): Promise<Response> {
       const url = new URL(request.url);
       const { pathname } = url;
 
       if (pathname === communityIntakePath && request.method === 'POST') {
-        return handleCommunityIngest(request, env, deps.nowMs);
+        return handleCommunityIngest(request, env, deps.nowMs, {
+          waitUntil: ctx?.waitUntil ? (promise) => ctx.waitUntil(promise) : undefined,
+          fetcher,
+        });
       }
 
       const announcements = /^\/api\/guilds\/([^/]+)\/announcements$/.exec(pathname);

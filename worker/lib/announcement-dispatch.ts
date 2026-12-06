@@ -53,6 +53,14 @@ export async function dispatchGuildAnnouncements(
   }
   if (installation.hasAdministratorGrant !== true) return 0;
 
+  type GuildCounts = { approximate_member_count?: number; premium_subscription_count?: number } | null;
+  let countsPromise: Promise<GuildCounts> | undefined;
+  const getGuildCounts = () => countsPromise ??= fetcher('https://discord.com/api/v10/guilds/' + guildId + '?with_counts=true', {
+    headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, signal: AbortSignal.timeout(3000), redirect: 'error',
+  }).then((r) => r.ok ? r.json() as Promise<GuildCounts> : null).catch(() => null);
+  const templateBundles = new Map<string, Promise<Awaited<ReturnType<typeof getGuildTemplateAndRevision>>>>();
+  const inlineSnapshots = new Map<string, Promise<{ message_mode: EmbedMessageMode; payload_json: string; sample_vars_json: string } | null>>();
+
   let attempted = 0;
   for (const row of pending.results) {
     const isDm = row.channel_id === 'dm';
@@ -67,11 +75,21 @@ export async function dispatchGuildAnnouncements(
       : null;
     const allowed = destinationBlock === null;
     const inline = row.template_id===bannerInlineTemplateId(guildId);
-    const bundle = allowed && !inline ? await getGuildTemplateAndRevision(db, guildId, row.template_id, row.revision_id) : null;
+    const cacheKey = `${row.template_id}:${row.revision_id}`;
+    const bundle = allowed && !inline ? await (templateBundles.get(cacheKey) ?? (() => {
+      const lookup = getGuildTemplateAndRevision(db, guildId, row.template_id, row.revision_id);
+      templateBundles.set(cacheKey, lookup);
+      return lookup;
+    })()) : null;
     const revision = bundle?.revision;
-    const snapshot = allowed && inline ? await db.prepare(`SELECT message_mode, payload_json, sample_vars_json
+    const snapshot = allowed && inline ? await (inlineSnapshots.get(cacheKey) ?? (() => {
+      const lookup = db.prepare(`SELECT message_mode, payload_json, sample_vars_json
       FROM embed_template_revisions WHERE guild_id=? AND template_id=? AND id=?`)
-      .bind(guildId,row.template_id,row.revision_id).first<{message_mode:EmbedMessageMode;payload_json:string;sample_vars_json:string}>() : null;
+        .bind(guildId, row.template_id, row.revision_id)
+        .first<{ message_mode: EmbedMessageMode; payload_json: string; sample_vars_json: string }>();
+      inlineSnapshots.set(cacheKey, lookup);
+      return lookup;
+    })()) : null;
     let message:ReturnType<typeof parseAnnouncementMessage> = null;
     if (snapshot) try {
       const draft:unknown=JSON.parse(snapshot.payload_json);
@@ -87,9 +105,8 @@ export async function dispatchGuildAnnouncements(
     } catch { /* A missing or older event can still use generic artwork. */ }
     const kind = isBannerEvent(row.kind) ? row.kind : 'join';
     const serialized = (snapshot?.payload_json ?? (revision ? JSON.stringify(revision.payload) : '')) + (row.artwork_json ?? '');
-    const counts = allowed && /\{\s*(?:server\.(?:members|boosts)|membercount\b)/.test(serialized) ? await fetcher('https://discord.com/api/v10/guilds/'+guildId+'?with_counts=true',{
-      headers:{Authorization:'Bot '+env.DISCORD_BOT_TOKEN},signal:AbortSignal.timeout(3000),redirect:'error',
-    }).then(r=>r.ok?r.json() as Promise<{approximate_member_count?:number;premium_subscription_count?:number}>:null).catch(()=>null) : null;
+    const counts = allowed && /\{\s*(?:server\.(?:members|boosts)|membercount\b)/.test(serialized)
+      ? await getGuildCounts() : null;
     const observedAt=row.observed_at??now;
     const values = {...bannerVariables({memberId:row.subject_id,profile,guildId,guildName:context.guild.name,kind,title:row.name,
       at:observedAt,members:counts?.approximate_member_count,boosts:counts?.premium_subscription_count,fallbackName:memberName}),

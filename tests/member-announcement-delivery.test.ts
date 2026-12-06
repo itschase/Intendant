@@ -475,6 +475,83 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       { subject_id: member(2), status: 'failed', error_code: 'ANNOUNCEMENT_DM_CLOSED' },
     ]);
   });
-});
 
+  it('filters announcement_work by event kind, caches per-batch guild counts, stays idle with zero Discord calls, and avoids ambiguous double posts', async () => {
+    // Disable leave, boost, and ban so only Welcome is enabled.
+    await db.prepare("UPDATE announcement_rules SET enabled = 0 WHERE guild_id = ? AND id != 'announcement-join'")
+      .bind(guild).run();
+
+    // Idle tick with empty queues triggers zero Discord calls.
+    let discordCalls = 0;
+    const countingFetcher: FetchLike = async (input, init) => {
+      discordCalls += 1;
+      return fetcher(input, init);
+    };
+    await runAnnouncementTick(env, countingFetcher, start);
+    expect(discordCalls).toBe(0);
+
+    // An incoming member_leave must NOT create announcement_work when only Welcome is enabled.
+    await frame('GUILD_MEMBER_REMOVE', 1, 9, start);
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM announcement_work WHERE guild_id = ?')
+      .bind(guild).first('count')).toBe(0);
+
+    // Point Welcome template to {server.members} and enqueue 4 joins in one burst.
+    await db.prepare('UPDATE embed_template_revisions SET payload_json = ? WHERE guild_id = ?')
+      .bind(JSON.stringify(bannerPlainDraft('Welcome #{server.members}: {member.name}')), guild).run();
+    for (let index = 1; index <= 4; index++) {
+      await frame('GUILD_MEMBER_ADD', index + 1, index, start + index, { joined_at: rootTime, pending: false });
+    }
+
+    let withCountsCalls = 0;
+    const burstFetcher: FetchLike = async (input, init) => {
+      const url = String(input);
+      if (url.endsWith(`/guilds/${guild}?with_counts=true`)) {
+        withCountsCalls += 1;
+        return Response.json({ approximate_member_count: 142, premium_subscription_count: 7 });
+      }
+      return fetcher(input, init);
+    };
+    await runAnnouncementTick(env, burstFetcher, start + 5);
+    expect(withCountsCalls).toBe(1);
+    expect(posts.map((p) => p.content)).toEqual([
+      'Welcome #142: FixtureMember1',
+      'Welcome #142: FixtureMember2',
+      'Welcome #142: FixtureMember3',
+      'Welcome #142: FixtureMember4',
+    ]);
+
+    // Ambiguous outcome (socket/network failure on send) must never double-post on retry/tick.
+    await frame('GUILD_MEMBER_ADD', 10, 10, start + 10, { joined_at: rootTime, pending: false });
+    let ambiguousPosts = 0;
+    await runAnnouncementTick(env, async (input, init) => {
+      const u = new URL(String(input));
+      if (init?.method === 'POST' && u.pathname.endsWith('/messages')) {
+        ambiguousPosts += 1;
+        throw new Error('upstream connection reset after partial write');
+      }
+      return fetcher(input, init);
+    }, start + 10);
+    await runAnnouncementTick(env, countingFetcher, start + 11);
+    expect(ambiguousPosts).toBe(1);
+    expect(discordCalls).toBe(0);
+    expect(await db.prepare('SELECT status FROM announcement_deliveries WHERE guild_id = ? AND subject_id = ?')
+      .bind(guild, member(10)).first()).toEqual({ status: 'ambiguous' });
+
+    // Verify D1 query plans for hot tick queries use indexes instead of full scans.
+    const workPlan = await db.prepare(`EXPLAIN QUERY PLAN SELECT w.guild_id, w.event_key, w.subject_id
+      FROM announcement_work w JOIN community_event_intake i ON i.guild_id = w.guild_id AND i.enabled = 1
+      WHERE w.due_at <= ? AND w.guild_id IN (?) ORDER BY w.due_at LIMIT 20`).bind(start + 11, guild).all();
+    const pendingPlan = await db.prepare(`EXPLAIN QUERY PLAN SELECT d.guild_id FROM announcement_deliveries d
+      JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
+      JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1 AND r.id = 'announcement-' || r.kind
+      WHERE d.status = 'pending' AND d.next_attempt_at <= ? AND d.queued_at >= ? AND d.guild_id IN (?)
+      AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
+      GROUP BY d.guild_id ORDER BY MIN(d.queued_at) LIMIT 3`)
+      .bind(start + 11, start - 300_000, guild, start + 11).all();
+    const explainText = JSON.stringify([workPlan.results, pendingPlan.results]);
+    expect(explainText).toContain('USING');
+    expect(explainText).not.toContain('SCAN w');
+    expect(explainText).not.toContain('SCAN d');
+  });
+});
 

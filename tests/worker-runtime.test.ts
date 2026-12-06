@@ -8,7 +8,7 @@ import path from 'node:path';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { persistCommunityMemberEvent } from '../worker/routes/community-ingest';
-import { communityAnnouncementCron, communityMaintenanceCron, createWorkerHandler } from '../worker/index';
+import { communityAnnouncementCron, communityMaintenanceCron, createWorkerHandler, scheduledTasksCron } from '../worker/index';
 import { communityInboxRetentionMs, deriveCommunityGuildKey, signCommunityEvent } from '../shared/community-ingest-auth';
 import { createCommunityIntakeDelivery } from '../shared/community-gateway-adapters';
 import { runGatewayCompanion } from '../shared/community-gateway-companion';
@@ -1557,6 +1557,99 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(await db.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(ALDER_ID).first()).toBeNull();
     expect(wakeForEnabledRule).not.toHaveBeenCalled();
     expect(await db.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(BIRCH_ID).first()).toBeNull();
+  });
+
+  it('activates external intake on announcement save and promptly delivers Welcome, Boost, and Ban via waitUntil without cron or DOs', async () => {
+    const owner = await signInUser('code-user-a');
+    const root = 'fixture-external-waituntil-root-secret';
+    const base = 'https://staging.example.workers.dev';
+    const ownerHeaders = {
+      Cookie: owner.sessionCookie, Origin: base, 'X-CSRF-Token': owner.csrfToken, 'Content-Type': 'application/json',
+    };
+    const channel = `${ALDER_ID.slice(0, 15)}901`;
+    const wakeForEnabledRule = vi.fn(async () => {});
+    const receiver = { getByName: vi.fn(() => ({ wakeForEnabledRule })) } as unknown as Env['ANNOUNCEMENT_GATEWAY'];
+    const fetcher: FetchLike = async (input, init) => {
+      const response = await mockFetcher(input, init);
+      if (!String(input).endsWith(`/guilds/${ALDER_ID}/channels`) || !response.ok) return response;
+      const channels = await response.json() as Array<{ id: string }>;
+      return Response.json(channels.map((entry) => entry.id === channel
+        ? { ...entry, permission_overwrites: [{ id: ALDER_ID, type: 0, allow: '0', deny: '1024' }] }
+        : entry));
+    };
+    const handler = createWorkerHandler({ fetcher, nowMs });
+    const activeEnv: Env = {
+      ...env,
+      ANNOUNCEMENT_GATEWAY: receiver,
+      COMMUNITY_INGEST_ROOT: root,
+      COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true',
+      COMMUNITY_GATEWAY_GUILD_ID: ALDER_ID,
+    };
+
+    for (const [kind, label] of [['join', 'Welcome'], ['leave', 'Goodbye'], ['boost', 'Boost'], ['ban', 'Ban']] as const) {
+      const saved = await handler.fetch(new Request(`${base}/api/guilds/${ALDER_ID}/announcements`, {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          defaultEvent: true,
+          kind,
+          name: label,
+          channelId: channel,
+          enabled: true,
+          waitForScreening: true,
+          message: { mode: 'plain', draft: { content: `${label} {member.name}`, embeds: [], linkButtons: [], attachments: [], componentsV2: [] } },
+        }),
+      }), activeEnv);
+      expect(saved.status).toBe(201);
+    }
+
+    // Intake was enabled automatically, and the DO stub was never called.
+    expect(await db.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(ALDER_ID).first())
+      .toEqual({ enabled: 1 });
+    expect(wakeForEnabledRule).not.toHaveBeenCalled();
+
+    const eventNow = Date.now() + 1000;
+    const waitTasks: Promise<unknown>[] = [];
+    const ctx = {
+      waitUntil(promise: Promise<unknown>) {
+        waitTasks.push(promise);
+      },
+    };
+    const key = await deriveCommunityGuildKey(root, ALDER_ID);
+    const joinedAt = new Date(eventNow).toISOString();
+    const ingestHandler = createWorkerHandler({ fetcher, nowMs: eventNow });
+
+    async function sendSigned(type: string, sequence: number, subject: number, fields: Record<string, unknown> = {}) {
+      const event = normalizeCommunityDispatch({
+        op: 0, t: type, s: sequence,
+        d: { guild_id: ALDER_ID, user: { id: String(910000000000000000n + BigInt(subject)), username: 'Member' + subject }, ...fields },
+      }, 'external-host-session', eventNow)!;
+      const signed = await signCommunityEvent(event, key, eventNow);
+      const response = await ingestHandler.fetch(new Request(`${base}/api/internal/community/events`, {
+        ...signed, method: 'POST',
+      }), activeEnv, ctx);
+      expect(response.status).toBe(204);
+    }
+
+    // Immediate events (Welcome, Boost, Ban) dispatch via waitUntil without cron.
+    await sendSigned('GUILD_MEMBER_ADD', 1, 1, { joined_at: joinedAt, pending: false });
+    await sendSigned('GUILD_MEMBER_UPDATE', 2, 2, { joined_at: joinedAt, premium_since: joinedAt });
+    await sendSigned('GUILD_BAN_ADD', 3, 3);
+    // Ordinary leave stays held for 30s and does NOT wake premature dispatch.
+    await sendSigned('GUILD_MEMBER_REMOVE', 4, 4);
+    expect(waitTasks).toHaveLength(3);
+    await Promise.all(waitTasks);
+    expect(channelMessagePostCount).toBe(3);
+
+    // Recovery cron flushes the held leave once the 30s window elapses, and scheduledTasksCron runs non-announcement jobs cleanly.
+    const laterHandler = createWorkerHandler({ fetcher, nowMs: eventNow + 31_000 });
+    await laterHandler.scheduled({ cron: communityAnnouncementCron }, activeEnv);
+    expect(channelMessagePostCount).toBe(4);
+    await laterHandler.scheduled({ cron: scheduledTasksCron }, { ...activeEnv, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'false' });
+    const rows = (await db.prepare('SELECT rule_id, status, discord_message_id FROM announcement_deliveries WHERE guild_id = ? ORDER BY rule_id')
+      .bind(ALDER_ID).all()).results;
+    expect(rows).toHaveLength(4);
+    expect(rows.every((r) => r.status === 'sent' && typeof r.discord_message_id === 'string')).toBe(true);
   });
 
   it('rejects OAuth state replay, missing nonce binding, CSRF tampering, and revoked sessions', async () => {

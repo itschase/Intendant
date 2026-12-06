@@ -6,13 +6,26 @@ import {
   communityClockWindowMs as clockWindow, communityInboxRetentionMs as retention,
   deriveCommunityGuildKey, verifyCommunitySignature,
 } from '../../shared/community-ingest-auth';
-import { isManagedAnnouncementGuild } from '../lib/announcement-scope';
+import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild } from '../lib/announcement-scope';
+import { createAnnouncementDispatchWake } from '../lib/announcement-dispatch-wake';
+import { runAnnouncementTick } from '../lib/announcement-tick';
+import type { FetchLike } from '../lib/discord-api';
 import { retirePersistentRolesForBan } from '../lib/persistent-role-enrollments';
 import { collectMembershipStats } from '../lib/community-stats';
 import { ingestActivityMinute, validActivityMinute, type ActivityMinute } from '../lib/stats-activity';
 import type { Env } from '../types';
 
-export async function handleCommunityIngest(request: Request, env: Env, now = Date.now()): Promise<Response> {
+export interface CommunityIngestOptions {
+  waitUntil?: (promise: Promise<unknown>) => void;
+  fetcher?: FetchLike;
+}
+
+export async function handleCommunityIngest(
+  request: Request,
+  env: Env,
+  now = Date.now(),
+  options: CommunityIngestOptions = {},
+): Promise<Response> {
   const keyring = [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT].filter(
     (key): key is string => typeof key === 'string' && key.length >= 32,
   );
@@ -79,14 +92,39 @@ export async function handleCommunityIngest(request: Request, env: Env, now = Da
   if (!isCommunityEvent(event) || event.guildId !== guild || event.observedAt > now + clockWindow ||
       event.observedAt <= now - retention) return new Response(null, { status: 400 });
 
-  await persistCommunityMemberEvent(env, event, now);
+  const persisted = await persistCommunityMemberEvent(env, event, now);
+  if (
+    options.waitUntil &&
+    persisted.workCreated &&
+    persisted.dueAt <= now &&
+    env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' &&
+    hasExternalAnnouncementReceiver(env) &&
+    isManagedAnnouncementGuild(env, event.guildId)
+  ) {
+    const requestDispatch = createAnnouncementDispatchWake(() => runAnnouncementTick(env, options.fetcher, now));
+    options.waitUntil(requestDispatch().catch(() => {}));
+  }
   return new Response(null, { status: 204 });
 }
 
-/** Internal Gateway callers are already bound to explicitly allowed guilds. */
-export async function persistCommunityMemberEvent(env: Env, event: CommunityEvent, now: number, announcementOnly = false): Promise<void> {
+export interface PersistedCommunityEventResult {
+  inboxInserted: boolean;
+  workCreated: boolean;
+  dueAt: number;
+}
+
+/** Internal callers are already bound to explicitly allowed guilds. */
+export async function persistCommunityMemberEvent(
+  env: Env,
+  event: CommunityEvent,
+  now: number,
+  announcementOnly = false,
+): Promise<PersistedCommunityEventResult> {
   const guild = event.guildId;
-  if (announcementOnly && !isManagedAnnouncementGuild(env, guild)) return;
+  const dueAt = Math.max(now, event.observedAt + (event.kind === 'member_leave' ? departureCorrelationMs : 0));
+  if (announcementOnly && !isManagedAnnouncementGuild(env, guild)) {
+    return { inboxInserted: false, workCreated: false, dueAt };
+  }
   // Persist only the validated member fields. This inbox never issues Discord writes.
   const member = event.member || event.profile || event.replayed ? {
     profile: event.profile,
@@ -95,7 +133,7 @@ export async function persistCommunityMemberEvent(env: Env, event: CommunityEven
     premiumSince: event.member?.premiumSince, boostKnown: event.member?.boostKnown,
   } : null;
   const eventKey = communityEventKey(event);
-  await env.DB.batch([
+  const results = await env.DB.batch([
     env.DB.prepare(`INSERT INTO community_event_inbox
       (guild_id, event_key, kind, subject_id, observed_at, received_at, member_json)
       SELECT guild_id, ?, ?, ?, ?, ?, ? FROM community_event_intake WHERE guild_id = ? AND enabled = 1
@@ -104,13 +142,29 @@ export async function persistCommunityMemberEvent(env: Env, event: CommunityEven
     env.DB.prepare(`INSERT INTO announcement_work (guild_id, event_key, subject_id, due_at)
       SELECT guild_id, event_key, subject_id, ? FROM community_event_inbox
       WHERE guild_id = ? AND event_key = ? AND changes() = 1
-        AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND enabled = 1 AND id = 'announcement-' || kind)
+        AND EXISTS (
+          SELECT 1 FROM announcement_rules r
+          WHERE r.guild_id = ? AND r.enabled = 1 AND (
+            (community_event_inbox.kind = 'member_join' AND r.id = 'announcement-join')
+            OR (community_event_inbox.kind = 'member_leave' AND r.id = 'announcement-leave')
+            OR (community_event_inbox.kind = 'ban_add' AND r.id = 'announcement-ban')
+            OR (community_event_inbox.kind = 'member_update' AND (
+              r.id = 'announcement-boost'
+              OR (r.id = 'announcement-join' AND r.wait_for_screening = 1)
+            ))
+          )
+        )
       ON CONFLICT(guild_id, event_key) DO NOTHING`)
-      .bind(Math.max(now, event.observedAt + (event.kind === 'member_leave' ? departureCorrelationMs : 0)), guild, eventKey, guild),
+      .bind(dueAt, guild, eventKey, guild),
     ...(!announcementOnly && event.kind === 'ban_add' ? [retirePersistentRolesForBan(env.DB, guild, event.subjectId, eventKey, event.observedAt)] : []),
     env.DB.prepare(`DELETE FROM community_event_inbox WHERE guild_id = ? AND event_key IN (
       SELECT event_key FROM community_event_inbox WHERE guild_id = ? AND received_at <= ? LIMIT 100
     )`).bind(guild, guild, now - retention),
   ]);
   if (!announcementOnly) await collectMembershipStats(env.DB, event, now, true);
+  return {
+    inboxInserted: (results[0]?.meta.changes ?? 0) === 1,
+    workCreated: (results[1]?.meta.changes ?? 0) === 1,
+    dueAt,
+  };
 }

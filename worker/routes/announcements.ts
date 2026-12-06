@@ -9,7 +9,7 @@ import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import { resolveWorkerAppOrigin } from '../lib/publisher';
 import { explicitlyHidesChannelFromEveryone } from '../lib/roles';
-import { hasExternalAnnouncementReceiver, parseManagedAnnouncementScope } from '../lib/announcement-scope';
+import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild, parseManagedAnnouncementScope } from '../lib/announcement-scope';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
@@ -40,6 +40,18 @@ function readAnnouncementDeliveryStatus(env: Env, guildId: string, intakeEnabled
     : !scope.guildIds.has(guildId) ? 'outside_managed_guild' : null;
   return { intakeEnabled, receiverConfigured, receiverMode: receiverConfigured ? 'external' : 'none',
     dispatchEnabled: dispatchBlockReason === null, dispatchBlockReason };
+}
+
+async function activateExternalAnnouncementIntake(env: Env, guildId: string) {
+  if (
+    env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' ||
+    !hasExternalAnnouncementReceiver(env) ||
+    !isManagedAnnouncementGuild(env, guildId)
+  ) {
+    return;
+  }
+  await env.DB.prepare(`INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)
+    ON CONFLICT(guild_id) DO UPDATE SET enabled = 1 WHERE enabled = 0`).bind(guildId).run();
 }
 
 export async function handleAnnouncements(request: Request, env: Env, guildId: string, fetcher: FetchLike) {
@@ -196,6 +208,9 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const access=computeBotChannelCapabilities({channel,guild:live.guild,botMember:live.botMember});
     if(!access.canSend||(saved.artwork_json&&!access.canAttach))return errorResponse(403,'Intendant cannot deliver to this channel.','DESTINATION_DENIED');
     await env.DB.prepare('UPDATE announcement_rules SET enabled=1,published_by=? WHERE guild_id=? AND id=?').bind(auth.session.user_id,guildId,ruleId).run();
+    if (isBannerEvent(saved.kind) && ruleId === defaultBannerRuleId(saved.kind)) {
+      await activateExternalAnnouncementIntake(env, guildId);
+    }
     return new Response(null,{status:204});
   }
   if (editing && data.enabled === false && (data.toggleOnly===true || !data.kind)) {
@@ -288,6 +303,9 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
         WHERE guild_id = ? AND rule_id = ? AND status = 'pending' AND changes() = 1`).bind(guildId, ruleId),
     ]);
     if (results[inlineStatements.length].meta.changes !== 1) return errorResponse(404, 'Announcement settings not found.', 'RULE_NOT_FOUND');
+    if (nextEnabled && ruleId === defaultBannerRuleId(kind)) {
+      await activateExternalAnnouncementIntake(env, guildId);
+    }
     return jsonResponse({ id: ruleId });
   }
   const id = data.defaultEvent===true ? defaultBannerRuleId(kind) : crypto.randomUUID();
@@ -299,6 +317,9 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(guildId, id, name, kind, Number(data.enabled === true), Number(data.waitForScreening !== false), dmEnabled, channelId,
       templateId, revisionId, auth.session.user_id, now, artwork ? JSON.stringify(artwork) : null)]);
+  if (data.enabled === true && id === defaultBannerRuleId(kind)) {
+    await activateExternalAnnouncementIntake(env, guildId);
+  }
   return jsonResponse({ id }, { status: 201 });
 }
 
