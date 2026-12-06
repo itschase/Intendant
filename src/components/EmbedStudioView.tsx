@@ -1,5 +1,5 @@
 import { PaletteLibrary } from '@/components/PaletteLibrary';
-import { useMemo, useState, type ChangeEvent } from 'react';
+import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
   IconArchive as Archive,
@@ -333,6 +333,9 @@ function EmbedStudioBody({
     },
   );
   const [changeNote, setChangeNote] = useState('');
+  const [pendingDraftRevision, setPendingDraftRevision] = useState<EmbedTemplateRecord['revisions'][number] | null>(null);
+  const [loadedRevisionVersion, setLoadedRevisionVersion] = useState<number | null>(null);
+  const revisionLoadTrigger = useRef<HTMLButtonElement>(null);
 
   // Publishing controls state
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
@@ -577,6 +580,28 @@ function EmbedStudioBody({
       return { ...prev, componentsV2: list };
     });
   };
+
+  function loadRevisionDraft(revision: EmbedTemplateRecord['revisions'][number]) {
+    setMessageMode(revision.messageMode);
+    setDraftPayload(revision.payload);
+    setSampleVars(revision.sampleVars);
+    setLoadedRevisionVersion(revision.version);
+    setPendingDraftRevision(null);
+  }
+
+  function requestRevisionDraft(revision: EmbedTemplateRecord['revisions'][number], trigger: HTMLButtonElement) {
+    const matchesEditor = (mode: EmbedMessageMode, payload: EmbedMessageDraft, vars: TemplateSampleVariables) =>
+      mode === messageMode &&
+      JSON.stringify(payload) === JSON.stringify(draftPayload) &&
+      JSON.stringify(vars) === JSON.stringify(sampleVars);
+    const hasUnsavedContent = activeTemplate && !matchesEditor(activeTemplate.messageMode, activeTemplate.draftPayload, activeTemplate.draftSampleVars);
+    if (hasUnsavedContent && !matchesEditor(revision.messageMode, revision.payload, revision.sampleVars)) {
+      revisionLoadTrigger.current = trigger;
+      setPendingDraftRevision(revision);
+      return;
+    }
+    loadRevisionDraft(revision);
+  }
 
   const handleSaveDraft = async () => {
     if (!activeTemplate) return;
@@ -1799,6 +1824,11 @@ function EmbedStudioBody({
                   </TabsContent>
 
                   <TabsContent value="revisions" className="mt-4 space-y-3">
+                    {loadedRevisionVersion !== null && (
+                      <p role="status" className="text-sm text-muted-foreground">
+                        Revision v{loadedRevisionVersion} loaded into the editor. Nothing was saved or published.
+                      </p>
+                    )}
                     {activeTemplate.revisions.length === 0 ? (
                       <p className="text-sm text-muted-foreground">
                         No published revisions yet. Publish revision #1 below before scheduling or automating alerts.
@@ -1824,11 +1854,7 @@ function EmbedStudioBody({
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() => {
-                              setMessageMode(rev.messageMode);
-                              setDraftPayload(rev.payload);
-                              setSampleVars(rev.sampleVars);
-                            }}
+                            onClick={(event) => requestRevisionDraft(rev, event.currentTarget)}
                           >
                             Load into editor
                           </Button>
@@ -2574,6 +2600,27 @@ function EmbedStudioBody({
           });
         }}
       />
+
+      <AlertDialog open={pendingDraftRevision !== null} onOpenChange={(open) => { if (!open) setPendingDraftRevision(null); }}>
+        <AlertDialogContent onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          revisionLoadTrigger.current?.focus();
+        }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Replace unsaved message edits?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Loading revision v{pendingDraftRevision?.version} replaces the editor’s message, format, and sample variables.
+              It does not save the draft or post to Discord.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (pendingDraftRevision) loadRevisionDraft(pendingDraftRevision); }}>
+              Replace with revision
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmLivePublishOpen} onOpenChange={setConfirmLivePublishOpen}>
         <AlertDialogContent>
