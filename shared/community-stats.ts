@@ -48,7 +48,14 @@ export interface StatsCounterBinding {
   expectedName: string;
   nextAttemptAt: number;
   outcome: 'ready' | 'pending' | 'uncertain';
+  refreshDueAt?: number | null;
+  refreshIntervalMinutes?: number | null;
+  refreshError?: string | null;
+  refreshAvailable?: boolean;
 }
+
+export const counterIntervalMin = 15;
+export const counterIntervalMax = 1440;
 
 export const statsCounterTokens = ['{count}', '{online}', '{boosts}'] as const;
 export const statsCounterTemplateMax = 160;

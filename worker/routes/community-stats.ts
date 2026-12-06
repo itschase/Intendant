@@ -1,3 +1,4 @@
+import { configureCounterRefresh } from '../lib/stats-counter-refresh';
 import { purgeMembershipStats, readMembershipStats, setMembershipStatsEnabled } from '../lib/community-stats';
 import type { FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
@@ -28,9 +29,13 @@ export async function handleCommunityStats(request: Request, env: Env, guildId: 
     const counterRequest = query.get('counter');
     if (counterRequest === '1' || counterRequest === 'all') {
       const statement = env.DB.prepare(`SELECT channel_id AS channelId, template, expected_name AS expectedName,
-        next_attempt_at AS nextAttemptAt, outcome FROM community_stats_counters WHERE guild_id = ?
-        ORDER BY channel_id`).bind(guildId);
-      return jsonResponse(counterRequest === 'all' ? (await statement.all()).results : await statement.first());
+        next_attempt_at AS nextAttemptAt, outcome, refresh_due_at AS refreshDueAt,
+        refresh_interval_minutes AS refreshIntervalMinutes, refresh_error AS refreshError
+        FROM community_stats_counters WHERE guild_id = ? ORDER BY channel_id`).bind(guildId);
+      const available = (row: Record<string, unknown>) => ({ ...row, refreshAvailable: env.COMMUNITY_COUNTER_REFRESH_ENABLED === 'true' });
+      if (counterRequest === 'all') return jsonResponse((await statement.all<Record<string, unknown>>()).results.map(available));
+      const first = await statement.first<Record<string, unknown>>();
+      return jsonResponse(first ? available(first) : null);
     }
     const days = query.has('days') ? Number(query.get('days')) : 7;
     if (!Number.isInteger(days) || days < 1 || days > 90) {
@@ -76,6 +81,20 @@ export async function handleCommunityStats(request: Request, env: Env, guildId: 
 
   const ensureParent = () => ensureGuildParentRow(env.DB, guildId, access.guild.name,
     access.guild.icon ?? null, new Date(now).toISOString());
+  if ('action' in raw && raw.action === 'scheduleCounter') {
+    const id = 'channelId' in raw ? raw.channelId : null;
+    const minutes = 'minutes' in raw ? raw.minutes : undefined;
+    if (typeof id !== 'string' || (typeof minutes !== 'number' && minutes !== null)) {
+      return errorResponse(400, 'Choose a saved channel and a refresh interval.', 'INVALID_COUNTER_SCHEDULE');
+    }
+    try {
+      await configureCounterRefresh(env.DB, guildId, id, auth.session.user_id, minutes, now);
+      return new Response(null, { status: 204 });
+    } catch (error) {
+      if (error instanceof StatsCounterError) return errorResponse(error.status, error.message, 'COUNTER_SCHEDULE_UNAVAILABLE');
+      throw error;
+    }
+  }
   if ('action' in raw && raw.action === 'detachCounter') {
     if (!('channelId' in raw) || typeof raw.channelId !== 'string' || !isValidSnowflake(raw.channelId)) {
       return errorResponse(400, 'Choose a saved channel.', 'INVALID_COUNTER');

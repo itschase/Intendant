@@ -8,6 +8,7 @@ export interface CommunityStatsClient {
   setExclusions(guildId: string, excludedChannels: string[]): Promise<void>;
   purge(guildId: string): Promise<void>;
   readCounters(guildId: string): Promise<StatsCounterBinding[]>;
+  scheduleCounter(guildId: string, channelId: string, minutes: number | null): Promise<void>;
   detachCounter(guildId: string, channelId: string): Promise<void>;
   previewCounter(guildId: string, channelId: string, template: string): Promise<CounterPreview>;
   applyCounter(guildId: string, template: string, preview: CounterPreview): Promise<void>;
@@ -32,6 +33,7 @@ export function createCommunityStatsClient(csrfToken: () => string | null): Comm
     purge: async (guildId) => { await write(guildId, 'DELETE', { confirmGuildId: guildId }); },
     readCounters: (guildId) => readGuildWithRetry(`${path(guildId)}?counter=all`,
       (response) => response.json() as Promise<StatsCounterBinding[]>),
+    scheduleCounter: async (guildId, channelId, minutes) => { await write(guildId, 'PATCH', { action: 'scheduleCounter', channelId, minutes }); },
     detachCounter: async (guildId, channelId) => { await write(guildId, 'PATCH', { action: 'detachCounter', channelId }); },
     previewCounter: async (guildId, channelId, template) => {
       const result = await write(guildId, 'PATCH', { action: 'previewCounter', channelId, template });
@@ -68,6 +70,12 @@ export function createFixtureCommunityStatsClient(): CommunityStatsClient {
     async setExclusions(id, channels) { exclusions.set(id, [...channels]); },
     async purge(id) { metrics.delete(id); exclusions.delete(id); },
     async readCounters(id) { return [...(bindings.get(id)?.values() ?? [])]; },
+    async scheduleCounter(id, channelId, minutes) {
+      const binding = bindings.get(id)?.get(channelId);
+      if (!binding) throw new Error('Save a counter before configuring a refresh.');
+      Object.assign(binding, { refreshIntervalMinutes: minutes, refreshDueAt: minutes ? Date.now() + minutes * 60_000 : null,
+        refreshError: null, refreshAvailable: false });
+    },
     async detachCounter(id, channelId) { bindings.get(id)?.delete(channelId); },
     async previewCounter(id, channelId, template) {
       if (!/^\d{17,20}$/.test(channelId) || !isCounterNameTemplate(template)) throw new Error('Enter a channel ID and use {count}, {online}, or {boosts} in the name.');
@@ -76,7 +84,7 @@ export function createFixtureCommunityStatsClient(): CommunityStatsClient {
     },
     async applyCounter(id, template, preview) {
       const current = bindings.get(id) ?? new Map<string, StatsCounterBinding>();
-      current.set(preview.channelId, { channelId: preview.channelId, template, expectedName: preview.proposedName,
+      current.set(preview.channelId, { ...current.get(preview.channelId), channelId: preview.channelId, template, expectedName: preview.proposedName,
         nextAttemptAt: Date.now(), outcome: 'ready' });
       bindings.set(id, current);
     },

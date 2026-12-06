@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { statsCounterTemplateMax, type CounterPreview, type StatsCounterBinding } from '../../shared/community-stats';
+import { counterIntervalMax, counterIntervalMin, statsCounterTemplateMax, type CounterPreview, type StatsCounterBinding } from '../../shared/community-stats';
 import type { CommunityStatsClient } from '@/lib/community-stats-client';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -24,6 +24,8 @@ function CounterWorkspace({ guildId, client }: Props) {
   const [working, setWorking] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [scheduling, setScheduling] = useState<string>();
+  const [interval, setInterval] = useState('60');
   const [detaching, setDetaching] = useState<string>();
   useEffect(() => {
     let active = true;
@@ -71,6 +73,19 @@ function CounterWorkspace({ guildId, client }: Props) {
     } finally { setWorking(false); }
   }
 
+  async function schedule(id: string, minutes: number | null) {
+    setWorking(true); setStatus(''); setError('');
+    try {
+      await client.scheduleCounter(guildId, id, minutes);
+      setScheduling(undefined);
+      setStatus(minutes === null ? 'Automatic refresh turned off. The Discord name is unchanged.' :
+        'Refresh schedule saved. No rename was sent.');
+      refresh(value => value + 1);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Could not save the schedule.');
+    } finally { setWorking(false); }
+  }
+
   return <section className="flex flex-col gap-4">
     <header><h1 className="text-xl font-semibold">Statistics Channels</h1>
       <p className="text-sm text-muted-foreground">Show Discord’s approximate member count in a dedicated public voice channel.</p></header>
@@ -82,7 +97,7 @@ function CounterWorkspace({ guildId, client }: Props) {
     {current && !current.error && <Card>
       <CardHeader>
         <CardTitle>Counter configuration</CardTitle>
-        <CardDescription>Create the channel in Discord with View Channel allowed and Connect denied for @everyone, with no other overrides. Use the preview to apply each update.</CardDescription>
+        <CardDescription>Create the channel in Discord with View Channel allowed and Connect denied for @everyone, with no other overrides. Preview and confirm the first name, then optionally set a refresh schedule.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {Boolean(current.bindings?.length) && <ul aria-label="Saved statistics channels" className="grid gap-3">
@@ -90,17 +105,37 @@ function CounterWorkspace({ guildId, client }: Props) {
             <div className="min-w-0 break-words text-sm">
               <p className="font-medium">{binding.expectedName}</p>
               <p className="break-all font-mono text-xs text-muted-foreground">{binding.channelId}</p>
+              {binding.refreshIntervalMinutes && <p className="text-muted-foreground">
+                {binding.refreshDueAt && binding.refreshAvailable ? 'Refreshes every ' + binding.refreshIntervalMinutes + ' minutes' :
+                  binding.refreshDueAt ? 'Refresh saved, delivery paused' : 'Automatic refresh paused'}
+              </p>}
+              {binding.refreshError && <p className="text-muted-foreground">{binding.refreshError}</p>}
               {binding.outcome !== 'ready' && <p className="text-muted-foreground">Last rename unconfirmed. Preview the live channel before trying again.</p>}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" disabled={working} onClick={() => {
                 setChannel(binding.channelId); setName(binding.template); setPreview(undefined); setDetaching(undefined);
               }}>Edit</Button>
+              <Button size="sm" variant="outline" disabled={working} onClick={() => {
+                setScheduling(scheduling === binding.channelId ? undefined : binding.channelId);
+                setInterval(String(binding.refreshIntervalMinutes ?? 60)); setDetaching(undefined);
+              }}>Automatic refresh</Button>
               {detaching === binding.channelId ? <>
                 <Button size="sm" variant="destructive" disabled={working} onClick={() => void detach(binding.channelId)}>Remove binding</Button>
                 <Button size="sm" variant="ghost" disabled={working} onClick={() => setDetaching(undefined)}>Cancel</Button>
               </> : <Button size="sm" variant="ghost" disabled={working} onClick={() => setDetaching(binding.channelId)}>Remove</Button>}
             </div>
+            {scheduling === binding.channelId && <div className="flex w-full flex-wrap items-end gap-2">
+              <label className="grid gap-1 text-sm">Refresh interval (minutes)
+                <Input type="number" min={counterIntervalMin} max={counterIntervalMax} step={1} value={interval}
+                  disabled={working} onChange={event => setInterval(event.target.value)} />
+              </label>
+              <Button size="sm" disabled={working || binding.outcome !== 'ready' || !Number.isInteger(Number(interval)) ||
+                Number(interval) < counterIntervalMin || Number(interval) > counterIntervalMax}
+                onClick={() => void schedule(binding.channelId, Number(interval))}>Save schedule</Button>
+              {!!binding.refreshIntervalMinutes && <Button size="sm" variant="outline" disabled={working}
+                onClick={() => void schedule(binding.channelId, null)}>Turn off refresh</Button>}
+            </div>}
           </li>)}
         </ul>}
         {channel && <Button className="self-start" size="sm" variant="ghost" disabled={working}

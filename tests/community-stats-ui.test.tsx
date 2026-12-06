@@ -19,7 +19,7 @@ function mockClient(): CommunityStatsClient {
   return {
     read: vi.fn().mockResolvedValue(stats), setEnabled: vi.fn().mockResolvedValue(undefined),
     setExclusions: vi.fn().mockResolvedValue(undefined), purge: vi.fn().mockResolvedValue(undefined),
-    readCounters: vi.fn().mockResolvedValue([]), detachCounter: vi.fn().mockResolvedValue(undefined),
+    scheduleCounter: vi.fn().mockResolvedValue(undefined), readCounters: vi.fn().mockResolvedValue([]), detachCounter: vi.fn().mockResolvedValue(undefined),
     previewCounter: vi.fn(), applyCounter: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -75,4 +75,20 @@ describe('Stats workspaces', () => {
     expect(client.applyCounter).not.toHaveBeenCalled();
   });
 
+});
+
+it('saves a counter schedule separately from a Discord rename', async () => {
+  const client = mockClient();
+  const channelId = '170000000000000005';
+  vi.mocked(client.readCounters).mockResolvedValue([{ channelId, template: 'Members: {count}', expectedName: 'Members: 123',
+    nextAttemptAt: 0, outcome: 'ready', refreshAvailable: false }]);
+  render(<StatisticsChannelsView guildId={guildId} client={client} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Automatic refresh' }));
+  fireEvent.change(screen.getByLabelText('Refresh interval (minutes)'), { target: { value: '14' } });
+  expect(screen.getByRole('button', { name: 'Save schedule' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Refresh interval (minutes)'), { target: { value: '90' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save schedule' }));
+  await waitFor(() => expect(client.scheduleCounter).toHaveBeenCalledWith(guildId, channelId, 90));
+  expect(await screen.findByText('Refresh schedule saved. No rename was sent.')).toBeInTheDocument();
+  expect(client.applyCounter).not.toHaveBeenCalled();
 });

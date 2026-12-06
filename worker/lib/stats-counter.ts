@@ -8,20 +8,23 @@ const api = 'https://discord.com/api/v10';
 const manageChannels = 1n << 4n;
 const connect = 1n << 20n;
 const view = DISCORD_PERMISSIONS.VIEW_CHANNEL;
-const cooldownMs = 10 * 60_000;
+export const statsCounterCooldownMs = 10 * 60_000;
 
 export class StatsCounterError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
 export async function previewStatsCounter(env: Env, guildId: string, channelId: string,
-  template: string, fetcher: FetchLike): Promise<CounterPreview> {
+  template: string, fetcher: FetchLike, confirmedOwnerId?: string): Promise<CounterPreview> {
   if (!isValidSnowflake(channelId) || !isCounterNameTemplate(template)) {
     throw new StatsCounterError(400, 'Include {count}, {online}, or {boosts} in a channel name without control characters.');
   }
   const context = await fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher);
   if (context.status !== 'ok' || context.guild?.id !== guildId || !context.botMember || !context.channels) {
     throw new StatsCounterError(503, 'Could not verify this server and its channels with Discord.');
+  }
+  if (confirmedOwnerId && context.guild.owner_id !== confirmedOwnerId) {
+    throw new StatsCounterError(403, 'The authorized owner changed. Preview the current channel and re-enable automatic refresh.');
   }
   const channel = context.channels.find((item) => item.id === channelId);
   const everyone = channel?.permission_overwrites?.find((item) => item.id === guildId && item.type === 0);
@@ -65,7 +68,7 @@ export async function applyStatsCounter(env: Env, guildId: string, template: str
     ON CONFLICT (guild_id, channel_id) DO UPDATE SET template = excluded.template,
       expected_name = excluded.expected_name, next_attempt_at = excluded.next_attempt_at, outcome = excluded.outcome
     WHERE community_stats_counters.next_attempt_at <= ?`)
-    .bind(guildId, live.channelId, template, live.proposedName, now + cooldownMs, changesName ? 'pending' : 'ready', now).run();
+    .bind(guildId, live.channelId, template, live.proposedName, now + statsCounterCooldownMs, changesName ? 'pending' : 'ready', now).run();
   if (claim.meta.changes !== 1) throw new StatsCounterError(429, 'A counter change is pending or was attempted recently.');
   if (!changesName) return;
   const result = await fetcher(`${api}/channels/${live.channelId}`, {
@@ -77,6 +80,6 @@ export async function applyStatsCounter(env: Env, guildId: string, template: str
   const data = (result?.ok ? await result.json().catch(() => null) : null) as { id?: string; name?: string } | null;
   const confirmed = data?.id === live.channelId && data.name === live.proposedName;
   await env.DB.prepare('UPDATE community_stats_counters SET outcome = ? WHERE guild_id = ? AND channel_id = ? AND next_attempt_at = ?')
-    .bind(confirmed ? 'ready' : 'uncertain', guildId, live.channelId, now + cooldownMs).run();
+    .bind(confirmed ? 'ready' : 'uncertain', guildId, live.channelId, now + statsCounterCooldownMs).run();
   if (!confirmed) throw new StatsCounterError(502, 'The rename was not confirmed. Check the live channel before trying again.');
 }

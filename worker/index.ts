@@ -1,3 +1,4 @@
+import { runStatsCounterRefresh } from './lib/stats-counter-refresh';
 import { runReactionRoleTick } from './lib/reaction-role-tick';
 import { handleReactionRoles } from './routes/reaction-roles';
 import { handleColorPalettes } from './routes/color-palettes';
@@ -101,6 +102,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         await runAnnouncementTick(env, fetcher, deps.nowMs);
         await runAutoRoleTick(env, fetcher, deps.nowMs);
         await runReactionRoleTick(env, fetcher, deps.nowMs);
+        await runStatsCounterRefresh(env, fetcher, deps.nowMs);
         return;
       }
       if (event.cron === communityMaintenanceCron) {
