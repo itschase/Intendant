@@ -2890,6 +2890,19 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(managedHookText).not.toContain('super-secret-managed-webhook-token');
     const managedHookJson = JSON.parse(managedHookText) as { webhook: { id: string } };
 
+    const appearanceUrl = `https://staging.example.workers.dev/api/guilds/${ALDER_ID}/appearance`;
+    const readAppearance = (sessionCookie: string) => handler.fetch(new Request(appearanceUrl, {
+      headers: { Cookie: sessionCookie },
+    }), env);
+    const appearance = await readAppearance(alice.sessionCookie);
+    expect(appearance.status).toBe(200);
+    const appearanceText = await appearance.text();
+    expect(JSON.parse(appearanceText).webhookOptions).toEqual([
+      { id: managedHookJson.webhook.id, name: 'Alder Relay Hook' },
+    ]);
+    expect(appearanceText).not.toContain('super-secret-managed-webhook-token');
+    expect((await readAppearance(bob.sessionCookie)).status).toBe(403);
+
     // 3. Verify existing webhook rejects guild mismatch (Birch webhook tested against Alder)
     const mismatchHookResp = await handler.fetch(
       new Request(`https://staging.example.workers.dev/api/guilds/${ALDER_ID}/webhooks/verify-existing`, {
