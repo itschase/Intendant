@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import { RolePermissionComparison } from './RolePermissionComparison';
 import { formatLocalTime } from '@/lib/audit-format';
 
 type RoleFilter = 'all' | 'manageable' | 'above_bot' | 'managed' | 'elevated';
@@ -867,6 +868,8 @@ export function RolesPermissionsView({
       </div>
 
       {/* Master-detail layout */}
+      {roles.length >= 2 && <RolePermissionComparison key={rolesData.guild.id} roles={roles} historical={Boolean(isHistorical)} />}
+
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(340px,420px)]">
         <section
           aria-label="Discord role hierarchy list"

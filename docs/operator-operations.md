@@ -28,3 +28,7 @@ Run `npm run dev -- --host 127.0.0.1 --port 3000 --strictPort`. Confirm the fixt
 3. Open **Announcements → Delivery history**. The fixture uses **Sample sent** instead of live confirmations. Try a filter with no matches, clear it, and verify the draft remains intact.
 
 See the [release record](operator-release-waves.md) for the check results and [staff-case decision gates](staff-case-visibility.md) for what remains out of production.
+
+## Compare two roles
+
+Open **Compare two roles** in Roles & Permissions and choose two roles from the loaded server. The comparison lists known direct grants unique to either role or shared by both. It is independent of role search, does not expand Administrator, and does not calculate member access, channel overwrites, or bot manageability. Previous observations are labeled and an unverified server shows no comparison. Selections do not follow you to another server. Neither selecting nor comparing roles refreshes Discord or changes any permissions.
