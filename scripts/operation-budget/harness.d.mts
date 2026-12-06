@@ -61,5 +61,6 @@ export declare function replay(
   calls: Array<{ id: string; serverId: string; timestamp: number }>;
 }>;
 export declare function scenarioEvents(name: string): Array<{ id: string; at: number; serverId?: string }>;
+export declare function parseMaxOperations(raw: string | undefined): number | undefined;
 export declare function runScenario(name: string, options?: any): Promise<any>;
 export declare const scenarioNames: string[];

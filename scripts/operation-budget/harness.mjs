@@ -30,6 +30,8 @@ export class FakeAdapter {
   #outage;
   #rateLimit;
   #perServerRateLimit;
+  #serverWindows = new Map();
+  #globalWindow = null;
   calls = [];
 
   constructor({ clock, outage = [], rateLimit = null, perServerRateLimit = null }) {
@@ -45,28 +47,58 @@ export class FakeAdapter {
     const call = { id: event.id, serverId, timestamp };
     this.calls.push(call);
 
+    // Bounded per-window counters replace the prior full-history scan. Every call still
+    // counts against its window (an outage is a Discord call too), so behavior matches the
+    // original filter; only the cost drops from O(calls) to O(1) with a constant footprint.
+    if (this.#perServerRateLimit) {
+      const window = Math.floor(timestamp / this.#perServerRateLimit.windowMs);
+      let entry = this.#serverWindows.get(serverId);
+      if (!entry || entry.window !== window) {
+        entry = { window, count: 0 };
+        this.#serverWindows.set(serverId, entry);
+      }
+      entry.count += 1;
+    }
+    if (this.#rateLimit) {
+      const window = Math.floor(timestamp / this.#rateLimit.windowMs);
+      if (!this.#globalWindow || this.#globalWindow.window !== window) {
+        this.#globalWindow = { window, count: 0 };
+      }
+      this.#globalWindow.count += 1;
+    }
+
     if (this.#outage.some(([from, through]) => timestamp >= from && timestamp < through)) {
       return { status: 'outage' };
     }
 
-    if (this.#perServerRateLimit) {
-      const window = Math.floor(timestamp / this.#perServerRateLimit.windowMs);
-      const callsInWindow = this.calls.filter(c => c.serverId === serverId && Math.floor(c.timestamp / this.#perServerRateLimit.windowMs) === window).length;
-      if (callsInWindow > this.#perServerRateLimit.maxCalls) {
-        return { status: 'rate_limited' };
-      }
+    if (this.#perServerRateLimit && this.#serverWindows.get(serverId).count > this.#perServerRateLimit.maxCalls) {
+      return { status: 'rate_limited' };
     }
 
-    if (this.#rateLimit) {
-      const window = Math.floor(timestamp / this.#rateLimit.windowMs);
-      const callsInWindow = this.calls.filter(c => Math.floor(c.timestamp / this.#rateLimit.windowMs) === window).length;
-      if (callsInWindow > this.#rateLimit.maxCalls) {
-        return { status: 'rate_limited' };
-      }
+    if (this.#rateLimit && this.#globalWindow.count > this.#rateLimit.maxCalls) {
+      return { status: 'rate_limited' };
     }
 
     return { status: 'applied' };
   }
+}
+
+/**
+ * Parse and validate the `--max-operations` CLI value. Returns `undefined` when no value is
+ * supplied; throws a `TypeError` for malformed, non-positive, or non-integer values so the
+ * caller can reject them before any scenario work begins.
+ */
+export function parseMaxOperations(raw) {
+  if (raw === undefined) return undefined; // No --max-operations flag supplied: use the default.
+  const text = String(raw);
+  if (!/^\d+$/.test(text)) {
+    throw new TypeError(`--max-operations must be a positive integer, got "${raw}"`);
+  }
+  const value = Number(text);
+  if (!Number.isInteger(value) || value < 1) {
+    throw new TypeError(`--max-operations must be a positive integer, got "${raw}"`);
+  }
+  return value;
 }
 
 export async function replay(events, {
@@ -75,6 +107,9 @@ export async function replay(events, {
   maxOperations = 100,
   until = null,
 } = {}) {
+  if (!Number.isInteger(maxOperations) || maxOperations < 1) {
+    throw new TypeError(`maxOperations must be a positive integer, got ${maxOperations}`);
+  }
   const status = new Map();
   const counts = {
     scheduled: events.length,
@@ -233,7 +268,7 @@ export function scenarioEvents(name) {
 export async function runScenario(name, options = {}) {
   const clock = new DeterministicClock();
   let perServerRateLimit = options.perServerRateLimit ?? null;
-  if (name === 'fairness-backpressure' && !perServerRateLimit) {
+  if (!perServerRateLimit && (name === 'fairness-backpressure' || name === 'skewed-burst')) {
     perServerRateLimit = { maxCalls: 2, windowMs: 1_000 };
   }
   const adapter = new FakeAdapter({

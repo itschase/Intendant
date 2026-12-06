@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   DeterministicClock,
   FakeAdapter,
+  parseMaxOperations,
   replay,
   runScenario,
 } from '../../scripts/operation-budget/harness.mjs';
@@ -180,14 +181,66 @@ describe('offline operation-budget replay', () => {
     }
   });
 
-  it('exits nonzero when maxOperations is deliberately exceeded', () => {
+  function runCliJson(...extra: string[]) {
     try {
-      execFileSync(process.execPath, [cliPath, '--json', '--max-operations=1', 'burst'], { encoding: 'utf8' });
-      expect.fail('Should have exited with nonzero status');
-    } catch (error: any) {
-      expect(error.status).toBe(1);
-      const parsed = JSON.parse(error.stdout);
-      expect(parsed.error).toMatch(/operation budget exceeded: 1/);
+      const stdout = execFileSync(process.execPath, [cliPath, '--json', ...extra], { encoding: 'utf8' });
+      return { status: 0 as number, stdout, stderr: '' };
+    } catch (error: unknown) {
+      const err = error as { status?: number; stdout?: string; stderr?: string };
+      return { status: err.status ?? -1, stdout: err.stdout ?? '', stderr: err.stderr ?? '' };
     }
+  }
+
+  it('exits nonzero when maxOperations is deliberately exceeded', () => {
+    const result = runCliJson('--max-operations=1', 'burst');
+    expect(result.status).toBe(1);
+    const parsed = JSON.parse(result.stdout);
+    expect(parsed.error).toMatch(/operation budget exceeded: 1/);
+  });
+
+  it('parses --max-operations as a positive integer or rejects it', () => {
+    expect(parseMaxOperations(undefined)).toBe(undefined);
+    expect(parseMaxOperations('1')).toBe(1);
+    expect(parseMaxOperations('100')).toBe(100);
+    for (const bad of ['0', 'abc', '', '-3', '2.5', ' 5', '5 ']) {
+      expect(() => parseMaxOperations(bad)).toThrow(TypeError);
+    }
+  });
+
+  it('rejects a malformed, non-positive, or unsafe --max-operations before any scenario runs', () => {
+    for (const bad of ['0', 'abc', '', '-3', '2.5']) {
+      const result = runCliJson(`--max-operations=${bad}`, 'burst');
+      // Distinct usage error (2), not the runtime budget-exceeded path (1).
+      expect(result.status).toBe(2);
+      const parsed = JSON.parse(result.stdout);
+      expect(parsed.error).toMatch(/must be a positive integer/);
+    }
+  });
+
+  it('applies backpressure to the default skewed burst without starving the quiet guild', async () => {
+    const report = await runScenario('skewed-burst');
+    const heavy = report.counts.perServer['server-heavy'];
+    const light = report.counts.perServer['server-light'];
+    // The default (no explicit perServerRateLimit) now backpressures the heavy server.
+    expect(heavy.rateLimited).toBeGreaterThan(0);
+    expect(light.rateLimited).toBe(0);
+    expect(light.applied).toBe(1);
+  });
+
+  it('counts outage calls against the per-window quota like the prior full-history scan', async () => {
+    const clock = new DeterministicClock();
+    const adapter = new FakeAdapter({
+      clock,
+      outage: [[0, 50]],
+      rateLimit: { maxCalls: 2, windowMs: 1_000 },
+    });
+    // t=0 is an outage but still counts against the window-0 total, so the later
+    // non-outage call at t=100 (window total now 3) exceeds maxCalls=2 and is rate-limited.
+    const results: Array<{ status: string }> = [];
+    for (const at of [0, 50, 100]) {
+      clock.advanceTo(at);
+      results.push(await adapter.apply({ id: `e-${at}`, at }));
+    }
+    expect(results.map((r) => r.status)).toEqual(['outage', 'applied', 'rate_limited']);
   });
 });

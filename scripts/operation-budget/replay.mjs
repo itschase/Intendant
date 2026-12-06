@@ -1,10 +1,22 @@
 #!/usr/bin/env node
-import { runScenario, scenarioNames } from './harness.mjs';
+import { runScenario, scenarioNames, parseMaxOperations } from './harness.mjs';
 
 const args = process.argv.slice(2);
 const isJson = args.includes('--json');
 const maxOpsArg = args.find(arg => arg.startsWith('--max-operations='));
-const maxOperations = maxOpsArg ? parseInt(maxOpsArg.split('=')[1], 10) : undefined;
+
+let maxOperations;
+try {
+  maxOperations = parseMaxOperations(maxOpsArg ? maxOpsArg.split('=')[1] : undefined);
+} catch (error) {
+  // Reject malformed, non-positive, or unsafe budgets before any scenario work begins.
+  if (isJson) {
+    process.stdout.write(JSON.stringify({ error: error.message }, null, 2) + '\n');
+  } else {
+    console.error(error.message);
+  }
+  process.exit(2);
+}
 
 const requested = args.filter(arg => !arg.startsWith('--'));
 const names = requested.length ? requested : scenarioNames;
