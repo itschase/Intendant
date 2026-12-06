@@ -922,6 +922,7 @@ export interface SocialDeliveryMessageDetails {
   provider: SocialProviderId;
   eventTitle: string;
   channelName: string;
+  discordMessageUrl?: string;
   previewVariables?: TemplateSampleVariables;
   updatedAt?: string;
   senderName?: string;

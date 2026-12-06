@@ -3611,8 +3611,10 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const original = await requestOldAlert();
     expect(original.status, await original.clone().text()).toBe(200);
     const originalAlert = await original.json() as {
-      message: import('../shared/types').SocialAlertMessage; previewVariables: Record<string, string>;
+      message: import('../shared/types').SocialAlertMessage; previewVariables: Record<string, string>; discordMessageUrl?: string;
     };
+    expect(originalAlert.discordMessageUrl).toBe(`https://discord.com/channels/${ALDER_ID}/${movedChannel}/${firstPostDelivery.discordMessageId}`);
+    expect(channelMessagePostCount).toBe(beforePast + 2);
     expect(originalAlert.previewVariables).toMatchObject({
       'event.title': 'Recorded channel upload',
       'media.thumbnail_url': 'https://i.ytimg.com/vi/pastClip001/maxresdefault.jpg',

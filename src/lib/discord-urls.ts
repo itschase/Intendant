@@ -13,3 +13,7 @@ export function isSafeDiscordAuthorizeUrl(
     return false;
   }
 }
+
+export function isSafeDiscordMessageUrl(url: string | null | undefined): url is string {
+  return typeof url === 'string' && /^https:\/\/discord\.com\/channels\/\d{17,20}\/\d{17,20}\/\d{17,20}$/.test(url);
+}
