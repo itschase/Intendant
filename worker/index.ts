@@ -1,5 +1,8 @@
 import { communityIntakePath } from '../shared/community-ingest-auth';
 import { handleCommunityIngest } from './routes/community-ingest';
+import { handleCommunityAutoRoles } from './routes/community-auto-roles';
+import { createAutoRoleDiscord } from './lib/community-auto-role-discord';
+import { runAutoRoleTick } from './lib/community-auto-role-tick';
 import { handleCommunityStats } from './routes/community-stats';
 import { runCommunityMaintenance } from './lib/community-maintenance';
 import { handleAnnouncements } from './routes/announcements';
@@ -92,6 +95,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
     async scheduled(event: Pick<ScheduledController, 'cron'>, env: Env): Promise<void> {
       if (event.cron === communityAnnouncementCron) {
         await runAnnouncementTick(env, fetcher, deps.nowMs);
+        await runAutoRoleTick(env, fetcher, deps.nowMs);
         return;
       }
       if (event.cron === communityMaintenanceCron) {
@@ -113,6 +117,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (announcements && ['GET', 'POST', 'PATCH'].includes(request.method)) {
         return handleAnnouncements(request, env, announcements[1], fetcher);
       }
+
+      const autoRoles = /^\/api\/guilds\/([^/]+)\/community\/auto-roles$/.exec(pathname);
+      if (autoRoles) return handleCommunityAutoRoles(request, env, autoRoles[1], fetcher,
+        createAutoRoleDiscord(env, fetcher), deps.nowMs);
 
       const stats = /^\/api\/guilds\/([^/]+)\/stats$/.exec(pathname);
       if (stats) return handleCommunityStats(request, env, stats[1], fetcher, deps.nowMs);

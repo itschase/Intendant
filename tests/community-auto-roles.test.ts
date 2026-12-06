@@ -3,6 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath, URL } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { runAutoRoleTick } from '../worker/lib/community-auto-role-tick';
+import type { FetchLike } from '../worker/lib/discord-api';
+import type { Env } from '../worker/types';
 import type { CommunityEvent } from '../shared/community-events';
 import { getAutoRole, previewAutoRole, processAutoRoleJoin, setAutoRole, type AutoRoleDiscord } from '../worker/lib/community-auto-roles';
 
@@ -30,7 +33,7 @@ describe('auto roles with durable D1 receipts', () => {
   beforeAll(async () => {
     mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'roles-test' } });
     db = await mf.getD1Database('DB') as unknown as D1Database;
-    for (const file of ['0001_initial.sql', '0010_community_auto_roles.sql']) {
+    for (const file of ['0001_initial.sql', '0006_community_event_inbox.sql', '0010_community_auto_roles.sql', '0014_auto_role_join_dispatch.sql']) {
       const sql = await readFile(fileURLToPath(new URL(`../migrations/${file}`, import.meta.url)), 'utf8');
       for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter((s) => s.trim())) await db.prepare(statement).run();
     }
@@ -78,4 +81,37 @@ describe('auto roles with durable D1 receipts', () => {
     expect(await processAutoRoleJoin(db, api, next, now)).toMatchObject({ status: 'skipped' });
     expect(api.add).not.toHaveBeenCalled();
   });
+
+  it('uses signed-ingest records and assigns only after matching screening and a fresh Discord check', async () => {
+    const started = now + 600_000;
+    const owner = '500000000000000001';
+    const joinedAt = new Date(started).toISOString();
+    await setAutoRole(db, guild, role, true, owner, started - 1);
+    await db.prepare('INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)').bind(guild).run();
+    const put = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    const fetcher: FetchLike = async (input, options) => {
+      const path = new URL(String(input)).pathname;
+      if (options?.method === 'PUT') { expect(path).toBe('/api/v10/guilds/' + guild + '/members/' + member + '/roles/' + role); return put(); }
+      if (path.endsWith('/members/' + member)) return Response.json({ user: { id: member }, roles: [], pending: false, joined_at: joinedAt });
+      if (path.endsWith('/members/' + bot)) return Response.json({ user: { id: bot }, roles: [botRole] });
+      if (path.endsWith('/channels')) return Response.json([{ id: '600000000000000001', type: 0, permission_overwrites: [] }]);
+      return Response.json({ id: guild, owner_id: owner, roles: [
+        { id: guild, name: '@everyone', position: 0, permissions: '1024' },
+        { id: role, name: 'Members', position: 1, permissions: '0' },
+        { id: botRole, name: 'Bot', position: 2, permissions: '8' },
+      ] });
+    };
+    const env = { DB: db, DISCORD_CLIENT_ID: bot, DISCORD_BOT_TOKEN: 'fixture-token', COMMUNITY_AUTO_ROLES_ENABLED: 'true' } as Env;
+    const writeEvent = (key: string, kind: string, at: number, pending: boolean) => db.prepare(`INSERT INTO community_event_inbox
+      (guild_id,event_key,kind,subject_id,observed_at,received_at,member_json) VALUES (?,?,?,?,?,?,?)`)
+      .bind(guild, key, kind, member, at, at, JSON.stringify({ ...event().member, joinedAt, pending })).run();
+    await writeEvent('join:' + member + ':' + started, 'member_join', started, true);
+    expect(await runAutoRoleTick(env, fetcher, started + 1)).toBe(0);
+    await writeEvent('screened:1', 'member_update', started + 2, false);
+    expect(await runAutoRoleTick({ ...env, COMMUNITY_AUTO_ROLES_ENABLED: undefined }, fetcher, started + 3)).toBe(0);
+    await Promise.all([runAutoRoleTick(env, fetcher, started + 3), runAutoRoleTick(env, fetcher, started + 3)]);
+    expect(put).toHaveBeenCalledOnce();
+    expect(await runAutoRoleTick(env, fetcher, started + 4)).toBe(0);
+  });
+
 });

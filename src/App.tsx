@@ -26,6 +26,7 @@ import type {
 } from '../shared/types';
 import { ActivityView } from '@/components/ActivityView';
 import { AnnouncementsView } from '@/components/AnnouncementsView';
+import { AutoRolesCard } from '@/components/AutoRolesCard';
 import { CommunityStatsView } from '@/components/CommunityStatsView';
 import { StatisticsChannelsView } from '@/components/StatisticsChannelsView';
 import { createCommunityStatsClient, createFixtureCommunityStatsClient } from '@/lib/community-stats-client';
@@ -1665,29 +1666,33 @@ export default function App({
       const activeRolesData =
         rolesData && rolesData.guild.id === selectedGuildId ? rolesData : null;
       return (
-        <RolesPermissionsView
-          key={selectedGuildId ?? 'none'}
-          guildName={
-            guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Server'
-          }
-          rolesData={activeRolesData}
-          loading={loadingRoles}
-          isRefreshing={loadingRoles}
-          error={rolesError}
-          isFixture={isFixture}
-          filter={routeQuery.filter ?? 'all'}
-          searchQuery={routeQuery.q ?? ''}
-          onFilterChange={(filter) =>
-            updateRouteQuery({ filter: filter === 'all' ? undefined : filter })
-          }
-          onSearchChange={(q) => updateRouteQuery({ q: q || undefined })}
-          onRefresh={() => {
-            if (selectedGuildId) {
-              void loadGuildRoles(selectedGuildId);
+        <>
+          <RolesPermissionsView
+            key={selectedGuildId ?? 'none'}
+            guildName={
+              guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Server'
             }
-          }}
-          onNavigateSetup={() => handleSelectTab('setup')}
-        />
+            rolesData={activeRolesData}
+            loading={loadingRoles}
+            isRefreshing={loadingRoles}
+            error={rolesError}
+            isFixture={isFixture}
+            filter={routeQuery.filter ?? 'all'}
+            searchQuery={routeQuery.q ?? ''}
+            onFilterChange={(filter) =>
+              updateRouteQuery({ filter: filter === 'all' ? undefined : filter })
+            }
+            onSearchChange={(q) => updateRouteQuery({ q: q || undefined })}
+            onRefresh={() => {
+              if (selectedGuildId) {
+                void loadGuildRoles(selectedGuildId);
+              }
+            }}
+            onNavigateSetup={() => handleSelectTab('setup')}
+          />
+          {selectedGuildId && activeRolesData?.userAuthority.reason === 'owner' && <AutoRolesCard key={selectedGuildId}
+            guildId={selectedGuildId} roles={activeRolesData.roles} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />}
+        </>
       );
     }
 

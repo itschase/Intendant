@@ -1,5 +1,6 @@
+import { evaluateCommunityRoleChange } from '../lib/community-role-policy';
 import { getAutoRole, previewAutoRole, setAutoRole, type AutoRoleDiscord } from '../lib/community-auto-roles';
-import type { FetchLike } from '../lib/discord-api';
+import { fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import type { Env } from '../types';
@@ -21,7 +22,12 @@ export async function handleCommunityAutoRoles(request: Request, env: Env, guild
       if (!isValidSnowflake(memberId)) return errorResponse(400, 'Invalid member ID.', 'INVALID_MEMBER_ID');
       return jsonResponse(await previewAutoRole(env.DB, discord, guildId, memberId));
     }
-    return jsonResponse({ settings: await getAutoRole(env.DB, guildId), manualRoleProtection: 'Disabling or changing Auto Roles never removes existing roles.' });
+    const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?')
+      .bind(guildId).first<number>('enabled');
+    const recent = await env.DB.prepare(`SELECT status, created_at FROM community_auto_role_receipts
+      WHERE guild_id = ? ORDER BY created_at DESC LIMIT 5`).bind(guildId).all();
+    return jsonResponse({ settings: await getAutoRole(env.DB, guildId), recent: recent.results,
+      active: env.COMMUNITY_AUTO_ROLES_ENABLED === 'true' && intake === 1 });
   }
   if (request.method !== 'PATCH') return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
   if (!verifySameOrigin(request, env) || !await verifyCsrfHeader(request, auth.session.csrf_token_hash)) {
@@ -32,7 +38,20 @@ export async function handleCommunityAutoRoles(request: Request, env: Env, guild
       !isValidSnowflake(body.roleId) || !('enabled' in body) || typeof body.enabled !== 'boolean') {
     return errorResponse(400, 'Choose a role and whether Auto Roles is enabled.', 'INVALID_AUTO_ROLE_SETTINGS');
   }
+  if (body.enabled) {
+    const context = await fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher);
+    if (context.guild?.id !== guildId || context.guild.owner_id !== auth.session.user_id || !context.botMember || !context.channels) {
+      return errorResponse(503, 'Could not confirm the current owner and role inventory.', 'ROLE_CONTEXT_UNAVAILABLE');
+    }
+    // Model a member with no assigned roles for this configuration check. Delivery verifies the actual member.
+    const decision = evaluateCommunityRoleChange({
+      guild: context.guild, channels: context.channels, bot: context.botMember,
+      member: { user: { id: '0', username: 'Preview' }, roles: [] },
+      roleId: body.roleId, configuredRoleIds: new Set([body.roleId]), protectedRoleIds: new Set(), ownedRoleIds: new Set(), operation: 'add',
+    });
+    if (!decision.ok) return errorResponse(400, 'Choose an ordinary role below the bot without channel-specific permissions.', 'AUTO_ROLE_UNSAFE');
+  }
   await ensureGuildParentRow(env.DB, guildId, access.guild.name, access.guild.icon ?? null, new Date(now).toISOString());
   await setAutoRole(env.DB, guildId, body.roleId, body.enabled, auth.session.user_id, now);
-  return jsonResponse({ settings: await getAutoRole(env.DB, guildId), manualRoleProtection: 'Existing assignments are never removed.' });
+  return jsonResponse({ settings: await getAutoRole(env.DB, guildId) });
 }

@@ -1,0 +1,7 @@
+# Intendant branch workflow
+
+- main is the production deployment source; never use it for unfinished feature commits.
+- New Codex work uses codex/<feature> in lowercase kebab-case. Name the feature instead of the date, tool or person's name.
+- codex/community-automation-webp is the existing artwork/statistics branch. Its name and review links stay intact.
+- codex/community-auto-roles is the related role feature branch, based on the community automation branch. Review its feature changes against codex/community-automation-webp, not as though it were an independent production change.
+- Do not rename, delete, or force-push other published branches. Use fast-forward updates or ordinary pull requests. Merge production only after shared tests, migration compatibility and applicable production gates pass.

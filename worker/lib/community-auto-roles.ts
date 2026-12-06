@@ -1,7 +1,7 @@
 import { communityEventKey, isCommunityEvent, type CommunityEvent } from '../../shared/community-events';
 import { previewCommunityRoleAction, type CommunityRoleAction } from './community-role-actions';
 
-export interface AutoRoleSettings { role_id: string; enabled: number; enabled_since: number; revision: number }
+export interface AutoRoleSettings { role_id: string; enabled: number; enabled_since: number; revision: number; updated_by: string }
 export interface AutoRoleDiscord {
   /** Fetch fresh guild, all channels, bot and exact member; null means unavailable. */
   load(guildId: string, memberId: string): Promise<Pick<CommunityRoleAction, 'guild' | 'channels' | 'bot' | 'member'> | null>;
@@ -19,7 +19,7 @@ export async function setAutoRole(db: D1Database, guildId: string, roleId: strin
 }
 
 export async function getAutoRole(db: D1Database, guildId: string) {
-  return db.prepare('SELECT role_id, enabled, enabled_since, revision FROM community_auto_role_settings WHERE guild_id = ?')
+  return db.prepare('SELECT role_id, enabled, enabled_since, revision, updated_by FROM community_auto_role_settings WHERE guild_id = ?')
     .bind(guildId).first<AutoRoleSettings>();
 }
 
@@ -37,11 +37,12 @@ export async function previewAutoRole(db: D1Database, discord: AutoRoleDiscord, 
 }
 
 /** Only verified, newly observed, completed human joins may enter. Unknown membership screening is skipped. */
-export async function processAutoRoleJoin(db: D1Database, discord: AutoRoleDiscord, event: CommunityEvent, now: number) {
+export async function processAutoRoleJoin(db: D1Database, discord: AutoRoleDiscord, event: CommunityEvent, now: number, requireIntake = false) {
   if (!isCommunityEvent(event) || event.kind !== 'member_join' || !event.member || event.member.bot ||
       event.member.pending !== false || !event.member.joinedAt || event.observedAt > now || now - event.observedAt > 300_000) return { status: 'skipped' as const };
   const config = await getAutoRole(db, event.guildId);
   if (!config?.enabled || event.observedAt < config.enabled_since) return { status: 'skipped' as const };
+  if (requireIntake && !await intakeActive(db, event.guildId)) return { status: 'skipped' as const };
   const key = communityEventKey(event);
   const claim = await db.prepare(`INSERT INTO community_auto_role_receipts
     (guild_id, event_key, member_id, role_id, config_revision, status, created_at, updated_at)
@@ -54,11 +55,19 @@ export async function processAutoRoleJoin(db: D1Database, discord: AutoRoleDisco
   try {
     const context = await discord.load(event.guildId, event.subjectId);
     const latest = await getAutoRole(db, event.guildId);
-    if (!context || context.guild.id !== event.guildId || context.member?.user?.id !== event.subjectId || context.member.pending === true ||
-        !latest?.enabled || latest.revision !== config.revision) return { status: outcome };
+    if (!context || context.guild.id !== event.guildId || context.member?.user?.id !== event.subjectId ||
+        context.member.pending === true || context.member.user.bot === true || !latest?.enabled || latest.revision !== config.revision ||
+        (requireIntake && (context.guild.owner_id !== config.updated_by || context.member.pending !== false ||
+          Date.parse(context.member.joined_at ?? '') !== Date.parse(event.member.joinedAt)))) return { status: outcome };
     const decision = previewCommunityRoleAction({ ...context, roleId: config.role_id, protectedRoleIds: new Set(),
       source: { kind: 'auto', enabled: true, verifiedJoin: true, configuredRoleIds: new Set([config.role_id]) } });
     if (!decision.ok || !decision.changeRequired) return { status: outcome, preview: decision };
+    if (requireIntake && !(await db.prepare(
+      "SELECT 1 FROM community_auto_role_settings c JOIN community_event_intake i ON i.guild_id=c.guild_id AND i.enabled=1 " +
+      "WHERE c.guild_id=? AND c.revision=? AND c.enabled=1 AND NOT EXISTS (" +
+      "SELECT 1 FROM community_event_inbox e WHERE e.guild_id=c.guild_id AND e.subject_id=? " +
+      "AND e.kind IN ('member_leave','ban_add') AND e.observed_at >= ?)",
+    ).bind(event.guildId, config.revision, event.subjectId, event.observedAt).first())) return { status: outcome };
     // A claimed receipt is intentionally never replayed after a crash. A write may have succeeded.
     outcome = 'uncertain';
     outcome = await discord.add(event.guildId, event.subjectId, config.role_id);
@@ -67,4 +76,8 @@ export async function processAutoRoleJoin(db: D1Database, discord: AutoRoleDisco
     await db.prepare('UPDATE community_auto_role_receipts SET status = ?, updated_at = ? WHERE guild_id = ? AND event_key = ? AND status = ?')
       .bind(outcome, now, event.guildId, key, 'claimed').run();
   }
+}
+
+async function intakeActive(db: D1Database, guildId: string) {
+  return Boolean(await db.prepare('SELECT 1 FROM community_event_intake WHERE guild_id = ? AND enabled = 1').bind(guildId).first());
 }
