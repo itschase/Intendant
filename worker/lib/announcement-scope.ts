@@ -3,6 +3,11 @@ import type { Env } from '../types';
 
 const maxManagedGuilds = 100;
 
+export function hasExternalAnnouncementReceiver(env: Pick<Env, 'COMMUNITY_INGEST_ROOT' | 'COMMUNITY_INGEST_PREVIOUS_ROOT'>) {
+  return [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
+    .some((root) => typeof root === 'string' && root.length >= 32);
+}
+
 export interface ManagedAnnouncementScope {
   configured: boolean;
   valid: boolean;

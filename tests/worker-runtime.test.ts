@@ -1250,19 +1250,20 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
 
     expect(await workspace({ ...externallyConfigured, ANNOUNCEMENT_GATEWAY: receiver,
       COMMUNITY_GATEWAY_GUILD_ID: ALDER_ID, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true' })).toMatchObject({
-      receiverMode: 'managed', receiverConfigured: true, intakeEnabled: false, gatewayStatus: { ready: true },
+      receiverMode: 'external', receiverConfigured: true, intakeEnabled: false,
       dispatchEnabled: true, dispatchBlockReason: null,
     });
-    expect(getByName).toHaveBeenCalledOnce();
-    expect(health).toHaveBeenCalledExactlyOnceWith(true);
+    expect(getByName).not.toHaveBeenCalled();
+    expect(health).not.toHaveBeenCalled();
     const issueCheck = await handler.fetch(new Request(
       'https://staging.example.workers.dev/api/guilds/'+ALDER_ID+'/announcements?readiness=1',
       { headers:{Cookie:owner.sessionCookie} },
     ), { ...externallyConfigured, ANNOUNCEMENT_GATEWAY: receiver,
       COMMUNITY_GATEWAY_GUILD_ID: ALDER_ID, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true' });
     expect(issueCheck.status).toBe(200);
-    expect(await issueCheck.json()).toMatchObject({gatewayStatus:{ready:true,reason:'connected'}});
-    expect(health).toHaveBeenLastCalledWith(false);
+    expect(await issueCheck.json()).toMatchObject({receiverMode:'external',dispatchEnabled:true});
+    expect(getByName).not.toHaveBeenCalled();
+    expect(health).not.toHaveBeenCalled();
     expect(channelMessagePostCount).toBe(0);
   });
 
@@ -1515,7 +1516,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { parse: [], roles: [] } });
   });
 
-  it('activates community_event_intake and wakes Gateway only when enabling a canonical announcement for a managed server', async () => {
+  it('saves an enabled announcement without activating event intake or waking a receiver', async () => {
     const owner = await signInUser('code-user-a');
     const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
     const wakeForEnabledRule = vi.fn(async () => {});
@@ -1551,9 +1552,10 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       body: JSON.stringify({ id: 'announcement-join', enabled: true, toggleOnly: true }),
     }), scopedEnv);
     expect(toggled.status).toBe(204);
-    expect(await db.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(ALDER_ID).first())
-      .toEqual({ enabled: 1 });
-    expect(wakeForEnabledRule).toHaveBeenCalledOnce();
+    expect(await db.prepare('SELECT enabled FROM announcement_rules WHERE guild_id = ? AND id = ?')
+      .bind(ALDER_ID, 'announcement-join').first()).toEqual({ enabled: 1 });
+    expect(await db.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(ALDER_ID).first()).toBeNull();
+    expect(wakeForEnabledRule).not.toHaveBeenCalled();
     expect(await db.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(BIRCH_ID).first()).toBeNull();
   });
 

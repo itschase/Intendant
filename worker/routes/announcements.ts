@@ -9,7 +9,7 @@ import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import { resolveWorkerAppOrigin } from '../lib/publisher';
 import { explicitlyHidesChannelFromEveryone } from '../lib/roles';
-import { hasManagedAnnouncementConfig, isManagedAnnouncementGuild, parseManagedAnnouncementScope } from '../lib/announcement-scope';
+import { hasExternalAnnouncementReceiver, parseManagedAnnouncementScope } from '../lib/announcement-scope';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
@@ -32,28 +32,14 @@ WHERE status = 'sent' AND discord_message_id = ?
 ORDER BY queued_at DESC, rule_id, event_key
 LIMIT 1`;
 
-async function readAnnouncementDeliveryStatus(env: Env, guildId: string, intakeEnabled: boolean, wake = true) {
-    const scope = parseManagedAnnouncementScope(env);
-    const inManagedScope = scope.valid && scope.guildIds.has(guildId);
-    const managedReceiver = inManagedScope ? env.ANNOUNCEMENT_GATEWAY : undefined;
-    const externalIntakeConfigured = [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
-      .some((root) => typeof root === 'string' && root.length >= 32);
-    const receiverMode = managedReceiver ? 'managed' : externalIntakeConfigured ? 'external' : 'none';
-    // Dispatcher configuration and guild scope are separate from receiver health.
-    const dispatchBlockReason = env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' ? 'disabled'
-      : hasManagedAnnouncementConfig(env) && !inManagedScope ? (scope.valid ? 'outside_managed_guild' : 'invalid_scope') : null;
-    const gatewayStatus = managedReceiver
-      ? await managedReceiver.getByName('discord-shard-0').health(wake).catch(() => ({ ready: false, reason: 'receiver_unreachable' }))
-      : undefined;
-    return { intakeEnabled, gatewayStatus, receiverMode, receiverConfigured: receiverMode !== 'none',
-      dispatchEnabled: dispatchBlockReason === null, dispatchBlockReason };
-}
-
-async function activateManagedAnnouncementIntake(env: Env, guildId: string) {
-  if (env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' || !isManagedAnnouncementGuild(env, guildId)) return;
-  await env.DB.prepare(`INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)
-    ON CONFLICT(guild_id) DO UPDATE SET enabled = 1 WHERE enabled = 0`).bind(guildId).run();
-  await env.ANNOUNCEMENT_GATEWAY?.getByName('discord-shard-0').wakeForEnabledRule?.().catch(() => {});
+function readAnnouncementDeliveryStatus(env: Env, guildId: string, intakeEnabled: boolean) {
+  const scope = parseManagedAnnouncementScope(env);
+  const receiverConfigured = hasExternalAnnouncementReceiver(env);
+  const dispatchBlockReason = env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' || !receiverConfigured ? 'disabled'
+    : !scope.configured || !scope.valid ? 'invalid_scope'
+    : !scope.guildIds.has(guildId) ? 'outside_managed_guild' : null;
+  return { intakeEnabled, receiverConfigured, receiverMode: receiverConfigured ? 'external' : 'none',
+    dispatchEnabled: dispatchBlockReason === null, dispatchBlockReason };
 }
 
 export async function handleAnnouncements(request: Request, env: Env, guildId: string, fetcher: FetchLike) {
@@ -74,7 +60,7 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const query = new URL(request.url).searchParams;
     if (query.get('readiness') === '1') {
       const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(guildId).first<{enabled: number}>();
-      return jsonResponse(await readAnnouncementDeliveryStatus(env, guildId, intake?.enabled === 1, false));
+      return jsonResponse(readAnnouncementDeliveryStatus(env, guildId, intake?.enabled === 1));
     }
     if (query.get('resources')==='1') {
       const [context,mediaAssets]=await Promise.all([
@@ -137,7 +123,7 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     });
     return jsonResponse({ rules:legacyRows, eventRules:eventSettings, recentDeliveries: deliveries.results.slice(0, 20),
       moreRules: rules.results.length > 20, moreDeliveries: deliveries.results.length > 20,
-      ...await readAnnouncementDeliveryStatus(env, guildId, intake.results[0]?.enabled === 1) });
+      ...readAnnouncementDeliveryStatus(env, guildId, intake.results[0]?.enabled === 1) });
   }
   if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
     return errorResponse(403, 'Request verification failed.', 'REQUEST_VERIFICATION_FAILED');
@@ -210,9 +196,6 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const access=computeBotChannelCapabilities({channel,guild:live.guild,botMember:live.botMember});
     if(!access.canSend||(saved.artwork_json&&!access.canAttach))return errorResponse(403,'Intendant cannot deliver to this channel.','DESTINATION_DENIED');
     await env.DB.prepare('UPDATE announcement_rules SET enabled=1,published_by=? WHERE guild_id=? AND id=?').bind(auth.session.user_id,guildId,ruleId).run();
-    if (isBannerEvent(saved.kind) && ruleId === defaultBannerRuleId(saved.kind)) {
-      await activateManagedAnnouncementIntake(env, guildId);
-    }
     return new Response(null,{status:204});
   }
   if (editing && data.enabled === false && (data.toggleOnly===true || !data.kind)) {
@@ -305,9 +288,6 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
         WHERE guild_id = ? AND rule_id = ? AND status = 'pending' AND changes() = 1`).bind(guildId, ruleId),
     ]);
     if (results[inlineStatements.length].meta.changes !== 1) return errorResponse(404, 'Announcement settings not found.', 'RULE_NOT_FOUND');
-    if (nextEnabled && ruleId === defaultBannerRuleId(kind)) {
-      await activateManagedAnnouncementIntake(env, guildId);
-    }
     return jsonResponse({ id: ruleId });
   }
   const id = data.defaultEvent===true ? defaultBannerRuleId(kind) : crypto.randomUUID();
@@ -319,9 +299,6 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(guildId, id, name, kind, Number(data.enabled === true), Number(data.waitForScreening !== false), dmEnabled, channelId,
       templateId, revisionId, auth.session.user_id, now, artwork ? JSON.stringify(artwork) : null)]);
-  if (data.enabled === true && id === defaultBannerRuleId(kind)) {
-    await activateManagedAnnouncementIntake(env, guildId);
-  }
   return jsonResponse({ id }, { status: 201 });
 }
 
