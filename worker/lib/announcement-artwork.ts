@@ -1,4 +1,5 @@
 import { announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
+import { substituteArtworkVariables, type ArtworkVariables } from '../../shared/announcement-layers';
 import { encodeAnnouncementWebp } from './announcement-webp';
 
 // Each glyph stores five columns of pixels per row, from the top row to the bottom.
@@ -58,7 +59,7 @@ function pngChunk(type: string, data: Uint8Array) {
   return result;
 }
 
-export async function renderAnnouncementArtwork(settings: unknown, input: { title: string; subtitle?: string; initials?: string },
+export async function renderAnnouncementArtwork(settings: unknown, input: { title: string; subtitle?: string; initials?: string; variables?: ArtworkVariables },
   encodeWebp = encodeAnnouncementWebp) {
   const card = parseAnnouncementArtwork(settings);
   if (!card) throw new Error('Invalid announcement artwork settings.');
@@ -97,42 +98,86 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     for (let y = 1; y < height; y += 1) rows.copyWithin(y * stride, 0, stride);
   }
 
-  function rectangle(x: number, y: number, w: number, h: number, color: number[]) {
+  function rectangle(x: number, y: number, w: number, h: number, color: number[], opacity = 1) {
     for (let row = Math.max(0, y); row < Math.min(height, y + h); row += 1) {
-      for (let col = Math.max(0, x); col < Math.min(width, x + w); col += 1) rows.set(color, row * stride + 1 + col * 3);
+      for (let col = Math.max(0, x); col < Math.min(width, x + w); col += 1) {
+        const pixel = row * stride + 1 + col * 3;
+        if (opacity === 1) rows.set(color, pixel);
+        else for (let i = 0; i < 3; i++) rows[pixel + i] = Math.round(rows[pixel + i] + (color[i] - rows[pixel + i]) * opacity);
+      }
     }
   }
 
-  function draw(text: ReturnType<typeof fitText>, x: number, y: number) {
+  function draw(text: ReturnType<typeof fitText>, x: number, y: number, color = foreground, opacity = 1) {
     for (const [index, char] of text.text.entries()) {
       for (const [row, bits] of glyphs[char].entries()) {
         for (let col = 0; col < 5; col += 1) {
           if (bits & (1 << (4 - col))) rectangle(x + (index * 6 + col) * text.scale, y + row * text.scale,
-            text.scale, text.scale, foreground);
+            text.scale, text.scale, color, opacity);
         }
       }
     }
   }
 
-  const hasBadge = layout !== 'text-only' && card.badge !== 'hidden';
-  const side = hasBadge && (layout === 'left' || layout === 'right');
-  const padding = Math.max(18, Math.floor(width / 20));
-  const radius = Math.floor(Math.min(height * (side ? 0.25 : 0.15), width * 0.12));
-  const gap = Math.max(10, Math.floor(height / 16));
-  const available = width - padding * 2 - (side ? radius * 2 + gap : 0);
-  const scale = card.textSize === 'small' ? 0.75 : card.textSize === 'large' ? 1.3 : 1;
-  const title = fitText(cardText(input.title), available, Math.max(3, Math.floor(height * scale / 36)), 2);
-  const subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height * scale / 63)), 2);
-  const lineOffset = title.width ? title.scale * 7 + (subtitle.width ? gap : 0) : 0;
-  const textHeight = lineOffset + (subtitle.width ? subtitle.scale * 7 : 0);
-  const badgeOffset = hasBadge && layout === 'centered' ? radius * 2 + (textHeight ? gap : 0) : 0;
-  const startY = Math.floor((height - textHeight - badgeOffset) / 2) + badgeOffset;
-  const left = side && layout === 'left' ? padding + radius * 2 + gap : padding;
-  const alignment = announcementTextAlignment(card);
-  const textX = (size: number) => left + (alignment === 'right' ? available - size :
-    alignment === 'center' ? Math.floor((available - size) / 2) : 0);
-  draw(title, textX(title.width), startY);
-  draw(subtitle, textX(subtitle.width), startY + lineOffset);
+  if (card.layers) {
+    const variables = input.variables ?? { rule: input.title, server: input.subtitle ?? '' };
+    for (const layer of card.layers) {
+      const x = Math.round(width * layer.x / 100), y = Math.round(height * layer.y / 100);
+      const w = Math.round(width * (layer.x + layer.width) / 100) - x;
+      const h = Math.round(height * (layer.y + layer.height) / 100) - y;
+      const color = rgb(layer.color);
+      const alpha = layer.opacity / 100;
+      if (layer.kind === 'rectangle') {
+        rectangle(x, y, w, h, color, alpha);
+      } else if (layer.kind === 'ellipse') {
+        for (let dy = 0; dy < h; dy++) {
+          const offset = (dy + 0.5 - h / 2) / (h / 2);
+          const half = w / 2 * Math.sqrt(Math.max(0, 1 - offset * offset));
+          const left = Math.max(0, Math.ceil(w / 2 - half - 0.5));
+          const right = Math.min(w, Math.floor(w / 2 + half - 0.5) + 1);
+          rectangle(x + left, y + dy, right - left, 1, color, alpha);
+        }
+      } else if (w >= 5 && h >= 7) {
+        const value = layer.kind === 'initials' ? cardText(input.initials ?? '').slice(0, 2) :
+          cardText(substituteArtworkVariables(layer.text ?? '', variables));
+        const text = fitText(value, w, Math.max(1, Math.floor(h * (layer.size ?? 70) / 700)), 1);
+        const align = layer.align ?? 'center';
+        const offset = align === 'left' ? 0 : align === 'right' ? w - text.width : Math.floor((w - text.width) / 2);
+        draw(text, x + offset, y + Math.floor((h - text.scale * 7) / 2), color, alpha);
+      }
+    }
+  } else {
+    const hasBadge = layout !== 'text-only' && card.badge !== 'hidden';
+    const side = hasBadge && (layout === 'left' || layout === 'right');
+    const padding = Math.max(18, Math.floor(width / 20));
+    const radius = Math.floor(Math.min(height * (side ? 0.25 : 0.15), width * 0.12));
+    const gap = Math.max(10, Math.floor(height / 16));
+    const available = width - padding * 2 - (side ? radius * 2 + gap : 0);
+    const scale = card.textSize === 'small' ? 0.75 : card.textSize === 'large' ? 1.3 : 1;
+    const title = fitText(cardText(input.title), available, Math.max(3, Math.floor(height * scale / 36)), 2);
+    const subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height * scale / 63)), 2);
+    const lineOffset = title.width ? title.scale * 7 + (subtitle.width ? gap : 0) : 0;
+    const textHeight = lineOffset + (subtitle.width ? subtitle.scale * 7 : 0);
+    const badgeOffset = hasBadge && layout === 'centered' ? radius * 2 + (textHeight ? gap : 0) : 0;
+    const startY = Math.floor((height - textHeight - badgeOffset) / 2) + badgeOffset;
+    const left = side && layout === 'left' ? padding + radius * 2 + gap : padding;
+    const alignment = announcementTextAlignment(card);
+    const textX = (size: number) => left + (alignment === 'right' ? available - size :
+      alignment === 'center' ? Math.floor((available - size) / 2) : 0);
+    draw(title, textX(title.width), startY);
+    draw(subtitle, textX(subtitle.width), startY + lineOffset);
+    if (hasBadge) {
+      const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
+      const y = layout === 'centered' ? startY - (textHeight ? gap : 0) - radius : Math.floor(height / 2);
+      for (let dy = -radius; dy <= radius; dy += 1) {
+        const halfWidth = card.badge === 'square' ? radius : Math.floor(Math.sqrt(radius * radius - dy * dy));
+        rectangle(x - halfWidth, y + dy, halfWidth * 2 + 1, 1, accent);
+      }
+      const initials = fitText(cardText(input.initials ?? '').slice(0, 2), Math.floor(radius * 1.35), Math.floor(radius / 5), 2);
+      draw(initials, x - Math.floor(initials.width / 2), y - Math.floor(initials.scale * 7 / 2));
+    }
+
+  }
   const edge = card.edge ?? 'bottom';
   if (edge === 'bottom' || edge === 'frame') rectangle(0, height - 3, width, 3, accent);
   if (edge === 'top' || edge === 'frame') rectangle(0, 0, width, 3, accent);
@@ -141,16 +186,6 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     rectangle(width - 3, 0, 3, height, accent);
   }
 
-  if (hasBadge) {
-    const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
-    const y = layout === 'centered' ? startY - (textHeight ? gap : 0) - radius : Math.floor(height / 2);
-    for (let dy = -radius; dy <= radius; dy += 1) {
-      const halfWidth = card.badge === 'square' ? radius : Math.floor(Math.sqrt(radius * radius - dy * dy));
-      rectangle(x - halfWidth, y + dy, halfWidth * 2 + 1, 1, accent);
-    }
-    const initials = fitText(cardText(input.initials ?? '').slice(0, 2), Math.floor(radius * 1.35), Math.floor(radius / 5), 2);
-    draw(initials, x - Math.floor(initials.width / 2), y - Math.floor(initials.scale * 7 / 2));
-  }
 
   if (card.format === 'webp') {
     try {

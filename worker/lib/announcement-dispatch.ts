@@ -66,8 +66,9 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
       try {
         const card = parseAnnouncementArtwork(JSON.parse(row.artwork_json));
         if (!card) throw new Error('Invalid artwork');
+        const variables = { member: memberName, server: context.guild.name, rule: row.name };
         attachment = await renderAnnouncementArtwork(card, {
-          ...resolveAnnouncementArtworkText(card, { member: memberName, server: context.guild.name, rule: row.name }),
+          ...resolveAnnouncementArtworkText(card, variables), variables,
           initials: memberName?.split(' ').slice(0, 2).map(part => Array.from(part)[0]).join(''),
         });
         payload = announcementArtworkPayload(rendered, attachment.filename, card.placement);

@@ -1,3 +1,4 @@
+import { parseArtworkLayers, substituteArtworkVariables, validArtworkLine, type ArtworkLayer, type ArtworkVariables } from './announcement-layers';
 import { DISCORD_IS_COMPONENTS_V2_FLAG, DISCORD_LIMITS, type EmbedValidationResult } from './embed-validation';
 
 export interface AnnouncementArtworkSettings {
@@ -19,6 +20,7 @@ export interface AnnouncementArtworkSettings {
   badge?: 'circle' | 'square' | 'hidden';
   placement?: 'above' | 'below';
   textSize?: 'small' | 'standard' | 'large';
+  layers?: ArtworkLayer[];
   title?: string;
   subtitle?: string;
 }
@@ -35,7 +37,7 @@ export const defaultAnnouncementArtwork: AnnouncementArtworkSettings = {
 
 export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSettings | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const { format, width, height, layout, background, foreground, accent, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, title, subtitle } = input as Record<string, unknown>;
+  const { format, width, height, layout, background, foreground, accent, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle } = input as Record<string, unknown>;
   if (typeof width !== 'number' || !Number.isInteger(width) || width < 320 || width > 1200 ||
       typeof height !== 'number' || !Number.isInteger(height) || height < 180 || height > 600 ||
       width * height > 480_000 ||
@@ -53,14 +55,16 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
       (badge !== undefined && badge !== 'circle' && badge !== 'square' && badge !== 'hidden') ||
       (placement !== undefined && placement !== 'above' && placement !== 'below') ||
       (textSize !== undefined && textSize !== 'small' && textSize !== 'standard' && textSize !== 'large') ||
-      !validLine(title) || !validLine(subtitle)) return null;
+      (title !== undefined && !validArtworkLine(title)) || (subtitle !== undefined && !validArtworkLine(subtitle))) return null;
+  const custom = layers === undefined ? null : parseArtworkLayers(layers);
+  if (layers !== undefined && !custom) return null;
   return { format: format === 'png' ? 'png' : 'webp', width, height, layout, background, foreground, accent,
     ...(gradientEnd === undefined ? {} : { gradientEnd }), ...(edge === undefined ? {} : { edge }),
     ...(gradientDirection === undefined ? {} : { gradientDirection }), ...(pattern === undefined ? {} : { pattern }),
     ...(patternColor === undefined ? {} : { patternColor }), ...(patternSpacing === undefined ? {} : { patternSpacing }),
     ...(patternOpacity === undefined ? {} : { patternOpacity }), ...(textAlign === undefined ? {} : { textAlign }),
     ...(badge === undefined ? {} : { badge }), ...(placement === undefined ? {} : { placement }), ...(textSize === undefined ? {} : { textSize }),
-    ...(title === undefined ? {} : { title }), ...(subtitle === undefined ? {} : { subtitle }) };
+    ...(custom ? { layers: custom } : {}), ...(title === undefined ? {} : { title }), ...(subtitle === undefined ? {} : { subtitle }) };
 }
 
 export function announcementTextAlignment(card: AnnouncementArtworkSettings) {
@@ -100,20 +104,11 @@ export function announcementBackgroundPreview(card: AnnouncementArtworkSettings)
   return { backgroundColor: card.background, ...(layers.length ? { backgroundImage: layers.join(','), backgroundSize: sizes.join(',') } : {}) };
 }
 
-const cardTokenPattern = /\{(?:member\.name|server\.name|event\.title)\}/g;
-
-function validLine(value: unknown): value is string | undefined {
-  return value === undefined || (typeof value === 'string' && value.length <= 120 &&
-    !/[{}]/.test(value.replace(cardTokenPattern, '')));
-}
-
-export function resolveAnnouncementArtworkText(card: AnnouncementArtworkSettings,
-  data: { member?: string; server: string; rule: string }) {
-  const substitute = (line: string) => line.replace(cardTokenPattern, token =>
-    token === '{member.name}' ? data.member ?? 'Member' : token === '{server.name}' ? data.server : data.rule);
+export function resolveAnnouncementArtworkText(card: AnnouncementArtworkSettings, data: ArtworkVariables) {
   return {
-    title: card.title === undefined ? data.rule : substitute(card.title),
-    subtitle: card.subtitle === undefined ? [data.member, data.server].filter(Boolean).join(' / ') : substitute(card.subtitle),
+    title: card.title === undefined ? data.rule : substituteArtworkVariables(card.title, data),
+    subtitle: card.subtitle === undefined ? [data.member, data.server].filter(Boolean).join(' / ') :
+      substituteArtworkVariables(card.subtitle, data),
   };
 }
 

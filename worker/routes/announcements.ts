@@ -45,8 +45,9 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const title = typeof data.name === 'string' ? data.name.trim().slice(0, 100) : '';
     if (!artwork) return errorResponse(400, 'Invalid announcement artwork.', 'INVALID_ARTWORK');
     try {
+      const variables = { member: 'Aster Lin', server: authorization.guild.name, rule: title || 'Welcome' };
       const image = await renderAnnouncementArtwork(artwork, {
-        ...resolveAnnouncementArtworkText(artwork, { member: 'Aster Lin', server: authorization.guild.name, rule: title || 'Welcome' }), initials: 'AL',
+        ...resolveAnnouncementArtworkText(artwork, variables), variables, initials: 'AL',
       });
       return new Response(Uint8Array.from(image.bytes), { headers: { 'Content-Type': image.contentType, 'Cache-Control': 'no-store' } });
     } catch {

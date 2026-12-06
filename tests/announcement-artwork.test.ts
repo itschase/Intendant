@@ -149,3 +149,28 @@ it('places artwork text within its content area without overwriting a badge', as
   expect((await firstTextPixel('left', 'right')).left).toBeGreaterThan((await firstTextPixel('left', 'center')).left);
   expect((await firstTextPixel('right', 'right')).right).toBeLessThan(215);
 });
+
+it('paints configurable layers in order, with opacity, placement, and viewer variables', async () => {
+  const settings = { ...defaultAnnouncementArtwork, format: 'png', width: 320, height: 180, edge: 'none',
+    background: '#000000', layers: [
+      { kind: 'rectangle', x: 10, y: 10, width: 40, height: 40, color: '#ff0000', opacity: 100 },
+      { kind: 'ellipse', x: 20, y: 20, width: 20, height: 20, color: '#0000ff', opacity: 50 },
+      { kind: 'text', x: 60, y: 25, width: 30, height: 25, color: '#ffffff', opacity: 100, text: '{member.name}' },
+    ] };
+  const pixels = async (member: string, override?: unknown) => {
+    const bytes = Buffer.from((await renderAnnouncementArtwork(override ?? settings, {
+      title: 'Not visible in custom mode', variables: { member, rule: 'Welcome', server: 'Example' },
+    })).bytes);
+    return inflateSync(bytes.subarray(41, 41 + bytes.readUInt32BE(33)));
+  };
+  const data = await pixels('AL');
+  const at = (x: number, y: number, rows = data) => [...rows.subarray(y * 961 + x * 3 + 1, y * 961 + x * 3 + 4)];
+  expect(at(96, 54)).toEqual([128, 0, 128]);
+  expect(at(50, 30)).toEqual([255, 0, 0]);
+  expect(at(0, 0)).toEqual([0, 0, 0]);
+  expect(at(96, 54, await pixels('AL', { ...settings, layers: settings.layers.toReversed() }))).toEqual([255, 0, 0]);
+  expect(data).not.toEqual(await pixels('MG'));
+  expect(parseAnnouncementArtwork({ ...settings, layers: [{ ...settings.layers[0], x: 90 }] })).toBeNull();
+  expect(parseAnnouncementArtwork({ ...settings, layers: [{ ...settings.layers[2], text: '{private.email}' }] })).toBeNull();
+  expect(parseAnnouncementArtwork({ ...settings, layers: Array(13).fill(settings.layers[0]) })).toBeNull();
+});

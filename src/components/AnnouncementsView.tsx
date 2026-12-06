@@ -1,3 +1,4 @@
+import { AnnouncementLayerEditor, AnnouncementLayerPreview } from './AnnouncementLayerEditor';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EmbedsWorkspaceResponse } from '../../shared/types';
@@ -40,8 +41,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview.url); }, [imagePreview]);
   const artworkSettings = parseAnnouncementArtwork(artworkDraft);
   const artworkFormat = artworkDraft.format ?? 'webp';
-  const sample = resolveAnnouncementArtworkText(artworkDraft,
-    { rule: name.trim() || 'Welcome', member: 'Aster Lin', server: embeds?.guild.name ?? 'Example server' });
+  const sampleVariables = { rule: name.trim() || 'Welcome', member: 'Aster Lin', server: embeds?.guild.name ?? 'Example server' };
+  const sample = resolveAnnouncementArtworkText(artworkDraft, sampleVariables);
   const edge = artworkDraft.edge ?? 'bottom';
   function updateArtwork(patch: Partial<AnnouncementArtworkSettings>) {
     setArtworkDraft(current => ({ ...current, ...patch }));
@@ -191,7 +192,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         <label className="flex flex-col gap-1 text-sm">Image format<select className={fields} value={artworkFormat}
           onChange={e => updateArtwork({ format: e.target.value === 'png' ? 'png' : 'webp' })}>
           <option value="webp">WebP (default, PNG fallback)</option><option value="png">PNG</option></select></label>
-        <label className="flex flex-col gap-1 text-sm">Layout<select className={fields} value={artworkDraft.layout}
+        <label className="flex flex-col gap-1 text-sm">Layout<select className={fields} disabled={Boolean(artworkDraft.layers)} value={artworkDraft.layout}
           onChange={e => updateArtwork({ layout: e.target.value as AnnouncementArtworkSettings['layout'] })}>
           <option value="left">Initials left</option><option value="right">Initials right</option>
           <option value="centered">Centered</option><option value="text-only">Text only</option></select></label>
@@ -223,10 +224,10 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
               <option value="bottom">Bottom</option><option value="top">Top</option><option value="frame">Frame</option><option value="none">None</option>
             </select></label>
             <label className="flex flex-col gap-1 text-sm">Initials badge<select className={fields} value={artworkDraft.badge ?? 'circle'}
-              disabled={artworkDraft.layout === 'text-only'} onChange={e => updateArtwork({ badge: e.target.value as AnnouncementArtworkSettings['badge'] })}>
+              disabled={Boolean(artworkDraft.layers) || artworkDraft.layout === 'text-only'} onChange={e => updateArtwork({ badge: e.target.value as AnnouncementArtworkSettings['badge'] })}>
               <option value="circle">Circle</option><option value="square">Square</option><option value="hidden">Hidden</option>
             </select></label>
-            <label className="flex flex-col gap-1 text-sm">Text size<select className={fields} value={artworkDraft.textSize ?? 'standard'}
+            <label className="flex flex-col gap-1 text-sm">Text size<select className={fields} disabled={Boolean(artworkDraft.layers)} value={artworkDraft.textSize ?? 'standard'}
               onChange={e => updateArtwork({ textSize: e.target.value as AnnouncementArtworkSettings['textSize'] })}>
               <option value="small">Small</option><option value="standard">Standard</option><option value="large">Large</option>
             </select></label>
@@ -243,7 +244,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
               </select>
             </label>}
             <label className="flex flex-col gap-1 text-sm">Text alignment
-              <select className={fields} value={artworkDraft.textAlign ?? ''}
+              <select className={fields} disabled={Boolean(artworkDraft.layers)} value={artworkDraft.textAlign ?? ''}
                 onChange={e => updateArtwork({ textAlign: (e.target.value || undefined) as AnnouncementArtworkSettings['textAlign'] })}>
                 <option value="">Match layout</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
               </select>
@@ -270,7 +271,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                   value={artworkDraft.patternOpacity ?? 20} onChange={e => updateArtwork({ patternOpacity: Number(e.target.value) })} />
               </label>
             </>}
-            <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox"
+            {!artworkDraft.layers && <><label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox"
               checked={artworkDraft.title !== undefined || artworkDraft.subtitle !== undefined}
               onChange={e => updateArtwork(e.target.checked ? { title: '{event.title}', subtitle: '{member.name} / {server.name}' } :
                 { title: undefined, subtitle: undefined })} /> Customize card text</label>
@@ -282,10 +283,13 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                 Use {['{member.name}', '{server.name}', '{event.title}'].map((token, i) => <span key={token}>{i > 0 && ', '}<code>{token}</code></span>)}. Leave a line empty to hide it.
               </p>
             </>}
+            </>}
           </div>
         </details>
+        <AnnouncementLayerEditor layers={artworkDraft.layers} foreground={artworkDraft.foreground} accent={artworkDraft.accent}
+          onChange={layers => updateArtwork({ layers })} />
         {!artworkSettings && <p role="alert" className="text-sm text-destructive sm:col-span-2">
-          Check card text variables and dimensions (320x180 to 1200x600, up to 480,000 pixels).</p>}
+          Check card layers, text variables, and dimensions (320x180 to 1200x600, up to 480,000 pixels).</p>}
         <div className="sm:col-span-2">
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <p className="text-xs text-muted-foreground">Card preview · sample member</p>
@@ -296,16 +300,18 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           {imagePreview?.key === artworkPreviewKey ? <div>
             <img src={imagePreview.url} alt="Sample announcement card" className="max-w-full rounded-md" />
             <p className="mt-1 text-xs text-muted-foreground">Rendered as {imagePreview.mime === 'image/webp' ? 'WebP' : 'PNG'}.</p>
-          </div> : <div className="flex min-h-28 w-full max-w-xl flex-wrap items-center justify-center gap-3 overflow-hidden rounded-md border-solid p-4"
+          </div> : <div className="relative flex min-h-28 w-full max-w-xl flex-wrap items-center justify-center gap-3 overflow-hidden rounded-md border-solid p-4"
             style={{ ...announcementBackgroundPreview(artworkSettings ?? defaultAnnouncementArtwork),
               color: artworkDraft.foreground, borderColor: artworkDraft.accent,
               borderWidth: edge === 'frame' ? '3px' : edge === 'top' ? '3px 0 0' : edge === 'bottom' ? '0 0 3px' : 0,
               aspectRatio: artworkSettings ? artworkSettings.width + ' / ' + artworkSettings.height : undefined,
               flexDirection: artworkDraft.layout === 'centered' ? 'column' : artworkDraft.layout === 'right' ? 'row-reverse' : 'row' }}>
+            {artworkDraft.layers ? <AnnouncementLayerPreview layers={artworkDraft.layers} variables={sampleVariables} /> : <>
             {artworkDraft.layout !== 'text-only' && artworkDraft.badge !== 'hidden' && <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full font-semibold" style={{ background: artworkDraft.accent, borderRadius: artworkDraft.badge === 'square' ? 0 : undefined }}>AL</span>}
             <div className="min-w-0 flex-1 break-words" style={{ textAlign: announcementTextAlignment(artworkDraft), fontSize: artworkDraft.textSize === 'small' ? '0.875rem' : artworkDraft.textSize === 'large' ? '1.25rem' : undefined }}>
               {sample.title && <p className="font-semibold">{sample.title}</p>}
               {sample.subtitle && <p className="text-[0.875em]">{sample.subtitle}</p>}</div>
+            </>}
           </div>}
         </div>
       </fieldset>}

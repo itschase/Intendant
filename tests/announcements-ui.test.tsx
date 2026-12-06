@@ -101,3 +101,34 @@ it('opens rules beyond the first page and duplicates without changing the origin
   expect(screen.getByText('New announcement rule')).toBeInTheDocument();
   expect(screen.getByText(/Rule 20.+join/)).toBeInTheDocument();
 });
+
+it('edits, reorders, and reopens saved custom artwork layers', async () => {
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const target = (await adapter.listGuilds())[0].id;
+  const ws = await adapter.getEmbedsWorkspace(target);
+  const template = ws.templates.find(t => t.revisions.some(r => r.messageMode === 'classic'))!;
+  const revision = template.revisions.find(r => r.messageMode === 'classic')!;
+  const channel = ws.availableChannels.find(c => !c.isThread && c.botCanSend)!;
+  const view = render(<AnnouncementsView guildId={target} adapter={adapter} owner />);
+  fireEvent.change(await screen.findByLabelText('Rule name'), { target: { value: 'Layered welcome' } });
+  fireEvent.change(screen.getByLabelText('Destination'), { target: { value: channel.id } });
+  fireEvent.change(screen.getByLabelText('Published message revision'), { target: { value: revision.id } });
+  fireEvent.click(screen.getByRole('button', { name: 'Use custom layers' }));
+  fireEvent.click(screen.getByText('Layer 3: Text'));
+  fireEvent.change(screen.getByLabelText('Layer 3 text'), { target: { value: 'Hello, {member.name}' } });
+  expect(screen.getByText('Hello, Aster Lin')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Layer 2: Member initials'));
+  const box = screen.getByText('Layer 2: Member initials').closest('details')!;
+  const forward = Array.from(box.querySelectorAll('button')).find(button => button.textContent === 'Move forward')!;
+  fireEvent.click(forward);
+  expect(screen.getByText('Layer 2: Text')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Review rule' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm publish' }));
+  expect(await screen.findByText('Layered welcome · join')).toBeInTheDocument();
+  view.unmount();
+  render(<AnnouncementsView guildId={target} adapter={adapter} owner />);
+  expect(await screen.findByText('Layered welcome · join')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  expect(screen.getByText('Layer 2: Text')).toBeInTheDocument();
+  expect(screen.getByText('Hello, Aster Lin')).toBeInTheDocument();
+});
