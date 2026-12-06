@@ -32,10 +32,27 @@ extra = [
     ('saira', 'SairaCondensed-Bold.ttf'),
     ('fraunces', 'Fraunces[SOFT,WONK,opsz,wght].ttf'),
     ('caveat', 'Caveat[wght].ttf'),
+    ('spartan', 'LeagueSpartan[wght].ttf'),
+    ('oxanium', 'Oxanium[wght].ttf'),
+    ('cormorant', 'CormorantGaramond[wght].ttf'),
+    ('greatvibes', 'GreatVibes-Regular.ttf'),
+    ('mrdafoe', 'MrDafoe-Regular.ttf'),
+    ('kalam', 'Kalam-Bold.ttf'),
     ('sans-bold', 'NotoSans-Regular.ttf'),
     ('sans-heavy', 'NotoSans-Regular.ttf'),
+    ('sans-display', 'NotoSans-Regular.ttf'),
+    ('sans-bold-display', 'NotoSans-Regular.ttf'),
+    ('sans-heavy-display', 'NotoSans-Regular.ttf'),
+    ('spartan-display', 'LeagueSpartan[wght].ttf'),
+    ('greatvibes-display', 'GreatVibes-Regular.ttf'),
+    ('archivo-display', 'ArchivoBlack-Regular.ttf'),
+    ('bungee-display', 'Bungee-Regular.ttf'),
+    ('anton-display', 'Anton-Regular.ttf'),
+    ('caveat-display', 'Caveat[wght].ttf'),
+    ('barlow-display', 'BarlowCondensed-Black.ttf'),
 ]
-font_weights = {'sans-bold': 700, 'sans-heavy': 900, 'caveat': 700}
+font_weights = {'sans-bold': 700, 'sans-heavy': 900, 'sans-bold-display': 700, 'sans-heavy-display': 900,
+                'caveat': 700, 'caveat-display': 700, 'spartan': 900, 'spartan-display': 900, 'oxanium': 700, 'cormorant': 600}
 only = set(next((option.split('=', 1)[1].split(',') for option in argv[2:] if option.startswith('--faces=')), []))
 for name, filename in noto + extra:
     if only and name not in only:
@@ -53,9 +70,13 @@ for name, filename in noto + extra:
         static = BytesIO()
         tt.save(static)
         static.seek(0)
-        font = ImageFont.truetype(static, 48)
+        detail = name.endswith('-display')
+        # Oversample common large lettering while capping the atlas footprint.
+        # Non-ASCII characters retain the complete base-size atlas fallback.
+        atlas_chars = set(range(32, 127)) if detail else chars
+        font = ImageFont.truetype(static, 144 if detail else 48)
         glyphs, pixels = {}, bytearray()
-        for code in sorted(chars & supported.keys()):
+        for code in sorted(atlas_chars & supported.keys()):
             char = chr(code)
             x, y, right, bottom = font.getbbox(char, anchor='ls')
             w, h = right - x, bottom - y
@@ -72,6 +93,9 @@ for name, filename in noto + extra:
             (out / f'{name}.ts').write_text(
                 '// Generated from ' + filename + ', SIL OFL. See docs/announcement-font-licenses/.\nexport default [\n'
                 + ''.join('  "' + value + '",\n' for value in chunks) + '].join("");\n', encoding='utf-8', newline='\n')
+        if detail:
+            # Browser preview uses OpenType outlines at every size.
+            continue
         # OFL reserves some upstream names. Rename modified, subset preview faces.
         short = 'Intendant Banner ' + name
         names = {1:short, 2:'Regular', 3:short+' Regular', 4:short+' Regular', 6:short.replace(' ', '') + '-Regular',

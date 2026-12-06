@@ -60,7 +60,7 @@ it('round-trips supported adjustments and rejects invalid effect values',()=>{
   }
 });
 
-it('includes sixteen genuinely different typefaces in rendered attachments',async()=>{
+it('includes twenty-two genuinely different typefaces in rendered attachments',async()=>{
   const fonts=Object.values(bannerFontGroups).flatMap(group=>Object.keys(group)) as BannerFont[];
   const artwork={...base,layers:[
     {kind:'text',x:3,y:10,width:95,height:65,color:'#ffffff',opacity:100,text:'Welcome Aa 123!'},
@@ -69,7 +69,7 @@ it('includes sixteen genuinely different typefaces in rendered attachments',asyn
     {...artwork.layers[0],typography:{...bannerTextDefaults,font,fontSize:36}},
   ]},{title:''})));
   const outputs=new Set(renders.map(result=>Buffer.from(result.bytes).toString('base64')));
-  expect(fonts.length).toBe(16);
+  expect(fonts.length).toBe(22);
   expect(outputs.size).toBe(fonts.length);
 });
 
@@ -87,8 +87,12 @@ it('bundles a local browser face and bounded Worker atlas for every picker famil
     return [face.byteLength,atlas.byteLength] as const;
   }));
   expect(css).not.toMatch(/https?:/);
-  expect(sizes.reduce((sum,[web])=>sum+web,0)).toBeLessThan(450_000);
-  expect(sizes.reduce((sum,[,atlas])=>sum+atlas,0)).toBeLessThan(2_400_000);
+  expect(sizes.reduce((sum,[web])=>sum+web,0)).toBeLessThan(650_000);
+  expect(sizes.reduce((sum,[,atlas])=>sum+atlas,0)).toBeLessThan(3_100_000);
+  const detailFaces=['sans','sans-bold','sans-heavy','spartan','greatvibes','archivo','anton','bungee','caveat','barlow'];
+  const detail=await Promise.all(detailFaces.map(name=>readFile(resolve(workerDir,name+'-display.ts'))));
+  expect(detail.reduce((sum,file)=>sum+file.byteLength,0)).toBeLessThan(1_000_000);
+
 });
 
 it('interpolates enlarged photograph detail without transparent RGB halos',()=>{

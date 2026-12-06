@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { bannerVariableChoices, bannerMessageVariables, photoDefaults,
-  bannerFontGroups, photoAdjustments, photoAdjustmentBounds, photoShadowDefaults, photoShadowBounds,
+  bannerFontGroups, bannerFontLabels, bannerFontNativeWeight, bannerTextSizeMax, photoAdjustments, photoAdjustmentBounds, photoShadowDefaults, photoShadowBounds,
   type BannerFont, type BannerPhotoAdjustments, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
 import { canvasFrameDefaults, canvasFrameWidthMax, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import type { GuildMediaAsset } from '../../shared/types';
@@ -153,32 +153,46 @@ export function BannerPhotoControls({value,patch,prefix}:{value:PhotoStyle;patch
 }
 export function BannerTypeControls({value,patch,prefix}:{value:BannerTypography;patch(p:Partial<BannerTypography>):void;prefix:string}){
   const fontId=useId();
+  const nativeWeight=bannerFontNativeWeight(value.font);
   return <div className={grid}>
     <div className={label}>
       <label htmlFor={fontId}>{prefix} font</label>
-      <Select value={value.font} onValueChange={font=>patch({font:font as BannerFont})}>
+      <Select value={value.font} onValueChange={id=>{
+        const font=id as BannerFont;
+        patch({font,fontWeight:bannerFontNativeWeight(font)});
+      }}>
         <SelectTrigger id={fontId} className="min-h-9 w-full">
-          <SelectValue placeholder="Choose a font" />
+          <SelectValue placeholder="Choose a font">
+            <span className="truncate" style={{fontFamily:bannerFontFamily(value.font),fontWeight:nativeWeight}}>{bannerFontLabels[value.font]}</span>
+          </SelectValue>
         </SelectTrigger>
         <SelectContent position="popper" align="start" className="max-h-[min(60vh,24rem)] min-w-[min(16rem,80vw)]">
           {Object.entries(bannerFontGroups).map(([group,fonts])=><SelectGroup key={group}>
             <SelectLabel>{group}</SelectLabel>
-            {Object.entries(fonts).map(([id,name])=><SelectItem key={id} value={id} textValue={name} className="min-h-11">
-              <span className="min-w-0 truncate" style={{fontFamily:bannerFontFamily(id as BannerFont)}}>{name}</span>
-              <span aria-hidden="true" className="ml-auto shrink-0 text-base leading-none text-muted-foreground" style={{fontFamily:bannerFontFamily(id as BannerFont)}}>Aa 123</span>
-            </SelectItem>)}
+            {Object.entries(fonts).map(([id,name])=>{
+              const font=id as BannerFont;
+              const style={fontFamily:bannerFontFamily(font),fontWeight:bannerFontNativeWeight(font)};
+              const sample=group==='Script and handwriting'?'Welcome':group==='Bold display'?'CHASE':'Aa 123';
+              return <SelectItem key={id} value={id} textValue={name} className="min-h-11">
+                <span className="min-w-0 truncate" style={style}>{name}</span>
+                <span aria-hidden="true" className="ml-auto shrink-0 text-base leading-none text-muted-foreground" style={style}>{sample}</span>
+              </SelectItem>;
+            })}
           </SelectGroup>)}
           {value.font==='pixel'&&<SelectItem value="pixel">Pixel (legacy)</SelectItem>}
         </SelectContent>
       </Select>
     </div>
-    <BannerAdjustment name={prefix+' font size (px)'} min={6} max={140} value={value.fontSize} onChange={fontSize=>patch({fontSize})}/>
+    <BannerAdjustment name={prefix+' font size (px)'} min={6} max={bannerTextSizeMax} value={value.fontSize} onChange={fontSize=>patch({fontSize})}/>
     <StudioSelect label={prefix+' weight'} value={String(value.fontWeight)} onChange={weight=>patch({fontWeight:Number(weight)})}
-      options={[...new Set([100,200,300,400,500,600,700,800,900,value.fontWeight])].sort((a,b)=>a-b).map(weight=>({value:String(weight),label:({100:'Thin',200:'Extra light',300:'Light',400:'Regular',500:'Medium',600:'Semibold',700:'Bold',800:'Extra bold',900:'Black'} as Record<number,string>)[weight]??'Custom '+weight}))}/>
+      options={[...new Set([100,200,300,400,500,600,700,800,900,value.fontWeight])].sort((a,b)=>a-b).map(weight=>({value:String(weight),label:(
+        ({100:'Thin',200:'Extra light',300:'Light',400:'Regular',500:'Medium',600:'Semibold',700:'Bold',800:'Extra bold',900:'Black'} as Record<number,string>)[weight]??'Custom '+weight)
+        +(weight===nativeWeight?' (font default)':'')}))}/>
     <StudioSelect label={prefix+' capitalization'} value={value.casing} onChange={casing=>patch({casing:casing as BannerTypography['casing']})}
       options={{none:'As typed',uppercase:'Uppercase',lowercase:'Lowercase'}}/>
     <BannerAdjustment name={prefix+' letter spacing (px)'} min={-4} max={30} value={value.tracking} onChange={tracking=>patch({tracking})}/>
     <BannerAdjustment name={prefix+' line height (%)'} min={70} max={220} value={value.leading} onChange={leading=>patch({leading})}/>
+    <BannerAdjustment name={prefix+' text opacity (%)'} unit="percent" min={0} max={100} value={value.textOpacity??100} onChange={textOpacity=>patch({textOpacity})}/>
     <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={value.italic} onChange={e=>patch({italic:e.target.checked})}/>{prefix} italic</label>
     <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={value.wrap} onChange={e=>patch({wrap:e.target.checked})}/>{prefix} wrap</label>
     <BannerAdjustment name={prefix+' outline thickness (px)'} min={0} max={5} value={value.outline} onChange={outline=>patch({outline})}/>

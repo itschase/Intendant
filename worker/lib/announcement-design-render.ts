@@ -16,13 +16,35 @@ import fraunces from './announcement-font-data/fraunces';
 import caveat from './announcement-font-data/caveat';
 import sansBold from './announcement-font-data/sans-bold';
 import sansHeavy from './announcement-font-data/sans-heavy';
-import { bannerPhotoFitGeometry, bannerShadowFootprint, photoBrightness, type BannerFont, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
+import spartan from './announcement-font-data/spartan';
+import oxanium from './announcement-font-data/oxanium';
+import cormorant from './announcement-font-data/cormorant';
+import greatvibes from './announcement-font-data/greatvibes';
+import mrdafoe from './announcement-font-data/mrdafoe';
+import kalam from './announcement-font-data/kalam';
+import sansDisplay from './announcement-font-data/sans-display';
+import sansBoldDisplay from './announcement-font-data/sans-bold-display';
+import sansHeavyDisplay from './announcement-font-data/sans-heavy-display';
+import spartanDisplay from './announcement-font-data/spartan-display';
+import greatvibesDisplay from './announcement-font-data/greatvibes-display';
+import archivoDisplay from './announcement-font-data/archivo-display';
+import bungeeDisplay from './announcement-font-data/bungee-display';
+import antonDisplay from './announcement-font-data/anton-display';
+import caveatDisplay from './announcement-font-data/caveat-display';
+import barlowDisplay from './announcement-font-data/barlow-display';
+import { bannerFontNativeWeight, bannerPhotoFitGeometry, bannerShadowFootprint, photoBrightness, type BannerFont, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
 import type { BannerRaster } from './announcement-png-input';
+import { bannerTextEffectMasks } from './announcement-text-effects';
 
 type Ink = readonly number[];
 export type Paint = (x:number,y:number,ink:Ink,opacity:number)=>void;
 type Glyph = [number,number,number,number,number,number];
-const fonts = {sans,serif,mono,manrope,space,oswald,baskerville,playfair,pacifico,anton,archivo,barlow,bungee,saira,fraunces,caveat,sansBold,sansHeavy};
+const fonts = {sans,serif,mono,manrope,space,oswald,baskerville,playfair,pacifico,anton,archivo,barlow,bungee,saira,fraunces,caveat,sansBold,sansHeavy,spartan,oxanium,cormorant,greatvibes,mrdafoe,kalam,
+  sansDisplay,sansBoldDisplay,sansHeavyDisplay,spartanDisplay,greatvibesDisplay,archivoDisplay,bungeeDisplay,
+  antonDisplay,caveatDisplay,barlowDisplay};
+const detailFonts={sans:'sansDisplay',sansBold:'sansBoldDisplay',sansHeavy:'sansHeavyDisplay',
+  spartan:'spartanDisplay',greatvibes:'greatvibesDisplay',archivo:'archivoDisplay',bungee:'bungeeDisplay',
+  anton:'antonDisplay',caveat:'caveatDisplay',barlow:'barlowDisplay'} as const satisfies Partial<Record<keyof typeof fonts,keyof typeof fonts>>;
 const cache: Partial<Record<keyof typeof fonts,Promise<{map:Record<string,Glyph>; mask:Uint8Array}>>> = {};
 const color = (hex:string) => [parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5),16)];
 
@@ -157,6 +179,25 @@ function paintPhotoShadow(paint:Paint,x:number,y:number,w:number,h:number,style:
   }
 }
 
+// Exact area of a canvas pixel intersected by the rounded rectangle. Perimeter
+// samples integrate the actual quarter circle; straight spans stay on the
+// integer pixel grid and avoid expensive work.
+export function canvasCornerCoverage(x:number,y:number,w:number,h:number,radius:number) {
+  if(x<0||y<0||x>=w||y>=h||w<=0||h<=0)return 0;
+  const r=Math.min(radius,w/2,h/2);
+  x=Math.min(x,w-1-x);y=Math.min(y,h-1-y);
+  if(r<=0||x>=r||y>=r)return 1;
+  const u1=r-x,v1=r-y,u0=Math.max(0,u1-1),v0=Math.max(0,v1-1),rs=r*r;
+  if(u1*u1+v1*v1<=rs)return 1;
+  const rectOutside=1-(u1-u0)*(v1-v0);
+  if(u0*u0+v0*v0>=rs)return rectOutside;
+  const from=Math.max(u0,Math.min(u1,Math.sqrt(Math.max(0,rs-v1*v1))));
+  const to=Math.max(from,Math.min(u1,Math.sqrt(Math.max(0,rs-v0*v0))));
+  const primitive=(v:number)=>(v*Math.sqrt(Math.max(0,rs-v*v))+rs*Math.asin(Math.min(1,v/r)))/2;
+  const area=rectOutside+(from-u0)*(v1-v0)+primitive(to)-primitive(from)-v0*(to-from);
+  return Math.min(1,Math.max(0,area));
+}
+
 export function paintCanvasFrame(paint:Paint,width:number,height:number,radius:number,thickness:number,ink:Ink,opacity:number) {
   if(!thickness||opacity<=0)return;
   const r=Math.min(radius,width/2,height/2), innerRadius=Math.max(0,r-thickness);
@@ -164,9 +205,9 @@ export function paintCanvasFrame(paint:Paint,width:number,height:number,radius:n
   const cornerBand=Math.ceil(Math.max(r,thickness))+1;
   function span(y:number,start:number,end:number){
     for(let x=start;x<end;x++){
-      const outer=radiusAlpha(x,y,width,height,r);
+      const outer=canvasCornerCoverage(x,y,width,height,r);
       if(!outer)continue;
-      const inner=radiusAlpha(x-thickness,y-thickness,innerW,innerH,innerRadius);
+      const inner=canvasCornerCoverage(x-thickness,y-thickness,innerW,innerH,innerRadius);
       // Later canvas clipping applies outer alpha once. Normalize the ring
       // coverage here so partially covered outer pixels are not faded twice.
       const ring=Math.max(0,outer-inner)/outer;
@@ -258,13 +299,15 @@ const typeMetrics:Record<Exclude<BannerFont,'pixel'>,readonly [number,number]>={
   space:[.984,.292], oswald:[1.193,.289], baskerville:[.97,.27], playfair:[1.082,.251],
   pacifico:[1.303,.453], anton:[2409/2048,674/2048], archivo:[.878,.21], barlow:[1,.2],
   bungee:[1.02,.3], saira:[1.135,.439], fraunces:[.978,.255], caveat:[.96,.3],
+  spartan:[.700,.220], oxanium:[.790,.210], cormorant:[.924,.287], greatvibes:[.851,.401], mrdafoe:[.981,.416], kalam:[1.063,.531],
 };
 
 export async function measureBannerText(input:string,w:number,availableHeight:number,style:BannerTypography) {
-  const weight=style.font==='sans'?(style.fontWeight>=825?900:style.fontWeight>=575?700:400):400;
+  const weight=style.font==='sans'?(style.fontWeight>=825?900:style.fontWeight>=575?700:400):bannerFontNativeWeight(style.font);
   const fontId=style.font==='pixel'?'mono':style.font==='sans'&&weight!==400?(weight===900?'sansHeavy':'sansBold'):style.font;
-  const font=await loadFont(fontId);
-  const fallback=await loadFont('sans');
+  const detailThreshold=(fontId==='caveat'||fontId==='greatvibes')?32:64;
+  const detailId=style.fontSize>=detailThreshold&&Object.hasOwn(detailFonts,fontId)?detailFonts[fontId as keyof typeof detailFonts]:undefined;
+  const [font,fallback,detail]=await Promise.all([loadFont(fontId),loadFont('sans'),detailId?loadFont(detailId):undefined]);
   const scale=style.fontSize/48, step=style.fontSize*style.leading/100;
   const [asc,desc]=typeMetrics[style.font==='pixel'?'mono':style.font];
   const baseline=(step+(asc-desc)*style.fontSize)/2;
@@ -312,37 +355,46 @@ export async function measureBannerText(input:string,w:number,availableHeight:nu
   }
   const glyphLines=lines.map(line=>line.map(c=>{
     const face=glyphFont(c), glyph=face.map[c]??face.map[nfd(c)];
-    return {c,info:glyph??fallback.map['?'],ink:(glyph?face:fallback).mask};
+    const display=face===font?detail?.map[c]:undefined;
+    // Retain the original advances/line metrics. Only the raster coverage
+    // changes, so large headlines don't reflow or move when detail is enabled.
+    return display&&detail?{c,info:display,ink:detail.mask,density:144}:
+      {c,info:glyph??fallback.map['?'],ink:(glyph?face:fallback).mask,density:48};
   }));
-  return {step,baseline,scale,weight,glyphLines,widths,advance,height:lines.length*step,ascent:asc*style.fontSize,descent:desc*style.fontSize};
+  return {step,baseline,weight,glyphLines,widths,advance,height:lines.length*step,ascent:asc*style.fontSize,descent:desc*style.fontSize};
 }
 
 export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:number;w:number;h:number},foreground:Ink,
   style:BannerTypography,align:'left'|'center'|'right',opacity=1,plan?:Awaited<ReturnType<typeof measureBannerText>>) {
-  if(box.w<=0||box.h<=0||!input)return;
-  const {step,baseline,scale,weight,glyphLines,widths,advance,height,ascent,descent}=
+  opacity*= (style.textOpacity??100)/100;
+  if(box.w<=0||box.h<=0||!input||opacity<=0)return;
+  const {step,baseline,weight,glyphLines,widths,advance,height,ascent,descent}=
     plan??await measureBannerText(input,box.w,box.h,style);
   const y0=(box.h-height)/2+baseline;
-  // CSS ink can overflow the line box at tight leading. We preserve that
-  // coverage (and antialiased effects) without allocating a larger canvas.
-  const above=Math.max(0,Math.ceil(ascent-y0))+style.outline+Math.max(0,style.shadowBlur-style.shadowY)*(style.shadowOpacity?1:0);
-  const below=Math.max(0,Math.ceil(y0+(glyphLines.length-1)*step+descent-box.h))+style.outline+
-    Math.max(0,style.shadowBlur+style.shadowY)*(style.shadowOpacity?1:0);
-  const originalY=box.y;
-  box={...box,y:originalY-above,h:box.h+above+below};
-  const stride=box.w, mask=new Uint8Array(stride*box.h);
-  const put=(x:number,y:number,alpha:number)=>{
-    if(x>=0&&x<box.w&&y>=0&&y<box.h){const p=y*stride+x;if(alpha>mask[p])mask[p]=alpha;}
-  };
-  const inverse=1/scale, shear=style.italic?.21:0;
+  const shear=style.italic?.21:0;
   const fat=Math.max(0,(style.fontWeight-weight)*style.fontSize/12500);
   const thin=Math.max(0,(weight-style.fontWeight)*style.fontSize/16000);
-  const softThreshold=thin>0?Math.min(150, thin*75):0;
+  const softThreshold=thin>0?Math.min(150,thin*75):0;
+  const effect=Math.ceil(fat)+style.outline;
+  const blurReach=style.shadowOpacity?Math.ceil(style.shadowBlur*1.15)*2:0;
+  const pad=Math.max(0,effect+blurReach+Math.abs(style.shadowOpacity?style.shadowX:0));
+  const above=Math.max(0,Math.ceil(ascent-y0))+effect+blurReach+Math.max(0,style.shadowOpacity?-style.shadowY:0);
+  const below=Math.max(0,Math.ceil(y0+(glyphLines.length-1)*step+descent-box.h))+
+    effect+blurReach+Math.max(0,style.shadowOpacity?style.shadowY:0);
+  const maskHeight=box.h+above+below, stride=box.w+2*pad;
+  const mask=new Uint8Array(stride*maskHeight);
+  let minX=stride,minY=maskHeight,maxX=-1,maxY=-1;
+  const put=(x:number,y:number,alpha:number)=>{
+    if(alpha<=0||x<0||x>=stride||y<0||y>=maskHeight)return;
+    const p=y*stride+x;if(alpha>mask[p])mask[p]=alpha;
+    if(x<minX)minX=x;if(y<minY)minY=y;if(x>maxX)maxX=x;if(y>maxY)maxY=y;
+  };
 
   for(let l=0;l<glyphLines.length;l++){
-    let x=align==='right'?box.w-widths[l]:align==='center'?(box.w-widths[l])/2:0;
+    let x=pad+(align==='right'?box.w-widths[l]:align==='center'?(box.w-widths[l])/2:0);
     const lineBase=y0+above+l*step;
-    for(const {c,info,ink} of glyphLines[l]){
+    for(const {c,info,ink,density} of glyphLines[l]){
+      const scale=style.fontSize/density,inverse=1/scale;
       const [,lx,ly,w,h,offset]=info;
       if(w&&h){
         const at=(gx:number,gy:number)=>gx>=0&&gy>=0&&gx<w&&gy<h?ink[offset+gy*w+gx]:0;
@@ -351,10 +403,10 @@ export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:n
           return (at(x0,y0)*(1-fx)+at(x0+1,y0)*fx)*(1-fy)+(at(x0,y0+1)*(1-fx)+at(x0+1,y0+1)*fx)*fy;
         };
         const left=x+lx*scale, top=lineBase+ly*scale;
-        for(let y=Math.max(0,Math.floor(top)-1);y<Math.min(box.h,Math.ceil(top+h*scale)+1);y++){
+        for(let y=Math.max(0,Math.floor(top)-1);y<Math.min(maskHeight,Math.ceil(top+h*scale)+1);y++){
           const italicShift=Math.max(0,lineBase-y-.5)*shear;
           const begin=left+italicShift, v=(y+.5-top)*inverse-.5;
-          for(let px=Math.max(0,Math.floor(begin)-1);px<Math.min(box.w,Math.ceil(begin+w*scale)+1);px++){
+          for(let px=Math.max(0,Math.floor(begin)-1);px<Math.min(stride,Math.ceil(begin+w*scale)+1);px++){
             const u=(px+.5-begin)*inverse-.5;
             // At small sizes use four subpixel taps to prevent narrow strokes being skipped.
             const a=inverse>1.9?inverse*.23:0;
@@ -362,29 +414,41 @@ export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:n
             if(!value)continue;
             if(softThreshold)value=Math.max(0,(value-softThreshold)*255/(255-softThreshold));
             put(px,y,Math.round(value));
-            // Fractional synthetic weight for faces without another native master.
-            for(let spread=1;spread<=Math.ceil(fat);spread++){
-              const f=Math.min(1,Math.max(0,fat-spread+1));
-              const coverage=Math.round(value*f);
-              put(px-spread,y,coverage);put(px+spread,y,coverage);
-              put(px,y-spread,Math.round(coverage*.72));put(px,y+spread,Math.round(coverage*.72));
-            }
           }
         }
       }
       x+=advance(c);
     }
   }
-  const stroke=color(style.outlineColor),shadow=color(style.shadowColor);
-  const get=(x:number,y:number)=>x>=0&&x<box.w&&y>=0&&y<box.h?mask[y*stride+x]:0;
-  if(style.shadowOpacity) for(let y=0;y<box.h;y++)for(let x=0;x<box.w;x++) {
-    const blur=style.shadowBlur, sx=x-style.shadowX,sy=y-style.shadowY;
-    const m=blur?(get(sx,sy)*3+get(sx-blur,sy)+get(sx+blur,sy)+get(sx,sy-blur)+get(sx,sy+blur))/7:get(sx,sy);
-    if(m)paint(box.x+x,box.y+y,shadow,m*opacity*style.shadowOpacity/25500);
+  if(maxX<minX)return;
+  const startX=Math.max(0,minX-pad),endX=Math.min(stride,maxX+pad+1);
+  const startY=Math.max(0,minY-effect-blurReach-Math.max(0,style.shadowOpacity?-style.shadowY:0));
+  const endY=Math.min(maskHeight,maxY+effect+blurReach+Math.max(0,style.shadowOpacity?style.shadowY:0)+1);
+  const originX=box.x-pad+startX,originY=box.y-above+startY;
+  const inkWidth=endX-startX,inkHeight=endY-startY;
+  if(!effect&&!style.shadowOpacity){
+    for(let y=startY;y<endY;y++)for(let x=startX;x<endX;x++){
+      const value=mask[y*stride+x];if(value)paint(box.x+x-pad,box.y+y-above,foreground,value*opacity/255);
+    }
+    return;
   }
-  if(style.outline) for(let y=0;y<box.h;y++)for(let x=0;x<box.w;x++) {
-    const r=style.outline, m=Math.max(get(x-r,y),get(x+r,y),get(x,y-r),get(x,y+r),get(x-r,y-r),get(x+r,y-r),get(x-r,y+r),get(x+r,y+r));
-    if(m>get(x,y))paint(box.x+x,box.y+y,stroke,m*opacity/255);
+  const trim=new Uint8Array(inkWidth*inkHeight);
+  for(let y=0;y<inkHeight;y++){
+    const at=(startY+y)*stride+startX;trim.set(mask.subarray(at,at+inkWidth),y*inkWidth);
   }
-  for(let y=0;y<box.h;y++)for(let x=0;x<box.w;x++){const m=mask[y*stride+x];if(m)paint(box.x+x,box.y+y,foreground,m*opacity/255);}
+  const {fill,outer,shadow}=bannerTextEffectMasks(trim,inkWidth,inkHeight,fat,style.outline,style.shadowOpacity?style.shadowBlur:null);
+  const stroke=color(style.outlineColor),shadowColor=color(style.shadowColor),ink=[0,0,0];
+  if(shadow)for(let y=0;y<inkHeight;y++)for(let x=0;x<inkWidth;x++){
+    const value=shadow[y*inkWidth+x];if(value)paint(originX+x+style.shadowX,originY+y+style.shadowY,shadowColor,value*opacity*style.shadowOpacity/25500);
+  }
+  for(let y=0;y<inkHeight;y++)for(let x=0;x<inkWidth;x++){
+    const at=y*inkWidth+x,cover=outer[at];if(!cover)continue;
+    const alpha=cover*opacity/255;
+    if(fill[at]===cover){paint(originX+x,originY+y,foreground,alpha);continue;}
+    const a=fill[at]/cover;
+    ink[0]=Math.round(stroke[0]+(foreground[0]-stroke[0])*a);
+    ink[1]=Math.round(stroke[1]+(foreground[1]-stroke[1])*a);
+    ink[2]=Math.round(stroke[2]+(foreground[2]-stroke[2])*a);
+    paint(originX+x,originY+y,ink,alpha);
+  }
 }

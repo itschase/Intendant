@@ -16,14 +16,21 @@ export const bannerVariableChoices = [
 ] as const;
 export const bannerMessageVariables = [...bannerVariableChoices, ['member.mention', 'Member mention (no ping)']] as const;
 export const bannerFontGroups = {
-  'Sans serif': { sans: 'Noto Sans', manrope: 'Manrope', space: 'Space Grotesk', oswald: 'Oswald' },
-  'Serif': { serif: 'Noto Serif', baskerville: 'Libre Baskerville', playfair: 'Playfair Display', fraunces: 'Fraunces' },
-  'Bold display': { anton: 'Anton', archivo: 'Archivo Black', barlow: 'Barlow Condensed Black', bungee: 'Bungee', saira: 'Saira Condensed Bold' },
-  'Script / mono': { pacifico: 'Pacifico', caveat: 'Caveat Bold', mono: 'Noto Sans Mono' },
+  'Sans and geometric': { sans: 'Noto Sans', manrope: 'Manrope', space: 'Space Grotesk', oxanium: 'Oxanium Bold' },
+  'Serif and editorial': { serif: 'Noto Serif', baskerville: 'Libre Baskerville', playfair: 'Playfair Display', fraunces: 'Fraunces', cormorant: 'Cormorant Garamond Semibold' },
+  'Bold display': { spartan: 'League Spartan Black', anton: 'Anton', archivo: 'Archivo Black', barlow: 'Barlow Condensed Black', bungee: 'Bungee', saira: 'Saira Condensed Bold', oswald: 'Oswald' },
+  'Script and handwriting': { greatvibes: 'Great Vibes', mrdafoe: 'Mr Dafoe', pacifico: 'Pacifico', caveat: 'Caveat Bold', kalam: 'Kalam Bold' },
+  'Monospace': { mono: 'Noto Sans Mono' },
 } as const;
 type FontGroup = keyof typeof bannerFontGroups;
 export type BannerFont = { [K in FontGroup]: keyof (typeof bannerFontGroups)[K] }[FontGroup] | 'pixel';
-const bannerFontValues = Object.values(bannerFontGroups).flatMap(group => Object.keys(group)).concat('pixel');
+export const bannerFontLabels = { ...Object.assign({}, ...Object.values(bannerFontGroups)), pixel: 'Pixel (legacy)' } as Record<BannerFont,string>;
+const bannerFontValues = Object.keys(bannerFontLabels);
+const weightedFonts:Partial<Record<BannerFont,number>>={
+  spartan:900, oxanium:700, cormorant:600, archivo:900, barlow:900, saira:700, caveat:700, kalam:700,
+};
+export function bannerFontNativeWeight(font:BannerFont) { return weightedFonts[font]??400; }
+export const bannerTextSizeMax=220;
 
 export const photoAdjustments = { blur: 0, darken: 0, exposure: 0, contrast: 100, saturation: 100 } as const;
 export type BannerPhotoAdjustments = { -readonly [K in keyof typeof photoAdjustments]: number };
@@ -60,11 +67,19 @@ export function bannerPhotoFitGeometry(frameWidth:number,frameHeight:number,sour
 }
 
 export type BannerTypography = { font: BannerFont; fontSize: number; fontWeight: number; tracking: number; leading: number;
-  italic: boolean; casing: 'none'|'uppercase'|'lowercase'; wrap: boolean; outline: number; outlineColor: string;
+  textOpacity?: number; italic: boolean; casing: 'none'|'uppercase'|'lowercase'; wrap: boolean; outline: number; outlineColor: string;
   shadowColor: string; shadowOpacity: number; shadowX: number; shadowY: number; shadowBlur: number };
 export const photoDefaults: PhotoStyle = {fit:'cover',zoom:100,focalX:50,focalY:50,radius:0,opacity:100,borderWidth:0,borderColor:'#ffffff',rotation:0};
 export const bannerTextDefaults: BannerTypography = {font:'sans',fontSize:38,fontWeight:600,tracking:0,leading:110,italic:false,casing:'none',
-  wrap:true,outline:0,outlineColor:'#000000',shadowColor:'#000000',shadowOpacity:0,shadowX:0,shadowY:2,shadowBlur:2};
+  wrap:true,textOpacity:100,outline:0,outlineColor:'#000000',shadowColor:'#000000',shadowOpacity:0,shadowX:0,shadowY:2,shadowBlur:2};
+export function bannerScriptNamePairing() {
+  return {
+    title:'{member.name}',subtitle:'{event.title}',textOrder:'subtitle-first' as const,textGap:4,
+    titleStyle:{...bannerTextDefaults,font:'barlow',fontWeight:900,fontSize:80,casing:'uppercase',leading:95,tracking:1} satisfies BannerTypography,
+    subtitleStyle:{...bannerTextDefaults,font:'greatvibes',fontWeight:400,fontSize:42,leading:120} satisfies BannerTypography,
+  };
+}
+
 export const designHex = (value: unknown): value is string => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 function fields<T extends object>(value: unknown, defaults: T, bounds: Record<string,[number,number]>, options: Record<string, readonly string[]>) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -133,7 +148,7 @@ export function parseBannerBackground(value: unknown): BannerBackground | null {
   return style ? {...photo,...style,assetId:b.assetId} : null;
 }
 export const parseBannerTypography = (value: unknown) => fields(value,bannerTextDefaults,
-  {fontSize:[6,140],fontWeight:[100,900],tracking:[-4,30],leading:[70,220],outline:[0,5],shadowOpacity:[0,100],shadowX:[-30,30],shadowY:[-30,30],shadowBlur:[0,8]},
+  {fontSize:[6,bannerTextSizeMax],fontWeight:[100,900],textOpacity:[0,100],tracking:[-4,30],leading:[70,220],outline:[0,5],shadowOpacity:[0,100],shadowX:[-30,30],shadowY:[-30,30],shadowBlur:[0,8]},
   {font:bannerFontValues,casing:['none','uppercase','lowercase']});
 
 export const bannerVariableAliases:Readonly<Record<string,string>> = {

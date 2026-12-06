@@ -1,5 +1,5 @@
 import { photoDefaults, bannerTextDefaults, type BannerEvent } from '../../shared/announcement-design';
-import { measureBannerText, paintBannerText, paintCanvasFrame, paintPhoto, radiusAlpha } from './announcement-design-render';
+import { canvasCornerCoverage, measureBannerText, paintBannerText, paintCanvasFrame, paintPhoto, radiusAlpha } from './announcement-design-render';
 import type { BannerRaster } from './announcement-png-input';
 import { announcementPresetAvatarGeometry, announcementPresetTextColor, announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
 import { substituteArtworkVariables, type ArtworkVariables } from '../../shared/announcement-layers';
@@ -175,7 +175,7 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
         const text = fitText(value, w, Math.max(1, Math.floor(h * (layer.size ?? 70) / 700)), 1);
         const align = layer.align ?? 'center';
         const offset = align === 'left' ? 0 : align === 'right' ? w - text.width : Math.floor((w - text.width) / 2);
-        draw(text, x + offset, y + Math.floor((h - text.scale * 7) / 2), color, alpha);
+        draw(text, x + offset, y + Math.floor((h - text.scale * 7) / 2), color, alpha*(typography.textOpacity??100)/100);
       }
     }
   } else {
@@ -210,9 +210,9 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
       alignment === 'center' ? Math.floor((available - size) / 2) : 0);
     const titleColor=rgb(announcementPresetTextColor(card,'title')),subtitleColor=rgb(announcementPresetTextColor(card,'subtitle'));
     if(titlePlan)await paintBannerText(paint,input.title,{x:left,y:titleY,w:available,h:titleHeight},titleColor,titleStyle,alignment,1,titlePlan);
-    else if(input.title)draw(title,textX(title.width),titleY,titleColor);
+    else if(input.title)draw(title,textX(title.width),titleY,titleColor,(titleStyle.textOpacity??100)/100);
     if(subtitlePlan)await paintBannerText(paint,input.subtitle??'',{x:left,y:subtitleY,w:available,h:subtitleHeight},subtitleColor,subtitleStyle,alignment,1,subtitlePlan);
-    else if(input.subtitle)draw(subtitle,textX(subtitle.width),subtitleY,subtitleColor);
+    else if(input.subtitle)draw(subtitle,textX(subtitle.width),subtitleY,subtitleColor,(subtitleStyle.textOpacity??100)/100);
     if (hasBadge) {
       const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
       const y = layout === 'centered' ? startY - (textHeight ? gap : 0) - radius : Math.floor(height / 2);
@@ -249,7 +249,7 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     for(let y=0;y<height;y++) for(let x=0;x<width;x++) {
       const src=y*stride+1+x*3,dst=y*rgbaStride+1+x*4;
       rgbaRows[dst]=rows[src];rgbaRows[dst+1]=rows[src+1];rgbaRows[dst+2]=rows[src+2];
-      rgbaRows[dst+3]=Math.round(radiusAlpha(x,y,width,height,card.canvasRadius)*255);
+      rgbaRows[dst+3]=Math.round(canvasCornerCoverage(x,y,width,height,card.canvasRadius)*255);
     }
   }
   if (card.format === 'webp') {

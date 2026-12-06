@@ -68,3 +68,24 @@ it('automatically displays the exact downloadable bytes once the banner is visib
   expect(screen.getByRole('link',{name:'Download preview'})).toHaveAttribute('href',rendered.getAttribute('src'));
   expect(renders).toHaveLength(1);
 });
+
+it('inspects the exact raster at its original dimensions without adding a rounded clip',async()=>{
+  const renders=mount(false);
+  fireEvent.click(await screen.findByRole('switch',{name:'Attach a generated banner'}));
+  fireEvent.click(screen.getByRole('button',{name:'Render exact'}));
+  const image=await screen.findByAltText('Rendered announcement banner');
+  const button=screen.getByRole('button',{name:'Actual pixels (1:1)'});
+  expect(button).toHaveAttribute('aria-pressed','false');
+  expect(image).not.toHaveClass('rounded-md');
+  expect(image.parentElement?.parentElement).not.toHaveClass('rounded-md');
+  const {width,height}=renders[0].artwork as {width:number;height:number};
+  expect(image).toHaveAttribute('width',String(width));
+  expect(image).toHaveAttribute('height',String(height));
+  fireEvent.click(button);
+  expect(button).toHaveAttribute('aria-pressed','true');
+  expect(image.parentElement).toHaveStyle({width:width+'px'});
+  fireEvent.click(screen.getByRole('button',{name:'Fit'}));
+  expect(image.parentElement).toHaveStyle({width:'100%'});
+  expect(screen.getByRole('link',{name:'Download preview'})).toHaveAttribute('href',image.getAttribute('src'));
+  expect(renders).toHaveLength(1);
+});

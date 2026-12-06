@@ -1,6 +1,6 @@
 import { BannerAdjustment, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
-import { bannerEvents, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
+import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
 import { announcementComposerIssue, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { StudioSelect } from '@/components/ui/studio-select';
@@ -75,7 +75,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const [assetUrls,setAssetUrls]=useState<Record<string,string>>({});
   const localUrls = useRef<string[]>([]);
   useEffect(() => () => { localUrls.current.forEach(url => URL.revokeObjectURL(url)); localUrls.current = []; }, []);
-  const [imagePreview, setImagePreview] = useState<{ url:string; key:string; kind:BannerEvent; mime:string; avatar:string|null }>();
+  const [imagePreview, setImagePreview] = useState<{ url:string; key:string; kind:BannerEvent; mime:string; avatar:string|null; width:number; height:number }>();
   const previewAvatarCache=useRef<{url:string;base64:string}|null>(null);
   const artGesture=useRef<{event:BannerEvent;key:string;at:number}|null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -85,6 +85,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const previewPanel=useRef<HTMLDivElement>(null);
   const activePreview=useRef<AbortController|null>(null);
   const [zoom,setZoom]=useState(100);
+  const [actualPixels,setActualPixels]=useState(false);
   const [artPreviewError, setArtPreviewError] = useState('');
   const storageKey = 'intendant:fixture:announcements:' + guildId;
   const path = '/api/guilds/' + encodeURIComponent(guildId) + '/announcements';
@@ -161,7 +162,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   }
   function selectEvent(event: string) {
     if (!isBannerEvent(event) || event === kind || working) return;
-    setKind(event); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setShowExport(autoRender);
+    setKind(event); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
     try { sessionStorage.setItem(tabKey,event); } catch { /* Selection still works. */ }
   }
   useEffect(() => {
@@ -278,7 +279,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
       if(!reply.ok){const data=await reply.json().catch(()=>({})) as {error?:string};throw new Error(data.error||'Could not generate this preview.');}
       const blob=await reply.blob();
       if(!['image/webp','image/png'].includes(blob.type))throw new Error('The preview did not return an image.');
-      if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,kind,mime:blob.type,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
+      if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,kind,mime:blob.type,width:design.width,height:design.height,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
     }catch(err){if(!signal?.aborted)setArtPreviewError(err instanceof Error?err.message:'Could not generate this preview.');}
     finally{if(activePreview.current===controller){activePreview.current=null;setPreviewing(false);}}
   },[adapter,artworkPreviewKey,avatarUrl,kind,name,path]);
@@ -438,6 +439,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork(bannerTypePreset('name'))}>Name leads</Button>
                   <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork(bannerTypePreset('eyebrow'))}>Event above name</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork(bannerScriptNamePairing())}>Script + bold name</Button>
                   <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork(bannerTypePreset('event'))}>Event leads</Button>
                   <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork({...bannerTypePreset('event'),layout:'centered',avatarScale:150,textAlign:'center',avatarGap:10,edge:'none'})}>Centered welcome</Button>
                 </div>
@@ -477,16 +479,17 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div><h3 className="text-sm font-semibold">Banner preview</h3><p className="text-xs text-muted-foreground">{isCurrent?'Exact Discord attachment':exact?(autoRender&&!artPreviewError?'Last render · updating after edits':'Last render · not current'):showExport&&adapter.mode!=='fixture'?'Canvas preview · preparing exact output':'Editable canvas'}</p></div>
             {adapter.mode!=='fixture'&&<div className="flex flex-wrap items-center gap-2">
-              <Button type="button" size="sm" variant="outline" aria-pressed={!showExport} onClick={()=>setShowExport(false)}>Edit canvas</Button>
+              <Button type="button" size="sm" variant="outline" aria-pressed={!showExport} onClick={()=>{setShowExport(false);setActualPixels(false);}}>Edit canvas</Button>
               <Button type="button" size="sm" variant="outline" aria-pressed={showExport} disabled={!artworkSettings||previewing}
                 onClick={()=>{setShowExport(true);void previewCard();}}>{previewing?'Rendering':'Render exact'}</Button>
             </div>}
           </div>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1" aria-label="Preview zoom">
-              <Button type="button" variant="ghost" size="sm" disabled={zoom<=50} onClick={()=>setZoom(v=>v-25)} aria-label="Zoom out">-</Button>
-              <Button type="button" variant="outline" size="sm" onClick={()=>setZoom(100)}>{zoom===100?'Fit':zoom+'% (Fit)'}</Button>
-              <Button type="button" variant="ghost" size="sm" disabled={zoom>=225} onClick={()=>setZoom(v=>v+25)} aria-label="Zoom in">+</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={!actualPixels&&zoom<=50} onClick={()=>{setActualPixels(false);setZoom(v=>v>50?v-25:v);}} aria-label="Zoom out">-</Button>
+              <Button type="button" variant="outline" size="sm" onClick={()=>{setActualPixels(false);setZoom(100);}}>{zoom===100||actualPixels?'Fit':zoom+'% (Fit)'}</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={!actualPixels&&zoom>=225} onClick={()=>{setActualPixels(false);setZoom(v=>v<225?v+25:v);}} aria-label="Zoom in">+</Button>
+              {exact&&<Button type="button" size="sm" variant="outline" aria-label="Actual pixels (1:1)" aria-pressed={actualPixels} onClick={()=>setActualPixels(v=>!v)}>1:1</Button>}
             </div>
             <div className="flex flex-wrap items-center gap-1" aria-label="Design history">
               <Button type="button" variant="ghost" size="sm" disabled={!undo.length} onClick={()=>changeHistory(true)}>Undo</Button>
@@ -496,12 +499,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           {adapter.mode!=='fixture'&&<label className="mb-3 flex items-center gap-2 text-xs text-muted-foreground"><Switch size="sm" checked={autoRender}
             onCheckedChange={enabled=>{setAutoRender(enabled);if(enabled)setShowExport(true);}}/>Keep preview matched to export</label>}
           {artPreviewError && <p className="mb-2 text-xs text-destructive" role="alert">{artPreviewError}</p>}
-          <div className="min-w-0 overflow-x-auto rounded-md"><div className="[container-type:inline-size]" style={{width:zoom+'%'}}>
-          {exact ? <div>
-            <img src={exact.url} alt="Rendered announcement banner" className="block h-auto w-full rounded-md" />
-            {isCurrent&&exact.avatar==='initials'&&<p role="status" className="mt-2 rounded border border-border p-2 text-xs text-muted-foreground">Discord did not return a usable profile image. This render uses initials instead. Choose Render exact to retry the photo.</p>}
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>Exact {exact.mime === 'image/webp' ? 'WebP' : 'PNG'} output</span>{isCurrent&&<a className="underline underline-offset-4" href={exact.url} download={kind+'-banner.'+(exact.mime==='image/webp'?'webp':'png')}>Download preview</a>}</div>
-          </div> : <div className="relative flex w-full items-center justify-center overflow-hidden rounded-md"
+          <div className="min-w-0"><div className="overflow-x-auto"><div className="[container-type:inline-size]" style={{width:exact&&actualPixels?exact.width:zoom+'%'}}>
+          {exact ? <img src={exact.url} alt="Rendered announcement banner" width={exact.width} height={exact.height} className="block h-auto w-full" /> : <div className="relative flex w-full items-center justify-center overflow-hidden"
             style={{ ...announcementBackgroundPreview(artworkSettings ?? defaultAnnouncementArtwork),
               borderRadius:artworkDraft.canvasRadius?(artworkDraft.canvasRadius/artworkDraft.width*100)+'cqw':undefined,
               color:artworkDraft.foreground,
@@ -534,6 +533,14 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
             }}/>}
           </div>}
           </div></div>
+          {exact&&<>
+            {isCurrent&&exact.avatar==='initials'&&<p role="status" className="mt-2 rounded border border-border p-2 text-xs text-muted-foreground">Discord did not return a usable profile image. This render uses initials instead. Choose Render exact to retry the photo.</p>}
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>{exact.width} × {exact.height} · {exact.mime==='image/webp'?'WebP':'PNG'}</span>
+              {isCurrent&&<a className="underline underline-offset-4" href={exact.url} download={kind+'-banner.'+(exact.mime==='image/webp'?'webp':'png')}>Download preview</a>}
+            </div>
+          </>}
+          </div>
         </div>
       </fieldset>}
         </CardContent></Card>

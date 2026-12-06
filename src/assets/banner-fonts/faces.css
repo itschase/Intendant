@@ -8,11 +8,17 @@
 @font-face { font-family: "Intendant Banner playfair"; src: url("./playfair.woff2") format("woff2"); font-display: swap; }
 @font-face { font-family: "Intendant Banner pacifico"; src: url("./pacifico.woff2") format("woff2"); font-display: swap; }
 @font-face { font-family: "Intendant Banner anton"; src: url("./anton.woff2") format("woff2"); font-display: swap; }
-@font-face { font-family: "Intendant Banner archivo"; src: url("./archivo.woff2") format("woff2"); font-display: swap; }
-@font-face { font-family: "Intendant Banner barlow"; src: url("./barlow.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Intendant Banner archivo"; src: url("./archivo.woff2") format("woff2"); font-weight: 900; font-display: swap; }
+@font-face { font-family: "Intendant Banner barlow"; src: url("./barlow.woff2") format("woff2"); font-weight: 900; font-display: swap; }
 @font-face { font-family: "Intendant Banner bungee"; src: url("./bungee.woff2") format("woff2"); font-display: swap; }
-@font-face { font-family: "Intendant Banner saira"; src: url("./saira.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Intendant Banner saira"; src: url("./saira.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 @font-face { font-family: "Intendant Banner fraunces"; src: url("./fraunces.woff2") format("woff2"); font-display: swap; }
-@font-face { font-family: "Intendant Banner caveat"; src: url("./caveat.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Intendant Banner caveat"; src: url("./caveat.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 @font-face { font-family: "Intendant Banner sans"; src: url("./sans-bold.woff2") format("woff2"); font-weight: 700; font-display: swap; }
 @font-face { font-family: "Intendant Banner sans"; src: url("./sans-heavy.woff2") format("woff2"); font-weight: 900; font-display: swap; }
+@font-face { font-family: "Intendant Banner spartan"; src: url("./spartan.woff2") format("woff2"); font-weight: 900; font-display: swap; }
+@font-face { font-family: "Intendant Banner oxanium"; src: url("./oxanium.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+@font-face { font-family: "Intendant Banner cormorant"; src: url("./cormorant.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Intendant Banner greatvibes"; src: url("./greatvibes.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Intendant Banner mrdafoe"; src: url("./mrdafoe.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Intendant Banner kalam"; src: url("./kalam.woff2") format("woff2"); font-weight: 700; font-display: swap; }

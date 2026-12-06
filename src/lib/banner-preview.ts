@@ -32,11 +32,12 @@ export function bannerPhotoFilter(photo:PhotoStyle,canvasWidth:number):string {
   return 'saturate('+((photo.saturation??100)/100)+') contrast('+((photo.contrast??100)/100)+') brightness('+photoBrightness(photo)+') blur('+blur+')';
 }
 
-export function bannerTypePreviewStyle(style: BannerTypography|undefined, canvasWidth:number): CSSProperties {
+export function bannerTypePreviewStyle(style: BannerTypography|undefined, canvasWidth:number, opacityMultiplier=1): CSSProperties {
   if(!style)return {};
   const pixels=(n:number)=>n/Math.max(1,canvasWidth)*100+'cqw';
   return {
     fontFamily:bannerFontFamily(style.font), fontSize:pixels(style.fontSize), fontWeight:style.fontWeight,
+    opacity:opacityMultiplier*(style.textOpacity??100)/100,
     fontStyle:style.italic?'italic':'normal', letterSpacing:pixels(style.tracking), lineHeight:style.leading/100,
     whiteSpace:style.wrap?'pre-wrap':'pre', textTransform:style.casing, overflowWrap:style.wrap?'anywhere':'normal',
     fontKerning:'none', fontVariantLigatures:'none', WebkitTextStroke:style.outline?`${pixels(style.outline)} ${style.outlineColor}`:undefined,

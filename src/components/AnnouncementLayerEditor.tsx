@@ -164,7 +164,7 @@ export function AnnouncementLayerPreview({ layers, variables, avatarUrl, onMove,
           clipPath:layer.kind==='diamond'?'polygon(50% 0,100% 50%,50% 100%,0 50%)':layer.kind==='triangle'?'polygon(50% 0,100% 100%,0 100%)':undefined,
           borderRadius: layer.kind === 'ellipse' ? '50%' : layer.radius ? layer.radius/canvasWidth*100+'cqw' : undefined,
           fontSize:Math.max(0.65, (layer.size ?? 70)/60)+'rem',
-          ...bannerTypePreviewStyle(options,canvasWidth),
+          ...bannerTypePreviewStyle(options,canvasWidth,layer.opacity/100),
           textAlign:layer.align??'center',
           justifyContent: layer.align === 'left' ? 'flex-start' : layer.align === 'right' ? 'flex-end' : 'center' }}>
         {picture?(source?<BannerPhotoCanvas src={source} photo={photo} canvasWidth={canvasWidth} className="absolute inset-0 size-full"/>:<span>{layer.kind==='avatar'?'AL':''}</span>):
