@@ -146,4 +146,45 @@ describe('auto roles with durable D1 receipts', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it('drains a burst over multiple ticks without duplicating or skipping eligible joins', async () => {
+    const time = now + 10 * 24 * 60 * 60_000;
+    const owner = '500000000000000001';
+    const guildId = '100000000000000003';
+    await db.prepare('INSERT INTO guilds (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+      .bind(guildId, 'Burst fixtures', 'x', 'x').run();
+    await setAutoRole(db, guildId, role, true, owner, time - 1);
+    await db.prepare('INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)').bind(guildId).run();
+    const users = Array.from({ length: 6 }, (_, i) => '20000000000000000' + (i + 1));
+    const joinedAt = new Date(time).toISOString();
+    for (const user of users) {
+      await db.prepare(`INSERT INTO community_event_inbox
+        (guild_id,event_key,kind,subject_id,observed_at,received_at,member_json) VALUES (?,?,?,?,?,?,?)`)
+        .bind(guildId, 'join:' + user + ':' + time, 'member_join', user, time, time,
+          JSON.stringify({ ...event().member, joinedAt })).run();
+    }
+    const writes = new Set<string>();
+    const fetcher: FetchLike = async (input, options) => {
+      const path = new URL(String(input)).pathname;
+      if (options?.method === 'PUT') {
+        const id = path.split('/').at(-3)!;
+        expect(users).toContain(id); expect(writes.has(id)).toBe(false);
+        writes.add(id); return new Response(null, { status: 204 });
+      }
+      if (path.endsWith('/members/' + bot)) return Response.json({ user: { id: bot }, roles: [botRole] });
+      if (path.includes('/members/')) return Response.json({ user: { id: path.split('/').at(-1) },
+        roles: [], pending: false, joined_at: joinedAt });
+      if (path.endsWith('/channels')) return Response.json([{ id: '600000000000000001', type: 0, permission_overwrites: [] }]);
+      return Response.json({ id: guildId, owner_id: owner, roles: [
+        { id: guildId, name: '@everyone', position: 0, permissions: '1024' },
+        { id: role, name: 'Members', position: 1, permissions: '0' },
+        { id: botRole, name: 'Bot', position: 2, permissions: '8' },
+      ] });
+    };
+    const env = { DB: db, DISCORD_CLIENT_ID: bot, DISCORD_BOT_TOKEN: 'fixture-token', COMMUNITY_AUTO_ROLES_ENABLED: 'true' } as Env;
+    expect(await runAutoRoleTick(env, fetcher, time + 1)).toBe(4);
+    expect(await runAutoRoleTick(env, fetcher, time + 60_000)).toBe(2);
+    expect(await runAutoRoleTick(env, fetcher, time + 120_000)).toBe(0);
+    expect([...writes].sort()).toEqual(users);
+  });
+
 });
