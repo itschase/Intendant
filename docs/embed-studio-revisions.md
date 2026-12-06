@@ -36,3 +36,14 @@ the Discord destination and Publication history before attempting another send.
 The diagnostic distinguishes in-progress sends, rate-limit waits, and known
 destination/sender blockers. It does not retry, modify drafts, or issue extra
 requests.
+
+## Publication history evidence
+
+History labels test sends and live publishes separately and identifies the
+recorded channel or thread. A sent or edited row gets a Discord message link
+only when its stored message ID and the selected server destination are valid.
+A manually reconciled row without a receipt is labeled **Recorded without
+receipt**. It remains distinct from a Discord-confirmed post. Check the
+destination before reconciling an ambiguous attempt; reconciliation does not
+verify the message or resend it. Fixture history never links to a live Discord
+destination.

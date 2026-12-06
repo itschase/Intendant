@@ -191,6 +191,36 @@ function makeBlankClassicEmbed(): ClassicEmbedSpec {
   };
 }
 
+const publicationStatusLabel: Record<EmbedPublicationRecord['status'], string> = {
+  pending: 'Awaiting confirmation',
+  sent: 'Sent',
+  edited: 'Edited',
+  deleted: 'Deleted',
+  failed: 'Failed',
+  ambiguous: 'Outcome unknown',
+  rate_limited: 'Rate limited',
+  blocked_permissions: 'Permission blocked',
+};
+
+function describePublication(pub: EmbedPublicationRecord, guildId: string, isFixture: boolean) {
+  const confirmedStatus = pub.status === 'sent' || pub.status === 'edited';
+  const targetId = pub.threadId ?? pub.channelId;
+  const validId = (value: string | null) => typeof value === 'string' && /^\d{17,20}$/.test(value);
+  const destinationUrl = pub.guildId === guildId && validId(guildId) && validId(targetId)
+    ? `https://discord.com/channels/${guildId}/${targetId}` : null;
+  const hasReceipt = confirmedStatus && Boolean(destinationUrl) && validId(pub.discordMessageId);
+  const missingReceipt = confirmedStatus && !hasReceipt;
+  return {
+    hasReceipt,
+    missingReceipt,
+    label: missingReceipt ? 'Recorded without receipt'
+      : isFixture && hasReceipt ? `Simulated ${pub.status}` : publicationStatusLabel[pub.status] ?? 'Status unknown',
+    tone: missingReceipt ? 'warning' as const : isFixture && hasReceipt ? 'unknown' as const : pubStatusTone(pub.status),
+    messageUrl: !isFixture && hasReceipt ? `${destinationUrl}/${pub.discordMessageId}` : null,
+    reviewUrl: !isFixture && (pub.status === 'ambiguous' || missingReceipt) ? destinationUrl : null,
+  };
+}
+
 function pubStatusTone(status: EmbedPublicationRecord['status']): StatusTone {
   switch (status) {
     case 'sent':
@@ -2444,19 +2474,21 @@ function EmbedStudioBody({
             </Card>
 
             {/* Delivery history */}
-            <Card>
+            <Card role="region" aria-label="Publication history">
               <CardHeader>
                 <CardTitle className="text-[17px] font-semibold">
                   Publication history
                 </CardTitle>
+                <CardDescription>{isFixture ? 'Fixture records only. These entries are not live Discord receipts.' : 'Recent test and live attempts from this server.'}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 {workspace.publications.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
-                    No messages sent from Embed Studio yet.
+                    No publication attempts recorded in Embed Studio yet.
                   </p>
                 ) : (
                   workspace.publications.slice(0, 12).map((pub) => {
+                    const evidence = describePublication(pub, workspace.guild.id, isFixture);
                     const compatibleRevision = workspace.templates.find((template) => template.id === pub.templateId)
                       ?.revisions.find((revision) => revision.messageMode === pub.messageMode);
                     return (
@@ -2465,13 +2497,11 @@ function EmbedStudioBody({
                       className="space-y-2 rounded-md border border-border bg-card p-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <StatusBadge
-                            tone={pubStatusTone(pub.status)}
-                            label={pub.status.replace('_', ' ')}
-                          />
-                          <span className="text-sm font-medium">
-                            #{pub.channelName}
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <StatusBadge tone={evidence.tone} label={evidence.label} />
+                          <Badge variant="outline">{pub.isTest ? 'Test send' : 'Live publish'}</Badge>
+                          <span className="min-w-0 break-words text-sm font-medium">
+                            #{pub.channelName}{pub.threadId ? ` / ${pub.threadName || 'Thread'}` : ''}
                           </span>
                           <span className="text-xs text-muted-foreground">
                             v{pub.revisionVersion} · {pub.senderNameSnapshot}
@@ -2495,10 +2525,18 @@ function EmbedStudioBody({
                         </p>
                       ) : null}
 
+                      {pub.errorCode && <p className="break-words font-mono text-xs text-muted-foreground">Code: {pub.errorCode}</p>}
+                      {evidence.missingReceipt && <p className="text-xs text-muted-foreground">
+                        Studio has no verifiable Discord message receipt for this record. A reconciled status alone does not confirm delivery.
+                      </p>}
+                      {pub.status === 'ambiguous' && <p className="text-xs text-muted-foreground">
+                        Check the Discord destination before sending again. Only record it as reconciled if you found the message; this does not verify or resend it.
+                      </p>}
+
                       <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {pub.discordMessageUrl && pub.status !== 'deleted' ? (
+                        {evidence.messageUrl ? (
                           <a
-                            href={pub.discordMessageUrl}
+                            href={evidence.messageUrl}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
@@ -2507,7 +2545,11 @@ function EmbedStudioBody({
                             <ExternalLink className="size-3" aria-hidden="true" />
                           </a>
                         ) : null}
-                        {(pub.status === 'sent' || pub.status === 'edited') && pub.discordMessageId ? (
+                        {evidence.reviewUrl && <a href={evidence.reviewUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4">
+                          <span>Check Discord destination</span>
+                          <ExternalLink className="size-3" aria-hidden="true" />
+                        </a>}
+                        {evidence.hasReceipt ? (
                           <>
                             <Button
                               type="button"
@@ -2544,7 +2586,7 @@ function EmbedStudioBody({
                             disabled={mutating}
                             onClick={() => void onReconcilePublication(pub.id)}
                           >
-                            Reconcile ambiguous send
+                            Record as reconciled
                           </Button>
                         ) : null}
                       </div>
