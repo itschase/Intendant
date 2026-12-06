@@ -95,6 +95,20 @@ it('renders the accented multiline draft, honors independent colors, and downloa
   expect(fixture.revoke).toHaveBeenCalledWith(oldUrl);
 });
 
+it('retains the draft and offers a retry when the exact render fails',async()=>{
+  const fixture=mount();
+  fireEvent.click(await screen.findByRole('button',{name:'Render exact'}));
+  await waitFor(()=>expect(fixture.renders).toHaveLength(1));
+  await act(async()=>fixture.renders[0].resolve(new Response('Worker unavailable',{status:503})));
+  expect(await screen.findByText(/exact preview \(HTTP 503\)/)).toHaveTextContent('Your draft is still available.');
+  expect(download()).not.toBeInTheDocument();
+  fireEvent.click(button('Retry exact preview'));
+  await waitFor(()=>expect(fixture.renders).toHaveLength(2));
+  expect(fixture.renders[1].body).toEqual(fixture.renders[0].body);
+  await fixture.finish(1);
+  expect(await screen.findByRole('link',{name:'Download preview'})).toBeInTheDocument();
+});
+
 it('cannot make an out-of-order render downloadable after the draft changes or the event switches',async()=>{
   const fixture=mount();
   fireEvent.click(await screen.findByRole('button',{name:'Render exact'}));

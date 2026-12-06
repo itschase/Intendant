@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added exact hex entry and presets to banner color controls. Failed exact previews show a retry and preserve the draft.
+- Announcements now identify which delivery settings are off so a saved rule is easier to distinguish from confirmed Discord delivery.
+
 - Added Embed Studio for composing, previewing and publishing Discord messages as Intendant or through an authorized webhook. Added server bot-profile controls and an initial Social Alerts workspace.
 - Restored the dependency lockfiles for the dashboard's existing Radix theme and fonts so Cloudflare can install dependencies reproducibly and deploy from `main`.
 - Documented the Intendant product proposal and research across server administration, community tools, staff workflows, creator integrations, customization, and automation so pilot features can be selected independently.

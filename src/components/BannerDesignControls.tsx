@@ -29,10 +29,26 @@ export function BannerAdjustment({name,sliderLabel,value,min,max,unit,step=1,onC
       value={value} onChange={e=>{if(Number.isFinite(e.target.valueAsNumber))onChange(Math.max(min,Math.min(max,Math.round(e.target.valueAsNumber))));}}/>
   </div>;
 }
-function BannerColor({name,value,onChange}:{name:string;value:string;onChange(value:string):void}){
-  return <label className={label}>{name}<span className="flex min-h-9 items-center gap-2 rounded-md border border-input px-2">
-    <input type="color" className="size-6 rounded" value={value} onChange={e=>onChange(e.target.value)} /><span className="font-mono text-xs text-muted-foreground">{value.toUpperCase()}</span>
-  </span></label>;
+export function BannerColor({name,value,onChange}:{name:string;value:string;onChange(value:string):void}){
+  const [draft,setDraft]=useState<string | null>(null);
+  const text=draft??value.toUpperCase();
+  const invalid=draft!==null&&!/^#[0-9a-f]{6}$/i.test(draft);
+  return <div className={label}><span>{name}</span><div className="flex min-w-0 items-center gap-2">
+    <input aria-label={name} type="color" className="size-9 shrink-0 rounded border border-input bg-background" value={value}
+      onChange={e=>{setDraft(null);onChange(e.target.value);}} />
+    <Input aria-label={name+' hex'} aria-invalid={invalid} className="min-w-0 font-mono" value={text} maxLength={7} spellCheck={false}
+      onChange={e=>{const next=e.target.value;setDraft(next);if(/^#[0-9a-f]{6}$/i.test(next))onChange(next.toLowerCase());}}
+      onBlur={()=>setDraft(null)} />
+  </div>{invalid&&<span className="text-xs text-destructive">Use a six-digit hex color, such as #336699.</span>}
+    <details><summary className="cursor-pointer text-xs text-muted-foreground">Color presets</summary>
+      <div className="mt-2 flex flex-wrap gap-1" aria-label={name+' color presets'}>
+        {[['White','#ffffff'],['Charcoal','#20232b'],['Slate','#64748b'],['Blue','#3b82f6'],['Teal','#0f766e'],
+          ['Green','#15803d'],['Amber','#b45309'],['Rose','#be123c']].map(([caption,color])=>
+          <button key={color} type="button" aria-label={name+': '+caption+' '+color} title={caption+' '+color}
+            className="size-7 rounded border border-input focus-visible:outline-2 focus-visible:outline-ring"
+            style={{backgroundColor:color}} onClick={()=>{setDraft(null);onChange(color);}} />)}
+      </div>
+    </details></div>;
 }
 export function BannerVariablePicker({onInsert,message=false,label='Insert a variable',onCloseAutoFocus}:{onInsert(value:string):void;message?:boolean;label?:string;onCloseAutoFocus?(event:Event):void}) {
   return <StudioSelect label={label} onCloseAutoFocus={onCloseAutoFocus} placeholder="Choose a variable" value="" onChange={next=>{if(next)onInsert('{'+next+'}');}}

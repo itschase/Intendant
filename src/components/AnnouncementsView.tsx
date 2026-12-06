@@ -1,4 +1,4 @@
-import { BannerAdjustment, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
+import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
@@ -25,7 +25,7 @@ import { IconBan, IconBolt, IconDoorEnter, IconDoorExit } from '@tabler/icons-re
 
 type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null; disabled_artwork?: AnnouncementArtworkSettings | null };
 type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number };
-type Workspace = { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; intakeEnabled: boolean; dispatchEnabled: boolean; moreDeliveries?: boolean };
+type Workspace = { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; intakeEnabled: boolean; receiverConfigured?: boolean; dispatchEnabled: boolean; moreDeliveries?: boolean };
 type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channelsStatus'|'channelsNote'> & {
   guild:{id:string;name:string}; availableChannels:(DestinationChannelOption & {privateForEveryone?:boolean})[];
 };
@@ -285,7 +285,10 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           }
         }
       }
-      if(!reply.ok){const data=await reply.json().catch(()=>({})) as {error?:string};throw new Error(data.error||'Could not generate this preview.');}
+      if(!reply.ok){
+        const data=await reply.json().catch(()=>({})) as {error?:string};
+        throw new Error(data.error || `Could not generate the exact preview (HTTP ${reply.status}).`);
+      }
       const blob=await reply.blob();
       if(!['image/webp','image/png'].includes(blob.type))throw new Error('The preview did not return an image.');
       if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,kind,mime:blob.type,width:design.width,height:design.height,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
@@ -332,11 +335,21 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const bgAsset=artworkDraft.backgroundImage;
   const bgImageUrl=bgAsset?(assetUrls[bgAsset.assetId]??resources?.mediaAssets.find(a=>a.id===bgAsset.assetId)?.previewUrl??
     '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(bgAsset.assetId)+'/content'):undefined;
+  const deliveryBlockers = workspace ? [
+    workspace.receiverConfigured === false ? 'The Discord event receiver is unconfigured.' : '',
+    !workspace.intakeEnabled ? 'Event intake is off for this server.' : '',
+    !workspace.dispatchEnabled ? 'The announcement dispatcher is off.' : '',
+  ].filter(Boolean) : [];
   if (!owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
   return <main className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 md:p-6 2xl:px-8">
     <header className="flex flex-col gap-1"><h1 className="text-2xl font-semibold tracking-tight">Announcements</h1><p className="text-sm text-muted-foreground">Automatic Discord messages for member events.</p></header>
     {(loadError || channelError) && <Alert role="alert"><AlertDescription className="flex flex-wrap items-center gap-2">{loadError || channelError}<Button variant="outline" size="sm" onClick={() => refresh(n => n + 1)}>Retry</Button></AlertDescription></Alert>}
-    {workspace && (!workspace.intakeEnabled || !workspace.dispatchEnabled) && <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">Delivery paused.</span> You can save and preview announcements without posting to Discord.</p>}
+    {workspace && <Alert role="status"><AlertDescription>
+      {deliveryBlockers.length > 0 ? <>
+        <span className="font-medium text-foreground">Delivery paused.</span> {deliveryBlockers.join(' ')}
+        {' '}You can save and preview while the Intendant operator checks the receiver and delivery schedule.
+      </> : 'Delivery settings are enabled. Check Recent delivery activity for confirmed Discord posts.'}
+    </AlertDescription></Alert>}
     {!workspace ? !loadError && <section className="grid gap-4" aria-label="Loading announcements"><Skeleton className="h-10 w-full" /><Skeleton className="h-48 w-full" /></section> :
     <Tabs value={kind} onValueChange={selectEvent} className="w-full min-w-0 gap-4">
       <TabsList aria-label="Announcement types" variant="line" className="grid h-auto w-full max-w-full grid-cols-4 border-b px-0 pb-1">
@@ -406,9 +419,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
               <BannerAdjustment name="Space around avatar (px)" min={0} max={64} value={artworkDraft.avatarGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={avatarGap=>updateArtwork({avatarGap})}/>
             </div>}
             <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
-              {(['background','foreground','accent'] as const).map(key=><label key={key} className="flex min-h-8 items-center justify-between gap-2 text-sm capitalize">{key}
-                <input className="h-7 w-12 rounded border border-input bg-background" type="color" value={artworkDraft[key]} onChange={e=>updateArtwork({[key]:e.target.value})}/>
-              </label>)}
+              {(['background','foreground','accent'] as const).map(key=><BannerColor key={key} name={key[0].toUpperCase()+key.slice(1)} value={artworkDraft[key]} onChange={value=>updateArtwork({[key]:value})}/>)}
               <BannerAdjustment name="Accent opacity (%)" min={0} max={100} value={artworkDraft.accentOpacity??100} onChange={accentOpacity=>updateArtwork({accentOpacity})}/>
               <p className="text-xs text-muted-foreground sm:col-span-2">Set accent opacity to 0 for a transparent edge. It won’t hide your text, image, or avatar.</p>
             </div>
@@ -427,12 +438,12 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                 <BannerNumber name="Height (px)" min={180} max={600} value={artworkDraft.height} onChange={height=>updateArtwork({height})}/>
                 <label className="flex min-h-9 items-center gap-2 text-sm"><Switch checked={Boolean(artworkDraft.gradientEnd)} onCheckedChange={checked=>updateArtwork({gradientEnd:checked?artworkDraft.accent:undefined})}/>Gradient background</label>
                 {artworkDraft.gradientEnd&&<>
-                  <label className="flex items-center gap-2 text-sm">Gradient end color<input aria-label="Gradient end color" type="color" className="h-7 w-12 rounded border" value={artworkDraft.gradientEnd} onChange={e=>updateArtwork({gradientEnd:e.target.value})}/></label>
+                  <BannerColor name="Gradient end color" value={artworkDraft.gradientEnd} onChange={gradientEnd=>updateArtwork({gradientEnd})}/>
                   <StudioSelect label="Gradient direction" value={artworkDraft.gradientDirection??'down'} options={{down:'Top to bottom',right:'Left to right',diagonal:'Diagonal'}} onChange={v=>updateArtwork({gradientDirection:v as AnnouncementArtworkSettings['gradientDirection']})}/>
                 </>}
                 <StudioSelect label="Background pattern" value={artworkDraft.pattern??''} options={{'':'None',dots:'Dots',grid:'Grid',diagonal:'Diagonal lines'}} onChange={v=>updateArtwork({pattern:(v||undefined) as AnnouncementArtworkSettings['pattern']})}/>
                 {artworkDraft.pattern&&<>
-                  <label className="flex items-center gap-2 text-sm">Pattern color<input aria-label="Pattern color" type="color" className="h-7 w-12 rounded border" value={artworkDraft.patternColor??artworkDraft.accent} onChange={e=>updateArtwork({patternColor:e.target.value})}/></label>
+                  <BannerColor name="Pattern color" value={artworkDraft.patternColor??artworkDraft.accent} onChange={patternColor=>updateArtwork({patternColor})}/>
                   <BannerAdjustment name="Pattern spacing (px)" min={12} max={80} value={artworkDraft.patternSpacing??24} onChange={patternSpacing=>updateArtwork({patternSpacing})}/>
                   <BannerAdjustment name="Pattern opacity (%)" min={5} max={60} value={artworkDraft.patternOpacity??20} onChange={patternOpacity=>updateArtwork({patternOpacity})}/>
                 </>}
@@ -486,11 +497,11 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         </Tabs>
         <div ref={previewPanel} className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
-            <div><h3 className="text-sm font-semibold">Banner preview</h3><p className="text-xs text-muted-foreground">{isCurrent?'Exact Discord attachment':exact?(autoRender&&!artPreviewError?'Last render · updating after edits':'Last render · not current'):showExport&&adapter.mode!=='fixture'?'Canvas preview · preparing exact output':'Editable canvas'}</p></div>
+            <div><h3 className="text-sm font-semibold">Banner preview</h3><p className="text-xs text-muted-foreground">{isCurrent?'Exact Discord attachment':exact?(autoRender&&!artPreviewError?'Last render · updating after edits':'Last render · not current'):artPreviewError?'Canvas preview · exact render unavailable':showExport&&adapter.mode!=='fixture'?'Canvas preview · preparing exact output':'Editable canvas'}</p></div>
             {adapter.mode!=='fixture'&&<div className="flex flex-wrap items-center gap-2">
               <Button type="button" size="sm" variant="outline" aria-pressed={!showExport} onClick={()=>{setShowExport(false);setActualPixels(false);}}>Edit canvas</Button>
               <Button type="button" size="sm" variant="outline" aria-pressed={showExport} disabled={!artworkSettings||previewing}
-                onClick={()=>{setShowExport(true);void previewCard();}}>{previewing?'Rendering':'Render exact'}</Button>
+                onClick={()=>{setShowExport(true);void previewCard();}}>{previewing?'Rendering':artPreviewError?'Retry exact preview':'Render exact'}</Button>
             </div>}
           </div>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -507,7 +518,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           </div>
           {adapter.mode!=='fixture'&&<label className="mb-3 flex items-center gap-2 text-xs text-muted-foreground"><Switch size="sm" checked={autoRender}
             onCheckedChange={enabled=>{setAutoRender(enabled);if(enabled)setShowExport(true);}}/>Keep preview matched to export</label>}
-          {artPreviewError && <p className="mb-2 text-xs text-destructive" role="alert">{artPreviewError}</p>}
+          {artPreviewError && <p className="mb-2 text-xs text-destructive" role="alert">{artPreviewError} Your draft is still available.</p>}
           <div className="min-w-0"><div className="overflow-x-auto"><div className="[container-type:inline-size]" style={{width:exact&&actualPixels?exact.width:zoom+'%'}}>
           {exact ? <img src={exact.url} alt="Rendered announcement banner" width={exact.width} height={exact.height} className="block h-auto w-full" /> : <div className="relative flex w-full items-center justify-center overflow-hidden"
             style={{ ...announcementBackgroundPreview(artworkSettings ?? defaultAnnouncementArtwork),

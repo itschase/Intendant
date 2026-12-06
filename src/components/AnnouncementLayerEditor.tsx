@@ -1,4 +1,4 @@
-import { BannerAdjustment, BannerNumber, BannerPhotoControls, BannerPhotoEffects, BannerPhotoShadowControls, BannerTypeControls } from './BannerDesignControls';
+import { BannerAdjustment, BannerColor, BannerNumber, BannerPhotoControls, BannerPhotoEffects, BannerPhotoShadowControls, BannerTypeControls } from './BannerDesignControls';
 import { bannerTextDefaults, photoDefaults } from '../../shared/announcement-design';
 import { useState } from 'react';
 import { bannerInitials } from '../../shared/announcement-profile';
@@ -73,10 +73,7 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange, 
                   {numberField('width', 'Width (%)')}{numberField('height', 'Height (%)')}
                 </div>
                 <div className="flex flex-wrap items-end gap-3">
-                  <label className={controls}>Layer color
-                    <input type="color" className="h-8 w-12 rounded-md border" aria-label={label + ' color'}
-                      value={layer.color} onChange={e => setLayer(index, { color: e.target.value })} />
-                  </label>
+                  <BannerColor name={label + ' color'} value={layer.color} onChange={color => setLayer(index, { color })} />
                   <BannerAdjustment name={label+' opacity (%)'} unit="percent" min={5} max={100} value={layer.opacity}
                     onChange={opacity=>setLayer(index,{opacity})}/>
                 </div>

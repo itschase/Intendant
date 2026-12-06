@@ -77,6 +77,8 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     return jsonResponse({ rules:legacyRows, eventRules:eventSettings, recentDeliveries: deliveries.results.slice(0, 20),
       moreRules: rules.results.length > 20, moreDeliveries: deliveries.results.length > 20,
       intakeEnabled: (intake.results[0] as { enabled?: number } | undefined)?.enabled === 1,
+      receiverConfigured: [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
+        .some((root) => typeof root === 'string' && root.length >= 32),
       dispatchEnabled: env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' });
   }
   if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
