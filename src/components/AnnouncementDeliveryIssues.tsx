@@ -38,16 +38,16 @@ export function AnnouncementDeliveryIssues({ guildId, fixture }: { guildId: stri
     : /^(?:gateway|socket)_close_4004$/.test(gateway?.reason ?? '') ? 'Credentials rejected'
     : /^(?:starting|connecting|receiver_retry|identify_cooldown|socket_open(?:ing)?|socket_waiting_for_.*)$/.test(gateway?.reason ?? '')
       ? 'Connecting' : 'Not verified';
-  const next = status?.dispatchBlockReason === 'outside_managed_guild' ? 'This server is outside the current delivery rollout. Enabling a setting alone won’t start delivery.'
+  const next = status?.dispatchBlockReason === 'outside_managed_guild' ? 'Intendant isn’t set up to post in this server yet. Turning on an announcement here won’t fix that.'
     : status?.receiverConfigured === false ? 'The Discord event receiver needs to be configured. A channel webhook does not receive member events.'
     : gatewayLabel === 'Intent rejected' ? 'Check Server Members Intent in the Discord Developer Portal.'
-    : gatewayLabel === 'Credentials rejected' ? 'Ask the operator to check the bot credentials.'
-    : status?.dispatchEnabled === false ? 'Ask the operator to enable the announcement dispatcher.'
+    : gatewayLabel === 'Credentials rejected' ? 'Check the bot credentials in Intendant’s deployment.'
+    : status?.dispatchEnabled === false ? 'Posting is turned off in Intendant.'
     : gatewayLabel === 'Idle' ? 'Enable an announcement in Announcements, then refresh this check.'
-    : status?.intakeEnabled === false ? 'Ask the operator to check this server’s event intake.'
+    : status?.intakeEnabled === false ? 'Intendant isn’t listening for member events in this server.'
     : status?.receiverMode === 'external' ? 'Check the external receiver separately. Its connection is not verified here.'
-    : status && !gateway?.ready ? 'Refresh the connection check. If it stays unverified, ask the operator.'
-    : status ? 'A connected receiver is not proof of a delivered message. Check Delivery history for receipts.' : '';
+    : status && !gateway?.ready ? 'Refresh to check whether Intendant is connected to Discord.'
+    : status ? 'For past posts, open Delivery history in Announcements.' : '';
   return <section id="announcement-delivery" aria-labelledby="announcement-delivery-title" className="scroll-mt-6 space-y-2 rounded-lg border border-border bg-card p-4">
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
@@ -61,8 +61,8 @@ export function AnnouncementDeliveryIssues({ guildId, fixture }: { guildId: stri
       <dl className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
         <div><dt className="text-muted-foreground">Receiver</dt><dd>{status.receiverMode==='managed'?'Managed':status.receiverMode==='external'?'External':'Not configured'}</dd></div>
         <div><dt className="text-muted-foreground">Discord connection</dt><dd>{gatewayLabel}</dd></div>
-        <div><dt className="text-muted-foreground">Server event intake</dt><dd>{status.intakeEnabled?'On':'Off'}</dd></div>
-        <div><dt className="text-muted-foreground">Dispatcher</dt><dd>{status.dispatchEnabled?'On':'Off'}</dd></div>
+        <div><dt className="text-muted-foreground">Listening for events</dt><dd>{status.intakeEnabled?'On':'Off'}</dd></div>
+        <div><dt className="text-muted-foreground">Posting</dt><dd>{status.dispatchEnabled?'On':'Off'}</dd></div>
       </dl>
       <p className="text-sm text-muted-foreground">{next}</p>
     </>}
