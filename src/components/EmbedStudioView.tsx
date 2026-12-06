@@ -1,5 +1,5 @@
 import { PaletteLibrary } from '@/components/PaletteLibrary';
-import { useMemo, useState, type ChangeEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type SetStateAction } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
   IconArchive as Archive,
@@ -80,6 +80,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { formatLocalTime } from '@/lib/audit-format';
+import { resolveLocalScheduleTime, validateScheduleInstant } from '../../shared/schedule-time';
 
 interface EmbedStudioViewProps {
   workspace: EmbedsWorkspaceResponse | null;
@@ -160,7 +161,7 @@ interface EmbedStudioViewProps {
     timezone: string;
     nextRunAt: string;
     recurrence: 'once' | 'daily' | 'weekly';
-  }) => Promise<void>;
+  }) => Promise<void | { ok: boolean; error?: string }>;
   onToggleScheduledJob: (jobId: string, nextStatus: 'paused' | 'scheduled') => Promise<void>;
   onDeleteScheduledJob: (jobId: string) => Promise<void>;
   onCreateManagedWebhook: (input: { channelId: string; name: string }) => Promise<void>;
@@ -176,6 +177,17 @@ interface EmbedStudioViewProps {
   onDeleteMedia: (assetId: string) => Promise<void>;
 }
 
+type ScheduleReview = {
+  guildId: string;
+  input: Parameters<EmbedStudioViewProps['onSchedulePublication']>[0];
+  template: string;
+  revision: number;
+  destination: string;
+  sender: string;
+  roleMentions: string[];
+  localStart: string;
+};
+
 function makeUid(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
@@ -188,6 +200,55 @@ function makeBlankClassicEmbed(): ClassicEmbedSpec {
     colorHex: '#52525b',
     fields: [],
     timestampMode: 'none',
+  };
+}
+
+const PUBLICATION_BATCH_SIZE = 12;
+const publicationKindFilters = [
+  { value: 'all', label: 'All sends' },
+  { value: 'test', label: 'Test sends' },
+  { value: 'live', label: 'Live publishes' },
+] as const;
+const publicationOutcomeFilters = [
+  { value: 'all', label: 'All outcomes' },
+  { value: 'review', label: 'Needs review' },
+  { value: 'receipt', label: 'With receipt' },
+] as const;
+type PublicationHistoryView = {
+  kind: typeof publicationKindFilters[number]['value'];
+  outcome: typeof publicationOutcomeFilters[number]['value'];
+  limit: number;
+};
+const defaultPublicationHistory: PublicationHistoryView = { kind: 'all', outcome: 'all', limit: PUBLICATION_BATCH_SIZE };
+
+const publicationStatusLabel: Record<EmbedPublicationRecord['status'], string> = {
+  pending: 'Awaiting confirmation',
+  sent: 'Sent',
+  edited: 'Edited',
+  deleted: 'Deleted',
+  failed: 'Failed',
+  ambiguous: 'Outcome unknown',
+  rate_limited: 'Rate limited',
+  blocked_permissions: 'Permission blocked',
+};
+
+function describePublication(pub: EmbedPublicationRecord, guildId: string, isFixture: boolean) {
+  const confirmedStatus = pub.status === 'sent' || pub.status === 'edited';
+  const targetId = pub.threadId ?? pub.channelId;
+  const validId = (value: string | null) => typeof value === 'string' && /^\d{17,20}$/.test(value);
+  const destinationUrl = pub.guildId === guildId && validId(guildId) && validId(targetId)
+    ? `https://discord.com/channels/${guildId}/${targetId}` : null;
+  const hasReceipt = confirmedStatus && Boolean(destinationUrl) && validId(pub.discordMessageId);
+  const missingReceipt = confirmedStatus && !hasReceipt;
+  return {
+    hasReceipt,
+    missingReceipt,
+    needsReview: missingReceipt || ['ambiguous', 'failed', 'rate_limited', 'blocked_permissions'].includes(pub.status),
+    label: missingReceipt ? 'Recorded without receipt'
+      : isFixture && hasReceipt ? `Simulated ${pub.status}` : publicationStatusLabel[pub.status] ?? 'Status unknown',
+    tone: missingReceipt ? 'warning' as const : isFixture && hasReceipt ? 'unknown' as const : pubStatusTone(pub.status),
+    messageUrl: !isFixture && hasReceipt ? `${destinationUrl}/${pub.discordMessageId}` : null,
+    reviewUrl: !isFixture && (pub.status === 'ambiguous' || missingReceipt) ? destinationUrl : null,
   };
 }
 
@@ -209,7 +270,114 @@ function pubStatusTone(status: EmbedPublicationRecord['status']): StatusTone {
   }
 }
 
+type StudioEditorDraft = {
+  name: string;
+  description: string;
+  category: EmbedTemplateCategory;
+  messageMode: EmbedMessageMode;
+  draftPayload: EmbedMessageDraft;
+  sampleVars: TemplateSampleVariables;
+  changeNote: string;
+};
+
+type SendDiagnostic = { heading: string; next: string };
+const confirmationUnclear: SendDiagnostic = {
+  heading: 'Delivery not confirmed',
+  next: 'Check the requested destination in Discord and Publication history before sending again. The message may already be there.',
+};
+const sendDiagnostics: Record<string, SendDiagnostic> = {
+  DISCORD_UPSTREAM_5XX: confirmationUnclear,
+  MISSING_MESSAGE_ID: confirmationUnclear,
+  NETWORK_TIMEOUT: confirmationUnclear,
+  DELIVERY_RECONCILIATION_REQUIRED: confirmationUnclear,
+  DELIVERY_IN_PROGRESS: {
+    heading: 'Delivery in progress',
+    next: 'Check Publication history before sending again. A second attempt could duplicate the message.',
+  },
+  DISCORD_RATE_LIMITED: {
+    heading: 'Discord rate limit',
+    next: 'Wait for the time shown below, or give Discord a moment if no time was provided. Studio will not resend it automatically.',
+  },
+  REVISION_NOT_FOUND: {
+    heading: 'Published revision unavailable',
+    next: 'Choose an available published revision or publish a new revision before sending.',
+  },
+  EMBED_VALIDATION_FAILED: {
+    heading: 'Published revision did not pass validation',
+    next: 'Review the validation detail and publish a corrected revision. Saving an editor draft does not change which revision is sent.',
+  },
+  DISCORD_REJECTED_PAYLOAD: {
+    heading: 'Discord rejected this message',
+    next: 'Review the selected published revision’s format and content. Publish a corrected revision before sending it again.',
+  },
+  BOT_NOT_INSTALLED: {
+    heading: 'Intendant installation could not be verified',
+    next: 'Check this server in Setup before sending again.',
+  },
+  BOT_ADMINISTRATOR_REQUIRED: {
+    heading: 'Administrator permission required',
+    next: 'Check the Intendant bot in Setup before sending as the bot.',
+  },
+  DISCORD_API_UNAVAILABLE: {
+    heading: 'Discord destination check unavailable',
+    next: 'Wait briefly, then refresh Studio to check channel access before trying again.',
+  },
+  CHANNEL_ACCESS_DENIED: {
+    heading: 'Channel not available to this account',
+    next: 'Choose a visible text channel on this server or check your channel access in Discord.',
+  },
+  THREAD_NOT_FOUND: {
+    heading: 'Thread is not available on this channel',
+    next: 'Choose an active thread under the selected channel or select Post directly to channel.',
+  },
+  MISSING_CHANNEL_PERMISSIONS: {
+    heading: 'Intendant cannot send to this channel',
+    next: 'Check the destination’s Discord permissions or choose another channel.',
+  },
+  DISCORD_FORBIDDEN: {
+    heading: 'Discord refused this sender',
+    next: 'Check the bot’s channel permissions or whether the selected webhook is still active.',
+  },
+  TARGET_NOT_FOUND: {
+    heading: 'Discord did not find this destination',
+    next: 'Check whether the channel, thread, or webhook still exists before selecting it again.',
+  },
+  WEBHOOK_REQUIRED: {
+    heading: 'A verified webhook is required',
+    next: 'Select an active verified webhook for the chosen channel.',
+  },
+  WEBHOOK_NOT_FOUND: {
+    heading: 'Webhook not available on this server',
+    next: 'Refresh the saved webhook list and choose an active webhook for the selected channel.',
+  },
+  WEBHOOK_INACTIVE: {
+    heading: 'Selected webhook is inactive',
+    next: 'Choose an active webhook or re-verify the one on this channel.',
+  },
+  WEBHOOK_CHANNEL_MISMATCH: {
+    heading: 'Webhook and channel do not match',
+    next: 'Choose a webhook for this channel or change to the channel that owns it.',
+  },
+  WEBHOOK_MODE_MISMATCH: {
+    heading: 'Webhook and sender identity do not match',
+    next: 'Choose a managed webhook or switch to the verified existing webhook sender.',
+  },
+  WEBHOOK_DESTINATION_CHANGED: {
+    heading: 'Webhook destination has changed',
+    next: 'Re-verify the webhook’s current channel before sending.',
+  },
+  WEBHOOK_VERIFICATION_FAILED: {
+    heading: 'Discord could not verify the webhook',
+    next: 'Re-verify the webhook for the selected channel before sending.',
+  },
+};
+type SendFeedback = { isTest: boolean; target: string; version: number; code?: string; error?: string };
+
 export function EmbedStudioView(props: EmbedStudioViewProps) {
+  // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
+  const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
+  const [publicationHistory, setPublicationHistory] = useState(defaultPublicationHistory);
+  const [scheduleRevisions, setScheduleRevisions] = useState<Record<string, string>>({});
   const { workspace, loading, error, onRefresh } = props;
 
   if (loading && !workspace) {
@@ -260,9 +428,37 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     workspace.templates[0] ??
     null;
 
+  const scope = `${workspace.guild.id}:${activeTemplate?.id ?? 'none'}`;
+  const version = activeTemplate?.updatedAt ?? '';
+  const savedEditor: StudioEditorDraft = {
+    name: activeTemplate?.name ?? '',
+    description: activeTemplate?.description ?? '',
+    category: activeTemplate?.category ?? 'custom',
+    messageMode: activeTemplate?.messageMode ?? 'classic',
+    draftPayload: activeTemplate?.draftPayload ?? { content:'', embeds:[makeBlankClassicEmbed()], linkButtons:[], attachments:[], componentsV2:[] },
+    sampleVars: activeTemplate?.draftSampleVars ?? { 'server.name':workspace.guild.name, 'server.id':workspace.guild.id, 'timestamp.iso':new Date().toISOString() },
+    changeNote: '',
+  };
+  const local = localDrafts[scope];
+  const editor = local?.version === version ? local.draft : savedEditor;
+  function updateEditor(update: (draft: StudioEditorDraft) => StudioEditorDraft) {
+    setLocalDrafts(current => {
+      const entry = current[scope];
+      const previous = entry?.version === version ? entry.draft : savedEditor;
+      return { ...current, [scope]: { version, draft: update(previous) } };
+    });
+  }
+
   return (
     <EmbedStudioBody
-      key={`${workspace.guild.id}:${activeTemplate?.id ?? 'none'}:${activeTemplate?.updatedAt ?? ''}`}
+      key={`${scope}:${version}`}
+      editor={editor}
+      updateEditor={updateEditor}
+      publicationHistory={publicationHistory}
+      setPublicationHistory={setPublicationHistory}
+      scheduleRevisionChoice={scheduleRevisions[scope] ?? 'latest'}
+      onScheduleRevisionChange={(choice) => setScheduleRevisions(prev => ({ ...prev, [scope]: choice }))}
+      hasLocalEdits={local?.version === version && JSON.stringify(editor) !== JSON.stringify(savedEditor)}
       {...props}
       workspace={workspace}
       filteredTemplates={filteredTemplates}
@@ -275,6 +471,13 @@ function EmbedStudioBody({
   workspace,
   filteredTemplates,
   activeTemplate,
+  editor,
+  updateEditor,
+  publicationHistory,
+  setPublicationHistory,
+  scheduleRevisionChoice,
+  onScheduleRevisionChange,
+  hasLocalEdits,
   searchQuery,
   showArchived,
   previewWidth,
@@ -307,32 +510,38 @@ function EmbedStudioBody({
   workspace: EmbedsWorkspaceResponse;
   filteredTemplates: EmbedTemplateRecord[];
   activeTemplate: EmbedTemplateRecord | null;
+  editor: StudioEditorDraft;
+  updateEditor: (update: (draft: StudioEditorDraft) => StudioEditorDraft) => void;
+  publicationHistory: PublicationHistoryView;
+  setPublicationHistory: (update: SetStateAction<PublicationHistoryView>) => void;
+  scheduleRevisionChoice: string;
+  onScheduleRevisionChange: (choice: string) => void;
+  hasLocalEdits: boolean;
 }) {
-  const [name, setName] = useState(activeTemplate?.name ?? '');
-  const [description, setDescription] = useState(activeTemplate?.description ?? '');
-  const [category, setCategory] = useState<EmbedTemplateCategory>(
-    activeTemplate?.category ?? 'custom',
-  );
-  const [messageMode, setMessageMode] = useState<EmbedMessageMode>(
-    activeTemplate?.messageMode ?? 'classic',
-  );
-  const [draftPayload, setDraftPayload] = useState<EmbedMessageDraft>(
-    activeTemplate?.draftPayload ?? {
-      content: '',
-      embeds: [makeBlankClassicEmbed()],
-      linkButtons: [],
-      attachments: [],
-      componentsV2: [],
-    },
-  );
-  const [sampleVars, setSampleVars] = useState<TemplateSampleVariables>(
-    activeTemplate?.draftSampleVars ?? {
-      'server.name': workspace.guild.name,
-      'server.id': workspace.guild.id,
-      'timestamp.iso': new Date().toISOString(),
-    },
-  );
-  const [changeNote, setChangeNote] = useState('');
+  const { name, description, category, messageMode, draftPayload, sampleVars, changeNote } = editor;
+  function setField<K extends keyof StudioEditorDraft>(key: K, update: SetStateAction<StudioEditorDraft[K]>) {
+    updateEditor(draft => ({ ...draft, [key]: typeof update === 'function' ? update(draft[key]) : update }));
+  }
+  const setName = (value: string) => setField('name', value);
+  const setDescription = (value: string) => setField('description', value);
+  const setCategory = (value: EmbedTemplateCategory) => setField('category', value);
+  const setMessageMode = (value: EmbedMessageMode) => setField('messageMode', value);
+  const setDraftPayload = (value: SetStateAction<EmbedMessageDraft>) => setField('draftPayload', value);
+  const setSampleVars = (value: SetStateAction<TemplateSampleVariables>) => setField('sampleVars', value);
+  const setChangeNote = (value: string) => setField('changeNote', value);
+  const [pendingDraftRevision, setPendingDraftRevision] = useState<EmbedTemplateRecord['revisions'][number] | null>(null);
+  const [loadedRevisionVersion, setLoadedRevisionVersion] = useState<number | null>(null);
+  const revisionLoadTrigger = useRef<HTMLButtonElement>(null);
+  const [draftCopySource, setDraftCopySource] = useState<{
+    version: number | null; description: string | null; category: EmbedTemplateCategory;
+    messageMode: EmbedMessageMode; payload: EmbedMessageDraft; sampleVars: TemplateSampleVariables;
+  } | null>(null);
+  const [draftCopyName, setDraftCopyName] = useState('');
+  const [draftCopyError, setDraftCopyError] = useState('');
+  const [copyingDraft, setCopyingDraft] = useState(false);
+  const draftCopyTrigger = useRef<HTMLButtonElement>(null);
+  const draftCopyAttempt = useRef<object | null>(null);
+  useEffect(() => () => { draftCopyAttempt.current = null; }, []);
 
   // Publishing controls state
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
@@ -351,11 +560,41 @@ function EmbedStudioBody({
   const [allowedRoleIds, setAllowedRoleIds] = useState<string[]>([]);
   const [selectedRevisionId, setSelectedRevisionId] = useState<string>('draft');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [sendFeedback, setSendFeedback] = useState<SendFeedback | null>(null);
 
   // Schedule controls
   const [schedRecurrence, setSchedRecurrence] = useState<'once' | 'daily' | 'weekly'>('once');
-  const [schedRunAt, setSchedRunAt] = useState('2026-12-15T18:00:00Z');
-  const [schedTimezone, setSchedTimezone] = useState('UTC');
+  const [scheduleDate, setScheduleDate] = useState('');
+  const [scheduleClock, setScheduleClock] = useState('');
+  const [scheduleOffsetChoice, setScheduleOffsetChoice] = useState('');
+  const [scheduleSubmitIssue, setScheduleSubmitIssue] = useState('');
+  const [scheduleReview, setScheduleReview] = useState<ScheduleReview | null>(null);
+  const [creatingSchedule, setCreatingSchedule] = useState(false);
+  const [scheduleReviewError, setScheduleReviewError] = useState('');
+  const scheduleRequest = useRef(false);
+  const scheduleReviewButton = useRef<HTMLButtonElement>(null);
+  const scheduleDateField = useRef<HTMLInputElement>(null);
+  const schedulePendingNotice = useRef<HTMLParagraphElement>(null);
+  const scheduleBackButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (creatingSchedule) schedulePendingNotice.current?.focus();
+    else if (scheduleReviewError) scheduleBackButton.current?.focus();
+  }, [creatingSchedule, scheduleReviewError]);
+  const scheduleTimeZone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
+  const localSchedule = useMemo(() => resolveLocalScheduleTime(scheduleDate, scheduleClock, scheduleTimeZone),
+    [scheduleDate, scheduleClock, scheduleTimeZone]);
+  const availableTimes = 'candidates' in localSchedule ? localSchedule.candidates : [];
+  const pickedTime = localSchedule.kind === 'unique' ? availableTimes[0] : availableTimes.find(time => time.iso === scheduleOffsetChoice);
+  const scheduleInstant = pickedTime ? validateScheduleInstant(pickedTime.iso) : null;
+  const scheduleTimeIssue = scheduleSubmitIssue ||
+    (localSchedule.kind === 'nonexistent' ? 'This local time does not occur in this timezone. Pick a time outside the clock change.'
+      : localSchedule.kind === 'invalid' ? 'Enter a valid date and time.'
+      : scheduleInstant && !scheduleInstant.ok ? 'Choose a date and time in the future.' : '');
+  const availableScheduleRevisions = activeTemplate?.revisions.filter(rev => rev.templateId === activeTemplate.id && rev.guildId === workspace.guild.id) ?? [];
+  const latestScheduleRevision = availableScheduleRevisions.find(rev => rev.id === activeTemplate?.publishedRevisionId);
+  const scheduledRevision = scheduleRevisionChoice === 'latest' ? latestScheduleRevision
+    : availableScheduleRevisions.find(rev => rev.id === scheduleRevisionChoice);
+  const scheduleRevisionMissing = scheduleRevisionChoice !== 'latest' && !scheduledRevision;
 
   // Dialogs
   const [newTplOpen, setNewTplOpen] = useState(false);
@@ -445,6 +684,134 @@ function EmbedStudioBody({
   const selectedChannelObj = workspace.availableChannels.find(
     (c) => c.id === selectedChannelId,
   );
+  const selectedThread = threads.find(thread => thread.id === selectedThreadId);
+  const scheduleThreadId = selectedThreadId === 'none' ? null : selectedThreadId;
+  const scheduleDestinationIssue = workspace.channelsStatus !== 'available' || !selectedChannelObj || selectedChannelObj.isThread
+    ? 'Choose a loaded channel in Publish to Discord or refresh Studio.'
+    : scheduleThreadId && (!selectedThread || selectedThread.parentId !== selectedChannelObj.id)
+      ? 'Choose an active thread under the selected channel, or post directly to the channel.'
+      : senderMode !== 'bot' && (!selectedWebhook || selectedWebhook.status !== 'active' ||
+        selectedWebhook.channelId !== selectedChannelObj.id || (senderMode === 'managed_webhook' && !selectedWebhook.managedByIntendant))
+        ? 'Choose an active webhook for the selected channel and sender type.'
+        : senderMode !== 'bot' && selectedSenderProfileId !== 'none' && !selectedProfile
+          ? 'Choose a loaded sender profile or select Webhook default.'
+          : '';
+  const currentScheduleReview: ScheduleReview | null = activeTemplate && scheduledRevision && selectedChannelObj &&
+    !scheduleDestinationIssue && scheduleInstant?.ok && pickedTime ? {
+      guildId: workspace.guild.id,
+      input: {
+        templateId: activeTemplate.id,
+        revisionId: scheduledRevision.id,
+        channelId: selectedChannelObj.id,
+        channelName: selectedChannelObj.name,
+        threadId: scheduleThreadId,
+        senderMode,
+        webhookId: senderMode === 'bot' ? null : selectedWebhook?.id ?? null,
+        senderProfileId: selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
+        allowedRoleIds: [...allowedRoleIds],
+        timezone: scheduleTimeZone,
+        nextRunAt: scheduleInstant.iso,
+        recurrence: schedRecurrence,
+      },
+      template: activeTemplate.name,
+      revision: scheduledRevision.version,
+      destination: `#${selectedChannelObj.name}${scheduleThreadId && selectedThread ? ' / ' + selectedThread.name.replace(selectedChannelObj.name + ' / ', '') : ''}`,
+      sender: senderMode === 'bot' ? 'Intendant (bot)'
+        : `${senderMode === 'managed_webhook' ? 'Intendant-managed webhook' : 'Verified webhook'}: ${selectedWebhook?.name}${selectedProfile ? ' · Profile: ' + selectedProfile.name : ''}`,
+      roleMentions: allowedRoleIds.map(id => {
+        const role = workspace.roles.find(item => item.id === id);
+        return role ? '@' + role.name : 'Role ID ' + id;
+      }),
+      localStart: `${scheduleDate} at ${scheduleClock} · ${scheduleTimeZone} (${pickedTime.offset})`,
+    } : null;
+  const scheduleReviewExpired = Boolean(scheduleReview && !validateScheduleInstant(scheduleReview.input.nextRunAt).ok);
+  const scheduleReviewChanged = Boolean(scheduleReview && JSON.stringify(scheduleReview) !== JSON.stringify(currentScheduleReview));
+
+  function openScheduleReview() {
+    if (!currentScheduleReview || mutating || scheduleRequest.current) return;
+    if (!validateScheduleInstant(currentScheduleReview.input.nextRunAt).ok) {
+      setScheduleSubmitIssue('Choose a date and time in the future.');
+      return;
+    }
+    setScheduleReviewError('');
+    setScheduleReview(currentScheduleReview);
+  }
+
+  async function confirmSchedule() {
+    if (!scheduleReview || mutating || scheduleRequest.current || scheduleReviewError) return;
+    if (!validateScheduleInstant(scheduleReview.input.nextRunAt).ok) {
+      setScheduleSubmitIssue('Choose a date and time in the future.');
+      setScheduleReviewError('The first run time has passed. Go back and choose a future time.');
+      return;
+    }
+    if (scheduleReviewChanged) return;
+    scheduleRequest.current = true;
+    setCreatingSchedule(true);
+    const unconfirmed = 'Schedule creation was not confirmed. Check saved schedules before trying again.';
+    try {
+      const result = await onSchedulePublication(scheduleReview.input);
+      if (result && !result.ok) {
+        setScheduleReviewError(result.error ? `${result.error} ${unconfirmed}` : unconfirmed);
+        return;
+      }
+      setScheduleReview(null);
+    } catch {
+      setScheduleReviewError(unconfirmed);
+    } finally {
+      scheduleRequest.current = false;
+      setCreatingSchedule(false);
+    }
+  }
+  const destinationIssues: string[] = [];
+  const verificationUnavailable = workspace.channelsStatus === 'unavailable' ||
+    (workspace.channelsStatus === 'available' && senderMode === 'bot' && botHasAdministrator === null);
+
+  if (workspace.channelsStatus === 'not_installed') {
+    destinationIssues.push('Intendant is not installed on this server. Check Setup, then refresh Studio.');
+  } else if (workspace.channelsStatus === 'unavailable') {
+    destinationIssues.push('Channel access could not be checked. Refresh Studio before relying on this destination.');
+  } else if (!selectedChannelObj || selectedChannelObj.isThread) {
+    destinationIssues.push(selectedChannelId
+      ? 'The selected channel is no longer in the available list. Choose an available channel or refresh Studio.'
+      : 'Choose a Discord channel under Channel.');
+  } else {
+    if (selectedThreadId !== 'none' && selectedThread?.parentId !== selectedChannelObj.id) {
+      destinationIssues.push(selectedThread
+        ? 'The selected thread belongs to a different channel. Choose that channel, select one of this channel’s threads, or post directly to the channel.'
+        : 'The selected thread is no longer in the active list. Refresh Studio or choose Post directly to channel.');
+    }
+    if (senderMode === 'bot') {
+      if (botHasAdministrator === false) {
+        destinationIssues.push('Sending as Intendant requires Administrator. Check the bot in Setup and refresh Studio.');
+      } else if (botHasAdministrator === null) {
+        destinationIssues.push('Administrator has not been verified. Check Setup and refresh Studio.');
+      }
+      const thread = selectedThread?.parentId === selectedChannelObj.id ? selectedThread : undefined;
+      const target = selectedThreadId === 'none' ? selectedChannelObj : thread;
+      if (!selectedChannelObj.botCanSend) {
+        destinationIssues.push('Intendant cannot post to this channel. Check View Channel and Send Messages in Discord or select another channel.');
+      } else if (thread && !thread.botCanSend) {
+        destinationIssues.push('Intendant cannot post to this thread. Check Send Messages in Threads or post directly to the channel.');
+      }
+      if (sendValidation?.valid && sendValidation.rendered.embeds.length > 0 && target && !target.botCanEmbed) {
+        destinationIssues.push('The selected revision contains embeds. Check Embed Links for this destination or choose another one.');
+      }
+      if (sendValidation?.valid && sendValidation.rendered.attachments.length > 0 && target && !target.botCanAttach) {
+        destinationIssues.push('The selected revision contains attachments. Check Attach Files for this destination or choose another one.');
+      }
+    } else if (!selectedWebhook) {
+      destinationIssues.push('Choose a verified webhook for the selected channel.');
+    } else if (selectedWebhook.status !== 'active') {
+      destinationIssues.push(`The selected webhook is marked ${selectedWebhook.status}. Select an active webhook or re-verify it.`);
+    } else if (selectedWebhook.channelId !== selectedChannelObj.id) {
+      destinationIssues.push(`The selected webhook belongs to #${selectedWebhook.channelName}. Select a webhook for this channel or choose its channel.`);
+    } else if (senderMode === 'managed_webhook' && !selectedWebhook.managedByIntendant) {
+      destinationIssues.push('The selected webhook is not managed by Intendant. Choose a managed webhook or switch to the verified existing webhook sender.');
+    }
+  }
+  const destinationStatus = destinationIssues.length ? verificationUnavailable
+    ? 'Destination checks incomplete' : 'Destination needs attention'
+    : 'No destination blocker found';
 
   const updateEmbedAt = (idx: number, patch: Partial<ClassicEmbedSpec>) => {
     setDraftPayload((prev) => ({
@@ -578,6 +945,98 @@ function EmbedStudioBody({
     });
   };
 
+  function loadRevisionDraft(revision: EmbedTemplateRecord['revisions'][number]) {
+    setMessageMode(revision.messageMode);
+    setDraftPayload(revision.payload);
+    setSampleVars(revision.sampleVars);
+    setLoadedRevisionVersion(revision.version);
+    setPendingDraftRevision(null);
+  }
+
+  function requestRevisionDraft(revision: EmbedTemplateRecord['revisions'][number], trigger: HTMLButtonElement) {
+    const matchesEditor = (mode: EmbedMessageMode, payload: EmbedMessageDraft, vars: TemplateSampleVariables) =>
+      mode === messageMode &&
+      JSON.stringify(payload) === JSON.stringify(draftPayload) &&
+      JSON.stringify(vars) === JSON.stringify(sampleVars);
+    const hasUnsavedContent = activeTemplate && !matchesEditor(activeTemplate.messageMode, activeTemplate.draftPayload, activeTemplate.draftSampleVars);
+    if (hasUnsavedContent && !matchesEditor(revision.messageMode, revision.payload, revision.sampleVars)) {
+      revisionLoadTrigger.current = trigger;
+      setPendingDraftRevision(revision);
+      return;
+    }
+    loadRevisionDraft(revision);
+  }
+
+  function openDraftCopy(source: NonNullable<typeof draftCopySource>, name: string, suffix: string, trigger: HTMLButtonElement) {
+    if (!activeTemplate || mutating || draftCopyAttempt.current) return;
+    draftCopyTrigger.current = trigger;
+    setDraftCopyName(name.slice(0, 80 - suffix.length).trimEnd() + suffix);
+    setDraftCopyError('');
+    setDraftCopySource({
+      ...source,
+      payload: structuredClone(source.payload),
+      sampleVars: { ...source.sampleVars },
+    });
+  }
+
+  function openRevisionCopy(revision: EmbedTemplateRecord['revisions'][number], trigger: HTMLButtonElement) {
+    if (!activeTemplate) return;
+    openDraftCopy({
+      version: revision.version,
+      description: activeTemplate.description,
+      category: activeTemplate.category,
+      messageMode: revision.messageMode,
+      payload: revision.payload,
+      sampleVars: revision.sampleVars,
+    }, activeTemplate.name, ` (v${revision.version} copy)`, trigger);
+  }
+
+  function openEditorCopy(trigger: HTMLButtonElement) {
+    if (!activeTemplate) return;
+    openDraftCopy({
+      version: null,
+      description: description.trim() || null,
+      category,
+      messageMode,
+      payload: draftPayload,
+      sampleVars,
+    }, name.trim() || activeTemplate.name, ' (Draft copy)', trigger);
+  }
+
+  async function saveDraftCopy() {
+    const name = draftCopyName.trim();
+    if (!activeTemplate || !draftCopySource || !name || mutating || draftCopyAttempt.current) return;
+    const attempt = {};
+    draftCopyAttempt.current = attempt;
+    setCopyingDraft(true);
+    setDraftCopyError('');
+    try {
+      const created = await onCreateTemplate({
+        name,
+        description: draftCopySource.description,
+        category: draftCopySource.category,
+        messageMode: draftCopySource.messageMode,
+        payload: structuredClone(draftCopySource.payload),
+        sampleVars: { ...draftCopySource.sampleVars },
+        publishInitialRevision: false,
+      });
+      if (draftCopyAttempt.current !== attempt) return;
+      if (!created) {
+        setDraftCopyError('Could not create the new draft. Your name and original edits are unchanged.');
+        return;
+      }
+      setDraftCopySource(null);
+      onSelectTemplate(created.id);
+    } catch {
+      if (draftCopyAttempt.current === attempt) setDraftCopyError('Could not create the new draft. Your name and original edits are unchanged.');
+    } finally {
+      if (draftCopyAttempt.current === attempt) {
+        draftCopyAttempt.current = null;
+        setCopyingDraft(false);
+      }
+    }
+  }
+
   const handleSaveDraft = async () => {
     if (!activeTemplate) return;
     setLocalError(null);
@@ -604,7 +1063,6 @@ function EmbedStudioBody({
       draftPayload: activePayload,
       draftSampleVars: sampleVars,
     });
-    setChangeNote('');
   };
 
   const handleCreateTemplateSubmit = async () => {
@@ -725,6 +1183,9 @@ function EmbedStudioBody({
       setLocalError('Publish Revision #1 first before sending a live or test Discord message.');
       return;
     }
+    setSendFeedback(null);
+    const target = selectedThreadId !== 'none' && selectedThread
+      ? selectedThread.name : selectedChannelObj ? '#' + selectedChannelObj.name : 'Selected channel';
     const res = await onPublishToDiscord({
       templateId: activeTemplate.id,
       revisionId: publishedSelection.id,
@@ -739,10 +1200,21 @@ function EmbedStudioBody({
       variables: sampleVars,
       isTest,
     });
-    if (!res.ok && res.error) {
-      setLocalError(res.error);
+    if (!res.ok) {
+      setSendFeedback({ isTest, target, version: publishedSelection.version, code: res.code, error: res.error });
     }
   };
+  const sendDiagnostic = sendFeedback?.code && Object.hasOwn(sendDiagnostics, sendFeedback.code)
+    ? sendDiagnostics[sendFeedback.code] : confirmationUnclear;
+  const allHistoryKinds = useRef<HTMLButtonElement>(null);
+  const historyCount = useRef<HTMLParagraphElement>(null);
+  const matchingPublications = workspace.publications
+    .filter(pub => publicationHistory.kind === 'all' || pub.isTest === (publicationHistory.kind === 'test'))
+    .map(pub => ({ pub, evidence: describePublication(pub, workspace.guild.id, isFixture) }))
+    .filter(({ evidence }) => publicationHistory.outcome === 'all' ||
+      (publicationHistory.outcome === 'receipt' ? evidence.hasReceipt : evidence.needsReview));
+  const visiblePublications = matchingPublications.slice(0, publicationHistory.limit);
+  const morePublications = Math.min(PUBLICATION_BATCH_SIZE, matchingPublications.length - visiblePublications.length);
 
   return (
     <div className="space-y-6">
@@ -837,6 +1309,7 @@ function EmbedStudioBody({
                     key={tpl.id}
                     type="button"
                     onClick={() => onSelectTemplate(tpl.id)}
+                    aria-pressed={selected}
                     className={`flex min-w-0 flex-col items-start gap-1.5 rounded-md border p-3 text-left transition-colors ${
                       selected
                         ? 'border-foreground bg-muted/60'
@@ -892,7 +1365,11 @@ function EmbedStudioBody({
                       onClick={() => void onDuplicateTemplate(activeTemplate.id)}
                     >
                       <DuplicateIcon className="size-3.5" aria-hidden="true" />
-                      <span>Duplicate</span>
+                      <span>Duplicate saved draft</span>
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" disabled={mutating}
+                      onClick={(event) => openEditorCopy(event.currentTarget)}>
+                      Copy editor draft
                     </Button>
                     <Button
                       type="button"
@@ -1799,6 +2276,11 @@ function EmbedStudioBody({
                   </TabsContent>
 
                   <TabsContent value="revisions" className="mt-4 space-y-3">
+                    {loadedRevisionVersion !== null && (
+                      <p role="status" className="text-sm text-muted-foreground">
+                        Revision v{loadedRevisionVersion} loaded into the editor. Nothing was saved or published.
+                      </p>
+                    )}
                     {activeTemplate.revisions.length === 0 ? (
                       <p className="text-sm text-muted-foreground">
                         No published revisions yet. Publish revision #1 below before scheduling or automating alerts.
@@ -1820,18 +2302,15 @@ function EmbedStudioBody({
                               {rev.changeNote || 'No change note'} · {formatLocalTime(rev.createdAt)}
                             </p>
                           </div>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              setMessageMode(rev.messageMode);
-                              setDraftPayload(rev.payload);
-                              setSampleVars(rev.sampleVars);
-                            }}
-                          >
-                            Load into editor
-                          </Button>
+                          <div className="flex flex-wrap gap-2">
+                            <Button type="button" variant="outline" size="sm" onClick={(event) => requestRevisionDraft(rev, event.currentTarget)}>
+                              Load into editor
+                            </Button>
+                            <Button type="button" variant="outline" size="sm" disabled={mutating}
+                              aria-label={`Copy revision v${rev.version} as new draft`} onClick={(event) => openRevisionCopy(rev, event.currentTarget)}>
+                              Copy as new draft
+                            </Button>
+                          </div>
                         </div>
                       ))
                     )}
@@ -1840,6 +2319,9 @@ function EmbedStudioBody({
 
                 <Separator />
 
+                <p role="status" className="text-xs text-muted-foreground">
+                  {hasLocalEdits ? 'Unsaved changes. Switching templates keeps this draft while Studio stays open and the saved version stays the same.' : 'No unsaved changes.'}
+                </p>
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <Input
                     className="max-w-xs"
@@ -1907,16 +2389,11 @@ function EmbedStudioBody({
                       {primaryChannels.map((ch) => (
                         <SelectItem key={ch.id} value={ch.id}>
                           #{ch.name}{' '}
-                          {!ch.botCanSend ? '(bot lacks Send)' : ''}
+                          {senderMode === 'bot' && !ch.botCanSend ? '(bot cannot send)' : ''}
                         </SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
-                  {selectedChannelObj && !selectedChannelObj.botCanSend && senderMode === 'bot' ? (
-                    <p className="text-xs text-[var(--status-warning-fg)]">
-                      Intendant currently lacks Send Messages or Administrator in #{selectedChannelObj.name}.
-                    </p>
-                  ) : null}
                 </div>
 
                 {threads.length > 0 ? (
@@ -2082,6 +2559,18 @@ function EmbedStudioBody({
                   </div>
                 ) : null}
 
+                <section aria-label="Destination preflight" className="space-y-1.5 rounded-md border border-border px-3 py-2">
+                  <p role="status" className="text-sm font-medium">{destinationStatus}</p>
+                  {destinationIssues.length > 0 && (
+                    <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
+                      {destinationIssues.map(issue => <li key={issue}>{issue}</li>)}
+                    </ul>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    {isFixture ? 'Fixture data only. No Discord message will be sent.' : 'Based on the last loaded channel and webhook details. Discord is checked again if you send.'}
+                  </p>
+                </section>
+
                 <div className="flex flex-wrap gap-2 pt-1">
                   <Button
                     type="button"
@@ -2103,19 +2592,54 @@ function EmbedStudioBody({
                     <span>Publish to Discord</span>
                   </Button>
                 </div>
+                {sendFeedback && (
+                  <Alert variant="destructive" role="alert" aria-label="Discord send result" className="min-w-0 break-words">
+                    <AlertTitle>{sendDiagnostic.heading}</AlertTitle>
+                    <AlertDescription className="space-y-1">
+                      <p>{sendFeedback.isTest ? 'Test send' : 'Live publish'} · {sendFeedback.target} · Revision v{sendFeedback.version}</p>
+                      <p>{sendDiagnostic.next}</p>
+                      {sendFeedback.error && <p>{sendFeedback.error}</p>}
+                      {sendFeedback.code && <p className="font-mono text-xs">Code: {sendFeedback.code}</p>}
+                    </AlertDescription>
+                  </Alert>
+                )}
                 {!publishedSelection ? <p className="text-xs text-muted-foreground">Publish a revision before sending.</p> : null}
                 {sendValidation && !sendValidation.valid ? <p role="alert" className="break-words text-xs text-destructive">{sendValidation.errors[0]?.message}</p> : null}
               </CardContent>
             </Card>
 
             {/* Schedule */}
-            <Card>
+            <Card role="region" aria-label="Schedule publication">
               <CardHeader>
                 <CardTitle className="text-[17px] font-semibold">
                   Schedule publication
                 </CardTitle>
+                <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="schedule-revision-select">Scheduled revision</Label>
+                  <Select value={scheduleRevisionChoice} onValueChange={onScheduleRevisionChange} disabled={!availableScheduleRevisions.length || mutating}>
+                    <SelectTrigger id="schedule-revision-select" aria-describedby="schedule-revision-note" className="max-w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="latest" disabled={!latestScheduleRevision}>
+                        {latestScheduleRevision ? `Latest published (v${latestScheduleRevision.version})` : 'Latest published revision not loaded'}
+                      </SelectItem>
+                      {scheduleRevisionMissing && <SelectItem value={scheduleRevisionChoice} disabled>Previously selected revision not loaded</SelectItem>}
+                      {availableScheduleRevisions.map(revision => <SelectItem key={revision.id} value={revision.id}>
+                        Revision v{revision.version} ({revision.messageMode === 'classic' ? 'Classic' : 'Components V2'})
+                      </SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <p id="schedule-revision-note" role="status" className="text-xs text-muted-foreground">
+                    {scheduledRevision ? `This schedule will keep revision v${scheduledRevision.version} even after later revisions are published.`
+                      : scheduleRevisionMissing ? 'The selected revision is not loaded. Choose another published revision or refresh Studio.'
+                      : availableScheduleRevisions.length ? 'Latest published revision is not loaded. Choose a loaded revision or refresh Studio.'
+                      : 'No published revision is loaded. Publish a revision or refresh Studio before scheduling.'}
+                  </p>
+                </div>
                 <div className="grid gap-2 sm:grid-cols-3">
                   <Select
                     value={schedRecurrence}
@@ -2132,106 +2656,134 @@ function EmbedStudioBody({
                       <SelectItem value="weekly">Weekly</SelectItem>
                     </SelectContent>
                   </Select>
-                  <Input
-                    aria-label="Scheduled run ISO time"
-                    value={schedRunAt}
-                    onChange={(e) => setSchedRunAt(e.target.value)}
-                  />
-                  <Input
-                    aria-label="Timezone"
-                    value={schedTimezone}
-                    onChange={(e) => setSchedTimezone(e.target.value)}
-                  />
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor="schedule-date">Run date</Label>
+                    <Input id="schedule-date" ref={scheduleDateField} type="date" value={scheduleDate} aria-invalid={Boolean(scheduleTimeIssue)} aria-describedby="schedule-time-note"
+                      onChange={(event) => { setScheduleDate(event.target.value); setScheduleOffsetChoice(''); setScheduleSubmitIssue(''); }} />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor="schedule-clock">Run time</Label>
+                    <Input id="schedule-clock" type="time" value={scheduleClock} aria-invalid={Boolean(scheduleTimeIssue)} aria-describedby="schedule-time-note"
+                      onChange={(event) => { setScheduleClock(event.target.value); setScheduleOffsetChoice(''); setScheduleSubmitIssue(''); }} />
+                  </div>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={mutating || !activeTemplate.publishedRevisionId || !selectedChannelId}
-                  onClick={() =>
-                    void onSchedulePublication({
-                      templateId: activeTemplate.id,
-                      revisionId: activeTemplate.publishedRevisionId,
-                      channelId: selectedChannelId,
-                      channelName: selectedChannelObj?.name ?? 'channel',
-                      threadId: selectedThreadId === 'none' ? null : selectedThreadId,
-                      senderMode,
-                      webhookId:
-                        senderMode === 'bot' || selectedWebhookId === 'none'
-                          ? null
-                          : selectedWebhookId,
-                      senderProfileId:
-                        selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
-                      allowedRoleIds,
-                      timezone: schedTimezone,
-                      nextRunAt: schedRunAt,
-                      recurrence: schedRecurrence,
-                    })
-                  }
-                >
+                <p className="text-xs text-muted-foreground">Date and time use your browser timezone: {scheduleTimeZone}.</p>
+                {localSchedule.kind === 'ambiguous' && <div className="max-w-xs space-y-1">
+                  <Label htmlFor="schedule-offset">Clock change: UTC offset</Label>
+                  <Select value={scheduleOffsetChoice} onValueChange={(choice) => { setScheduleOffsetChoice(choice); setScheduleSubmitIssue(''); }}>
+                    <SelectTrigger id="schedule-offset" aria-describedby="schedule-time-note"><SelectValue placeholder="Choose an occurrence" /></SelectTrigger>
+                    <SelectContent>
+                      {availableTimes.map((time, index) => <SelectItem key={time.iso} value={time.iso}>
+                        {index === 0 ? 'First occurrence' : index === 1 ? 'Second occurrence' : `Occurrence ${index + 1}`} ({time.offset})
+                      </SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>}
+                <p id="schedule-time-note" role="status" className={scheduleTimeIssue ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+                  {scheduleTimeIssue || (scheduleInstant?.ok ? `First run (UTC): ${scheduleInstant.iso}. Local offset: ${pickedTime?.offset}.`
+                    : localSchedule.kind === 'ambiguous' ? 'This local time occurs twice. Choose which occurrence to use.'
+                    : 'Choose a future date and time to schedule the first run.')}
+                </p>
+                <p className="text-xs text-muted-foreground">Daily and weekly repeats add 24 hours or 7 days; local time may shift when the clocks change.</p>
+                {scheduleDestinationIssue && <p className="text-xs text-muted-foreground">{scheduleDestinationIssue}</p>}
+                <Button ref={scheduleReviewButton} type="button" variant="outline" size="sm"
+                  disabled={mutating || !currentScheduleReview || Boolean(scheduleSubmitIssue)} onClick={openScheduleReview}>
                   <CalendarTime className="size-3.5" aria-hidden="true" />
-                  <span>Add schedule</span>
+                  <span>Review schedule</span>
                 </Button>
 
                 {workspace.scheduledJobs.length > 0 ? (
                   <div className="space-y-2 pt-2">
-                    {workspace.scheduledJobs.map((job) => (
-                      <div
-                        key={job.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-border p-2 text-xs"
-                      >
-                        <div>
-                          <p className="font-medium">
-                            #{job.channelName} · {job.recurrence} ({job.status})
-                          </p>
-                          <p className="text-muted-foreground tabular-nums">
-                            Next: {formatLocalTime(job.nextRunAt)} ({job.timezone})
-                          </p>
-                        </div>
-                        <div className="flex gap-1">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              void onToggleScheduledJob(
-                                job.id,
-                                job.status === 'paused' ? 'scheduled' : 'paused',
-                              )
-                            }
-                          >
-                            {job.status === 'paused' ? 'Resume' : 'Pause'}
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => void onDeleteScheduledJob(job.id)}
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
+                    {workspace.scheduledJobs.map((job) => {
+                      const template = workspace.templates.find(item => item.id === job.templateId);
+                      const revision = template?.revisions.find(item => item.id === job.revisionId);
+                      const publication = workspace.publications.find(item => item.id === job.lastPublicationId && item.guildId === job.guildId);
+                      const evidence = publication ? describePublication(publication, workspace.guild.id, isFixture) : null;
+                      const loadedThread = threads.find(thread => thread.id === job.threadId && thread.parentId === job.channelId);
+                      const threadLabel = loadedThread?.name.replace(job.channelName + ' / ', '') ?? 'Thread';
+                      const destination = `#${job.channelName}${job.threadId ? ' / ' + threadLabel : ''}`;
+                      const title = template?.name ?? 'Template not loaded';
+                      const label = `${title} to ${destination}`;
+                      const statusLabel = { scheduled:'Scheduled', paused:'Paused', completed:'Completed', failed:'Failed', cancelled:'Cancelled' }[job.status];
+                      const statusTone: StatusTone = job.status === 'failed' ? 'danger' : 'unknown';
+                      const canToggle = job.status === 'scheduled' || job.status === 'paused';
+                      return (
+                        <article key={job.id} aria-label={label} className="grid min-w-0 gap-2 rounded border border-border p-3 text-xs">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-1">
+                              <p className="break-words text-sm font-medium">{title} to {destination}</p>
+                              <p className="text-muted-foreground">{job.recurrence === 'once' ? 'Run once' : job.recurrence === 'daily' ? 'Daily' : 'Weekly'} · {revision ? `Pinned revision v${revision.version}` : 'Pinned revision not in loaded history'}</p>
+                            </div>
+                            <StatusBadge tone={statusTone} label={statusLabel} />
+                          </div>
+                          {canToggle && <p className="text-muted-foreground tabular-nums">
+                            {job.status === 'paused' ? 'Saved run time' : 'Next planned run'} (your local time): <time dateTime={job.nextRunAt}>{formatLocalTime(job.nextRunAt, isFixture)}</time>.
+                            {' '}Timezone label: {job.timezone}.
+                          </p>}
+                          {job.lastRunAt ? <p className="text-muted-foreground tabular-nums">
+                            Last run (your local time): <time dateTime={job.lastRunAt}>{formatLocalTime(job.lastRunAt, isFixture)}</time>.
+                          </p> : <p className="text-muted-foreground">No run recorded.</p>}
+                          {job.lastError && <p className="break-words text-[var(--status-danger-fg)]">Last run issue: {job.lastError}</p>}
+                          {evidence ? <p className="flex flex-wrap gap-x-2 gap-y-1 text-muted-foreground">
+                            <span>Last publication: {evidence.label}.</span>
+                            {evidence.messageUrl && <a className="underline underline-offset-4" href={evidence.messageUrl} target="_blank" rel="noreferrer">View last Discord message</a>}
+                            {evidence.reviewUrl && <a className="underline underline-offset-4" href={evidence.reviewUrl} target="_blank" rel="noreferrer">Check last Discord destination</a>}
+                          </p> : (job.lastPublicationId || job.lastRunAt) && <p className="text-muted-foreground">No receipt for the last run in loaded publication history.</p>}
+                          <div className="flex flex-wrap gap-1">
+                            {canToggle && <Button type="button" variant="outline" size="sm" disabled={mutating} aria-label={`${job.status === 'paused' ? 'Resume' : 'Pause'} schedule for ${label}`}
+                              onClick={() => void onToggleScheduledJob(job.id, job.status === 'paused' ? 'scheduled' : 'paused')}>
+                              {job.status === 'paused' ? 'Resume' : 'Pause'}
+                            </Button>}
+                            <Button type="button" variant="ghost" size="sm" disabled={mutating} aria-label={`Remove schedule for ${label}`} onClick={() => void onDeleteScheduledJob(job.id)}>
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
-                ) : null}
+                ) : <p className="text-xs text-muted-foreground">No saved schedules.</p>}
               </CardContent>
             </Card>
 
             {/* Delivery history */}
-            <Card>
+            <Card role="region" aria-label="Publication history">
               <CardHeader>
                 <CardTitle className="text-[17px] font-semibold">
                   Publication history
                 </CardTitle>
+                <CardDescription>{isFixture ? 'Fixture records only. These entries are not live Discord receipts.' : 'Recent test and live attempts from this server.'}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 {workspace.publications.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
-                    No messages sent from Embed Studio yet.
+                    No publication attempts are loaded.
                   </p>
                 ) : (
-                  workspace.publications.slice(0, 12).map((pub) => {
+                  <>
+                    <div role="group" aria-label="Filter publications by send type" className="flex flex-wrap gap-1.5">
+                      {publicationKindFilters.map(({ value, label }) => <Button key={value} ref={value === 'all' ? allHistoryKinds : undefined}
+                        type="button" size="sm" variant={publicationHistory.kind === value ? 'secondary' : 'outline'} aria-pressed={publicationHistory.kind === value}
+                        onClick={() => setPublicationHistory(prev => ({ ...prev, kind: value, limit: PUBLICATION_BATCH_SIZE }))}>{label}</Button>)}
+                    </div>
+                    <div role="group" aria-label="Filter publications by outcome" className="flex flex-wrap gap-1.5">
+                      {publicationOutcomeFilters.map(({ value, label }) => <Button key={value}
+                        type="button" size="sm" variant={publicationHistory.outcome === value ? 'secondary' : 'outline'} aria-pressed={publicationHistory.outcome === value}
+                        onClick={() => setPublicationHistory(prev => ({ ...prev, outcome: value, limit: PUBLICATION_BATCH_SIZE }))}>
+                        {isFixture && value === 'receipt' ? 'With sample receipt' : label}
+                      </Button>)}
+                    </div>
+                    <p ref={historyCount} role="status" tabIndex={-1} className="text-xs text-muted-foreground">
+                      Showing {visiblePublications.length} of {matchingPublications.length} matches in {workspace.publications.length} loaded records.
+                    </p>
+                    {matchingPublications.length === 0 && <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-sm text-muted-foreground">No loaded publications match these filters.</p>
+                      <Button type="button" size="sm" variant="outline" onClick={() => {
+                        setPublicationHistory(defaultPublicationHistory);
+                        allHistoryKinds.current?.focus();
+                      }}>Clear filters</Button>
+                    </div>}
+                    {visiblePublications.map(({ pub, evidence }) => {
                     const compatibleRevision = workspace.templates.find((template) => template.id === pub.templateId)
                       ?.revisions.find((revision) => revision.messageMode === pub.messageMode);
                     return (
@@ -2240,13 +2792,11 @@ function EmbedStudioBody({
                       className="space-y-2 rounded-md border border-border bg-card p-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <StatusBadge
-                            tone={pubStatusTone(pub.status)}
-                            label={pub.status.replace('_', ' ')}
-                          />
-                          <span className="text-sm font-medium">
-                            #{pub.channelName}
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <StatusBadge tone={evidence.tone} label={evidence.label} />
+                          <Badge variant="outline">{pub.isTest ? 'Test send' : 'Live publish'}</Badge>
+                          <span className="min-w-0 break-words text-sm font-medium">
+                            #{pub.channelName}{pub.threadId ? ` / ${pub.threadName || 'Thread'}` : ''}
                           </span>
                           <span className="text-xs text-muted-foreground">
                             v{pub.revisionVersion} · {pub.senderNameSnapshot}
@@ -2270,10 +2820,18 @@ function EmbedStudioBody({
                         </p>
                       ) : null}
 
+                      {pub.errorCode && <p className="break-words font-mono text-xs text-muted-foreground">Code: {pub.errorCode}</p>}
+                      {evidence.missingReceipt && <p className="text-xs text-muted-foreground">
+                        Studio has no verifiable Discord message receipt for this record. A reconciled status alone does not confirm delivery.
+                      </p>}
+                      {pub.status === 'ambiguous' && <p className="text-xs text-muted-foreground">
+                        Check the Discord destination before sending again. Only record it as reconciled if you found the message; this does not verify or resend it.
+                      </p>}
+
                       <div className="flex flex-wrap items-center gap-2 pt-1">
-                        {pub.discordMessageUrl && pub.status !== 'deleted' ? (
+                        {evidence.messageUrl ? (
                           <a
-                            href={pub.discordMessageUrl}
+                            href={evidence.messageUrl}
                             target="_blank"
                             rel="noreferrer"
                             className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
@@ -2282,7 +2840,11 @@ function EmbedStudioBody({
                             <ExternalLink className="size-3" aria-hidden="true" />
                           </a>
                         ) : null}
-                        {(pub.status === 'sent' || pub.status === 'edited') && pub.discordMessageId ? (
+                        {evidence.reviewUrl && <a href={evidence.reviewUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4">
+                          <span>Check Discord destination</span>
+                          <ExternalLink className="size-3" aria-hidden="true" />
+                        </a>}
+                        {evidence.hasReceipt ? (
                           <>
                             <Button
                               type="button"
@@ -2319,19 +2881,50 @@ function EmbedStudioBody({
                             disabled={mutating}
                             onClick={() => void onReconcilePublication(pub.id)}
                           >
-                            Reconcile ambiguous send
+                            Record as reconciled
                           </Button>
                         ) : null}
                       </div>
                     </div>
                     );
-                  })
+                    })}
+                    {morePublications > 0 && <Button type="button" size="sm" variant="outline" onClick={() => {
+                      if (matchingPublications.length - visiblePublications.length <= PUBLICATION_BATCH_SIZE) historyCount.current?.focus();
+                      setPublicationHistory(prev => ({ ...prev, limit: prev.limit + PUBLICATION_BATCH_SIZE }));
+                    }}>Show {morePublications} more loaded records</Button>}
+                  </>
                 )}
               </CardContent>
             </Card>
           </div>
         </div>
       ) : null}
+
+      <Dialog open={draftCopySource !== null} onOpenChange={(open) => { if (!open && !copyingDraft) setDraftCopySource(null); }}>
+        <DialogContent onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          draftCopyTrigger.current?.focus();
+        }}>
+          <DialogHeader>
+            <DialogTitle>{draftCopySource?.version == null ? 'Copy editor draft as new draft' : `Copy revision v${draftCopySource.version} as new draft`}</DialogTitle>
+            <DialogDescription>{draftCopySource?.version == null
+              ? 'Creates a separate unpublished template from what is in the editor now, including unsaved edits. It does not change the source or copy destinations, senders, role mention settings, schedules, or publication history.'
+              : 'Creates a separate unpublished template from this revision. It leaves the original and your edits unchanged, and does not copy schedules, publish a revision, or send a Discord message.'}</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" aria-busy={copyingDraft} onSubmit={(event) => { event.preventDefault(); void saveDraftCopy(); }}>
+            <div className="space-y-1">
+              <Label htmlFor="revision-copy-name">New draft name</Label>
+              <Input id="revision-copy-name" value={draftCopyName} required maxLength={80} disabled={copyingDraft}
+                onChange={(event) => setDraftCopyName(event.target.value)} />
+            </div>
+            {draftCopyError && <p role="alert" className="text-sm text-destructive">{draftCopyError}</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={copyingDraft} onClick={() => setDraftCopySource(null)}>Cancel</Button>
+              <Button type="submit" disabled={copyingDraft || mutating || !draftCopyName.trim()}>{copyingDraft ? 'Creating draft…' : 'Create draft copy'}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* New template dialog */}
       <Dialog open={newTplOpen} onOpenChange={setNewTplOpen}>
@@ -2574,6 +3167,64 @@ function EmbedStudioBody({
           });
         }}
       />
+
+      <AlertDialog open={pendingDraftRevision !== null} onOpenChange={(open) => { if (!open) setPendingDraftRevision(null); }}>
+        <AlertDialogContent onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          revisionLoadTrigger.current?.focus();
+        }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Replace unsaved message edits?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Loading revision v{pendingDraftRevision?.version} replaces the editor’s message, format, and sample variables.
+              It does not save the draft or post to Discord.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep editing</AlertDialogCancel>
+            <AlertDialogAction onClick={() => { if (pendingDraftRevision) loadRevisionDraft(pendingDraftRevision); }}>
+              Replace with revision
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={scheduleReview !== null} onOpenChange={(open) => { if (!open && !scheduleRequest.current) setScheduleReview(null); }}>
+        <AlertDialogContent className="max-h-[90dvh] overflow-y-auto" onEscapeKeyDown={(event) => { if (scheduleRequest.current) event.preventDefault(); }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (scheduleReviewButton.current && !scheduleReviewButton.current.disabled) scheduleReviewButton.current.focus();
+            else scheduleDateField.current?.focus();
+          }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Review schedule</AlertDialogTitle>
+            <AlertDialogDescription>Confirming saves a scheduled Discord send. It does not send a message now.</AlertDialogDescription>
+          </AlertDialogHeader>
+          {scheduleReview && <>
+            <dl className="grid min-w-0 gap-2 text-sm">
+              <div><dt className="text-xs text-muted-foreground">Destination</dt><dd className="break-words">{scheduleReview.destination}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Sender</dt><dd className="break-words">{scheduleReview.sender}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Allowed role mentions</dt><dd className="break-words">
+                {scheduleReview.roleMentions.length ? scheduleReview.roleMentions.join(', ') + ' (allowed, not guaranteed to ping).' : 'No role mentions allowed.'}
+              </dd></div>
+              <div><dt className="text-xs text-muted-foreground">Pinned revision</dt><dd className="break-words">{scheduleReview.template} · v{scheduleReview.revision}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">First run (local)</dt><dd>{scheduleReview.localStart}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">First run (UTC)</dt><dd><time dateTime={scheduleReview.input.nextRunAt}>{scheduleReview.input.nextRunAt}</time></dd></div>
+              <div><dt className="text-xs text-muted-foreground">Recurrence</dt><dd>{scheduleReview.input.recurrence === 'once' ? 'Run once' : scheduleReview.input.recurrence === 'daily' ? 'Daily (every 24 hours)' : 'Weekly (every 7 days)'}</dd></div>
+            </dl>
+            {creatingSchedule ? <p ref={schedulePendingNotice} role="status" tabIndex={-1} className="text-sm text-muted-foreground">Saving schedule…</p>
+              : (scheduleReviewError || scheduleReviewExpired || scheduleReviewChanged) && <p role="alert" className="text-sm text-destructive">
+                {scheduleReviewError || (scheduleReviewExpired ? 'The first run time has passed. Go back and choose a future time.'
+                  : 'The schedule details changed. Go back and review the current values.')}
+              </p>}
+          </>}
+          <AlertDialogFooter>
+            <AlertDialogCancel ref={scheduleBackButton} disabled={creatingSchedule}>Back to schedule</AlertDialogCancel>
+            <Button type="button" disabled={creatingSchedule || mutating || scheduleReviewExpired || scheduleReviewChanged || Boolean(scheduleReviewError)}
+              onClick={() => void confirmSchedule()}>Confirm schedule</Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={confirmLivePublishOpen} onOpenChange={setConfirmLivePublishOpen}>
         <AlertDialogContent>

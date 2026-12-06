@@ -857,6 +857,27 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     await db.prepare('DELETE FROM oauth_states').run();
   });
 
+  it('rejects elapsed and ambiguous schedule timestamps before creating any schedule', async () => {
+    const owner = await signInUser('code-user-a');
+    const app = 'https://staging.example.workers.dev';
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const headers = { Cookie:owner.sessionCookie, Origin:app, 'X-CSRF-Token':owner.csrfToken, 'Content-Type':'application/json' };
+    const create = (nextRunAt:string) => handler.fetch(new Request(app+'/api/guilds/'+ALDER_ID+'/embeds/schedule', {
+      method:'POST',headers,body:JSON.stringify({ templateId:'missing-template',channelId:ALDER_ID.slice(0,15)+'901',nextRunAt }),
+    }), env);
+    const past = await create('2001-02-03T06:00:00Z');
+    expect(past.status).toBe(400);
+    expect(await past.json()).toMatchObject({code:'SCHEDULE_TIME_NOT_FUTURE'});
+    const noOffset = await create('2099-11-01T01:30');
+    expect(noOffset.status).toBe(400);
+    expect(await noOffset.json()).toMatchObject({code:'INVALID_SCHEDULE'});
+    const future = await create('2099-11-01T01:30:00-05:00');
+    expect(future.status).toBe(400);
+    expect(await future.json()).toMatchObject({code:'REVISION_NOT_FOUND'});
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM scheduled_publications').first()).toEqual({count:0});
+    expect(channelMessagePostCount).toBe(0);
+  });
+
   it('saves event-specific plain messages and uploaded canvas art, previews them without a Discord send, and toggles the saved event',async()=>{
     const owner=await signInUser('code-user-a');
     const app='https://staging.example.workers.dev',path=app+'/api/guilds/'+ALDER_ID+'/announcements';

@@ -2021,9 +2021,8 @@ export default function App({
             } catch (err) {
               if (!handleGuildAuthError(err)) {
                 const msg = err instanceof Error ? err.message : 'Publish failed.';
-                setActionError(msg);
                 toast.error(msg);
-                return { ok: false, error: msg };
+                return { ok: false, error: msg, code: err instanceof AdapterError ? err.code : undefined };
               }
               return { ok: false };
             } finally {
@@ -2101,16 +2100,21 @@ export default function App({
             setMutatingEmbeds(true);
             try {
               const res = await adapter.scheduleEmbedPublication(selectedGuildId, input);
+              if (!res.ok) return { ok: false };
               setEmbedsData((prev) =>
                 prev && prev.guild.id === selectedGuildId
                   ? { ...prev, scheduledJobs: res.scheduledJobs }
                   : prev,
               );
               toast.success('Scheduled send created');
+              return { ok: true };
             } catch (err) {
               if (!handleGuildAuthError(err)) {
-                toast.error(err instanceof Error ? err.message : 'Could not create schedule.');
+                const error = err instanceof Error ? err.message : 'Could not create schedule.';
+                toast.error(error);
+                return { ok: false, error };
               }
+              return { ok: false };
             } finally {
               setMutatingEmbeds(false);
             }
