@@ -36,6 +36,13 @@ it('retains a fixture rule after remount without sending a Discord message', asy
   expect(screen.getByText('Unsaved changes')).toBeInTheDocument();
   expect(screen.getByLabelText('Image format')).toHaveValue('webp');
   fireEvent.change(screen.getByLabelText('Image format'), { target: { value: 'png' } });
+  fireEvent.click(screen.getByText('More card options'));
+  fireEvent.change(screen.getByLabelText('Accent placement'), { target: { value: 'frame' } });
+  fireEvent.click(screen.getByLabelText('Gradient background'));
+  fireEvent.change(screen.getByLabelText('Gradient end color'), { target: { value: '#315162' } });
+  fireEvent.click(screen.getByLabelText('Customize card text'));
+  fireEvent.change(screen.getByLabelText('Card title'), { target: { value: 'Meet {member.name}' } });
+  expect(screen.getByText('Meet Aster Lin')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Review rule' }));
   expect(screen.getByText(/A generated PNG will be attached/)).toBeInTheDocument();
   expect(screen.getByText(/Publishing does not send a message/)).toBeInTheDocument();
@@ -48,6 +55,9 @@ it('retains a fixture rule after remount without sending a Discord message', asy
   fireEvent.click(screen.getByRole('button', { name: 'Disable' }));
   fireEvent.click(screen.getByRole('button', { name: 'Edit & enable' }));
   expect(screen.getByLabelText('Image format')).toHaveValue('png');
+  expect(screen.getByLabelText('Accent placement')).toHaveValue('frame');
+  expect(screen.getByLabelText('Gradient end color')).toHaveValue('#315162');
+  expect(screen.getByLabelText('Card title')).toHaveValue('Meet {member.name}');
   fireEvent.change(screen.getByLabelText('Rule name'), { target: { value: 'Welcome back' } });
   fireEvent.change(screen.getByLabelText('Layout'), { target: { value: 'right' } });
   fireEvent.click(screen.getByRole('button', { name: 'Review rule' }));
@@ -55,4 +65,26 @@ it('retains a fixture rule after remount without sending a Discord message', asy
   expect(await screen.findByText('Welcome back · join')).toBeInTheDocument();
   expect(screen.queryByText('Welcome members · join')).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: 'Disable' })).toHaveLength(1);
+});
+
+it('opens rules beyond the first page and duplicates without changing the original', async () => {
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const target = (await adapter.listGuilds())[0].id;
+  const ws = await adapter.getEmbedsWorkspace(target);
+  const template = ws.templates.find(t => t.revisions.some(r => r.messageMode === 'classic'))!;
+  const revision = template.revisions.find(r => r.messageMode === 'classic')!;
+  const channel = ws.availableChannels.find(c => !c.isThread && c.botCanSend)!;
+  const rules = Array.from({ length: 21 }, (_, i) => ({
+    id: String(i), name: 'Rule ' + i, kind: 'join', enabled: 1, wait_for_screening: 1,
+    template_id: template.id, revision_id: revision.id, channel_id: channel.id,
+  }));
+  localStorage.setItem('intendant:fixture:announcements:' + target,
+    JSON.stringify({ rules, recentDeliveries: [], intakeEnabled: false, dispatchEnabled: false }));
+  render(<AnnouncementsView guildId={target} adapter={adapter} owner />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Next' }));
+  expect(screen.getByText(/Rule 20.+join/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Duplicate' }));
+  expect(screen.getByLabelText('Rule name')).toHaveValue('Rule 20 (copy)');
+  expect(screen.getByText('New announcement rule')).toBeInTheDocument();
+  expect(screen.getByText(/Rule 20.+join/)).toBeInTheDocument();
 });

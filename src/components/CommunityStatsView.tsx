@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
-import { statsDayMs, type CommunityStatsResponse, type StatsModule } from '../../shared/community-stats';
+import { statsRetentionDays, type CommunityStatsResponse, type StatsModule } from '../../shared/community-stats';
+import { communityStatsCsv, dailyCommunityStats } from '@/lib/community-stats-report';
 import type { CommunityStatsClient } from '@/lib/community-stats-client';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -42,25 +43,24 @@ function StatsChart({ title, rows, membership = false }: {
 }
 
 function StatsCharts({ stats }: { stats: CommunityStatsResponse }) {
-  const dates = Array.from({ length: Math.ceil((stats.until - Math.floor(stats.from / statsDayMs) * statsDayMs) / statsDayMs) },
-    (_, index) => (Math.floor(stats.from / statsDayMs) + index) * statsDayMs);
-  const rows = (source: Array<{ bucket_start: number; value: number; coverage: number }>) => {
-    const totals = new Map<number, { value: number; coverage: number }>();
-    for (const bucket of source) {
-      const date = Math.floor(bucket.bucket_start / statsDayMs) * statsDayMs;
-      const existing = totals.get(date) ?? { value: 0, coverage: 0 };
-      totals.set(date, { value: existing.value + bucket.value, coverage: existing.coverage + bucket.coverage });
-    }
-    return dates.map((date) => ({ date, value: totals.get(date)?.value ?? null, coverage: totals.get(date)?.coverage ?? 0 }));
-  };
+  const rows = dailyCommunityStats(stats);
   return <section aria-label="Observations by UTC day" className="grid gap-4 lg:grid-cols-2">
-    <StatsChart title="Joins by UTC day" membership rows={rows(stats.buckets.filter((bucket) => bucket.joins > 0)
-      .map((bucket) => ({ ...bucket, value: bucket.joins, coverage: 0 })))} />
-    <StatsChart title="Leaves by UTC day" membership rows={rows(stats.buckets.filter((bucket) => bucket.leaves > 0)
-      .map((bucket) => ({ ...bucket, value: bucket.leaves, coverage: 0 })))} />
-    <StatsChart title="Messages by UTC day" rows={rows(stats.activity.messages.map((bucket) => ({ ...bucket, value: bucket.total, coverage: bucket.covered_minutes })))} />
-    <StatsChart title="Voice minutes by UTC day" rows={rows(stats.activity.voice.map((bucket) => ({ ...bucket, value: bucket.total / 60_000, coverage: bucket.covered_minutes })))} />
+    <StatsChart title="Joins by UTC day" membership rows={rows.joins} />
+    <StatsChart title="Leaves by UTC day" membership rows={rows.leaves} />
+    <StatsChart title="Messages by UTC day" rows={rows.messages} />
+    <StatsChart title="Voice minutes by UTC day" rows={rows.voice} />
   </section>;
+}
+
+function downloadStats(stats: CommunityStatsResponse) {
+  const url = URL.createObjectURL(new Blob([communityStatsCsv(stats)], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'intendant-stats-' + new Date(stats.until).toISOString().slice(0, 10) + '.csv';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function CommunityStatsView(props: StatsProps) {
@@ -109,9 +109,10 @@ function CommunityStatsWorkspace({ guildId, client }: StatsProps) {
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div><h1 className="text-xl font-semibold">Stats</h1><p className="text-sm text-muted-foreground">Private server observations for the server owner.</p></div>
       <div className="flex flex-wrap gap-2" aria-label="Date range">
-        {[1, 7, 30].map((value) => <Button key={value} variant={value === days ? 'secondary' : 'outline'}
+        {[1, 7, 30, statsRetentionDays].map((value) => <Button key={value} variant={value === days ? 'secondary' : 'outline'}
           aria-pressed={value === days} size="sm" disabled={working} onClick={() => setDays(value)}>{value === 1 ? '24 hours' : `${value} days`}</Button>)}
         <Button variant="outline" size="sm" disabled={working} onClick={() => refresh((prior) => prior + 1)}>Refresh</Button>
+        {stats && <Button variant="outline" size="sm" onClick={() => downloadStats(stats)}>Download CSV</Button>}
       </div>
     </header>
     {current?.error && <Alert variant="destructive"><AlertDescription>{current.error}</AlertDescription></Alert>}

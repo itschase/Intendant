@@ -4,6 +4,7 @@ import { computeBotChannelCapabilities, createDiscordBotMessage, fetchDiscordGui
   inspectBotInstallation, type FetchLike } from './discord-api';
 import { getGuildTemplateAndRevision } from './embeds-store';
 import { explicitlyHidesChannelFromEveryone } from './roles';
+import { announcementArtworkPayload, announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
 import { renderAnnouncementArtwork } from './announcement-artwork';
 import { safeAnnouncementMemberName } from '../../shared/community-events';
 
@@ -55,26 +56,28 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
     if (claim.meta.changes !== 1) continue;
     attempted += 1;
 
-    if (!rendered?.valid || rendered.rendered.attachments?.length) {
+    if (!rendered || announcementMessageIssue(rendered, Boolean(row.artwork_json))) {
       await finish('failed', null, !allowed ? 'DESTINATION_OR_OWNER_CHANGED' : 'INVALID_OR_UNSUPPORTED_MESSAGE');
       continue;
     }
     let attachment: Awaited<ReturnType<typeof renderAnnouncementArtwork>> | undefined;
+    let payload = rendered.discordPayload;
     if (row.artwork_json) {
       try {
-        if (revision?.messageMode !== 'classic') throw new Error('Unsupported artwork format');
-        attachment = await renderAnnouncementArtwork(JSON.parse(row.artwork_json), {
-          title: row.name,
-          subtitle: [memberName, context.guild.name].filter(Boolean).join(' / '),
+        const card = parseAnnouncementArtwork(JSON.parse(row.artwork_json));
+        if (!card) throw new Error('Invalid artwork');
+        attachment = await renderAnnouncementArtwork(card, {
+          ...resolveAnnouncementArtworkText(card, { member: memberName, server: context.guild.name, rule: row.name }),
           initials: memberName?.split(' ').slice(0, 2).map(part => Array.from(part)[0]).join(''),
         });
+        payload = announcementArtworkPayload(rendered, attachment.filename, card.placement);
       } catch {
         await finish('failed', null, 'ARTWORK_RENDER_FAILED');
         continue;
       }
     }
     const sent = await createDiscordBotMessage(env, {
-      targetChannelOrThreadId: row.channel_id, payload: rendered.discordPayload, allowedRoleIds: [],
+      targetChannelOrThreadId: row.channel_id, payload, allowedRoleIds: [],
       attachments: attachment ? [attachment] : undefined,
     }, fetcher);
     if (!sent.ok && sent.kind === 'rate_limited') {

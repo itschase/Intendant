@@ -912,7 +912,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
-  it('accepts a normalized join only once across Gateway replay and rejects another guild scope', async () => {
+  it.each(['classic', 'components_v2'] as const)('sends one %s card across Gateway replay and rejects another guild scope', async (mode) => {
     const root = 'synthetic-community-ingest-key-for-tests';
     const scopedEnv = { ...env, COMMUNITY_INGEST_ROOT: root };
     const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
@@ -955,8 +955,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       .bind(ALDER_ID).first<{ id: string; template_id: string }>();
     expect(revision).toBeTruthy();
     const channel = `${ALDER_ID.slice(0, 15)}901`;
-    await db.prepare(`UPDATE embed_template_revisions SET payload_json = ? WHERE id = ?`).bind(JSON.stringify({
-      content: 'Welcome to {{server.name}}', embeds: [], linkButtons: [], attachments: [], componentsV2: [],
+    await db.prepare(`UPDATE embed_template_revisions SET message_mode = ?, payload_json = ? WHERE id = ?`).bind(mode, JSON.stringify({
+      content: mode === 'classic' ? 'Welcome to {{server.name}}' : '', embeds: [], linkButtons: [], attachments: [],
+      componentsV2: mode === 'components_v2' ? [{ id: 'greeting', type: 'text_display', content: 'Welcome to {{server.name}}' }] : [],
     }), revision!.id).run();
     const subject = frame.d.user.id;
     for (const [id, enabled, publishedAt] of [['active', 1, nowMs - 1], ['off', 0, nowMs - 1], ['later', 1, nowMs + 1]]) {
@@ -991,6 +992,10 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { parse: [] } });
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { parse: [], roles: [] },
       attachments: [{ id: 0, filename: 'welcome-card.webp' }] });
+    if (mode === 'components_v2') expect(lastPostedChannelMessageBody).toMatchObject({ flags: 32768, components: [
+      { type: 10, content: expect.stringContaining('Welcome to ') },
+      { type: 12, items: [{ media: { url: 'attachment://welcome-card.webp' } }] },
+    ] });
     expect(lastPostedChannelAttachment).toMatchObject({ name: 'welcome-card.webp', type: 'image/webp' });
     const card = Buffer.from(await lastPostedChannelAttachment!.arrayBuffer());
     expect(card.toString('ascii', 0, 4)).toBe('RIFF');

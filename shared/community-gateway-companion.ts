@@ -18,6 +18,8 @@ interface CompanionOptions {
   loadCheckpoint(signal: AbortSignal): Promise<GatewayCheckpoint | null>;
   saveCheckpoint(checkpoint: GatewayCheckpoint | null, signal: AbortSignal): Promise<void>;
   deliver(event: CommunityEvent, signal: AbortSignal): Promise<void>;
+  observeLiveDispatch?(type: 'GUILD_CREATE' | 'GUILD_DELETE' | 'MESSAGE_CREATE' | 'VOICE_STATE_UPDATE', data: unknown, observedAt: number): void;
+  onDisconnect?(): void;
   report?(state: 'coverage_gap' | 'blocked' | 'reconnecting', reason: string): void;
   random?: () => number;
   now?: () => number;
@@ -148,6 +150,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
     function finish(next: Outcome) {
       if (attemptSignal.aborted) return;
       outcome = next;
+      options.onDisconnect?.();
       attempt.abort();
     }
 
@@ -219,13 +222,21 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
           finish({ kind: packet.d === true && checkpoint ? 'resume' : 'identify', reason: 'invalid_session',
             retryAfterMs: 1000 + 4000 * random() });
           return;
-        case 0:
+        case 0: {
           if (!authSent || typeof packet.s !== 'number' || !Number.isSafeInteger(packet.s) || packet.s < 0) return;
           if (packet.t === 'READY' && (saved || sessionReady)) {
             finish({ kind: 'identify', reason: 'unexpected_ready' });
             return;
           }
+          const isNew = packet.s > (observedSequence ?? -1);
           observedSequence = Math.max(observedSequence ?? packet.s, packet.s);
+          const isActivityDispatch = packet.t === 'MESSAGE_CREATE' || packet.t === 'VOICE_STATE_UPDATE';
+          if (sessionReady && isNew && (packet.t === 'GUILD_CREATE' || packet.t === 'GUILD_DELETE' || packet.t === 'MESSAGE_CREATE' || packet.t === 'VOICE_STATE_UPDATE')) {
+            options.observeLiveDispatch?.(packet.t, packet.d, now());
+          }
+          // Message volume must not drive the durable community event checkpoint.
+          // Replay remains harmless because activity observations wait for RESUMED.
+          if (isActivityDispatch) return;
           if (packet.t === (saved ? 'RESUMED' : 'READY')) {
             sessionReady = true;
             clearTimeout(handshake);
@@ -238,6 +249,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
           }
           queue.push({ frame, observedAt: now() });
           startDispatch();
+        }
       }
     }
 

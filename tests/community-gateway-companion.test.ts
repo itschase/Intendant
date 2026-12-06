@@ -47,6 +47,8 @@ function setup(initial: GatewayCheckpoint | null = null) {
     saveCheckpoint: vi.fn<(checkpoint: GatewayCheckpoint | null, signal: AbortSignal) => Promise<void>>()
       .mockResolvedValue(undefined),
     deliver: vi.fn(async (_event: unknown, signal: AbortSignal) => signal.throwIfAborted()),
+    observeLiveDispatch: vi.fn(),
+    onDisconnect: vi.fn(),
     report: vi.fn(),
   };
   return { options, sockets, controller, start: () => runGatewayCompanion(options, controller.signal) };
@@ -195,4 +197,31 @@ it('signs exact bytes with the scoped key and never sends unassigned guilds or f
   expect(await verifyCommunitySignature(key, guild, String(now), raw, mac)).toBe(true);
   expect(await verifyCommunitySignature(other, guild, String(now), raw, mac)).toBe(false);
   expect(await verifyCommunitySignature(key, guild, String(now), raw.slice(1), mac)).toBe(false);
+});
+
+it('ignores replayed activity and keeps live high-volume activity out of checkpoint writes', async () => {
+  const { sockets, options, start, controller } = setup(saved);
+  const run = start();
+  await flush();
+  const socket = sockets[0];
+  socket.receive(hello);
+  const message = { op: 0, t: 'MESSAGE_CREATE', s: 2, d: { guild_id: guild } };
+  const voice = { op: 0, t: 'VOICE_STATE_UPDATE', s: 3, d: { guild_id: guild } };
+  socket.receive(message);
+  socket.receive(voice);
+  expect(options.observeLiveDispatch).not.toHaveBeenCalled();
+  socket.receive({ op: 0, t: 'RESUMED', s: 4, d: {} });
+  await flush();
+  socket.receive({ ...message, s: 5 });
+  socket.receive({ ...message, s: 5 });
+  socket.receive({ ...voice, s: 6 });
+  await flush();
+  expect(options.observeLiveDispatch.mock.calls.map(call => call[0])).toEqual(['MESSAGE_CREATE', 'VOICE_STATE_UPDATE']);
+  expect(options.saveCheckpoint).toHaveBeenCalledTimes(1);
+  expect(options.saveCheckpoint).toHaveBeenLastCalledWith({ ...saved, sequence: 4 }, expect.any(AbortSignal));
+  socket.receive({ op: 1 });
+  expect(socket.send).toHaveBeenLastCalledWith({ op: 1, d: 6 });
+  controller.abort();
+  await run;
+  expect(options.onDisconnect).toHaveBeenCalledOnce();
 });

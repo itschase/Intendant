@@ -25,10 +25,12 @@ export async function handleCommunityStats(request: Request, env: Env, guildId: 
 
   if (request.method === 'GET') {
     const query = new URL(request.url).searchParams;
-    if (query.get('counter') === '1') {
-      const counter = await env.DB.prepare(`SELECT channel_id AS channelId, template, expected_name AS expectedName,
-        next_attempt_at AS nextAttemptAt, outcome FROM community_stats_counters WHERE guild_id = ?`).bind(guildId).first();
-      return jsonResponse(counter);
+    const counterRequest = query.get('counter');
+    if (counterRequest === '1' || counterRequest === 'all') {
+      const statement = env.DB.prepare(`SELECT channel_id AS channelId, template, expected_name AS expectedName,
+        next_attempt_at AS nextAttemptAt, outcome FROM community_stats_counters WHERE guild_id = ?
+        ORDER BY channel_id`).bind(guildId);
+      return jsonResponse(counterRequest === 'all' ? (await statement.all()).results : await statement.first());
     }
     const days = query.has('days') ? Number(query.get('days')) : 7;
     if (!Number.isInteger(days) || days < 1 || days > 90) {
@@ -74,6 +76,21 @@ export async function handleCommunityStats(request: Request, env: Env, guildId: 
 
   const ensureParent = () => ensureGuildParentRow(env.DB, guildId, access.guild.name,
     access.guild.icon ?? null, new Date(now).toISOString());
+  if ('action' in raw && raw.action === 'detachCounter') {
+    if (!('channelId' in raw) || typeof raw.channelId !== 'string' || !isValidSnowflake(raw.channelId)) {
+      return errorResponse(400, 'Choose a saved channel.', 'INVALID_COUNTER');
+    }
+    // Detach does not touch Discord or enable a second rename during cooldown.
+    const deleted = await env.DB.prepare(
+      'DELETE FROM community_stats_counters WHERE guild_id = ? AND channel_id = ? AND next_attempt_at <= ?',
+    ).bind(guildId, raw.channelId, now).run();
+    if (deleted.meta.changes !== 1) {
+      const saved = await env.DB.prepare('SELECT channel_id FROM community_stats_counters WHERE guild_id = ? AND channel_id = ?')
+        .bind(guildId, raw.channelId).first();
+      if (saved) return errorResponse(409, 'Wait for this channel’s rename cooldown before removing it.', 'COUNTER_COOLDOWN');
+    }
+    return new Response(null, { status: 204 });
+  }
   if ('action' in raw && (raw.action === 'previewCounter' || raw.action === 'applyCounter')) {
     if (!('channelId' in raw) || typeof raw.channelId !== 'string' ||
         !('template' in raw) || typeof raw.template !== 'string') {

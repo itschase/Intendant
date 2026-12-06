@@ -5,12 +5,17 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { communityIntakePath } from '../shared/community-ingest-auth';
 import { createCommunityIntakeDelivery, connectGatewayWebSocket } from '../shared/community-gateway-adapters';
 import { runGatewayCompanion } from '../shared/community-gateway-companion';
+import type { StatsMinuteEnvelope } from '../shared/community-stats';
+import { createGatewayVoiceMinutes } from '../shared/gateway-voice-minutes';
+import { createGatewayMessageMinutes } from '../shared/gateway-message-minutes';
 import type { GatewayCheckpoint } from '../shared/community-gateway';
 
 const gatewayBotUrl = 'https://discord.com/api/v10/gateway/bot';
 const gatewayUrlPattern = /^wss:\/\/gateway(?:-[a-z0-9-]+)?\.discord\.gg\/?$/;
 // Guilds + Guild Members + Guild Moderation. No Message Content intent.
-const intents = (1 << 0) | (1 << 1) | (1 << 2);
+const baseIntents = (1 << 0) | (1 << 1) | (1 << 2);
+const guildMessagesIntent = 1 << 9;
+const guildVoiceStatesIntent = 1 << 7;
 type HostsEnv = Record<string, string | undefined>;
 
 function decodeScopedKeys(raw: string) {
@@ -34,10 +39,19 @@ export function readCommunityHostConfig(env: HostsEnv) {
   }
   const storage = env.INTENDANT_GATEWAY_STATE_DIR?.trim();
   if (!storage) throw new Error('Set a persistent checkpoint directory.');
-  return { endpoint: url.href, storage: resolve(storage), keys: decodeScopedKeys(env.INTENDANT_COMMUNITY_GUILD_KEYS ?? '') };
+  const keys = decodeScopedKeys(env.INTENDANT_COMMUNITY_GUILD_KEYS ?? '');
+  function statsScope(raw: string) {
+    const selected = new Set(raw.split(/[,\s]+/).filter(Boolean));
+    if ([...selected].some(id => !keys.has(id))) throw new Error('Activity stats guilds must also have scoped intake keys.');
+    return selected;
+  }
+  const messageStats = statsScope(env.INTENDANT_MESSAGE_STATS_GUILDS ?? '');
+  const voiceStats = statsScope(env.INTENDANT_VOICE_STATS_GUILDS ?? '');
+  return { endpoint: url.href, storage: resolve(storage), keys, messageStats, voiceStats,
+    intents: baseIntents | (messageStats.size ? guildMessagesIntent : 0) | (voiceStats.size ? guildVoiceStatesIntent : 0) };
 }
 
-export async function openSingleHostState(storage: string) {
+export async function openSingleHostState(storage: string, intents = baseIntents) {
   await mkdir(storage, { recursive: true, mode: 0o700 });
   const lockPath = join(storage, 'gateway.lock');
   const path = join(storage, 'checkpoint.json');
@@ -57,18 +71,21 @@ export async function openSingleHostState(storage: string) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
         throw error;
       }
-      const data = JSON.parse(raw) as GatewayCheckpoint | null;
+      const data = JSON.parse(raw) as (GatewayCheckpoint & { gatewayIntents?: number }) | null;
       if (data === null) return null;
       if (typeof data.sessionId !== 'string' || !/^[\w-]{1,128}$/.test(data.sessionId) ||
           !Number.isSafeInteger(data.sequence) || data.sequence < 0 || !gatewayUrlPattern.test(data.resumeUrl)) {
         throw new Error('Invalid Gateway checkpoint. Retain it for operator review.');
       }
-      return data;
+      if ((data.gatewayIntents ?? baseIntents) !== intents) {
+        throw new Error('Gateway intents changed. Archive the old checkpoint while stopped before identifying again.');
+      }
+      return { sequence: data.sequence, sessionId: data.sessionId, resumeUrl: data.resumeUrl };
     },
     async save(checkpoint: GatewayCheckpoint | null) {
       const temporary = path + '.new';
       const file = await open(temporary, 'w', 0o600);
-      try { await file.writeFile(JSON.stringify(checkpoint), 'utf8'); await file.sync(); }
+      try { await file.writeFile(JSON.stringify(checkpoint && { ...checkpoint, gatewayIntents: intents }), 'utf8'); await file.sync(); }
       finally { await file.close(); }
       await rename(temporary, path);
     },
@@ -104,22 +121,55 @@ async function main() {
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
-  const state = await openSingleHostState(config.storage);
+  const state = await openSingleHostState(config.storage, config.intents);
+  const deliver = createCommunityIntakeDelivery(config.endpoint, config.keys);
+  const activity = [
+    ...(config.messageStats.size ? [createGatewayMessageMinutes(config.messageStats)] : []),
+    ...(config.voiceStats.size ? [createGatewayVoiceMinutes(config.voiceStats)] : []),
+  ];
+  const pending = new Map<string, StatsMinuteEnvelope>();
+  const maxQueued = (config.messageStats.size + config.voiceStats.size) * 2;
+  let running = 0;
+  let dropped = 0;
+  const emit = (minutes: StatsMinuteEnvelope[]) => {
+    for (const minute of minutes) {
+      if (pending.size >= maxQueued) { dropped += 1; continue; }
+      pending.set(minute.guildId + ':' + minute.kind + ':' + minute.minute, minute);
+    }
+    while (running < 4 && pending.size && !controller.signal.aborted) {
+      const [key, minute] = pending.entries().next().value!;
+      pending.delete(key);
+      running += 1;
+      void deliver(minute, controller.signal).catch(() => { dropped += 1; }).finally(() => { running -= 1; emit([]); });
+    }
+  };
+  let lastTimer = Date.now();
+  const timer = activity.length && setInterval(() => {
+    const now = Date.now();
+    if (now - lastTimer > 10_000) activity.forEach(collector => collector.disconnect());
+    lastTimer = now;
+    emit(activity.flatMap(collector => collector.advance(now)));
+    if (dropped) { console.error(JSON.stringify({ kind: 'stats_coverage_gap', droppedMinutes: dropped })); dropped = 0; }
+  }, 1_000);
   try {
     const url = await readGatewayBudget(token, controller.signal, fetch);
     let lastIdentify = 0;
     await runGatewayCompanion({
-      token, url, shard: [0, 1], intents, connect: connectGatewayWebSocket,
+      token, url, shard: [0, 1], intents: config.intents, connect: connectGatewayWebSocket,
       acquireIdentify: async (_shard, signal) => {
         await wait(Math.max(0, 5500 - (Date.now() - lastIdentify)), undefined, { signal });
         await readGatewayBudget(token, signal, fetch);
         lastIdentify = Date.now();
       },
       loadCheckpoint: () => state.load(), saveCheckpoint: checkpoint => state.save(checkpoint),
-      deliver: createCommunityIntakeDelivery(config.endpoint, config.keys),
+      deliver,
+      observeLiveDispatch: activity.length ? (type, data, at) => emit(activity.flatMap(collector => collector.observe(type, data, at))) : undefined,
+      onDisconnect: () => activity.forEach(collector => collector.disconnect()),
       report: (kind, reason) => console.error(JSON.stringify({ kind, reason })),
     }, controller.signal);
   } finally {
+    if (timer) clearInterval(timer);
+    controller.abort();
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
     await state.close();
   }

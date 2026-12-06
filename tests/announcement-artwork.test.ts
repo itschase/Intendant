@@ -1,6 +1,7 @@
 import { inflateSync } from 'node:zlib';
 import { expect, it } from 'vitest';
-import { defaultAnnouncementArtwork, parseAnnouncementArtwork } from '../shared/announcement-artwork';
+import { announcementArtworkPayload, announcementMessageIssue, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../shared/announcement-artwork';
+import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 import { renderAnnouncementArtwork } from '../worker/lib/announcement-artwork';
 
 it('creates a deterministic RGB PNG with visible artwork', async () => {
@@ -48,4 +49,46 @@ it('validates allocation bounds and renders long Unicode input across all layout
     { title: '漢字🙂'.repeat(500), subtitle: 'Member joined'.repeat(500) },
   )));
   expect(new Set(files.map(file => Buffer.from(file.bytes).toString('base64'))).size).toBe(4);
+});
+
+it('uses the same optional card copy for previews and deliveries, without recursive substitutions', () => {
+  const card = parseAnnouncementArtwork({ ...defaultAnnouncementArtwork, title: 'Hi {member.name}', subtitle: '' })!;
+  expect(resolveAnnouncementArtworkText(card, { member: '{server.name}', server: 'Home', rule: 'Joining' }))
+    .toEqual({ title: 'Hi {server.name}', subtitle: '' });
+  expect(resolveAnnouncementArtworkText(card, { server: 'Home', rule: 'Joining' })).toEqual({ title: 'Hi Member', subtitle: '' });
+  expect(parseAnnouncementArtwork({ ...card, gradientEnd: 'bad' })).toBeNull();
+  expect(parseAnnouncementArtwork({ ...card, title: '{private.email}' })).toBeNull();
+  expect(parseAnnouncementArtwork({ ...card, title: 'x'.repeat(121) })).toBeNull();
+});
+
+it('renders gradient endpoints and an optional accent frame into the actual attachment', async () => {
+  const settings = { ...defaultAnnouncementArtwork, format: 'png', width: 320, height: 180,
+    background: '#123456', gradientEnd: '#654321', badge: 'hidden' };
+  const read = async (edge: string) => {
+    const png = Buffer.from((await renderAnnouncementArtwork({ ...settings, edge }, { title: '' })).bytes);
+    const rgb = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+    return (x: number, y: number) => [...rgb.subarray(y * 961 + x * 3 + 1, y * 961 + x * 3 + 4)];
+  };
+  const withoutFrame = await read('none');
+  expect(withoutFrame(0, 0)).toEqual([0x12, 0x34, 0x56]);
+  expect(withoutFrame(319, 179)).toEqual([0x65, 0x43, 0x21]);
+  const framed = await read('frame');
+  expect(framed(0, 90)).toEqual([0x3f, 0x56, 0x78]);
+  expect(framed(318, 90)).toEqual([0x3f, 0x56, 0x78]);
+  expect(framed(25, 90)).toEqual(withoutFrame(25, 90));
+});
+
+it('reserves one Discord component for a V2 gallery and preserves authored order', () => {
+  const draft = { content: '', embeds: [], linkButtons: [], attachments: [],
+    componentsV2: [{ id: 'hello', type: 'text_display' as const, content: 'Hello!' }] };
+  const message = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft, senderMode: 'bot' });
+  expect(announcementMessageIssue(message, true)).toBeNull();
+  expect(announcementArtworkPayload(message, 'welcome-card.png', 'above')).toMatchObject({
+    flags: 32768,
+    components: [{ type: 12, items: [{ media: { url: 'attachment://welcome-card.png' } }] }, { type: 10, content: 'Hello!' }],
+  });
+  expect(message.discordPayload.components).toHaveLength(1);
+  const full = { ...message, stats: { ...message.stats, componentCount: 40 } };
+  expect(announcementMessageIssue(full, false)).toBeNull();
+  expect(announcementMessageIssue(full, true)).toMatch(/remove one component/i);
 });

@@ -19,7 +19,7 @@ function mockClient(): CommunityStatsClient {
   return {
     read: vi.fn().mockResolvedValue(stats), setEnabled: vi.fn().mockResolvedValue(undefined),
     setExclusions: vi.fn().mockResolvedValue(undefined), purge: vi.fn().mockResolvedValue(undefined),
-    readCounter: vi.fn().mockResolvedValue(null),
+    readCounters: vi.fn().mockResolvedValue([]), detachCounter: vi.fn().mockResolvedValue(undefined),
     previewCounter: vi.fn(), applyCounter: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -57,4 +57,22 @@ describe('Stats workspaces', () => {
     expect(await screen.findByRole('status', { name: '' })).toHaveTextContent('Counter saved and renamed.');
     expect(client.applyCounter).toHaveBeenCalledOnce();
   });
+
+  it('lists multiple saved counters and removes a binding without renaming Discord', async () => {
+    const client = mockClient();
+    const first = '300000000000000001';
+    const second = '300000000000000002';
+    vi.mocked(client.readCounters).mockResolvedValue([
+      { channelId: first, template: 'Total {count}', expectedName: 'Total 10', nextAttemptAt: 0, outcome: 'ready' },
+      { channelId: second, template: 'Community {count}', expectedName: 'Community 10', nextAttemptAt: 0, outcome: 'ready' },
+    ]);
+    render(<StatisticsChannelsView guildId={guildId} client={client} />);
+    expect(await screen.findByText('Community 10')).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Remove' })[1]);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove binding' }));
+    expect(await screen.findByText('Counter removed. The Discord channel is unchanged.')).toBeInTheDocument();
+    expect(client.detachCounter).toHaveBeenCalledWith(guildId, second);
+    expect(client.applyCounter).not.toHaveBeenCalled();
+  });
+
 });

@@ -1,0 +1,27 @@
+# Intendant community customization audit
+
+Release assessment. This is not a parity or production sign-off.
+
+| Workspace | Available on the continuation branch | Remaining product or platform constraint |
+| --- | --- | --- |
+| Join / leave / ban / boost | Independent rules per event, channel choice, screening, pinned Embed Studio revisions, duplicate/edit/disable, paginated rules and delivery receipts. No subscription or per-guild rule-count gate. | Event delivery awaits an operating Gateway and delivery clock. Ban destinations must hide the channel from @everyone; an owner must authorize configuration. Studio uploads are not yet supported by this dispatch path. |
+| Announcement artwork | Classic attachment or Components V2 gallery; WebP preferred with PNG fallback, four layouts, canvas dimensions, three text scales, two badge shapes or none, optional gradient, independent palette and accent placement, tokenized or blank title/subtitle. V2 card can precede or follow the authored components. Preview and dispatch resolve the same variables. | 480,000-pixel raster budget, fixed bitmap font, no full Unicode font coverage, avatar layers, remote or custom backgrounds, or arbitrary placement. A V2 gallery occupies one of Discord’s 40 components. |
+| Private stats | Owner opt-in per module, exclusions, 24-hour through 90-day aggregation and CSV, separate coverage for activity, no raw content in exported data. Optional bounded message and voice Gateway producers enable for explicitly listed guilds. | Collectors fail closed across outages and high loads; voice waits for a fresh full snapshot. A live Gateway is required. |
+| Statistics channels | Save multiple independently configured locked voice counters, each with preview/apply and a separate cooldown. Removing a binding does not touch the Discord channel. Supports member, online, and boost templates. Existing channel protections, write throttles and owner checks remain. | No periodic rename yet. A shared rename rate-limit scheduler remains necessary. |
+| Role automation | Auto Roles schema and add-only policy checks exist; no role changes are active in this branch. | Live guild/member reads, revision/disable fencing, rate-limit handling and role mutation evidence are required. Reaction roles, persistent roles, and color palettes are not ready; no claims of parity. |
+
+The pagination change replaces the former 100-rule and 50-receipt display ceilings with indexed pages. Those page sizes are query boundaries, not limits on how many rules an owner can configure. Retain tenant, authority, delivery-budget, resource, and privacy safeguards; explain them separately from subscription/feature restrictions.
+
+## Release rules
+
+* Keep production on main with existing secrets and variables. No staging deployment is required; local fixtures and mocked Discord are not one.
+* This branch is not release complete. Do not merge on a mocked green build alone. Keep an end-to-end readiness checklist that includes live WebP/V2 rendering, owner-approved destinations and role behavior, verified retention and coverage, D1 usage and Discord throttles.
+* Migrations through 0013 are required for the combined community release. Do not activate Cron, setting flags, Gateway or guild intake simply because the database is compatible.
+* Discord documentation: [Components reference](https://docs.discord.com/developers/components/reference#media-gallery), [Gateway lifecycle and intents](https://docs.discord.com/developers/events/gateway).
+
+## Verification on this branch
+
+- Local Chromium fixture layouts for Announcements, Stats, and Statistics Channels checked at 390 and 1440 CSS pixels. Expanded card options and the new report/counter controls fit without horizontal overflow.
+- D1 migrations 0012 and 0013 applied locally. An in-memory upgrade protected an existing counter's name, cooldown and uncertain outcome, accepted a second counter for the same server, and passed SQLite foreign-key validation.
+- Typecheck, lint (no errors; three existing unrelated warnings), Worker and host builds, and production dependency audit passed.
+- Automated Discord tests use synthetic accounts and mocked REST. No Discord message, role, server or channel was changed for verification.

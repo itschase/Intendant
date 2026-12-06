@@ -68,8 +68,16 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
   const background = rgb(card.background);
   const stride = width * 3 + 1;
   const rows = new Uint8Array(stride * height);
-  for (let x = 0; x < width; x += 1) rows.set(background, 1 + x * 3);
-  for (let y = 1; y < height; y += 1) rows.copyWithin(y * stride, 0, stride);
+  if (card.gradientEnd && card.gradientEnd !== card.background) {
+    const end = rgb(card.gradientEnd);
+    for (let y = 0; y < height; y += 1) {
+      const color = background.map((component, i) => Math.round(component + (end[i] - component) * y / (height - 1)));
+      for (let x = 0; x < width; x += 1) rows.set(color, y * stride + 1 + x * 3);
+    }
+  } else {
+    for (let x = 0; x < width; x += 1) rows.set(background, 1 + x * 3);
+    for (let y = 1; y < height; y += 1) rows.copyWithin(y * stride, 0, stride);
+  }
 
   function rectangle(x: number, y: number, w: number, h: number, color: number[]) {
     for (let row = Math.max(0, y); row < Math.min(height, y + h); row += 1) {
@@ -88,26 +96,35 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     }
   }
 
-  const side = layout === 'left' || layout === 'right';
+  const hasBadge = layout !== 'text-only' && card.badge !== 'hidden';
+  const side = hasBadge && (layout === 'left' || layout === 'right');
   const padding = Math.max(18, Math.floor(width / 20));
   const radius = Math.floor(Math.min(height * (side ? 0.25 : 0.15), width * 0.12));
   const gap = Math.max(10, Math.floor(height / 16));
   const available = width - padding * 2 - (side ? radius * 2 + gap : 0);
-  const title = fitText(cardText(input.title), available, Math.max(3, Math.floor(height / 36)), 2);
-  const subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height / 63)), 2);
-  const textHeight = title.scale * 7 + (subtitle.width ? gap + subtitle.scale * 7 : 0);
-  const centeredHeight = radius * 2 + gap + textHeight;
-  const startY = layout === 'centered' ? Math.floor((height - centeredHeight) / 2) + radius * 2 + gap : Math.floor((height - textHeight) / 2);
+  const scale = card.textSize === 'small' ? 0.75 : card.textSize === 'large' ? 1.3 : 1;
+  const title = fitText(cardText(input.title), available, Math.max(3, Math.floor(height * scale / 36)), 2);
+  const subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height * scale / 63)), 2);
+  const lineOffset = title.width ? title.scale * 7 + (subtitle.width ? gap : 0) : 0;
+  const textHeight = lineOffset + (subtitle.width ? subtitle.scale * 7 : 0);
+  const badgeOffset = hasBadge && layout === 'centered' ? radius * 2 + (textHeight ? gap : 0) : 0;
+  const startY = Math.floor((height - textHeight - badgeOffset) / 2) + badgeOffset;
   const left = layout === 'left' ? padding + radius * 2 + gap : padding;
   draw(title, side ? left : Math.floor((width - title.width) / 2), startY);
-  draw(subtitle, side ? left : Math.floor((width - subtitle.width) / 2), startY + title.scale * 7 + gap);
-  rectangle(0, height - 3, width, 3, accent);
+  draw(subtitle, side ? left : Math.floor((width - subtitle.width) / 2), startY + lineOffset);
+  const edge = card.edge ?? 'bottom';
+  if (edge === 'bottom' || edge === 'frame') rectangle(0, height - 3, width, 3, accent);
+  if (edge === 'top' || edge === 'frame') rectangle(0, 0, width, 3, accent);
+  if (edge === 'frame') {
+    rectangle(0, 0, 3, height, accent);
+    rectangle(width - 3, 0, 3, height, accent);
+  }
 
-  if (layout !== 'text-only') {
+  if (hasBadge) {
     const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
-    const y = layout === 'centered' ? startY - gap - radius : Math.floor(height / 2);
+    const y = layout === 'centered' ? startY - (textHeight ? gap : 0) - radius : Math.floor(height / 2);
     for (let dy = -radius; dy <= radius; dy += 1) {
-      const halfWidth = Math.floor(Math.sqrt(radius * radius - dy * dy));
+      const halfWidth = card.badge === 'square' ? radius : Math.floor(Math.sqrt(radius * radius - dy * dy));
       rectangle(x - halfWidth, y + dy, halfWidth * 2 + 1, 1, accent);
     }
     const initials = fitText(cardText(input.initials ?? '').slice(0, 2), Math.floor(radius * 1.35), Math.floor(radius / 5), 2);

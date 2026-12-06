@@ -1,4 +1,4 @@
-import { statsDayMs } from '../../shared/community-stats';
+import { isCounterNameTemplate, renderCounterName, statsDayMs } from '../../shared/community-stats';
 import type { CommunityStatsResponse, CounterPreview, StatsCounterBinding, StatsModule } from '../../shared/community-stats';
 import { parseError, readGuildWithRetry } from './guild-read-retry';
 
@@ -7,7 +7,8 @@ export interface CommunityStatsClient {
   setEnabled(guildId: string, metric: StatsModule, enabled: boolean): Promise<void>;
   setExclusions(guildId: string, excludedChannels: string[]): Promise<void>;
   purge(guildId: string): Promise<void>;
-  readCounter(guildId: string): Promise<StatsCounterBinding | null>;
+  readCounters(guildId: string): Promise<StatsCounterBinding[]>;
+  detachCounter(guildId: string, channelId: string): Promise<void>;
   previewCounter(guildId: string, channelId: string, template: string): Promise<CounterPreview>;
   applyCounter(guildId: string, template: string, preview: CounterPreview): Promise<void>;
 }
@@ -29,8 +30,9 @@ export function createCommunityStatsClient(csrfToken: () => string | null): Comm
     setEnabled: async (guildId, metric, enabled) => { await write(guildId, 'PATCH', { metric, enabled }); },
     setExclusions: async (guildId, excludedChannels) => { await write(guildId, 'PATCH', { excludedChannels }); },
     purge: async (guildId) => { await write(guildId, 'DELETE', { confirmGuildId: guildId }); },
-    readCounter: (guildId) => readGuildWithRetry(`${path(guildId)}?counter=1`,
-      (response) => response.json() as Promise<StatsCounterBinding | null>),
+    readCounters: (guildId) => readGuildWithRetry(`${path(guildId)}?counter=all`,
+      (response) => response.json() as Promise<StatsCounterBinding[]>),
+    detachCounter: async (guildId, channelId) => { await write(guildId, 'PATCH', { action: 'detachCounter', channelId }); },
     previewCounter: async (guildId, channelId, template) => {
       const result = await write(guildId, 'PATCH', { action: 'previewCounter', channelId, template });
       return result.json() as Promise<CounterPreview>;
@@ -45,7 +47,7 @@ export function createCommunityStatsClient(csrfToken: () => string | null): Comm
 export function createFixtureCommunityStatsClient(): CommunityStatsClient {
   const metrics = new Map<string, Partial<Record<StatsModule, number>>>();
   const exclusions = new Map<string, string[]>();
-  const bindings = new Map<string, StatsCounterBinding>();
+  const bindings = new Map<string, Map<string, StatsCounterBinding>>();
   return {
     async read(guildId, days) {
       const now = Date.now();
@@ -65,15 +67,18 @@ export function createFixtureCommunityStatsClient(): CommunityStatsClient {
     },
     async setExclusions(id, channels) { exclusions.set(id, [...channels]); },
     async purge(id) { metrics.delete(id); exclusions.delete(id); },
-    async readCounter(id) { return bindings.get(id) ?? null; },
+    async readCounters(id) { return [...(bindings.get(id)?.values() ?? [])]; },
+    async detachCounter(id, channelId) { bindings.get(id)?.delete(channelId); },
     async previewCounter(id, channelId, template) {
-      if (!/^\d{17,20}$/.test(channelId) || !template.includes('{count}')) throw new Error('Enter a channel ID and include {count} in the name.');
-      return { channelId, currentName: bindings.get(id)?.expectedName ?? 'Fixture counter',
-        proposedName: template.replaceAll('{count}', '123'), approximateMembers: 123 };
+      if (!/^\d{17,20}$/.test(channelId) || !isCounterNameTemplate(template)) throw new Error('Enter a channel ID and use {count}, {online}, or {boosts} in the name.');
+      return { channelId, currentName: bindings.get(id)?.get(channelId)?.expectedName ?? 'Fixture counter',
+        proposedName: renderCounterName(template, { '{count}': 123, '{online}': 35, '{boosts}': 8 })!, approximateMembers: 123 };
     },
     async applyCounter(id, template, preview) {
-      bindings.set(id, { channelId: preview.channelId, template, expectedName: preview.proposedName,
+      const current = bindings.get(id) ?? new Map<string, StatsCounterBinding>();
+      current.set(preview.channelId, { channelId: preview.channelId, template, expectedName: preview.proposedName,
         nextAttemptAt: Date.now(), outcome: 'ready' });
+      bindings.set(id, current);
     },
   };
 }

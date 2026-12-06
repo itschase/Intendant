@@ -5,7 +5,8 @@ import { explicitlyHidesChannelFromEveryone } from '../lib/roles';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
-import { parseAnnouncementArtwork } from '../../shared/announcement-artwork';
+import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
+import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
 
 export async function handleAnnouncements(request: Request, env: Env, guildId: string, fetcher: FetchLike) {
@@ -17,13 +18,18 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
   if (!authorization.guild.owner) return errorResponse(403, 'Announcement settings require the server owner.', 'OWNER_REQUIRED');
 
   if (request.method === 'GET') {
+    const query = new URL(request.url).searchParams;
+    const rulesOffset = parsePageOffset(query.get('rulesOffset'));
+    const historyOffset = parsePageOffset(query.get('historyOffset'));
+    if (rulesOffset === null || historyOffset === null) return errorResponse(400, 'Invalid page.', 'INVALID_PAGE');
     const [rules, deliveries, intake] = await env.DB.batch([
-      env.DB.prepare('SELECT * FROM announcement_rules WHERE guild_id = ? ORDER BY published_at DESC, id LIMIT 100').bind(guildId),
+      env.DB.prepare('SELECT * FROM announcement_rules WHERE guild_id = ? ORDER BY published_at DESC, id LIMIT 21 OFFSET ?').bind(guildId, rulesOffset),
       env.DB.prepare(`SELECT rule_id, event_key, channel_id, revision_id, status, discord_message_id, error_code, queued_at
-        FROM announcement_deliveries WHERE guild_id = ? ORDER BY queued_at DESC, rule_id, event_key LIMIT 50`).bind(guildId),
+        FROM announcement_deliveries WHERE guild_id = ? ORDER BY queued_at DESC, rule_id, event_key LIMIT 21 OFFSET ?`).bind(guildId, historyOffset),
       env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(guildId),
     ]);
-    return jsonResponse({ rules: rules.results, recentDeliveries: deliveries.results,
+    return jsonResponse({ rules: rules.results.slice(0, 20), recentDeliveries: deliveries.results.slice(0, 20),
+      moreRules: rules.results.length > 20, moreDeliveries: deliveries.results.length > 20,
       intakeEnabled: (intake.results[0] as { enabled?: number } | undefined)?.enabled === 1,
       dispatchEnabled: env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' });
   }
@@ -40,7 +46,7 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     if (!artwork) return errorResponse(400, 'Invalid announcement artwork.', 'INVALID_ARTWORK');
     try {
       const image = await renderAnnouncementArtwork(artwork, {
-        title: title || 'Welcome', subtitle: 'Aster Lin / ' + authorization.guild.name, initials: 'AL',
+        ...resolveAnnouncementArtworkText(artwork, { member: 'Aster Lin', server: authorization.guild.name, rule: title || 'Welcome' }), initials: 'AL',
       });
       return new Response(Uint8Array.from(image.bytes), { headers: { 'Content-Type': image.contentType, 'Cache-Control': 'no-store' } });
     } catch {
@@ -81,7 +87,12 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
 
   const bundle = await getGuildTemplateAndRevision(env.DB, guildId, templateId, revisionId);
   if (!bundle?.revision || bundle.template.archivedAt) return errorResponse(404, 'Published message revision not found.', 'REVISION_NOT_FOUND');
-  if (artwork && bundle.revision.messageMode !== 'classic') return errorResponse(400, 'Artwork requires a classic message.', 'ARTWORK_FORMAT_UNSUPPORTED');
+  const validation = validateAndRenderEmbedDraft({
+    messageMode: bundle.revision.messageMode, draft: bundle.revision.payload, senderMode: 'bot',
+    variables: { 'server.id': guildId, 'server.name': context.guild.name, 'event.type': kind, 'event.title': name, 'member.name': 'Aster Lin' },
+  });
+  const issue = announcementMessageIssue(validation, Boolean(artwork));
+  if (issue) return errorResponse(400, issue, 'INVALID_ANNOUNCEMENT_MESSAGE');
   if (artwork && !computeBotChannelCapabilities({ channel, guild: context.guild, botMember: context.botMember }).canAttach) {
     return errorResponse(403, 'Intendant cannot attach files in this channel.', 'ATTACHMENT_DENIED');
   }
@@ -106,4 +117,11 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     .bind(guildId, id, name, kind, Number(data.enabled === true), Number(data.waitForScreening !== false), channelId,
       templateId, revisionId, auth.session.user_id, now, artwork ? JSON.stringify(artwork) : null).run();
   return jsonResponse({ id }, { status: 201 });
+}
+
+function parsePageOffset(input: string | null): number | null {
+  if (input === null) return 0;
+  if (!/^\d+$/.test(input)) return null;
+  const value = Number(input);
+  return Number.isSafeInteger(value) ? value : null;
 }

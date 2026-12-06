@@ -45,7 +45,7 @@ describe('opt-in community membership stats', () => {
       d1Databases: { DB: 'community-stats-test' },
     });
     db = (await mf.getD1Database('DB')) as unknown as D1Database;
-    for (const name of ['0001_initial.sql', '0006_community_event_inbox.sql', '0007_announcement_delivery.sql', '0009_community_stats.sql']) {
+    for (const name of ['0001_initial.sql', '0006_community_event_inbox.sql', '0007_announcement_delivery.sql', '0009_community_stats.sql', '0013_multiple_statistics_channels.sql']) {
       const sql = await readFile(new URL(`../migrations/${name}`, import.meta.url), 'utf8');
       for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter((part) => part.trim())) {
         await db.prepare(statement).run();
@@ -174,6 +174,39 @@ describe('opt-in community membership stats', () => {
     await applyStatsCounter(env, guildId, template, preview, fetcher, today);
     expect(writes).toBe(1);
     expect(await db.prepare('SELECT outcome FROM community_stats_counters WHERE guild_id = ?').bind(guildId).first('outcome')).toBe('ready');
+  });
+
+  it('keeps separate counter bindings and cooldowns for separate channels', async () => {
+    const ids = ['300000000000000008', '300000000000000009'];
+    const botId = '400000000000000001';
+    const names = new Map(ids.map(id => [id, 'Old ' + id]));
+    const env = { DB: db, DISCORD_CLIENT_ID: botId, DISCORD_BOT_TOKEN: 'fixture-token' } as Env;
+    const requester: FetchLike = async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (init?.method === 'PATCH') {
+        const id = path.split('/').pop()!;
+        const { name } = JSON.parse(String(init.body)) as { name: string };
+        names.set(id, name);
+        return Response.json({ id, name });
+      }
+      if (path.endsWith('/channels')) return Response.json(ids.map(id => ({ id, name: names.get(id), type: 2,
+        permission_overwrites: [{ id: secondGuild, type: 0, allow: '1024', deny: '1048576' }] })));
+      if (path.endsWith(botId)) return Response.json({ roles: [] });
+      return Response.json({ id: secondGuild, approximate_member_count: 25, approximate_presence_count: 12, roles: [{ id: secondGuild, permissions: '16' }] });
+    };
+    for (const [i, id] of ids.entries()) {
+      const template = i === 0 ? 'Members: {count}' : 'Online: {online} / {count}';
+      const preview = await previewStatsCounter(env, secondGuild, id, template, requester);
+      await applyStatsCounter(env, secondGuild, template, preview, requester, today);
+    }
+    expect((await db.prepare('SELECT channel_id, expected_name, outcome FROM community_stats_counters WHERE guild_id = ? ORDER BY channel_id')
+      .bind(secondGuild).all()).results).toEqual(ids.map((id, i) => ({
+        channel_id: id, expected_name: i === 0 ? 'Members: 25' : 'Online: 12 / 25', outcome: 'ready',
+      })));
+    await expect(previewStatsCounter(env, secondGuild, ids[1], 'Boosts: {boosts}', requester)).rejects.toMatchObject({ status: 503 });
+    const updated = await previewStatsCounter(env, secondGuild, ids[0], 'Total {count}', requester);
+    await expect(applyStatsCounter(env, secondGuild, 'Total {count}', updated, requester, today + 1))
+      .rejects.toMatchObject({ status: 429 });
   });
 
   it('exercises owner opt-in through signed member delivery, owner read, pause and purge', async () => {
