@@ -45,9 +45,13 @@ export class AnnouncementGateway extends DurableObject<Env> {
   }
 
   private async ensureRunning() {
-    if (!this.configured() || this.running) return;
-    const store = this.ctx.storage;
-    if (await store.getAlarm() == null) await store.setAlarm(Date.now() + 100);
+    if (!this.configured()) { this.reason = 'configuration_missing'; return; }
+    if (this.running) return;
+    const retryAt = await this.ctx.storage.get<number>('retryAt') ?? 0;
+    if (!this.running && retryAt <= Date.now()) {
+      // Start now even if a previous deployment left a deferred alarm behind.
+      this.ctx.waitUntil(this.alarm());
+    }
   }
 
   private configured() {
@@ -133,7 +137,11 @@ export class AnnouncementGateway extends DurableObject<Env> {
       clearTimeout(timer);
       this.lastAck = 0;
       try {
-        if (this.configured()) await storage.setAlarm(Date.now() + nextDelay);
+        if (this.configured()) {
+          const retryAt = Date.now() + nextDelay;
+          await storage.put('retryAt', retryAt);
+          await storage.setAlarm(retryAt);
+        }
       } finally {
         this.running = false;
       }
