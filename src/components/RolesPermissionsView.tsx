@@ -877,7 +877,7 @@ export function RolesPermissionsView({
       </div>
 
       {/* Master-detail layout */}
-      {roles.length >= 2 && <RolePermissionComparison key={rolesData.guild.id} roles={roles} historical={Boolean(isHistorical)} />}
+      {roles.length >= 2 && <RolePermissionComparison key={rolesData.guild.id} roles={roles} historical={Boolean(isHistorical || rolesData.rateLimited)} coverage={rolesData.channelCoverage} />}
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(340px,420px)]">
         <section

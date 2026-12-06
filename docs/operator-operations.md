@@ -31,7 +31,9 @@ See the [release record](operator-release-waves.md) for the check results and [s
 
 ## Compare two roles
 
-Open **Compare two roles** in Roles & Permissions and choose two roles from the loaded server. The comparison lists known direct grants unique to either role or shared by both. It is independent of role search, does not expand Administrator, and does not calculate member access, channel overwrites, or bot manageability. Previous observations are labeled and an unverified server shows no comparison. Selections do not follow you to another server. Neither selecting nor comparing roles refreshes Discord or changes any permissions.
+Open **Compare two roles** in Roles & Permissions and choose two roles from the loaded server. The comparison lists known direct grants unique to either role or shared by both. It is independent of role search, does not expand Administrator, and does not calculate effective member access or bot manageability. Previous observations are labeled and an unverified server shows no comparison. Selections do not follow you to another server. Neither selecting nor comparing roles refreshes Discord or changes any permissions.
+
+In **Compare two roles**, choose **Channel to compare** to compare the named allow and deny entries Discord returned for the selected visible channel. The menu includes channels with an observed overwrite for either role, not every channel in the server. A role with no listed entry is not necessarily denied access. Channel comparisons are hidden when visibility is stale or unverified. They do not calculate effective member access or inheritance and do not make new Discord requests.
 
 ## Trace a Discord audit actor or target
 

@@ -66,3 +66,40 @@ async function pickFromOpenComparison() {
   await pick('First role',/Alpha role/);
   await pick('Second role',/Beta role/);
 }
+
+it('compares only named overwrites for the selected visible channel and hides them on stale or unverified coverage', async () => {
+  const lobbyId = '100000000000002009';
+  const roleData = {
+    ...rolesData,
+    channelCoverage:{...rolesData.channelCoverage,status:'partial_verified' as const,checkedVisibleChannels:9},
+    roles: [
+      {...rolesData.roles[0],channelOverwrites:[
+        {channelId:lobbyId,channelName:'lobby',channelType:'text' as const,allowedLabels:['View Channel'],deniedLabels:['Send Messages']},
+        {channelId:'100000000000002010',channelName:'staff',channelType:'text' as const,allowedLabels:[],deniedLabels:['Manage Messages']},
+      ]},
+      {...rolesData.roles[1],channelOverwrites:[
+        {channelId:lobbyId,channelName:'lobby',channelType:'text' as const,allowedLabels:['Send Messages'],deniedLabels:[]},
+      ]},
+    ],
+  };
+  const {rerender}=render(<RolesPermissionsView {...props} rolesData={roleData} />);
+  await pickFromOpenComparison();
+  const channelComparison=()=>within(screen.getByRole('region',{name:'Observed channel overwrite comparison'}));
+  expect(channelComparison().getByText(/checked visible channels \(9\)/)).toBeInTheDocument();
+  await pick('Channel to compare',/#lobby/);
+  let [first,second] = channelComparison().getAllByRole('heading',{level:5}).map(heading=>within(heading.parentElement!));
+  expect(first.getByText('View Channel')).toBeVisible();
+  expect(first.getByText('Send Messages')).toBeVisible();
+  expect(second.getByText('Send Messages')).toBeVisible();
+  expect(second.getByText('None listed')).toBeVisible();
+  await pick('Channel to compare',/#staff/);
+  [first,second] = channelComparison().getAllByRole('heading',{level:5}).map(heading=>within(heading.parentElement!));
+  expect(first.getByText('Manage Messages')).toBeVisible();
+  expect(second.getByText('No direct overwrite listed for this role.')).toBeVisible();
+  rerender(<RolesPermissionsView {...props} rolesData={roleData} error="Discord unavailable" />);
+  expect(screen.queryByRole('combobox',{name:'Channel to compare'})).not.toBeInTheDocument();
+  expect(screen.queryByText('#staff (text)')).not.toBeInTheDocument();
+  rerender(<RolesPermissionsView {...props} rolesData={{...roleData,channelCoverage:{...roleData.channelCoverage,status:'unknown'}}} />);
+  expect(screen.queryByRole('region',{name:'Observed channel overwrite comparison'})).not.toBeInTheDocument();
+  expect(refresh).not.toHaveBeenCalled();
+});
