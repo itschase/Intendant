@@ -54,3 +54,20 @@ includes ambiguous, failed, rate-limited, permission-blocked, and recorded
 attempts without a receipt, not pending or deleted rows. Filters apply to the
 workspace’s loaded publication window, not to all server history. **Show more
 loaded records** reveals more of those results without a new request.
+
+## Scheduled publication diagnostics
+
+A new schedule pins the current published revision; draft edits and the
+separate send-now revision selector do not change what is scheduled. The ISO
+timestamp determines the first run. Daily and weekly jobs advance by fixed
+24-hour and seven-day intervals rather than shifting with the saved timezone
+label. The schedule cards display browser-local timestamps separately from
+that label.
+
+Only scheduled and paused jobs have Pause or Resume controls and a planned
+or stored run time. Completed, failed, and cancelled jobs do not have another
+planned run. A recurring schedule can remain scheduled after a failed
+attempt, so its last issue is shown separately. Last-publication evidence
+comes only from the records loaded with Studio; when no receipt is available
+in that window, the card does not infer delivery. Fixture cards do not link
+to real messages.

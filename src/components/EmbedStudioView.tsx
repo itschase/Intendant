@@ -2399,11 +2399,12 @@ function EmbedStudioBody({
             </Card>
 
             {/* Schedule */}
-            <Card>
+            <Card role="region" aria-label="Schedule publication">
               <CardHeader>
                 <CardTitle className="text-[17px] font-semibold">
                   Schedule publication
                 </CardTitle>
+                <CardDescription>Save a time to send the latest published revision. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 <div className="grid gap-2 sm:grid-cols-3">
@@ -2428,11 +2429,14 @@ function EmbedStudioBody({
                     onChange={(e) => setSchedRunAt(e.target.value)}
                   />
                   <Input
-                    aria-label="Timezone"
+                    aria-label="Timezone label"
                     value={schedTimezone}
                     onChange={(e) => setSchedTimezone(e.target.value)}
                   />
                 </div>
+                <p className="text-xs text-muted-foreground">
+                  The ISO timestamp sets the first run. Daily and weekly repeats add 24 hours or 7 days; the timezone label does not change this interval.
+                </p>
                 <Button
                   type="button"
                   variant="outline"
@@ -2465,46 +2469,55 @@ function EmbedStudioBody({
 
                 {workspace.scheduledJobs.length > 0 ? (
                   <div className="space-y-2 pt-2">
-                    {workspace.scheduledJobs.map((job) => (
-                      <div
-                        key={job.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded border border-border p-2 text-xs"
-                      >
-                        <div>
-                          <p className="font-medium">
-                            #{job.channelName} · {job.recurrence} ({job.status})
-                          </p>
-                          <p className="text-muted-foreground tabular-nums">
-                            Next: {formatLocalTime(job.nextRunAt)} ({job.timezone})
-                          </p>
-                        </div>
-                        <div className="flex gap-1">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              void onToggleScheduledJob(
-                                job.id,
-                                job.status === 'paused' ? 'scheduled' : 'paused',
-                              )
-                            }
-                          >
-                            {job.status === 'paused' ? 'Resume' : 'Pause'}
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => void onDeleteScheduledJob(job.id)}
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                          </Button>
-                        </div>
-                      </div>
-                    ))}
+                    {workspace.scheduledJobs.map((job) => {
+                      const template = workspace.templates.find(item => item.id === job.templateId);
+                      const revision = template?.revisions.find(item => item.id === job.revisionId);
+                      const publication = workspace.publications.find(item => item.id === job.lastPublicationId && item.guildId === job.guildId);
+                      const evidence = publication ? describePublication(publication, workspace.guild.id, isFixture) : null;
+                      const loadedThread = threads.find(thread => thread.id === job.threadId && thread.parentId === job.channelId);
+                      const threadLabel = loadedThread?.name.replace(job.channelName + ' / ', '') ?? 'Thread';
+                      const destination = `#${job.channelName}${job.threadId ? ' / ' + threadLabel : ''}`;
+                      const title = template?.name ?? 'Template not loaded';
+                      const label = `${title} to ${destination}`;
+                      const statusLabel = { scheduled:'Scheduled', paused:'Paused', completed:'Completed', failed:'Failed', cancelled:'Cancelled' }[job.status];
+                      const statusTone: StatusTone = job.status === 'failed' ? 'danger' : 'unknown';
+                      const canToggle = job.status === 'scheduled' || job.status === 'paused';
+                      return (
+                        <article key={job.id} aria-label={label} className="grid min-w-0 gap-2 rounded border border-border p-3 text-xs">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-1">
+                              <p className="break-words text-sm font-medium">{title} to {destination}</p>
+                              <p className="text-muted-foreground">{job.recurrence === 'once' ? 'Run once' : job.recurrence === 'daily' ? 'Daily' : 'Weekly'} · {revision ? `Pinned revision v${revision.version}` : 'Pinned revision not in loaded history'}</p>
+                            </div>
+                            <StatusBadge tone={statusTone} label={statusLabel} />
+                          </div>
+                          {canToggle && <p className="text-muted-foreground tabular-nums">
+                            {job.status === 'paused' ? 'Saved run time' : 'Next planned run'} (your local time): <time dateTime={job.nextRunAt}>{formatLocalTime(job.nextRunAt, isFixture)}</time>.
+                            {' '}Timezone label: {job.timezone}.
+                          </p>}
+                          {job.lastRunAt ? <p className="text-muted-foreground tabular-nums">
+                            Last run (your local time): <time dateTime={job.lastRunAt}>{formatLocalTime(job.lastRunAt, isFixture)}</time>.
+                          </p> : <p className="text-muted-foreground">No run recorded.</p>}
+                          {job.lastError && <p className="break-words text-[var(--status-danger-fg)]">Last run issue: {job.lastError}</p>}
+                          {evidence ? <p className="flex flex-wrap gap-x-2 gap-y-1 text-muted-foreground">
+                            <span>Last publication: {evidence.label}.</span>
+                            {evidence.messageUrl && <a className="underline underline-offset-4" href={evidence.messageUrl} target="_blank" rel="noreferrer">View last Discord message</a>}
+                            {evidence.reviewUrl && <a className="underline underline-offset-4" href={evidence.reviewUrl} target="_blank" rel="noreferrer">Check last Discord destination</a>}
+                          </p> : (job.lastPublicationId || job.lastRunAt) && <p className="text-muted-foreground">No receipt for the last run in loaded publication history.</p>}
+                          <div className="flex flex-wrap gap-1">
+                            {canToggle && <Button type="button" variant="outline" size="sm" disabled={mutating} aria-label={`${job.status === 'paused' ? 'Resume' : 'Pause'} schedule for ${label}`}
+                              onClick={() => void onToggleScheduledJob(job.id, job.status === 'paused' ? 'scheduled' : 'paused')}>
+                              {job.status === 'paused' ? 'Resume' : 'Pause'}
+                            </Button>}
+                            <Button type="button" variant="ghost" size="sm" disabled={mutating} aria-label={`Remove schedule for ${label}`} onClick={() => void onDeleteScheduledJob(job.id)}>
+                              <Trash2 className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          </div>
+                        </article>
+                      );
+                    })}
                   </div>
-                ) : null}
+                ) : <p className="text-xs text-muted-foreground">No saved schedules.</p>}
               </CardContent>
             </Card>
 
