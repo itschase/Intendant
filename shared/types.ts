@@ -109,6 +109,12 @@ export interface AuditRecord {
   createdAt: string;
 }
 
+export interface DiscordRolePermissionDelta {
+  granted: string[];
+  removed: string[];
+  otherBitsChanged: boolean;
+}
+
 export interface DiscordNativeAuditEntry {
   id: string;
   source: 'discord_native';
@@ -119,6 +125,7 @@ export interface DiscordNativeAuditEntry {
   targetId: string | null;
   reason: string | null;
   createdAt: string;
+  rolePermissionDelta?: DiscordRolePermissionDelta;
 }
 
 export interface DiscordNativeAuditResponse {

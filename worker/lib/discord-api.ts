@@ -20,7 +20,7 @@ import type {
   Env,
 } from '../types';
 import { isConfiguredValue, isValidSnowflake } from './http';
-import { buildGuildRolesInspection, compareRolesHighestFirst, parseRawBits } from './roles';
+import { buildGuildRolesInspection, compareRolesHighestFirst, parseRawBits, readRolePermissionDelta } from './roles';
 
 const DISCORD_API_BASE = 'https://discord.com/api/v10';
 const DISCORD_EPOCH_MS = 1420070400000n;
@@ -963,6 +963,7 @@ export async function fetchDiscordNativeAuditLog(
         targetId: e.target_id ?? null,
         reason: e.reason ?? null,
         createdAt: snowflakeToIsoString(e.id),
+        rolePermissionDelta: readRolePermissionDelta(e.action_type, e.changes),
       };
     });
 

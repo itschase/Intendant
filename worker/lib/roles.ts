@@ -1,4 +1,5 @@
 import type {
+  DiscordRolePermissionDelta,
   GuildRoleItem,
   GuildRolesResponse,
   RoleChannelOverwriteSummary,
@@ -258,6 +259,26 @@ export function extractMeaningfulPermissions(bits: bigint): {
   }
 
   return { hasAdministrator, permissions };
+}
+
+// A Discord role-update audit entry may omit either value; unknown is not zero.
+export function readRolePermissionDelta(actionType: number, changes: unknown): DiscordRolePermissionDelta | undefined {
+  if (actionType !== 31 || !Array.isArray(changes) || changes.length > 64) return;
+  const matches = changes.filter((change): change is { key: string; old_value?: unknown; new_value?: unknown } =>
+    change != null && typeof change === 'object' && change.key === 'permissions');
+  if (matches.length !== 1) return;
+  const { old_value: before, new_value: after } = matches[0];
+  const isBitset = (value: unknown): value is string => typeof value === 'string' && /^[0-9]{1,32}$/.test(value);
+  if (!isBitset(before) || !isBitset(after)) return;
+  const oldBits = BigInt(before), newBits = BigInt(after);
+  const difference = oldBits ^ newBits;
+  if (difference === 0n) return;
+  const known = MEANINGFUL_PERMISSIONS.reduce((mask, perm) => mask | perm.bit, 0n);
+  return {
+    granted: extractMeaningfulPermissions(difference & newBits).permissions.map(permission => permission.label),
+    removed: extractMeaningfulPermissions(difference & oldBits).permissions.map(permission => permission.label),
+    otherBitsChanged: Boolean(difference & ~known),
+  };
 }
 
 export function decodeOverwriteBitLabels(rawBits: string): string[] {

@@ -120,6 +120,7 @@ export interface DiscordAuditLogEntry {
   user_id?: string | null;
   target_id?: string | null;
   reason?: string;
+  changes?: unknown;
 }
 
 export interface DiscordAuditLogPayload {

@@ -582,6 +582,15 @@ export function ActivityView({
                         <div className="text-[13px] text-muted-foreground wrap-anywhere">
                           {entry.reason ? 'Reason: ' + entry.reason : 'No reason logged'}
                         </div>
+                        {entry.actionType === 31 && entry.rolePermissionDelta && (
+                          <div className="mt-2 space-y-1 text-[13px] text-muted-foreground wrap-anywhere">
+                            <p className="font-medium text-foreground">Direct role permission changes</p>
+                            {entry.rolePermissionDelta.granted.length > 0 && <p>Granted: {entry.rolePermissionDelta.granted.join(', ')}</p>}
+                            {entry.rolePermissionDelta.removed.length > 0 && <p>Removed: {entry.rolePermissionDelta.removed.join(', ')}</p>}
+                            {entry.rolePermissionDelta.otherBitsChanged && <p>Unlisted permission flags changed.</p>}
+                            <p>From the Discord audit entry, not current or effective access.</p>
+                          </div>
+                        )}
                         {isFixture && source === 'discord' && renderNativeAuditAccessory &&
                           entry.source === 'discord_native' && MODERATION_ACTION_TYPES.has(entry.actionType) ? (
                             <Fragment key={guildId + ':' + entry.id}>

@@ -136,3 +136,22 @@ describe('Exact Discord audit actor and target filters', () => {
     expect(screen.getByText('Role deleted', { exact: true })).toBeInTheDocument();
   });
 });
+
+it('shows named historical permission changes only on the matching, authorized role update', () => {
+  const delta = { granted: ['Manage Threads'], removed: ['Manage Messages'], otherBitsChanged: true };
+  const audit = { ...mixed, entries: [
+    { ...mockEntry(included[5]), rolePermissionDelta: delta },
+    { ...mockEntry(included[3]), rolePermissionDelta: delta },
+  ] };
+  const { rerender } = render(<ActivityView {...props} discordAudit={audit} />);
+  const roleRow = within(screen.getByText('Role updated', { exact: true }).closest('tr')!);
+  expect(roleRow.getByText('Granted: Manage Threads')).toBeInTheDocument();
+  expect(roleRow.getByText('Removed: Manage Messages')).toBeInTheDocument();
+  expect(roleRow.getByText('Unlisted permission flags changed.')).toBeInTheDocument();
+  expect(roleRow.getByText(/not current or effective access/)).toBeInTheDocument();
+  expect(screen.getAllByText('Direct role permission changes')).toHaveLength(1);
+  rerender(<ActivityView {...props} detail={birch} discordAudit={audit} />);
+  expect(screen.queryByText('Direct role permission changes')).not.toBeInTheDocument();
+  rerender(<ActivityView {...props} discordAudit={{ ...audit, status: 'missing_permissions' }} />);
+  expect(screen.queryByText('Direct role permission changes')).not.toBeInTheDocument();
+});
