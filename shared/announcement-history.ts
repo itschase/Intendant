@@ -20,3 +20,7 @@ export function parseAnnouncementHistoryCursor(input: string): AnnouncementHisto
     return null;
   }
 }
+
+export const announcementReceiptLookupHeader = 'X-Intendant-Announcement-Receipt';
+export const announcementReceiptLookupLimit = 100;
+export type AnnouncementReceipt = { rule_id: string; channel_id: string; queued_at: number; discord_message_id: string };

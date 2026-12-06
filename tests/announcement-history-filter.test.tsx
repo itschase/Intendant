@@ -75,7 +75,7 @@ it('filters only loaded receipts, verifies sent IDs, and preserves the filter ac
   fireEvent.click(history.getByRole('button',{name:'Next'}));
   expect(await history.findByText('Page 1 (could not load page 2)')).toBeInTheDocument();
   expect(history.getByRole('button',{name:'Next'})).toBeDisabled();
-  fireEvent.click(screen.getByRole('button',{name:'Retry',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Retry'}));
   expect(await history.findByText('No deliveries match this filter on this page.')).toBeInTheDocument();
   expect(history.getByRole('status')).toHaveTextContent('Showing 0 of 1 entry on this page.');
   const paginationRequests=fetcher.mock.calls.length;

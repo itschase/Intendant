@@ -1,6 +1,6 @@
 import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent } from '../../shared/announcement-design';
 import { activeAnnouncementDraft, announcementComposerIssue, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
-import { announcementHistoryCursorHeader, parseAnnouncementHistoryCursor } from '../../shared/announcement-history';
+import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, parseAnnouncementHistoryCursor } from '../../shared/announcement-history';
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
 import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
@@ -17,6 +17,20 @@ import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncement
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
 import { limitedBytes } from '../lib/announcement-png-input';
 
+// The index matches each part of the inner ordering. Materialization caps rows
+// considered before the unindexed message ID is tested, including on a miss.
+export const announcementReceiptLookupSql = `WITH recent AS MATERIALIZED (
+  SELECT rule_id, event_key, channel_id, queued_at, discord_message_id, status
+  FROM announcement_deliveries INDEXED BY announcement_deliveries_by_queued
+  WHERE guild_id = ?
+  ORDER BY queued_at DESC, rule_id, event_key
+  LIMIT ${announcementReceiptLookupLimit}
+)
+SELECT rule_id, channel_id, queued_at, discord_message_id FROM recent
+WHERE status = 'sent' AND discord_message_id = ?
+ORDER BY queued_at DESC, rule_id, event_key
+LIMIT 1`;
+
 export async function handleAnnouncements(request: Request, env: Env, guildId: string, fetcher: FetchLike) {
   if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
   const auth = await resolveAuthenticatedSession(request, env);
@@ -26,6 +40,12 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
   if (!authorization.guild.owner) return errorResponse(403, 'Announcement settings require the server owner.', 'OWNER_REQUIRED');
 
   if (request.method === 'GET') {
+    const receiptId = request.headers.get(announcementReceiptLookupHeader);
+    if (receiptId !== null) {
+      if (!isValidSnowflake(receiptId)) return errorResponse(400, 'Enter a Discord message ID.', 'INVALID_MESSAGE_ID');
+      const receipt = await env.DB.prepare(announcementReceiptLookupSql).bind(guildId, receiptId).first();
+      return jsonResponse({ receipt });
+    }
     const query = new URL(request.url).searchParams;
     if (query.get('resources')==='1') {
       const [context,mediaAssets]=await Promise.all([

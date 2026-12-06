@@ -46,3 +46,14 @@ The companion transport fixture delays checkpoint persistence to prove the wake 
 Delivery history and the selected event distinguish normal queueing, a Discord rate-limit retry, and exhausted retries. A pending rate-limited item can show its stored lower bound, not a promise that it will post at that time. A terminal failure shows no retry deadline. This uses existing history data and does not trigger a new attempt.
 
 A terminal destination failure identifies what was observed at send time: changed owner, missing or unsupported destination, a Ban channel whose privacy could no longer be confirmed, or missing send or attachment capability. The selected event and history show the associated repair action. Older records retain their original generic reason. Review and save the rule for future events; repairing the destination does not resend an old failed announcement.
+
+### Look up a recent announcement receipt
+
+In a server owner's **Announcements → Delivery history**, open **Find a recent
+message receipt** and paste the Discord message ID. A lookup checks only the
+newest 100 recorded delivery entries for that server. It returns an exact
+match only for a recorded sent receipt; a miss does not mean Discord never
+received the message. The ID goes in the authenticated request header, not
+the URL. The lookup uses the existing server and queue-time index, does not
+advance history pages, and does not verify or send anything on Discord.
+Fixture lookup uses loaded sample data only.

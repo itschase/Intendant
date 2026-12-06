@@ -1,4 +1,4 @@
-import { announcementHistoryCursorHeader, encodeAnnouncementHistoryCursor } from '../../shared/announcement-history';
+import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, encodeAnnouncementHistoryCursor, type AnnouncementReceipt } from '../../shared/announcement-history';
 import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
@@ -18,6 +18,8 @@ import { allowanceForPhotoShadows, announcementBackgroundPreview, announcementPr
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { buildDashboardPath } from '@/lib/routing';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -84,6 +86,86 @@ function confirmedDiscordMessageUrl(guildId: string, channelId: string, outcome:
   return outcome.messageId && snowflake.test(guildId) && snowflake.test(channelId)
     ? 'https://discord.com/channels/' + guildId + '/' + channelId + '/' + outcome.messageId
     : null;
+}
+
+type ReceiptLookupResult = { receipt: AnnouncementReceipt | null } | { error: true };
+
+function AnnouncementReceiptLookup({ path, guildId, fixture, deliveries, channels }: {
+  path: string; guildId: string; fixture: boolean; deliveries: Delivery[]; channels?: AnnouncementResources['availableChannels'];
+}) {
+  const [input, setInput] = useState('');
+  const [looking, setLooking] = useState(false);
+  const [result, setResult] = useState<ReceiptLookupResult | null>(null);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => { active.current?.abort(); }, []);
+  const messageId = input.trim();
+  const valid = /^\d{17,20}$/.test(messageId);
+
+  async function lookup() {
+    if (!valid || active.current) return;
+    const request = new AbortController();
+    active.current = request;
+    setLooking(true);
+    setResult(null);
+    try {
+      let receipt: AnnouncementReceipt | null;
+      if (fixture) {
+        const match=deliveries.slice(0, announcementReceiptLookupLimit).find(row=>row.status==='sent' && row.discord_message_id===messageId);
+        receipt=match ? { rule_id:match.rule_id, channel_id:match.channel_id, queued_at:match.queued_at, discord_message_id:messageId } : null;
+      } else {
+        const response = await fetch(path, {
+          credentials:'same-origin', headers:{[announcementReceiptLookupHeader]:messageId}, signal:request.signal,
+        });
+        if (!response.ok) throw new Error('Lookup unavailable');
+        const data=await response.json() as {receipt?:AnnouncementReceipt|null};
+        if (data.receipt === undefined || (data.receipt !== null && data.receipt.discord_message_id !== messageId)) {
+          throw new Error('Unexpected lookup result');
+        }
+        receipt=data.receipt;
+      }
+      if (!request.signal.aborted) setResult({ receipt });
+    } catch {
+      if (!request.signal.aborted) setResult({error:true});
+    } finally {
+      if (active.current===request && !request.signal.aborted) {
+        active.current=null;
+        setLooking(false);
+      }
+    }
+  }
+
+  const receipt=result && 'receipt' in result ? result.receipt : null;
+  const event=receipt ? deliveryEvent(receipt.rule_id) : null;
+  const channel=receipt ? channels?.find(item=>item.id===receipt.channel_id)?.name : undefined;
+  const queued=receipt ? deliveryTimestamp(receipt.queued_at) : null;
+  const link=receipt && !fixture ? confirmedDiscordMessageUrl(guildId,receipt.channel_id,{...deliveryOutcomes.sent,messageId:receipt.discord_message_id}) : null;
+  return <details className="rounded-lg border border-border px-3 py-2">
+    <summary className="cursor-pointer select-none text-xs font-medium">Find a recent message receipt</summary>
+    <form className="mt-2 grid gap-2" onSubmit={event=>{event.preventDefault();void lookup();}}>
+      <p id="announcement-receipt-scope" className="text-xs text-muted-foreground">{fixture
+        ? `Searches up to ${announcementReceiptLookupLimit} loaded sample records, not Discord.`
+        : `Searches the newest ${announcementReceiptLookupLimit} delivery records for this server, not your whole history.`}</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <div className="grid min-w-0 flex-1 gap-1">
+          <Label htmlFor="announcement-receipt-id" className="text-xs">Discord message ID</Label>
+          <Input id="announcement-receipt-id" value={input} inputMode="numeric" autoComplete="off" spellCheck={false} maxLength={32}
+            aria-describedby="announcement-receipt-scope" aria-invalid={Boolean(messageId&&!valid)}
+            onChange={event=>{active.current?.abort();active.current=null;setLooking(false);setResult(null);setInput(event.target.value);}}/>
+        </div>
+        <Button type="submit" variant="outline" size="sm" disabled={!valid||looking}>{looking?'Looking up…':'Look up receipt'}</Button>
+      </div>
+      {messageId&&!valid && <p className="text-xs text-muted-foreground">Enter the full message ID (17 to 20 digits).</p>}
+      <div aria-live="polite" className="text-xs text-muted-foreground">
+        {looking ? 'Checking recent receipts.'
+          : result && 'error' in result ? 'Could not check recent receipts. Try again.'
+          : receipt ? <div className="grid gap-1">
+            <p className="font-medium text-foreground">{fixture?'Sample receipt found':'Recorded sent receipt found'}: {event?eventInfo[event].label:'Announcement'}</p>
+            <p>{channel?'#'+channel:'Channel '+receipt.channel_id}{queued&&<> · Queued <time dateTime={queued.toISOString()}>{queued.toLocaleString('en-US')}</time></>}</p>
+            {link&&<a className="w-fit underline underline-offset-4" href={link} target="_blank" rel="noreferrer">Open matched Discord message</a>}
+          </div> : result ? 'No matching receipt in this search window. This does not mean the message was not sent.' : null}
+      </div>
+    </form>
+  </details>;
 }
 
 function deliveryTimestamp(ms: number | null | undefined) {
@@ -833,6 +915,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     {workspace&&<details ref={historyDetails} className="rounded-lg border border-border p-3">
       <summary ref={historySummary} className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
       <div className="mt-3 grid gap-2" aria-busy={paging}>
+      <AnnouncementReceiptLookup key={guildId} path={path} guildId={guildId} fixture={adapter.mode==='fixture'}
+        deliveries={workspace.recentDeliveries} channels={resources?.availableChannels}/>
       <div role="group" aria-label="Filter history by event" className="flex flex-wrap gap-1.5">
         <Button type="button" size="sm" variant={historyEvent==='all'?'secondary':'outline'}
           aria-pressed={historyEvent==='all'} onClick={()=>setHistoryEvent('all')}>All events</Button>
