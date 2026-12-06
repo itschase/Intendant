@@ -45,7 +45,7 @@ function mount(){
   return {renders,blobs,revoke,async finish(index:number){
     const artwork=parseAnnouncementArtwork(renders[index].body.artwork)!;
     const variables={member:sampleMember,server:'Studio de Zürich',rule:'Welcome',values:{'member.name':sampleMember}};
-    // Running the real renderer in the Node test gives us genuine PNG bytes.
+    // Running the real renderer in the Node test gives us genuine lossless WebP bytes.
     // Keep Worker-only declarations out of this UI test's browser TS project.
     const {renderAnnouncementArtwork}=await import('../worker/lib/announcement-artwork' as string);
     const raster=await renderAnnouncementArtwork(artwork,{...resolveAnnouncementArtworkText(artwork,variables),variables}) as
@@ -71,7 +71,9 @@ it('renders the accented multiline draft, honors independent colors, and downloa
   const first=await screen.findByAltText('Rendered announcement banner');
   const oldUrl=first.getAttribute('src')!;
   expect(download()).toHaveAttribute('href',oldUrl);
-  expect(oldBytes.slice(0,8)).toEqual([137,80,78,71,13,10,26,10]);
+  expect(String.fromCharCode(...oldBytes.slice(8,16))).toBe('WEBPVP8L');
+  expect(download()).toHaveAttribute('download','join-banner.webp');
+  expect(first.parentElement).toHaveClass('banner-transparency-grid');
   expect(Array.from(new Uint8Array(await fixture.blobs.get(oldUrl)!.arrayBuffer()))).toEqual(oldBytes);
   fireEvent.click(button('Actual pixels (1:1)'));
   expect(first.parentElement).toHaveStyle({width:'560px'});

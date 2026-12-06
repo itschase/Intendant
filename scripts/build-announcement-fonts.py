@@ -51,13 +51,21 @@ extra = [
     ('caveat-display', 'Caveat[wght].ttf'),
     ('barlow-display', 'BarlowCondensed-Black.ttf'),
 ]
+# Generate display masks for the remaining preview faces from the same
+# checked-in outline masters. They already carry the intended static weight.
+preview_faces = ('serif', 'mono', 'manrope', 'space', 'oswald', 'baskerville',
+                 'playfair', 'pacifico', 'saira', 'fraunces', 'oxanium',
+                 'cormorant', 'mrdafoe', 'kalam')
+from_preview = {face + '-display': face + '.woff2' for face in preview_faces}
+extra.extend(from_preview.items())
+
 font_weights = {'sans-bold': 700, 'sans-heavy': 900, 'sans-bold-display': 700, 'sans-heavy-display': 900,
                 'caveat': 700, 'caveat-display': 700, 'spartan': 900, 'spartan-display': 900, 'oxanium': 700, 'cormorant': 600}
 only = set(next((option.split('=', 1)[1].split(',') for option in argv[2:] if option.startswith('--faces=')), []))
 for name, filename in noto + extra:
     if only and name not in only:
         continue
-    path = font_dir / filename
+    path = (web if name in from_preview else font_dir) / filename
     if not path.exists() and (name, filename) in noto:
         # Allow building only the extended collection with existing Noto atlases.
         continue
@@ -68,6 +76,7 @@ for name, filename in noto + extra:
             instantiateVariableFont(tt, {axis.axisTag: (font_weights.get(name,400) if axis.axisTag == 'wght' else axis.defaultValue)
                                         for axis in tt['fvar'].axes}, inplace=True)
         static = BytesIO()
+        tt.flavor = None  # Pillow expects sfnt outlines even for a WOFF2 source.
         tt.save(static)
         static.seek(0)
         detail = name.endswith('-display')

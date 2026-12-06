@@ -6,11 +6,11 @@ import { defaultAnnouncementArtwork } from '../shared/announcement-artwork';
 import { bannerTextDefaults, photoDefaults } from '../shared/announcement-design';
 import { renderAnnouncementArtwork } from '../worker/lib/announcement-artwork';
 import { measureBannerText } from '../worker/lib/announcement-design-render';
-import { decodeBannerPng } from '../worker/lib/announcement-png-input';
+import { decodeBannerWebp } from './banner-webp-helpers';
 
 const titleStyle={...bannerTextDefaults,fontSize:54,fontWeight:900,leading:100};
 const subtitleStyle={...bannerTextDefaults,fontSize:20,fontWeight:700,leading:100,tracking:1};
-const card={...defaultAnnouncementArtwork,layout:'text-only',background:'#000000',edge:'none',format:'png',textAlign:'center',
+const card={...defaultAnnouncementArtwork,layout:'text-only',background:'#000000',edge:'none',format:'webp',textAlign:'center',
   titleColor:'#f04030',subtitleColor:'#20e0f0',textOrder:'subtitle-first',textGap:8,titleStyle,subtitleStyle} as const;
 const title='Chase',subtitle='WELCOME';
 const rgbBounds=(data:Uint8Array,w:number,h:number,channel:'title'|'subtitle')=>{
@@ -36,7 +36,7 @@ it('sets preset line boxes from configured leading and uses stable font baseline
 
 it('places the 720×320 eyebrow and title at browser line-box coordinates with independent colors',async()=>{
   const rendered=await renderAnnouncementArtwork(card,{title,subtitle});
-  const decoded=(await decodeBannerPng(rendered.bytes))!;
+  const decoded=(await decodeBannerWebp(rendered.bytes))!;
   const first=rgbBounds(decoded.rgba,720,320,'subtitle'),second=rgbBounds(decoded.rgba,720,320,'title');
   // Reference from an isolated 720×320 Chromium fixture using the bundled faces,
   // 20/54px type, 100% leading and an 8px gap. Subpixel hinting may differ one pixel.
@@ -69,7 +69,7 @@ it.each([false,true])('keeps text and avatar pixels lossless on standard WebP (b
   }});
   const rgba=decoder.decode(Uint8Array.from(out.bytes))!.data;
   const png=await renderAnnouncementArtwork(art,inputs);
-  const expected=(await decodeBannerPng(png.bytes))!.rgba;
+  const expected=(await decodeBannerWebp(png.bytes))!.rgba;
   expect(Buffer.from(rgba).equals(Buffer.from(expected))).toBe(true);
   expect(out.bytes.length).toBeLessThan(150_000);
 });

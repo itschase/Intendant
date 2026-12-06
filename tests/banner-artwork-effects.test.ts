@@ -7,10 +7,11 @@ import { defaultAnnouncementArtwork, parseAnnouncementArtwork } from '../shared/
 import { renderAnnouncementArtwork } from '../worker/lib/announcement-artwork';
 import { paintPhoto } from '../worker/lib/announcement-design-render';
 import { bannerAvatarSize } from '../worker/lib/announcement-inputs';
+import { decodeBannerWebp } from './banner-webp-helpers';
 import { decodeBannerPng } from '../worker/lib/announcement-png-input';
 
 const width=320, height=180;
-const base={ ...defaultAnnouncementArtwork, width,height,layout:'text-only',edge:'none',format:'png',background:'#000000' } as const;
+const base={ ...defaultAnnouncementArtwork, width,height,layout:'text-only',edge:'none',format:'webp',background:'#000000' } as const;
 const background=(color:(x:number)=>number[])=>{
   const rgba=new Uint8Array(width*height*4);
   for(let y=0;y<height;y++) for(let x=0;x<width;x++) rgba.set(color(x),(y*width+x)*4);
@@ -19,7 +20,7 @@ const background=(color:(x:number)=>number[])=>{
 const photo={...photoDefaults,assetId:'artwork',overlayOpacity:0,overlayColor:'#000000'};
 async function pixels(settings:unknown, input:Parameters<typeof renderAnnouncementArtwork>[1]){
   const result=await renderAnnouncementArtwork(settings,input);
-  const png=(await decodeBannerPng(result.bytes))!;
+  const png=(await decodeBannerWebp(result.bytes))!;
   return (x:number,y:number)=>Array.from(png.rgba.slice((y*width+x)*4,(y*width+x)*4+4));
 }
 
@@ -121,7 +122,7 @@ it('reflects native Noto Sans Regular, Bold and Heavy weights with blended glyph
     const result=await renderAnnouncementArtwork({...settings,layers:[
       {...settings.layers[0],typography:{...bannerTextDefaults,font:'sans',fontSize:54,fontWeight}},
     ]},{title:''});
-    const image=(await decodeBannerPng(result.bytes))!;
+    const image=(await decodeBannerWebp(result.bytes))!;
     const values=Array.from({length:image.width*image.height},(_,i)=>image.rgba[i*4]);
     return {area:values.reduce((sum,val)=>sum+val,0)/255,tones:new Set(values.filter(value=>value>0&&value<255)).size};
   }));

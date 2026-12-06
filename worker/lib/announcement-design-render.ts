@@ -32,6 +32,20 @@ import bungeeDisplay from './announcement-font-data/bungee-display';
 import antonDisplay from './announcement-font-data/anton-display';
 import caveatDisplay from './announcement-font-data/caveat-display';
 import barlowDisplay from './announcement-font-data/barlow-display';
+import serifDisplay from './announcement-font-data/serif-display';
+import monoDisplay from './announcement-font-data/mono-display';
+import manropeDisplay from './announcement-font-data/manrope-display';
+import spaceDisplay from './announcement-font-data/space-display';
+import oswaldDisplay from './announcement-font-data/oswald-display';
+import baskervilleDisplay from './announcement-font-data/baskerville-display';
+import playfairDisplay from './announcement-font-data/playfair-display';
+import pacificoDisplay from './announcement-font-data/pacifico-display';
+import sairaDisplay from './announcement-font-data/saira-display';
+import frauncesDisplay from './announcement-font-data/fraunces-display';
+import oxaniumDisplay from './announcement-font-data/oxanium-display';
+import cormorantDisplay from './announcement-font-data/cormorant-display';
+import mrdafoeDisplay from './announcement-font-data/mrdafoe-display';
+import kalamDisplay from './announcement-font-data/kalam-display';
 import { bannerFontNativeWeight, bannerPhotoFitGeometry, bannerShadowFootprint, photoBrightness, type BannerFont, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
 import type { BannerRaster } from './announcement-png-input';
 import { bannerTextEffectMasks } from './announcement-text-effects';
@@ -43,10 +57,13 @@ export type Paint = (x:number,y:number,ink:Ink,opacity:number)=>void;
 type Glyph = [number,number,number,number,number,number];
 const fonts = {sans,serif,mono,manrope,space,oswald,baskerville,playfair,pacifico,anton,archivo,barlow,bungee,saira,fraunces,caveat,sansBold,sansHeavy,spartan,oxanium,cormorant,greatvibes,mrdafoe,kalam,
   sansDisplay,sansBoldDisplay,sansHeavyDisplay,spartanDisplay,greatvibesDisplay,archivoDisplay,bungeeDisplay,
-  antonDisplay,caveatDisplay,barlowDisplay};
+  antonDisplay,caveatDisplay,barlowDisplay,
+  serifDisplay,monoDisplay,manropeDisplay,spaceDisplay,oswaldDisplay,baskervilleDisplay,playfairDisplay,pacificoDisplay,sairaDisplay,frauncesDisplay,oxaniumDisplay,cormorantDisplay,mrdafoeDisplay,kalamDisplay};
 const detailFonts={sans:'sansDisplay',sansBold:'sansBoldDisplay',sansHeavy:'sansHeavyDisplay',
   spartan:'spartanDisplay',greatvibes:'greatvibesDisplay',archivo:'archivoDisplay',bungee:'bungeeDisplay',
-  anton:'antonDisplay',caveat:'caveatDisplay',barlow:'barlowDisplay'} as const satisfies Partial<Record<keyof typeof fonts,keyof typeof fonts>>;
+  anton:'antonDisplay',caveat:'caveatDisplay',barlow:'barlowDisplay',
+  serif:'serifDisplay',mono:'monoDisplay',manrope:'manropeDisplay',space:'spaceDisplay',oswald:'oswaldDisplay',baskerville:'baskervilleDisplay',playfair:'playfairDisplay',
+  pacifico:'pacificoDisplay',saira:'sairaDisplay',fraunces:'frauncesDisplay',oxanium:'oxaniumDisplay',cormorant:'cormorantDisplay',mrdafoe:'mrdafoeDisplay',kalam:'kalamDisplay'} as const satisfies Partial<Record<keyof typeof fonts,keyof typeof fonts>>;
 const cache: Partial<Record<keyof typeof fonts,Promise<{map:Record<string,Glyph>; mask:Uint8Array}>>> = {};
 const color = (hex:string) => [parseInt(hex.slice(1,3),16),parseInt(hex.slice(3,5),16),parseInt(hex.slice(5),16)];
 
@@ -308,7 +325,7 @@ const typeMetrics:Record<Exclude<BannerFont,'pixel'>,readonly [number,number]>={
 export async function measureBannerText(input:string,w:number,availableHeight:number,style:BannerTypography) {
   const weight=style.font==='sans'?(style.fontWeight>=825?900:style.fontWeight>=575?700:400):bannerFontNativeWeight(style.font);
   const fontId=style.font==='pixel'?'mono':style.font==='sans'&&weight!==400?(weight===900?'sansHeavy':'sansBold'):style.font;
-  const detailThreshold=(fontId==='caveat'||fontId==='greatvibes')?32:64;
+  const detailThreshold=(fontId==='caveat'||fontId==='greatvibes'||fontId==='pacifico'||fontId==='mrdafoe'||fontId==='kalam')?32:64;
   const detailId=style.fontSize>=detailThreshold&&Object.hasOwn(detailFonts,fontId)?detailFonts[fontId as keyof typeof detailFonts]:undefined;
   const [font,fallback,detail]=await Promise.all([loadFont(fontId),loadFont('sans'),detailId?loadFont(detailId):undefined]);
   const scale=style.fontSize/48, step=style.fontSize*style.leading/100;

@@ -213,6 +213,10 @@ export function BannerTypeControls({value,patch,prefix}:{value:BannerTypography;
     <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={value.wrap} onChange={e=>patch({wrap:e.target.checked})}/>{prefix} wrap</label>
     <BannerAdjustment name={prefix+' outline thickness (px)'} min={0} max={5} value={value.outline} onChange={outline=>patch({outline})}/>
     {value.outline>0&&<BannerColor name={prefix+' outline color'} value={value.outlineColor} onChange={outlineColor=>patch({outlineColor})}/>}
+    <div className="sm:col-span-2">
+      <p className="text-sm font-medium">Shadow and glow</p>
+      <p className="text-pretty text-xs text-muted-foreground">Choose No shadow for crisp edges. A light shadow with no offset creates a glow.</p>
+    </div>
     <div className="flex flex-wrap gap-1.5 sm:col-span-2" aria-label={prefix+' text shadow presets'}>
       {([
         ['No shadow',{shadowOpacity:0}],
@@ -284,7 +288,7 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
     finally{setWaiting(false);}
   }
   return <div className="grid gap-3 sm:col-span-2">
-    <details open className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Background image</summary>
+    <details open className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Background photo</summary>
       <div className="mt-3 grid gap-3">
         <div className={grid}>
           <StudioSelect label="Background image" value={bg?.assetId??''} onChange={setSource} options={[
@@ -292,7 +296,6 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
             ...added.filter(a=>!assets.some(x=>x.id===a.id)).map(a=>({value:a.id,label:a.name})),
             ...(bg?.assetId&&!assets.some(a=>a.id===bg.assetId)&&!added.some(a=>a.id===bg.assetId)?[{value:bg.assetId,label:'Selected upload'}]:[]),
           ]}/>
-          <BannerAdjustment name="Banner corner radius (px)" min={0} max={300} value={value.canvasRadius??0} onChange={canvasRadius=>patch({canvasRadius})}/>
         </div>
         <input ref={file} type="file" aria-label="Upload a background image" accept="image/png,image/jpeg,image/webp,image/gif" hidden
           onChange={e=>{const item=e.target.files?.[0];e.target.value='';if(item)void setFile(item);}}/>
@@ -309,7 +312,7 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
         {bg&&<>
           <BannerPhotoEffects prefix="Background" value={bg} patch={next=>patch({backgroundImage:{...bg,...next}})}/>
           <details className="rounded-md border border-border/70 p-3">
-            <summary className="cursor-pointer text-sm font-medium">Crop, position, and borders</summary>
+            <summary className="cursor-pointer text-sm font-medium">Photo crop, position, and border</summary>
             <div className="mt-3"><BannerPhotoControls prefix="Background" value={bg} patch={next=>patch({backgroundImage:{...bg,...next}})}/></div>
           </details>
           <details className="rounded-md border border-border/70 p-3">

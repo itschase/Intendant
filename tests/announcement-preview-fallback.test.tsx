@@ -24,7 +24,7 @@ function mount(useBrowser:boolean){
     if(init?.method==='POST'){
       const input=JSON.parse(String(init.body));
       renders.push(input);
-      return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'image/png','X-Intendant-Preview-Avatar':input.previewAvatarPng?'browser':'initials'}});
+      return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'image/webp','X-Intendant-Preview-Avatar':input.previewAvatarPng?'browser':'initials'}});
     }
     if(path.endsWith('resources=1'))return Response.json({guild:{id:'100000000000000001',name:'Test'},availableChannels:[],mediaAssets:[],channelsStatus:'available',channelsNote:''});
     return Response.json({eventRules:[],recentDeliveries:[],intakeEnabled:false,dispatchEnabled:false});

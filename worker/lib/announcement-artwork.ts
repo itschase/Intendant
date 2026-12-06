@@ -43,25 +43,6 @@ function rgb(hex: string): [number, number, number] {
   return [value >> 16, (value >> 8) & 255, value & 255];
 }
 
-function crc32(bytes: Uint8Array) {
-  let crc = 0xffffffff;
-  for (const byte of bytes) {
-    crc ^= byte;
-    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
-  }
-  return ~crc >>> 0;
-}
-
-function pngChunk(type: string, data: Uint8Array) {
-  const result = new Uint8Array(12 + data.length);
-  const view = new DataView(result.buffer);
-  view.setUint32(0, data.length);
-  result.set(new TextEncoder().encode(type), 4);
-  result.set(data, 8);
-  view.setUint32(8 + data.length, crc32(result.subarray(4, 8 + data.length)));
-  return result;
-}
-
 export async function renderAnnouncementArtwork(settings: unknown, input: { title: string; subtitle?: string; initials?: string; variables?: ArtworkVariables; background?: BannerRaster | null; imageLayers?: Record<string,BannerRaster>; avatar?: BannerRaster | null; kind?: BannerEvent },
   encodeWebp = encodeAnnouncementWebp) {
   const card = parseAnnouncementArtwork(settings);
@@ -301,35 +282,6 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
       rgbaRows[dst+3]=Math.round(canvasCornerCoverage(x,y,width,height,card.canvasRadius)*255);
     }
   }
-  if (card.format === 'webp') {
-    try {
-      const packedLayers=Boolean(Object.keys(input.imageLayers??{}).length);
-      const photographic=Boolean(input.background||input.avatar||packedLayers);
-      const extraPhotos=Boolean(card.layers?.some(layer=>layer.kind==='image'&&layer.assetId&&input.imageLayers?.[layer.assetId]));
-      const preferLossless=width*height<=250_000&&!extraPhotos&&
-        Boolean(input.background?(card.backgroundImage?.blur??0)>=6:input.avatar);
-      const bytes=await encodeWebp(rgbaRows??rows,width,height,Boolean(rgbaRows),photographic,preferLossless);
-      return { filename: filename+'.webp', contentType: 'image/webp', bytes } as const;
-    } catch {
-      // Fall back in memory before making any Discord write.
-    }
-  }
-
-  const header = new Uint8Array(13);
-  const dimensions = new DataView(header.buffer);
-  dimensions.setUint32(0, width);
-  dimensions.setUint32(4, height);
-  header.set([8, rgbaRows?6:2], 8);
-  const stream = new Response(rgbaRows??rows).body!.pipeThrough(new CompressionStream('deflate'));
-  const compressed = new Uint8Array(await new Response(stream).arrayBuffer());
-  const parts = [Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10), pngChunk('IHDR', header), pngChunk('IDAT', compressed),
-    pngChunk('IEND', new Uint8Array())];
-  const bytes = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
-  let position = 0;
-  for (const part of parts) {
-    bytes.set(part, position);
-    position += part.length;
-  }
-  return { filename: filename+'.png', contentType: 'image/png', bytes } as const;
+  const bytes=await encodeWebp(rgbaRows??rows,width,height,Boolean(rgbaRows));
+  return { filename: filename+'.webp', contentType: 'image/webp', bytes } as const;
 }
-

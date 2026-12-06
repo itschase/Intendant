@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { defaultAnnouncementArtwork } from '../shared/announcement-artwork';
 import { bannerTextDefaults } from '../shared/announcement-design';
 import { renderAnnouncementArtwork } from '../worker/lib/announcement-artwork';
-import { decodeBannerPng } from '../worker/lib/announcement-png-input';
+import { decodeBannerWebp } from './banner-webp-helpers';
 import { measureBannerText } from '../worker/lib/announcement-design-render';
 import { bannerTextEffectMasks } from '../worker/lib/announcement-text-effects';
 
@@ -51,10 +51,10 @@ function independentCoverage(x:number,y:number){
 }
 
 it('exports a 7px constant-width concentric frame at every corner, with matching alpha',async()=>{
-  const artwork={...defaultAnnouncementArtwork,format:'png',width,height,layout:'text-only',edge:'none',
+  const artwork={...defaultAnnouncementArtwork,format:'webp',width,height,layout:'text-only',edge:'none',
     canvasRadius:radius,background:'#000000',frame:{width:thickness,color:'#ffffff',opacity:100}};
   const result=await renderAnnouncementArtwork(artwork,{title:''});
-  const raster=(await decodeBannerPng(result.bytes))!;
+  const raster=(await decodeBannerWebp(result.bytes))!;
   const pixel=(x:number,y:number)=>raster.rgba.subarray((y*width+x)*4,(y*width+x)*4+4);
   for(let y=0;y<radius+1;y++)for(let x=0;x<radius+1;x++){
     const reference=independentCoverage(x,y);
@@ -75,10 +75,10 @@ it('exports a 7px constant-width concentric frame at every corner, with matching
 });
 
 it('renders the reported large uppercase word with smooth thick outline coverage',async()=>{
-  const result=await renderAnnouncementArtwork({...defaultAnnouncementArtwork,format:'png',layout:'text-only',edge:'none',
+  const result=await renderAnnouncementArtwork({...defaultAnnouncementArtwork,format:'webp',layout:'text-only',edge:'none',
     background:'#000000',foreground:'#ffffff',titleStyle:{...bannerTextDefaults,fontSize:100,fontWeight:900,outline:5,
       outlineColor:'#fe2525',shadowOpacity:75,shadowBlur:7,shadowX:2,shadowY:3,shadowColor:'#283858'}},{title:'CHASE'});
-  const data=(await decodeBannerPng(result.bytes))!.rgba;
+  const data=(await decodeBannerWebp(result.bytes))!.rgba;
   const contourTones=new Set<number>();let solid=0;
   for(let i=0;i<data.length;i+=4){
     if(data[i]>data[i+1]*2 && data[i]>20 && data[i+1]<95)contourTones.add(data[i]);
@@ -103,13 +103,13 @@ it('uses high-density masks for large headline letters without changing legacy a
 
 
 it('preserves explicit typography opacity on native and legacy text rendering',async()=>{
-  const common={...defaultAnnouncementArtwork,format:'png',layout:'text-only',edge:'none',background:'#000000',foreground:'#ffffff'};
+  const common={...defaultAnnouncementArtwork,format:'webp',layout:'text-only',edge:'none',background:'#000000',foreground:'#ffffff'};
   for(const font of ['sans','pixel'] as const){
     const input={title:'HELLO'};
     const transparent=await renderAnnouncementArtwork({...common,titleStyle:{...bannerTextDefaults,font,textOpacity:0}},input);
     const muted=await renderAnnouncementArtwork({...common,titleStyle:{...bannerTextDefaults,font,textOpacity:35}},input);
-    const hiddenPixels=(await decodeBannerPng(transparent.bytes))!.rgba;
-    const mutedPixels=(await decodeBannerPng(muted.bytes))!.rgba;
+    const hiddenPixels=(await decodeBannerWebp(transparent.bytes))!.rgba;
+    const mutedPixels=(await decodeBannerWebp(muted.bytes))!.rgba;
     let max=0;
     let hasInk=false;
     for(let i=0;i<mutedPixels.length;i+=4){

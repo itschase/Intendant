@@ -177,3 +177,7 @@
     scroll-behavior: auto !important;
   }
 }
+.banner-transparency-grid {
+  background-color: var(--muted);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath fill='%237c7c7c' fill-opacity='.35' d='M0 0h8v8H0zM8 8h8v8H8z'/%3E%3C/svg%3E");
+}

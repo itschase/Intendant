@@ -1,3 +1,5 @@
+import { solidPng } from './banner-png-fixture';
+import { decodeBannerWebp } from './banner-webp-helpers';
 import type { FetchLike } from '../worker/lib/discord-api';
 import type { SocialDeliveryPage, YouTubeUploadSendResult } from '../shared/types';
 import fs from 'node:fs';
@@ -761,11 +763,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const handler=createWorkerHandler({fetcher:mockFetcher,nowMs});
     const headers={Cookie:owner.sessionCookie,Origin:app,'X-CSRF-Token':owner.csrfToken,'Content-Type':'application/json'};
     const channel=ALDER_ID.slice(0,15)+'901';
-    const generated=await (await import('../worker/lib/announcement-artwork')).renderAnnouncementArtwork({
-      width:320,height:180,format:'png',layout:'text-only',background:'#26528a',foreground:'#ffffff',accent:'#111111',edge:'none',
-    },{title:''});
+    const generated=solidPng(320,180,[38,82,138]);
     const upload=await handler.fetch(new Request(path+'?background=Fixture+image',{method:'POST',
-      headers:{...headers,'Content-Type':'image/png'},body:Uint8Array.from(generated.bytes)}),env);
+      headers:{...headers,'Content-Type':'image/png'},body:Uint8Array.from(generated)}),env);
     expect(upload.status).toBe(201);
     const {id}=await upload.json() as {id:string};
     const art={width:320,height:180,format:'png',layout:'text-only',background:'#111111',foreground:'#ffffff',accent:'#222222',
@@ -776,8 +776,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(saved.status).toBe(201);
     expect(await saved.json()).toEqual({id:'announcement-boost'});
     const preview=await send('POST',{preview:true,kind:'boost',name:'Boost',artwork:art});
-    expect(preview.status).toBe(200);expect(preview.headers.get('content-type')).toBe('image/png');
-    const pixels=await (await import('../worker/lib/announcement-png-input')).decodeBannerPng(new Uint8Array(await preview.arrayBuffer()));
+    expect(preview.status).toBe(200);expect(preview.headers.get('content-type')).toBe('image/webp');
+    const pixels=await decodeBannerWebp(new Uint8Array(await preview.arrayBuffer()));
     expect(pixels?.rgba[3]).toBe(0);
     expect([...pixels!.rgba.slice((20*320+20)*4,(20*320+20)*4+4)]).toEqual([38,82,138,255]);
     expect((await send('PATCH',{id:'announcement-boost',enabled:true,toggleOnly:true})).status).toBe(204);
@@ -794,16 +794,14 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const app='https://staging.example.workers.dev',path=app+'/api/guilds/'+ALDER_ID+'/announcements';
     const user='500000000000000001',fresh='b'.repeat(32),stale='a'.repeat(32);
     await db.prepare('UPDATE sessions SET avatar_hash=? WHERE user_id=?').bind(stale,user).run();
-    const generated=await (await import('../worker/lib/announcement-artwork')).renderAnnouncementArtwork({
-      width:320,height:320,format:'png',layout:'text-only',background:'#356fb1',foreground:'#ffffff',accent:'#111111',edge:'none',
-    },{title:''});
+    const generated=solidPng(320,320,[53,111,177]);
     const lookedUp:string[]=[];
     const fetcher:FetchLike=async (input,init)=>{
       const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
       if(url.pathname==='/api/v10/users/@me')return Response.json({id:user,username:'alice_alder',global_name:'Alice',discriminator:'0',avatar:fresh});
       if(url.hostname==='cdn.discordapp.com'){
         lookedUp.push(url.href);
-        if(url.pathname==='/avatars/'+user+'/'+fresh+'.png')return new Response(Uint8Array.from(generated.bytes),{headers:{'Content-Type':'image/png'}});
+        if(url.pathname==='/avatars/'+user+'/'+fresh+'.png')return new Response(Uint8Array.from(generated),{headers:{'Content-Type':'image/png'}});
         return new Response(null,{status:404});
       }
       return mockFetcher(input,init);
@@ -814,7 +812,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
         width:720,height:320,format:'png',layout:'left',background:'#101014',foreground:'#ffffff',accent:'#111111',edge:'none',avatar:{radius:100},
       }})}),env);
     expect(reply.status).toBe(200);
-    const pixels=await (await import('../worker/lib/announcement-png-input')).decodeBannerPng(new Uint8Array(await reply.arrayBuffer()));
+    const pixels=await decodeBannerWebp(new Uint8Array(await reply.arrayBuffer()));
     expect([...pixels!.rgba.slice((160*720+116)*4,(160*720+116)*4+4)]).toEqual([53,111,177,255]);
     expect(lookedUp).toEqual(['https://cdn.discordapp.com/avatars/'+user+'/'+fresh+'.png?size=256']);
     expect(channelMessagePostCount).toBe(0);
@@ -832,10 +830,8 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       return mockFetcher(input,init);
     };
     const handler=createWorkerHandler({fetcher,nowMs});
-    const generated=await (await import('../worker/lib/announcement-artwork')).renderAnnouncementArtwork({
-      width:320,height:320,format:'png',layout:'text-only',background:'#2368af',foreground:'#ffffff',accent:'#111111',edge:'none',
-    },{title:''});
-    const previewAvatarPng=Buffer.from(generated.bytes).toString('base64');
+    const generated=solidPng(320,320,[35,104,175]);
+    const previewAvatarPng=Buffer.from(generated).toString('base64');
     const body={preview:true,kind:'join',artwork:{width:720,height:320,format:'png',layout:'left',
       background:'#101014',foreground:'#ffffff',accent:'#111111',edge:'none',avatar:{radius:100}}};
     const send=async(payload:unknown,csrf=owner.csrfToken)=>handler.fetch(new Request(path,{method:'POST',headers:{Cookie:owner.sessionCookie,Origin:app,
@@ -848,7 +844,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const picture=await send({...body,previewAvatarPng});
     expect(picture.status).toBe(200);
     expect(picture.headers.get('X-Intendant-Preview-Avatar')).toBe('browser');
-    const rendered=await (await import('../worker/lib/announcement-png-input')).decodeBannerPng(new Uint8Array(await picture.arrayBuffer()));
+    const rendered=await decodeBannerWebp(new Uint8Array(await picture.arrayBuffer()));
     expect([...rendered!.rgba.slice((160*720+116)*4,(160*720+116)*4+4)]).toEqual([35,104,175,255]);
     expect(avatarRequests).toBe(0);
     const previewAt=Date.UTC(2024,1,29,23,59);
@@ -1252,7 +1248,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(updatedRule.status).toBe(200);
     expect(await updatedRule.json()).toEqual({ id: created.id });
     expect(await db.prepare('SELECT enabled, name, artwork_json FROM announcement_rules WHERE id = ?').bind(created.id).first())
-      .toMatchObject({ enabled: 1, name: 'Welcome back', artwork_json: expect.stringContaining('"format":"png"') });
+      .toMatchObject({ enabled: 1, name: 'Welcome back', artwork_json: expect.stringContaining('"format":"webp"') });
     expect(await db.prepare('SELECT status, error_code FROM announcement_deliveries WHERE rule_id = ?').bind(created.id).first())
       .toMatchObject({ status: 'cancelled', error_code: 'RULE_UPDATED' });
     expect(channelMessagePostCount).toBe(1);

@@ -78,7 +78,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const [assetUrls,setAssetUrls]=useState<Record<string,string>>({});
   const localUrls = useRef<string[]>([]);
   useEffect(() => () => { localUrls.current.forEach(url => URL.revokeObjectURL(url)); localUrls.current = []; }, []);
-  const [imagePreview, setImagePreview] = useState<{ url:string; key:string; kind:BannerEvent; mime:string; avatar:string|null; width:number; height:number }>();
+  const [imagePreview, setImagePreview] = useState<{ url:string; key:string; kind:BannerEvent; avatar:string|null; width:number; height:number }>();
   const previewAvatarCache=useRef<{url:string;base64:string}|null>(null);
   const artGesture=useRef<{event:BannerEvent;key:string;at:number}|null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -106,7 +106,6 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview.url); }, [imagePreview]);
   const artworkSettings = parseAnnouncementArtwork(artworkDraft);
   const shadowBudgetExceeded=estimatedPhotoShadowPixels(artworkDraft)>allowanceForPhotoShadows(artworkDraft);
-  const artworkFormat = artworkDraft.format ?? 'webp';
   const values=bannerVariables({memberId:previewMember.id,profile:{displayName:previewMember.name,username:previewMember.username},
     guildId,guildName:sampleServer,kind,title:name,at:previewAt,members:125,boosts:8});
   const sampleVariables={rule:name,member:values['member.name'],server:sampleServer,
@@ -290,8 +289,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         throw new Error(data.error || `Could not generate the exact preview (HTTP ${reply.status}).`);
       }
       const blob=await reply.blob();
-      if(!['image/webp','image/png'].includes(blob.type))throw new Error('The preview did not return an image.');
-      if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,kind,mime:blob.type,width:design.width,height:design.height,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
+      if(blob.type!=='image/webp')throw new Error('The preview did not return a WebP image.');
+      if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,kind,width:design.width,height:design.height,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
     }catch(err){if(!signal?.aborted)setArtPreviewError(err instanceof Error?err.message:'Could not generate this preview.');}
     finally{if(activePreview.current===controller){activePreview.current=null;setPreviewing(false);}}
   },[adapter,artworkPreviewKey,avatarUrl,kind,name,path,previewAt]);
@@ -397,50 +396,43 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         <legend className="sr-only">Banner editor</legend>
         <Tabs defaultValue="layout" onValueChange={panel=>{if(panel==='layers')setShowExport(false);else if(autoRender)setShowExport(true);}} className="order-2 min-w-0 lg:order-1">
           <TabsList aria-label="Banner controls" variant="line" className="grid h-auto w-full grid-cols-4 border-b px-0">
-            <TabsTrigger value="layout" className="min-w-0 py-2 text-xs sm:text-sm">Layout</TabsTrigger>
+            <TabsTrigger value="layout" className="min-w-0 py-2 text-xs sm:text-sm">Canvas</TabsTrigger>
             <TabsTrigger value="text" className="min-w-0 py-2 text-xs sm:text-sm">Text</TabsTrigger>
-            <TabsTrigger value="images" className="min-w-0 py-2 text-xs sm:text-sm">Images</TabsTrigger>
+            <TabsTrigger value="images" className="min-w-0 py-2 text-xs sm:text-sm">Photos</TabsTrigger>
             <TabsTrigger value="layers" className="min-w-0 py-2 text-xs sm:text-sm">Layers</TabsTrigger>
           </TabsList>
           <TabsContent value="layout" className="grid min-w-0 content-start gap-4 py-2">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <section aria-label="Canvas size and shape" className="grid min-w-0 gap-3 rounded-md border border-border p-3">
+              <div><h3 className="text-balance text-sm font-medium">Canvas size and shape</h3>
+                <p className="text-pretty text-xs text-muted-foreground">Changes the whole banner. A corner radius above zero leaves transparent space outside the card.</p></div>
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               <StudioSelect label="Canvas preset" value={artworkDraft.width+'x'+artworkDraft.height} onChange={value=>{const [width,height]=value.split('x').map(Number);if(width&&height)updateArtwork({width,height});}}
                 options={[{value:artworkDraft.width+'x'+artworkDraft.height,label:artworkDraft.width+' x '+artworkDraft.height+' px (current)'}, ...[[960,320,'Wide'],[900,450,'Standard'],[1024,500,'Wide landscape'],[800,450,'Landscape'],[560,560,'Square']]
                   .filter(([w,h])=>w!==artworkDraft.width||h!==artworkDraft.height).map(([w,h,label])=>({value:w+'x'+h,label:label+' ('+w+' x '+h+')'}))]}/>
-              <StudioSelect label="Reuse a saved design" value="" disabled={!copySources.length} placeholder={copySources.length?'Copy from another event':'No other saved banners'}
-                options={copySources.map(event=>({value:event,label:eventInfo[event].label}))}
-                onChange={source=>{if(isBannerEvent(source))updateArtwork(fromSaved(source,workspace.eventRules?.find(row=>row.kind===source)).design);}}/>
+                <BannerNumber name="Width (px)" min={320} max={1200} value={artworkDraft.width} onChange={width=>updateArtwork({width})}/>
+                <BannerNumber name="Height (px)" min={180} max={600} value={artworkDraft.height} onChange={height=>updateArtwork({height})}/>
+                <BannerAdjustment name="Banner corner radius (px)" min={0} max={300} value={artworkDraft.canvasRadius??0} onChange={canvasRadius=>updateArtwork({canvasRadius})}/>
+              </div>
+            </section>
+            <section aria-label="Layout and spacing" className="grid min-w-0 gap-3 rounded-md border border-border p-3">
+              <div><h3 className="text-balance text-sm font-medium">Layout and spacing</h3>
+                <p className="text-pretty text-xs text-muted-foreground">Arrange the profile picture and text within the banner.</p></div>
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               <StudioSelect label="Avatar layout" value={artworkDraft.layout} disabled={Boolean(artworkDraft.layers)} options={{left:'Avatar left',right:'Avatar right',centered:'Avatar above text','text-only':'Text only'}}
                 onChange={layout=>updateArtwork({layout:layout as AnnouncementArtworkSettings['layout']})}/>
-              <StudioSelect label="Banner position in Discord" value={artworkDraft.placement??'below'} options={{auto:'Automatic',above:'Above message',below:'Attachment below message',...(message.mode!=='components_v2'?{embed:'Inside an embed'}:{})}}
-                onChange={placement=>updateArtwork({placement:placement as AnnouncementArtworkSettings['placement']})}/>
-              <StudioSelect label="Accent placement" value={edge} options={{none:'No accent',bottom:'Bottom edge',top:'Top edge',frame:'Full frame'}}
-                onChange={next=>updateArtwork({edge:next as AnnouncementArtworkSettings['edge']})}/>
-              <StudioSelect label="Image format" value={artworkFormat} options={{webp:'WebP (recommended)',png:'PNG (lossless)'}}
-                onChange={format=>updateArtwork({format:format==='png'?'png':'webp'})}/>
-            </div>
+                <BannerAdjustment name="Canvas inset (px)" min={0} max={64} value={artworkDraft.inset??Math.min(64,Math.max(18,Math.floor(artworkDraft.width/20)))} onChange={inset=>updateArtwork({inset})}/>
+              </div>
             {!artworkDraft.layers&&artworkDraft.layout!=='text-only'&&<div className="grid gap-3 sm:grid-cols-2">
               <BannerAdjustment name="Avatar size (%)" min={50} max={170} value={artworkDraft.avatarScale??100} onChange={avatarScale=>updateArtwork({avatarScale})}/>
               <BannerAdjustment name="Space around avatar (px)" min={0} max={64} value={artworkDraft.avatarGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={avatarGap=>updateArtwork({avatarGap})}/>
             </div>}
-            <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
+            </section>
+            <details className="rounded-md border border-border p-3">
+              <summary className="cursor-pointer select-none text-sm font-medium">Background colors and pattern</summary>
+              <p className="my-2 text-pretty text-xs text-muted-foreground">Changes what sits behind your photos and text. Use Photos to upload or crop an image.</p>
+              <div className="grid min-w-0 gap-3">
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               {(['background','foreground','accent'] as const).map(key=><BannerColor key={key} name={key[0].toUpperCase()+key.slice(1)} value={artworkDraft[key]} onChange={value=>updateArtwork({[key]:value})}/>)}
-              <BannerAdjustment name="Accent opacity (%)" min={0} max={100} value={artworkDraft.accentOpacity??100} onChange={accentOpacity=>updateArtwork({accentOpacity})}/>
-              <p className="text-xs text-muted-foreground sm:col-span-2">Set accent opacity to 0 for a transparent edge. It won’t hide your text, image, or avatar.</p>
-            </div>
-            <details className="rounded-md border p-3"><summary className="cursor-pointer select-none text-sm font-medium">Frame and portrait presets</summary>
-              <p className="mb-3 mt-2 text-xs text-muted-foreground">Try a coordinated frame, avatar border, and shadow without changing your text or images.</p>
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" size="sm" variant="outline" onClick={()=>applyLook('clean')}>Clean</Button>
-                <Button type="button" size="sm" variant="outline" onClick={()=>applyLook('studio')}>Studio portrait</Button>
-                <Button type="button" size="sm" variant="outline" onClick={()=>applyLook('glow')}>Blue glow</Button>
-              </div></details>
-            <BannerFrameControls value={artworkDraft} patch={updateArtwork}/>
-            <details className="rounded-md border p-3">
-              <summary className="cursor-pointer select-none text-sm font-medium">Canvas size, gradient, and pattern</summary>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <BannerNumber name="Width (px)" min={320} max={1200} value={artworkDraft.width} onChange={width=>updateArtwork({width})}/>
-                <BannerNumber name="Height (px)" min={180} max={600} value={artworkDraft.height} onChange={height=>updateArtwork({height})}/>
                 <label className="flex min-h-9 items-center gap-2 text-sm"><Switch checked={Boolean(artworkDraft.gradientEnd)} onCheckedChange={checked=>updateArtwork({gradientEnd:checked?artworkDraft.accent:undefined})}/>Gradient background</label>
                 {artworkDraft.gradientEnd&&<>
                   <BannerColor name="Gradient end color" value={artworkDraft.gradientEnd} onChange={gradientEnd=>updateArtwork({gradientEnd})}/>
@@ -453,14 +445,46 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                   <BannerAdjustment name="Pattern opacity (%)" min={5} max={60} value={artworkDraft.patternOpacity??20} onChange={patternOpacity=>updateArtwork({patternOpacity})}/>
                 </>}
               </div>
-            </details>
             <PaletteLibrary guildId={guildId} fixture={adapter.mode==='fixture'} onApply={colors=>updateArtwork({...colors,gradientEnd:colors.gradientEnd})}
               manage={{colors:artworkDraft,csrfToken:async ()=>(await adapter.getSession()).csrfToken??''}}/>
+              </div>
+            </details>
+            <details className="rounded-md border border-border p-3">
+              <summary className="cursor-pointer select-none text-sm font-medium">Frame and edge accents</summary>
+              <p className="my-2 text-pretty text-xs text-muted-foreground">Styles the outside edge of the whole banner, not a photo border.</p>
+              <div className="grid min-w-0 gap-3">
+            <BannerFrameControls value={artworkDraft} patch={updateArtwork}/>
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+              <StudioSelect label="Accent placement" value={edge} options={{none:'No accent',bottom:'Bottom edge',top:'Top edge',frame:'Full frame'}}
+                onChange={next=>updateArtwork({edge:next as AnnouncementArtworkSettings['edge']})}/>
+              <BannerAdjustment name="Accent opacity (%)" min={0} max={100} value={artworkDraft.accentOpacity??100} onChange={accentOpacity=>updateArtwork({accentOpacity})}/>
+              <p className="text-xs text-muted-foreground sm:col-span-2">Set accent opacity to 0 for a transparent edge. It won’t hide your text, image, or avatar.</p>
+              </div>
+            <details className="rounded-md border p-3"><summary className="cursor-pointer select-none text-sm font-medium">Frame and portrait presets</summary>
+              <p className="mb-3 mt-2 text-xs text-muted-foreground">Try a coordinated frame, avatar border, and shadow without changing your text or images.</p>
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" size="sm" variant="outline" onClick={()=>applyLook('clean')}>Clean</Button>
+                <Button type="button" size="sm" variant="outline" onClick={()=>applyLook('studio')}>Studio portrait</Button>
+                <Button type="button" size="sm" variant="outline" onClick={()=>applyLook('glow')}>Blue glow</Button>
+              </div></details>
+              </div>
+            </details>
+            <section aria-label="Export and Discord placement" className="grid min-w-0 gap-3 rounded-md border border-border p-3">
+              <div><h3 className="text-balance text-sm font-medium">Export and Discord placement</h3>
+                <p className="text-pretty text-xs text-muted-foreground">Banners are always rendered as lossless WebP. Choose where the banner appears in the message.</p></div>
+              <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+              <StudioSelect label="Banner position in Discord" value={artworkDraft.placement??'below'} options={{auto:'Automatic',above:'Above message',below:'Attachment below message',...(message.mode!=='components_v2'?{embed:'Inside an embed'}:{})}}
+                onChange={placement=>updateArtwork({placement:placement as AnnouncementArtworkSettings['placement']})}/>
+              <StudioSelect label="Reuse a saved design" value="" disabled={!copySources.length} placeholder={copySources.length?'Copy from another event':'No other saved banners'}
+                options={copySources.map(event=>({value:event,label:eventInfo[event].label}))}
+                onChange={source=>{if(isBannerEvent(source))updateArtwork(fromSaved(source,workspace.eventRules?.find(row=>row.kind===source)).design);}}/>
+              </div>
+            </section>
           </TabsContent>
           <TabsContent value="text" className="grid min-w-0 content-start gap-4 py-2">
             {artworkDraft.layers ? <p className="text-sm text-muted-foreground">Custom banners edit each text box in Layers. The text styles here apply to preset layouts.</p> : <>
               <div className="grid gap-2">
-                <p className="text-sm font-medium">Start with a text style</p>
+                <p className="text-sm font-medium">Type presets</p>
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork(bannerTypePreset('name'))}>Name leads</Button>
                   <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork(bannerTypePreset('eyebrow'))}>Event above name</Button>
@@ -474,6 +498,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                 <BannerTextField label="Subtitle text" value={artworkDraft.subtitle??'{member.name} / {server.name}'} onChange={subtitle=>updateArtwork({subtitle})}/>
                 <p className="text-xs text-muted-foreground">Leave either line blank to hide it. Variables use the member and event details when Discord posts the banner.</p>
               </div>
+              <h3 className="text-balance text-sm font-medium">Text colors</h3>
               <BannerTextColors title={artworkDraft.titleColor} subtitle={artworkDraft.subtitleColor}
                 foreground={artworkDraft.foreground} onChange={updateArtwork}/>
               <div className="grid gap-3 rounded-md border p-3 sm:grid-cols-2">
@@ -481,7 +506,6 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
                 <StudioSelect label="Text alignment" value={artworkDraft.textAlign??''} options={{'':'Match layout',left:'Left',center:'Center',right:'Right'}} onChange={v=>updateArtwork({textAlign:(v||undefined) as AnnouncementArtworkSettings['textAlign']})}/>
                 <StudioSelect label="Vertical alignment" value={artworkDraft.verticalAlign??'center'} options={{top:'Top',center:'Middle',bottom:'Bottom'}} onChange={v=>updateArtwork({verticalAlign:v as AnnouncementArtworkSettings['verticalAlign']})}/>
                 <BannerAdjustment name="Space between lines (px)" min={0} max={48} value={artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={textGap=>updateArtwork({textGap})}/>
-                <BannerAdjustment name="Canvas inset (px)" min={0} max={64} value={artworkDraft.inset??Math.min(64,Math.max(18,Math.floor(artworkDraft.width/20)))} onChange={inset=>updateArtwork({inset})}/>
               </div>
               <details className="rounded-md border p-3"><summary className="cursor-pointer select-none text-sm font-medium">Title font and effects</summary><div className="mt-3">
                 <BannerTypeControls prefix="Title" value={artworkDraft.titleStyle??bannerTextDefaults} patch={next=>updateArtwork({titleStyle:{...bannerTextDefaults,...artworkDraft.titleStyle,...next}})}/>
@@ -491,7 +515,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
               </div></details>
             </>}
           </TabsContent>
-          <TabsContent value="images" className="min-w-0 py-2">
+          <TabsContent value="images" className="grid min-w-0 gap-3 py-2">
+            <p className="text-pretty text-xs text-muted-foreground">Edit the background photo and profile picture here. Whole-banner corners and borders are under Canvas.</p>
             <BannerDesignControls value={artworkDraft} patch={updateArtwork} assets={resources?.mediaAssets??[]} upload={uploadBackground}/>
           </TabsContent>
           <TabsContent value="layers" className="min-w-0 py-2">
@@ -524,7 +549,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           {adapter.mode!=='fixture'&&<label className="mb-3 flex items-center gap-2 text-xs text-muted-foreground"><Switch size="sm" checked={autoRender}
             onCheckedChange={enabled=>{setAutoRender(enabled);if(enabled)setShowExport(true);}}/>Keep preview matched to export</label>}
           {artPreviewError && <p className="mb-2 text-xs text-destructive" role="alert">{artPreviewError} Your draft is still available.</p>}
-          <div className="min-w-0"><div className="overflow-x-auto"><div className="[container-type:inline-size]" style={{width:exact&&actualPixels?exact.width:zoom+'%'}}>
+          {isCurrent && Boolean(artworkDraft.canvasRadius) && <p className="mb-2 text-pretty text-xs text-muted-foreground">The checkerboard shows transparent corners. It won’t be part of the download.</p>}
+          <div className="min-w-0"><div className="overflow-x-auto"><div className={"[container-type:inline-size]"+(isCurrent&&artworkDraft.canvasRadius?" banner-transparency-grid":"")} style={{width:exact&&actualPixels?exact.width:zoom+'%'}}>
           {exact ? <img src={exact.url} alt="Rendered announcement banner" width={exact.width} height={exact.height} className="block h-auto w-full" /> : <div className="relative flex w-full items-center justify-center overflow-hidden"
             style={{ ...announcementBackgroundPreview(artworkSettings ?? defaultAnnouncementArtwork),
               borderRadius:artworkDraft.canvasRadius?(artworkDraft.canvasRadius/artworkDraft.width*100)+'cqw':undefined,
@@ -561,8 +587,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           {exact&&<>
             {isCurrent&&exact.avatar==='initials'&&<p role="status" className="mt-2 rounded border border-border p-2 text-xs text-muted-foreground">Discord did not return a usable profile image. This render uses initials instead. Choose Render exact to retry the photo.</p>}
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span>{exact.width} × {exact.height} · {exact.mime==='image/webp'?'WebP':'PNG'}</span>
-              {isCurrent&&<a className="underline underline-offset-4" href={exact.url} download={kind+'-banner.'+(exact.mime==='image/webp'?'webp':'png')}>Download preview</a>}
+              <span>{exact.width} × {exact.height} · Lossless WebP</span>
+              {isCurrent&&<a className="underline underline-offset-4" href={exact.url} download={kind+'-banner.webp'}>Download preview</a>}
             </div>
           </>}
           </div>

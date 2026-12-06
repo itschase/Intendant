@@ -93,9 +93,8 @@ it('copies artwork without overwriting the destination, message, or enable state
   await waitFor(()=>expect(destination()).toBeEnabled());
   await choose('Destination','#'+channel.name);
   fireEvent.click(banner());
-  show('Images');
+  show('Canvas');
   fireEvent.change(screen.getByRole('spinbutton',{name:'Banner corner radius (px)'}),{target:{value:'24'}});
-  show('Layout');
   await choose('Canvas preset',/Square/);
   fireEvent.click(save());
   expect(await screen.findByText('Welcome saved. No message was sent.')).toBeInTheDocument();
@@ -107,8 +106,13 @@ it('copies artwork without overwriting the destination, message, or enable state
   fireEvent.click(banner());
   await choose('Reuse a saved design','Welcome');
   expect(screen.getByRole('combobox',{name:'Canvas preset'})).toHaveTextContent('560 x 560');
-  show('Images');
+  show('Canvas');
   expect(screen.getByRole('spinbutton',{name:'Banner corner radius (px)'})).toHaveValue(24);
+  expect(screen.queryByText('Image format')).not.toBeInTheDocument();
+  expect(screen.getByText(/always rendered as lossless WebP/)).toBeInTheDocument();
+  show('Photos');
+  expect(screen.queryByRole('spinbutton',{name:'Banner corner radius (px)'})).not.toBeInTheDocument();
+  show('Canvas');
   expect(destination()).toHaveTextContent('Choose a channel');
   expect(text()).toHaveValue('Thanks for your support!');
   expect(enabled('Boost')).not.toBeChecked();

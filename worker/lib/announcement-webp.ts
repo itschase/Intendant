@@ -4,7 +4,7 @@ import { defaultOptions } from '@jsquash/webp/meta.js';
 
 let encoder: Promise<WebPModule> | undefined;
 
-export async function encodeAnnouncementWebp(rows: Uint8Array, width: number, height: number, rgbaRows = false, photographic = false, preferLossless = false): Promise<Uint8Array> {
+export async function encodeAnnouncementWebp(rows: Uint8Array, width: number, height: number, rgbaRows = false): Promise<Uint8Array> {
   // Import a compiled module instead of compiling downloaded bytes at request time.
   const module = await (encoder ??= createEncoder({
     noInitialRun: true,
@@ -30,22 +30,16 @@ export async function encodeAnnouncementWebp(rows: Uint8Array, width: number, he
       pixels[rgba + 3] = rgbaRows?rows[rgb+3]:255;
     }
   }
-  const encode=(lossless:boolean,quality:number)=>module.encode(pixels,width,height,{
-    ...defaultOptions, method:0, quality, lossless:lossless?1:0,
-    // Sharp YUV protects saturated edges on small cards, but approximately
-    // doubles encode time at 720×320. Keep it off larger production canvases.
-    use_sharp_yuv:!lossless&&width*height<=115_200?1:0,
-    filter_strength:lossless?0:25, alpha_quality:100, thread_level:0,
+  // Lossless compression effort only affects time/size. Exact preserves every
+  // RGBA channel, including antialiased edges and fully transparent corners.
+  const result=module.encode(pixels,width,height,{
+    ...defaultOptions, method:0, quality:20, lossless:1, near_lossless:100, exact:1,
   });
-  // Small portrait-only and blurred-backdrop cards are compressible enough to
-  // preserve text and photo edges losslessly. Other photos use the bounded
-  // high-quality photographic preset so Discord uploads stay light.
-  const limit=512*1024;
-  let result=encode(!photographic||preferLossless, photographic?(preferLossless?20:93):60);
-  if(preferLossless&&photographic&&(!result||result.length>limit))result=encode(false,93);
+  const limit=3*1024*1024; // 600,000 pixels x 4 channels plus container overhead.
   if (!result || result.length < 16 || result.length > limit ||
       new TextDecoder().decode(result.subarray(0, 4)) !== 'RIFF' ||
-      new TextDecoder().decode(result.subarray(8, 12)) !== 'WEBP') {
+      new TextDecoder().decode(result.subarray(8, 12)) !== 'WEBP' ||
+      new TextDecoder().decode(result.subarray(12, 16)) !== 'VP8L') {
     throw new Error('The WebP encoder returned an invalid image.');
   }
   // The Emscripten heap belongs to the shared encoder, not this request.

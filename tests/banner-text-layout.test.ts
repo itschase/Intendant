@@ -3,7 +3,7 @@ import { defaultAnnouncementArtwork } from '../shared/announcement-artwork';
 import { bannerTextDefaults, photoDefaults } from '../shared/announcement-design';
 import { renderAnnouncementArtwork } from '../worker/lib/announcement-artwork';
 import { measureBannerText,paintBannerText } from '../worker/lib/announcement-design-render';
-import { decodeBannerPng } from '../worker/lib/announcement-png-input';
+import { decodeBannerWebp } from './banner-webp-helpers';
 
 const typography={...bannerTextDefaults,fontSize:32,fontWeight:400,leading:100};
 const lines=(plan:Awaited<ReturnType<typeof measureBannerText>>)=>plan.glyphLines.map(line=>line.map(item=>item.c).join(''));
@@ -84,7 +84,7 @@ it('fits italic script flourishes inside their intended line when right-aligned'
 it('exports the same 720×320 pixels as the explicitly ellipsized title',async()=>{
   const title='Welcome to the club and the next chapter';
   const style={...typography,fontSize:40,leading:100,wrap:false};
-  const art={...defaultAnnouncementArtwork,width:720,height:320,format:'png',edge:'none',background:'#000000',
+  const art={...defaultAnnouncementArtwork,width:720,height:320,format:'webp',edge:'none',background:'#000000',
     layers:[{kind:'text',x:20,y:18,width:28,height:18,color:'#ffffff',opacity:100,align:'right',typography:style,text:title}]};
   const maximum=Math.round(.48*720)-Math.round(.20*720);
   const intended=lines(await measureBannerText(title,maximum,Math.round(.36*320)-Math.round(.18*320),style))[0];
@@ -92,7 +92,7 @@ it('exports the same 720×320 pixels as the explicitly ellipsized title',async()
   const overflow=await renderAnnouncementArtwork(art,{title:''});
   const explicit=await renderAnnouncementArtwork({...art,layers:[{...art.layers[0],text:intended}]},{title:''});
   expect(overflow.bytes).toEqual(explicit.bytes);
-  const result=(await decodeBannerPng(overflow.bytes))!;
+  const result=(await decodeBannerWebp(overflow.bytes))!;
   let pixels=0,minX=720,maxX=0;
   for(let y=0;y<320;y++)for(let x=0;x<720;x++){
     if(result.rgba[(y*720+x)*4]>40){pixels++;minX=Math.min(x,minX);maxX=Math.max(x,maxX);}
@@ -103,7 +103,7 @@ it('exports the same 720×320 pixels as the explicitly ellipsized title',async()
 });
 
 
-function enclosedDarkPixels(raster:NonNullable<Awaited<ReturnType<typeof decodeBannerPng>>>) {
+function enclosedDarkPixels(raster:NonNullable<Awaited<ReturnType<typeof decodeBannerWebp>>>) {
   const w=120,h=115;
   const dark=(index:number)=>raster.rgba[((105+Math.floor(index/w))*raster.width+300+index%w)*4]<=100;
   const visited=new Uint8Array(w*h);
@@ -118,7 +118,7 @@ function enclosedDarkPixels(raster:NonNullable<Awaited<ReturnType<typeof decodeB
   for(let i=0;i<visited.length;i++)if(!visited[i]&&dark(i))enclosed++;
   return enclosed;
 }
-function displayInkWidth(raster:NonNullable<Awaited<ReturnType<typeof decodeBannerPng>>>) {
+function displayInkWidth(raster:NonNullable<Awaited<ReturnType<typeof decodeBannerWebp>>>) {
   let left=raster.width,right=0;
   for(let y=100;y<220;y++)for(let x=300;x<420;x++){
     const value=raster.rgba[(y*raster.width+x)*4];if(value<200)continue;
@@ -128,22 +128,22 @@ function displayInkWidth(raster:NonNullable<Awaited<ReturnType<typeof decodeBann
 }
 it.each(['bungee','anton'] as const)('keeps 72px saved Heavy %s counters open with either zero or a matching 2px outline',async font=>{
   const images=await Promise.all([0,2].map(async outline=>{
-    const out=await renderAnnouncementArtwork({...defaultAnnouncementArtwork,format:'png',layout:'text-only',
+    const out=await renderAnnouncementArtwork({...defaultAnnouncementArtwork,format:'webp',layout:'text-only',
       edge:'none',foreground:'#ffffff',background:'#2a1914',titleStyle:{...typography,font,fontSize:72,fontWeight:900,
         outline,outlineColor:'#ffffff'}},{title:'A'});
-    return (await decodeBannerPng(out.bytes))!;
+    return (await decodeBannerWebp(out.bytes))!;
   }));
   expect(images.map(enclosedDarkPixels).every(area=>area>=25)).toBe(true);
   expect(displayInkWidth(images[1])-displayInkWidth(images[0])).toBeGreaterThanOrEqual(3);
 });
 
 it.each(['centered','left','text-only'] as const)('fits oversized %s preset typography within one 720×320 canvas',async layout=>{
-  const art={...defaultAnnouncementArtwork,width:720,height:320,format:'png',layout,edge:'none',background:'#000000',
+  const art={...defaultAnnouncementArtwork,width:720,height:320,format:'webp',layout,edge:'none',background:'#000000',
     titleColor:'#ff2222',subtitleColor:'#44ff44',avatar:{...photoDefaults,radius:100},avatarScale:160,
     avatarGap:62,textGap:48,inset:60,titleStyle:{...typography,fontSize:220,leading:220},subtitleStyle:{...typography,fontSize:220,leading:220}};
   const avatar={width:4,height:4,rgba:Uint8Array.from({length:64},(_,i)=>[21,65,235,255][i%4])};
   const out=await renderAnnouncementArtwork(art,{title:'Welcome',subtitle:'Chase',avatar});
-  const raster=(await decodeBannerPng(out.bytes))!;
+  const raster=(await decodeBannerWebp(out.bytes))!;
   const bands=Array.from({length:3},()=>({first:320,last:-1,pixels:0}));
   for(let y=0;y<raster.height;y++)for(let x=0;x<raster.width;x++){
     const i=(y*raster.width+x)*4;

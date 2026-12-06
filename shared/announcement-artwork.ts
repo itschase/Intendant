@@ -98,7 +98,7 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
       (canvasRadius !== undefined && (typeof canvasRadius !== 'number' || !Number.isInteger(canvasRadius) || canvasRadius < 0 || canvasRadius > 300))) return null;
   const custom = layers === undefined ? null : parseArtworkLayers(layers);
   if (layers !== undefined && !custom) return null;
-  const settings:AnnouncementArtworkSettings = { format: format === 'png' ? 'png' : 'webp', width, height, layout, background, foreground, accent,
+  const settings:AnnouncementArtworkSettings = { format: 'webp', width, height, layout, background, foreground, accent,
     ...(titleColor===undefined?{}:{titleColor}), ...(subtitleColor===undefined?{}:{subtitleColor}),
     ...(accentOpacity===undefined ? {} : {accentOpacity}), ...(textGap===undefined ? {} : {textGap}),
     ...(inset===undefined ? {} : {inset}), ...(avatarScale===undefined ? {} : {avatarScale}), ...(avatarGap===undefined ? {} : {avatarGap}), ...(textOrder===undefined ? {} : {textOrder}), ...(verticalAlign===undefined ? {} : {verticalAlign}),

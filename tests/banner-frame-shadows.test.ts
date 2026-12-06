@@ -2,14 +2,14 @@ import { expect, it } from 'vitest';
 import { defaultAnnouncementArtwork, parseAnnouncementArtwork } from '../shared/announcement-artwork';
 import { parseBannerPhoto, photoDefaults, photoShadowDefaults } from '../shared/announcement-design';
 import { renderAnnouncementArtwork } from '../worker/lib/announcement-artwork';
-import { decodeBannerPng } from '../worker/lib/announcement-png-input';
+import { decodeBannerWebp } from './banner-webp-helpers';
 
-const base={...defaultAnnouncementArtwork,width:320,height:180,layout:'text-only',format:'png',background:'#202020',accent:'#00ff00',edge:'none'} as const;
+const base={...defaultAnnouncementArtwork,width:320,height:180,layout:'text-only',format:'webp',background:'#202020',accent:'#00ff00',edge:'none'} as const;
 const visiblePhoto={width:1,height:1,rgba:Uint8Array.of(25,120,210,255)};
 async function pixels(settings:unknown,input:Parameters<typeof renderAnnouncementArtwork>[1]={title:''}) {
   const result=await renderAnnouncementArtwork(settings,input);
-  expect(result.contentType).toBe('image/png');
-  const png=(await decodeBannerPng(result.bytes))!;
+  expect(result.contentType).toBe('image/webp');
+  const png=(await decodeBannerWebp(result.bytes))!;
   return (x:number,y:number)=>Array.from(png.rgba.slice((y*320+x)*4,(y*320+x)*4+4));
 }
 const avatarLayer={kind:'avatar',x:25,y:25,width:25,height:40,color:'#000000',opacity:100} as const;

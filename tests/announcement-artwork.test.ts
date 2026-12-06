@@ -1,31 +1,25 @@
-import { inflateSync } from 'node:zlib';
+import { decodeBannerWebp } from './banner-webp-helpers';
 import { expect, it } from 'vitest';
 import { announcementArtworkPayload, announcementMessageIssue, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../shared/announcement-artwork';
 import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 import { renderAnnouncementArtwork } from '../worker/lib/announcement-artwork';
 
-it('creates a deterministic RGB PNG with visible artwork', async () => {
+it('creates deterministic lossless WebP from legacy PNG settings with visible artwork', async () => {
   const input = { title: 'Welcome, Léa! 👋', subtitle: 'You are member #56', initials: 'L' };
   const attachment = await renderAnnouncementArtwork({ ...defaultAnnouncementArtwork, format: 'png' }, input);
   const duplicate = await renderAnnouncementArtwork({ ...defaultAnnouncementArtwork, format: 'png' }, input);
-  expect(attachment).toMatchObject({ filename: 'welcome-card.png', contentType: 'image/png' });
+  expect(attachment).toMatchObject({ filename: 'welcome-card.webp', contentType: 'image/webp' });
   expect(duplicate.bytes).toEqual(attachment.bytes);
-  const png = Buffer.from(attachment.bytes);
-  expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
-  expect(png.toString('ascii', 12, 16)).toBe('IHDR');
-  expect(png.readUInt32BE(16)).toBe(720);
-  expect(png.readUInt32BE(20)).toBe(320);
-  expect(png.toString('ascii', 37, 41)).toBe('IDAT');
-  const rgb = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
-  const stride = 720 * 3 + 1;
-  expect(rgb.length).toBe(stride * 320);
-  expect([...rgb.subarray(0, 4)]).toEqual([0, 0x20, 0x23, 0x2b]);
-  expect([...rgb.subarray(319 * stride + 1, 319 * stride + 4)]).toEqual([0x3f, 0x56, 0x78]);
-  expect(rgb.includes(Buffer.from([0xf6, 0xf7, 0xfb]))).toBe(true);
-  expect(png.length).toBeLessThan(25_000);
+  const {width,height,rgba}=await decodeBannerWebp(attachment.bytes);
+  expect([width,height]).toEqual([720,320]);
+  expect([...rgba.subarray(0,4)]).toEqual([0x20,0x23,0x2b,255]);
+  const lastRow=319*width*4;
+  expect([...rgba.subarray(lastRow,lastRow+4)]).toEqual([0x3f,0x56,0x78,255]);
+  expect(Buffer.from(rgba).includes(Buffer.from([0xf6,0xf7,0xfb,255]))).toBe(true);
+  expect(attachment.bytes.length).toBeLessThan(25_000);
 });
 
-it('defaults to deterministic lossless WebP and falls back before delivery on encoder error', async () => {
+it('defaults to deterministic lossless WebP and reports an encoder error instead of changing format', async () => {
   const settings = { ...defaultAnnouncementArtwork, width: 320, height: 180, format: undefined };
   const input = { title: 'Welcome!', subtitle: 'Our Discord', initials: 'AL' };
   const card = await renderAnnouncementArtwork(settings, input);
@@ -34,9 +28,8 @@ it('defaults to deterministic lossless WebP and falls back before delivery on en
   expect(bytes.toString('ascii', 0, 4)).toBe('RIFF');
   expect(bytes.toString('ascii', 8, 16)).toBe('WEBPVP8L');
   expect((await renderAnnouncementArtwork(settings, input)).bytes).toEqual(card.bytes);
-  const fallback = await renderAnnouncementArtwork(settings, input, async () => { throw new Error('encoder unavailable'); });
-  expect(fallback).toMatchObject({ filename: 'welcome-card.png', contentType: 'image/png' });
-  expect([...fallback.bytes.subarray(0, 4)]).toEqual([137, 80, 78, 71]);
+  await expect(renderAnnouncementArtwork(settings, input, async () => { throw new Error('encoder unavailable'); }))
+    .rejects.toThrow('encoder unavailable');
 });
 
 it('validates allocation bounds and renders long Unicode input across all layouts', async () => {
@@ -65,9 +58,8 @@ it('renders gradient endpoints and an optional accent frame into the actual atta
   const settings = { ...defaultAnnouncementArtwork, format: 'png', width: 320, height: 180,
     background: '#123456', gradientEnd: '#654321', badge: 'hidden' };
   const read = async (edge: string) => {
-    const png = Buffer.from((await renderAnnouncementArtwork({ ...settings, edge }, { title: '' })).bytes);
-    const rgb = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
-    return (x: number, y: number) => [...rgb.subarray(y * 961 + x * 3 + 1, y * 961 + x * 3 + 4)];
+    const {rgba: rgb}=await decodeBannerWebp((await renderAnnouncementArtwork({ ...settings, edge }, { title: '' })).bytes);
+    return (x: number, y: number) => [...rgb.subarray((y * 320 + x) * 4, (y * 320 + x) * 4 + 3)];
   };
   const withoutFrame = await read('none');
   expect(withoutFrame(0, 0)).toEqual([0x12, 0x34, 0x56]);
@@ -83,9 +75,9 @@ it('reserves one Discord component for a V2 gallery and preserves authored order
     componentsV2: [{ id: 'hello', type: 'text_display' as const, content: 'Hello!' }] };
   const message = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft, senderMode: 'bot' });
   expect(announcementMessageIssue(message, true)).toBeNull();
-  expect(announcementArtworkPayload(message, 'welcome-card.png', 'above')).toMatchObject({
+  expect(announcementArtworkPayload(message, 'welcome-card.webp', 'above')).toMatchObject({
     flags: 32768,
-    components: [{ type: 12, items: [{ media: { url: 'attachment://welcome-card.png' } }] }, { type: 10, content: 'Hello!' }],
+    components: [{ type: 12, items: [{ media: { url: 'attachment://welcome-card.webp' } }] }, { type: 10, content: 'Hello!' }],
   });
   expect(message.discordPayload.components).toHaveLength(1);
   const full = { ...message, stats: { ...message.stats, componentCount: 40 } };
@@ -98,9 +90,8 @@ it('renders horizontal or diagonal gradients and independently blended pattern p
   const settings = { ...defaultAnnouncementArtwork, format: 'png', width: 320, height: 180,
     background: '#000000', gradientEnd: '#ffffff', edge: 'none', badge: 'hidden' };
   const read = async (overrides: Record<string, unknown>) => {
-    const png = Buffer.from((await renderAnnouncementArtwork({ ...settings, ...overrides }, { title: '' })).bytes);
-    const rgb = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
-    return (x: number, y: number) => [...rgb.subarray(y * 961 + x * 3 + 1, y * 961 + x * 3 + 4)];
+    const {rgba: rgb}=await decodeBannerWebp((await renderAnnouncementArtwork({ ...settings, ...overrides }, { title: '' })).bytes);
+    return (x: number, y: number) => [...rgb.subarray((y * 320 + x) * 4, (y * 320 + x) * 4 + 3)];
   };
   const horizontal = await read({ gradientDirection: 'right' });
   expect(horizontal(0, 179)).toEqual([0, 0, 0]);
@@ -135,11 +126,10 @@ it('places artwork text within its content area without overwriting a badge', as
   const settings = { ...defaultAnnouncementArtwork, format: 'png', width: 320, height: 180,
     edge: 'none', foreground: '#ffffff', accent: '#444444', background: '#000000' };
   const firstTextPixel = async (layout: 'left' | 'right', textAlign?: 'left' | 'center' | 'right') => {
-    const png = Buffer.from((await renderAnnouncementArtwork({ ...settings, layout, textAlign }, { title: 'TEST' })).bytes);
-    const pixels = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+    const {rgba: pixels}=await decodeBannerWebp((await renderAnnouncementArtwork({ ...settings, layout, textAlign }, { title: 'TEST' })).bytes);
     let left = Infinity;
     let right = -1;
-    for (let y = 0; y < 180; y++) for (let x = 0; x < 320; x++) if (pixels[y * 961 + x * 3 + 1] === 255) {
+    for (let y = 0; y < 180; y++) for (let x = 0; x < 320; x++) if (pixels[(y * 320 + x) * 4] === 255) {
       left = Math.min(left, x); right = Math.max(right, x);
     }
     return { left, right };
@@ -158,13 +148,13 @@ it('paints configurable layers in order, with opacity, placement, and viewer var
       { kind: 'text', x: 60, y: 25, width: 30, height: 25, color: '#ffffff', opacity: 100, text: '{member.name}' },
     ] };
   const pixels = async (member: string, override?: unknown) => {
-    const bytes = Buffer.from((await renderAnnouncementArtwork(override ?? settings, {
+    const bytes = (await renderAnnouncementArtwork(override ?? settings, {
       title: 'Not visible in custom mode', variables: { member, rule: 'Welcome', server: 'Example' },
-    })).bytes);
-    return inflateSync(bytes.subarray(41, 41 + bytes.readUInt32BE(33)));
+    })).bytes;
+    return (await decodeBannerWebp(bytes)).rgba;
   };
   const data = await pixels('AL');
-  const at = (x: number, y: number, rows = data) => [...rows.subarray(y * 961 + x * 3 + 1, y * 961 + x * 3 + 4)];
+  const at = (x: number, y: number, rows = data) => [...rows.subarray((y * 320 + x) * 4, (y * 320 + x) * 4 + 3)];
   expect(at(96, 54)).toEqual([128, 0, 128]);
   expect(at(50, 30)).toEqual([255, 0, 0]);
   expect(at(0, 0)).toEqual([0, 0, 0]);
