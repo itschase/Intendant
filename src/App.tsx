@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell as Bell,
   IconLogout as LogOut,
@@ -25,25 +25,16 @@ import type {
   SessionResponse,
   SocialWorkspaceResponse,
 } from '../shared/types';
-import { ActivityView } from '@/components/ActivityView';
-import { AutoRolesCard } from '@/components/AutoRolesCard';
-import { CommunityStatsView } from '@/components/CommunityStatsView';
-import { StatisticsChannelsView } from '@/components/StatisticsChannelsView';
 import { createCommunityStatsClient, createFixtureCommunityStatsClient } from '@/lib/community-stats-client';
 import { createFixtureModerationClient, createModerationClient } from '@/lib/moderation-client';
 import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
-import { AppearanceView } from '@/components/AppearanceView';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { DiscordAccountAvatar, DiscordAccountProfile } from '@/components/DiscordAccount';
 import { ServerHome } from '@/components/ServerHome';
 import { DashboardRouteBoundary } from '@/components/DashboardRouteBoundary';
 import { GuildAvatar } from '@/components/GuildAvatar';
-import { MembersView } from '@/components/MembersView';
-import { ModerationView } from '@/components/ModerationView';
-import { NotificationsView } from '@/components/NotificationsView';
 import { OverviewView } from '@/components/OverviewView';
-import { RolesPermissionsView } from '@/components/RolesPermissionsView';
 import { SetupView } from '@/components/SetupView';
 import {
   AccessDeniedState,
@@ -119,6 +110,36 @@ const SECTION_LABELS: Record<NavTab, string> = {
   social: 'Social Alerts',
   appearance: 'Appearance',
 };
+
+// Keep infrequently opened workspaces out of the initial dashboard script.
+function lazyDashboardRoute<Props extends object>(
+  label: string,
+  load: () => Promise<{ default: ComponentType<Props> }>,
+) {
+  const Route = lazy(load);
+  return function DashboardRoute(props: Props) {
+    return <DashboardRouteBoundary label={label}><Route {...props} /></DashboardRouteBoundary>;
+  };
+}
+
+const ActivityView = lazyDashboardRoute('Activity', () =>
+  import('@/components/ActivityView').then(module => ({ default: module.ActivityView })));
+const AutoRolesCard = lazyDashboardRoute('Auto Roles', () =>
+  import('@/components/AutoRolesCard').then(module => ({ default: module.AutoRolesCard })));
+const CommunityStatsView = lazyDashboardRoute('Stats', () =>
+  import('@/components/CommunityStatsView').then(module => ({ default: module.CommunityStatsView })));
+const StatisticsChannelsView = lazyDashboardRoute('Statistics Channels', () =>
+  import('@/components/StatisticsChannelsView').then(module => ({ default: module.StatisticsChannelsView })));
+const AppearanceView = lazyDashboardRoute('Appearance', () =>
+  import('@/components/AppearanceView').then(module => ({ default: module.AppearanceView })));
+const MembersView = lazyDashboardRoute('Members', () =>
+  import('@/components/MembersView').then(module => ({ default: module.MembersView })));
+const ModerationView = lazyDashboardRoute('Moderation', () =>
+  import('@/components/ModerationView').then(module => ({ default: module.ModerationView })));
+const NotificationsView = lazyDashboardRoute('Notifications', () =>
+  import('@/components/NotificationsView').then(module => ({ default: module.NotificationsView })));
+const RolesPermissionsView = lazyDashboardRoute('Roles & Permissions', () =>
+  import('@/components/RolesPermissionsView').then(module => ({ default: module.RolesPermissionsView })));
 
 const IssuesView = lazy(() => import('@/components/IssuesView'));
 const EmbedStudioView = lazy(() => import('@/components/EmbedStudioView').then(module => ({ default: module.EmbedStudioView })));
