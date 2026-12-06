@@ -98,3 +98,15 @@ category and description. It gets a new template ID with no published version,
 schedules or publication history. Creating it does not send to Discord or
 change the original. Same-server media references remain references; this
 does not copy media files or move a template between servers.
+
+## Copying the current editor draft
+
+**Copy editor draft** names a separate unpublished template from what is open
+in the editor, including unsaved content, formatting, description, category,
+and sample variables. It keeps material from both message formats so you do not
+lose content when switching modes. Same-server media attachments are retained
+as references. The original template and its unsaved changes remain untouched.
+Unlike **Duplicate saved draft**, this uses the current editor, and unlike
+copying a revision, it does not use a historical published snapshot. It copies
+no Discord destinations, sender choices, role mention settings, schedules, or
+publication history, and sends nothing. Literal mention text stays as written.
