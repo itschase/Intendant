@@ -2931,7 +2931,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const senderName = 'Fixture sender';
     const validSender = await saveSender({ name: senderName, defaultWebhookId: managedHookJson.webhook.id });
     expect(validSender.status).toBe(201);
-    const senderId = (await validSender.json()).profile.id;
+    const { profile: { id: senderId } } = await validSender.json() as { profile: { id: string } };
     expect((await saveSender(null)).status).toBe(400);
     expect((await saveSender({ name: senderName, defaultWebhookId: {} })).status).toBe(400);
     expect((await saveSender({ id: senderId, name: 'Should not change', defaultWebhookId: 'fixture-missing' })).status).toBe(409);
