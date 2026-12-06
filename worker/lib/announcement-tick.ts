@@ -2,7 +2,7 @@ import type { Env } from '../types';
 import { announcementFreshnessMs } from '../../shared/announcement-events';
 import { announcementDeliveryBatchSize, dispatchGuildAnnouncements } from './announcement-dispatch';
 import { enqueueSubjectAnnouncements } from './announcement-queue';
-import { parseManagedAnnouncementScope } from './announcement-scope';
+import { isManagedAnnouncementGuild, parseManagedAnnouncementScope } from './announcement-scope';
 import type { FetchLike } from './discord-api';
 
 const announcementWorkBatchSize = 20;
@@ -12,11 +12,20 @@ export async function runAnnouncementTick(env: Env, fetcher: FetchLike = fetch, 
   if (env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true') return false;
   const scope = parseManagedAnnouncementScope(env);
   if (!scope.valid) return false;
+  return runScopedAnnouncementTick(env, fetcher, now, [...scope.guildIds]);
+}
+
+/** A verified intake event can wake only its own explicitly managed guild. */
+export async function runGuildAnnouncementTick(env: Env, guildId: string, fetcher: FetchLike = fetch, now = Date.now()) {
+  if (env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' || !isManagedAnnouncementGuild(env, guildId)) return false;
+  return runScopedAnnouncementTick(env, fetcher, now, [guildId]);
+}
+
+async function runScopedAnnouncementTick(env: Env, fetcher: FetchLike, now: number, scopedGuilds: string[]) {
   const startedAt = performance.now();
   // Use measured elapsed time with the tick's logical wall-clock origin.
   const currentTime = () => now + Math.ceil(Math.max(0, performance.now() - startedAt));
   const { DB: db } = env;
-  const scopedGuilds = [...scope.guildIds];
   const guildClause = (column: string) =>
     scopedGuilds.length ? `${column} IN (${scopedGuilds.map(() => '?').join(',')})` : '1 = 1';
   const guildBinds = scopedGuilds;

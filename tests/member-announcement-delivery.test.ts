@@ -6,17 +6,19 @@ import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { bannerInlineTemplateId, bannerPlainDraft } from '../shared/announcement-design';
 import { departureCorrelationMs, type AnnouncementEventKind } from '../shared/announcement-events';
-import { normalizeCommunityDispatch } from '../shared/community-events';
+import { deriveCommunityGuildKey, signCommunityEvent } from '../shared/community-ingest-auth';
+import { normalizeCommunityDispatch, type CommunityEvent } from '../shared/community-events';
 import { createAnnouncementDispatchWake } from '../worker/lib/announcement-dispatch-wake';
 import { runAnnouncementTick } from '../worker/lib/announcement-tick';
 import type { FetchLike } from '../worker/lib/discord-api';
-import { persistCommunityMemberEvent } from '../worker/routes/community-ingest';
+import { handleCommunityIngest, persistCommunityMemberEvent } from '../worker/routes/community-ingest';
 import type { Env } from '../worker/types';
 
 const guild = '100000000000000001', foreignGuild = '100000000000000002';
 const owner = '200000000000000001', bot = '300000000000000001', botRole = '300000000000000002';
 const welcomeChannel = '400000000000000001', privateChannel = '400000000000000002';
 const start = 1_800_000_000_000;
+const intakeRoot = 'fixture-announcement-ingress-root-not-production';
 const rootTime = new Date(start).toISOString();
 const member = (number: number) => String(500000000000000000n + BigInt(number));
 const kinds = ['join', 'leave', 'boost', 'ban'] as const;
@@ -122,6 +124,18 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     if (!event) throw new Error('Invalid fixture dispatch ' + type);
     // This is the real scoped persistence called by the Gateway Durable Object.
     await persistCommunityMemberEvent(env, replayed ? { ...event, replayed: true } : event, at, true);
+  }
+
+  async function signedIntake(event: CommunityEvent, settings: Env, dispatcher = fetcher) {
+    const key = await deriveCommunityGuildKey(intakeRoot, event.guildId);
+    const signed = await signCommunityEvent(event, key, start);
+    const pending: Promise<unknown>[] = [];
+    const response = await handleCommunityIngest(new Request('https://fixture.example/api/internal/community/events', {
+      method: 'POST', ...signed,
+    }), settings, start, { fetcher: dispatcher, waitUntil: (promise) => pending.push(promise) });
+    expect(response.status).toBe(204);
+    await Promise.all(pending);
+    return pending.length;
   }
 
   const wake = (at: number, settings = env) => runAnnouncementTick(settings, fetcher, at);
@@ -337,13 +351,14 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     ]);
   });
 
-  it('routes multiple explicitly allowlisted servers independently and fails closed on malformed scope', async () => {
+  it('wakes only the signed event guild and leaves other allowlisted work for periodic recovery', async () => {
     const secondChannel = '400000000000000099';
     const unlistedGuild = '100000000000000009';
     const multiEnv: Env = {
       ...env,
       COMMUNITY_GATEWAY_GUILD_ID: undefined,
       COMMUNITY_GATEWAY_GUILD_IDS: `${guild}, ${foreignGuild}`,
+      COMMUNITY_INGEST_ROOT: intakeRoot,
     };
     const multiFetcher: FetchLike = async (input, init) => {
       const u = new URL(String(input));
@@ -396,7 +411,10 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       d: { guild_id: unlistedGuild, user: { id: member(3), username: 'Three' }, joined_at: rootTime },
     }, 'multi-session', start)!;
 
-    await persistCommunityMemberEvent(multiEnv, addGuildOne, start, true);
+    await db.prepare(`INSERT INTO announcement_deliveries
+      (guild_id, rule_id, event_key, subject_id, channel_id, template_id, revision_id, queued_at)
+      VALUES (?, 'announcement-join', 'expired-other-guild', ?, ?, ?, 'foreign-rev', ?)`)
+      .bind(foreignGuild, member(8), secondChannel, foreignTemplateId, start - 86_400_000).run();
     await persistCommunityMemberEvent(multiEnv, addGuildTwo, start, true);
     await persistCommunityMemberEvent(multiEnv, addUnlisted, start, true);
 
@@ -405,13 +423,50 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     expect(await runAnnouncementTick(invalidEnv, multiFetcher, start)).toBe(false);
     expect(posts).toHaveLength(0);
 
+    const otherWork = await db.prepare('SELECT due_at FROM announcement_work WHERE guild_id = ?').bind(foreignGuild).first();
+    expect(otherWork).toEqual({ due_at: start });
+    expect(await signedIntake(addGuildOne, multiEnv, multiFetcher)).toBe(1);
+    expect(posts).toEqual([expect.objectContaining({ channel: welcomeChannel, content: 'join: One' })]);
+    expect(await db.prepare('SELECT due_at FROM announcement_work WHERE guild_id = ?').bind(foreignGuild).first())
+      .toEqual(otherWork);
+    const otherReceipts = async () => (await db.prepare(
+      'SELECT subject_id, status FROM announcement_deliveries WHERE guild_id = ? ORDER BY subject_id',
+    ).bind(foreignGuild).all()).results;
+    expect(await otherReceipts()).toEqual([{ subject_id: member(8), status: 'pending' }]);
+    expect(await signedIntake(addGuildOne, multiEnv, multiFetcher)).toBe(0);
+
     await runAnnouncementTick(multiEnv, multiFetcher, start);
     expect(posts).toEqual([
       expect.objectContaining({ channel: welcomeChannel, content: 'join: One' }),
       expect.objectContaining({ channel: secondChannel, content: 'Second Two' }),
     ]);
+    expect(await otherReceipts()).toEqual([
+      { subject_id: member(2), status: 'sent' },
+      { subject_id: member(8), status: 'cancelled' },
+    ]);
     expect(await db.prepare('SELECT COUNT(*) AS count FROM community_event_inbox WHERE guild_id = ?').bind(unlistedGuild).first())
       .toEqual({ count: 0 });
+  });
+
+  it('does not wake signed intake for disabled, deferred or globally paused announcements', async () => {
+    const signedEnv = { ...env, COMMUNITY_INGEST_ROOT: intakeRoot };
+    const makeEvent = (type: string, subject: number) => normalizeCommunityDispatch({
+      op: 0, t: type, s: subject,
+      d: { guild_id: guild, user: { id: member(subject) }, joined_at: rootTime },
+    }, 'signed-fixture', start)!;
+
+    await db.prepare("UPDATE announcement_rules SET enabled = 0 WHERE guild_id = ? AND kind = 'join'").bind(guild).run();
+    expect(await signedIntake(makeEvent('GUILD_MEMBER_ADD', 1), signedEnv)).toBe(0);
+    expect(await signedIntake(makeEvent('GUILD_MEMBER_REMOVE', 2), signedEnv)).toBe(0);
+    expect(await signedIntake(makeEvent('GUILD_BAN_ADD', 3), {
+      ...signedEnv, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'false',
+    })).toBe(0);
+    expect(posts).toEqual([]);
+    expect((await db.prepare('SELECT subject_id, due_at FROM announcement_work WHERE guild_id = ? ORDER BY subject_id')
+      .bind(guild).all()).results).toEqual([
+      { subject_id: member(2), due_at: start + departureCorrelationMs },
+      { subject_id: member(3), due_at: start },
+    ]);
   });
 
   it('records explicit failure codes instead of silent expiration when bot is absent or lacks Administrator', async () => {
