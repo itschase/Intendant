@@ -82,3 +82,57 @@ describe('Discord native audit roles and channels', () => {
     expect(filters().getByRole('button', { name: 'All actions' })).toHaveAttribute('aria-pressed', 'true');
   });
 });
+
+describe('Exact Discord audit actor and target filters', () => {
+  const entries = [
+    { ...mockEntry(included[5]), id: 'role-change', actorUserId: '1100', actorLabel: 'Alex', targetId: '2200' },
+    { ...mockEntry(included[4]), id: 'role-created', actorUserId: '1100', actorLabel: 'Alex', targetId: '22001' },
+    { ...mockEntry(included[6]), id: 'role-deleted', actorUserId: '11001', actorLabel: 'Alex', targetId: '2200' },
+    { ...mockEntry(included[1]), id: 'overwrite', actorUserId: null, actorLabel: 'Unknown', targetId: null },
+  ];
+  const audit = { ...alderAudit, entries };
+  const row = (label: string) => within(screen.getByText(label, { exact: true }).closest('tr')!);
+  const filterActor = () => row('Role updated').getByRole('button', { name: 'Filter to actor ID 1100' });
+  const filterTarget = () => row('Role updated').getByRole('button', { name: 'Filter to target ID 2200' });
+
+  it('combines exact IDs, not similar IDs or matching display names, without requesting data', () => {
+    const refresh = vi.fn();
+    const routedSearch = vi.fn();
+    render(<ActivityView {...props} discordAudit={audit} onRefreshDiscordAudit={refresh} onSearchChange={routedSearch} />);
+    expect(row('Channel overwrite updated').queryByRole('button')).not.toBeInTheDocument();
+
+    fireEvent.click(filterActor());
+    expect(filterActor()).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('Role created', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText('Role deleted', { exact: true })).not.toBeInTheDocument();
+
+    fireEvent.click(filterTarget());
+    expect(screen.queryByText('Role created', { exact: true })).not.toBeInTheDocument();
+    expect(filterTarget()).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear actor ID filter 1100' }));
+    expect(screen.getByText('Role deleted', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText('Role created', { exact: true })).not.toBeInTheDocument();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(routedSearch).not.toHaveBeenCalled();
+  });
+
+  it('supports category and local search, clearing filters and resetting on server switch', () => {
+    const { rerender } = render(<ActivityView {...props} discordAudit={audit} />);
+    fireEvent.click(roles());
+    fireEvent.click(filterTarget());
+    fireEvent.change(search(), { target: { value: 'no matching content' } });
+    expect(screen.getByText('No matching Discord audit entries')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Discord filters' }));
+    expect(screen.getByText('Role created', { exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Exact Discord audit filters' })).not.toBeInTheDocument();
+
+    fireEvent.click(filterActor());
+    rerender(<ActivityView {...props} discordAudit={{ ...audit, status: 'missing_permissions' }} />);
+    expect(screen.queryByRole('group', { name: 'Exact Discord audit filters' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Role updated', { exact: true })).not.toBeInTheDocument();
+    rerender(<ActivityView {...props} detail={birch} discordAudit={audit} />);
+    rerender(<ActivityView {...props} detail={birch} discordAudit={{ ...audit, guildId: birch.guild.id }} />);
+    expect(screen.queryByRole('group', { name: 'Exact Discord audit filters' })).not.toBeInTheDocument();
+    expect(screen.getByText('Role deleted', { exact: true })).toBeInTheDocument();
+  });
+});

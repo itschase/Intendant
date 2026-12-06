@@ -66,6 +66,18 @@ const MODERATION_ACTION_TYPES = new Set([20, 22, 23]);
 // Channel permission overwrites, member role changes, and role lifecycle actions.
 const ROLE_CHANNEL_ACTION_TYPES = new Set([13, 14, 15, 25, 30, 31, 32]);
 type NativeActionFilter = 'all' | 'moderation' | 'roles_channels';
+type NativeIdentityField = 'actorUserId' | 'targetId';
+interface NativeAuditFilters {
+  guildId: string;
+  action: NativeActionFilter;
+  query: string;
+  actorUserId: string | null;
+  targetId: string | null;
+}
+
+function emptyNativeFilters(guildId: string): NativeAuditFilters {
+  return { guildId, action: 'all', query: '', actorUserId: null, targetId: null };
+}
 const NATIVE_ACTION_FILTERS: ReadonlyArray<{ value: NativeActionFilter; label: string }> = [
   { value: 'all', label: 'All actions' },
   { value: 'moderation', label: 'Moderation' },
@@ -95,18 +107,20 @@ export function ActivityView({
   const [localSearch, setLocalSearch] = useState('');
   const [localPage, setLocalPage] = useState(1);
   const guildId = detail.guild.id;
-  const [nativeFilters, setNativeFilters] = useState<{ guildId: string; action: NativeActionFilter; query: string }>({
-    guildId,
-    action: 'all',
-    query: '',
-  });
+  const [nativeFilters, setNativeFilters] = useState(() => emptyNativeFilters(guildId));
   // Search may contain moderation notes or target IDs; keep it out of the URL
   // and clear it before painting a different server.
   const currentNativeFilters = nativeFilters.guildId === guildId
     ? nativeFilters
-    : { guildId, action: 'all' as const, query: '' };
+    : emptyNativeFilters(guildId);
   if (currentNativeFilters !== nativeFilters) setNativeFilters(currentNativeFilters);
-  const { action: nativeActionFilter, query: nativeSearchQuery } = currentNativeFilters;
+  const { action: nativeActionFilter, query: nativeSearchQuery, actorUserId: nativeActorId, targetId: nativeTargetId } = currentNativeFilters;
+  const toggleNativeIdentity = (field: NativeIdentityField, id: string) => {
+    setNativeFilters((previous) => {
+      const scoped = previous.guildId === guildId ? previous : emptyNativeFilters(guildId);
+      return { ...scoped, [field]: scoped[field] === id ? null : id };
+    });
+  };
   const scopedDiscordAudit = discordAudit?.guildId === guildId ? discordAudit : null;
   // The parent does not tag raw errors with a guild. Never render those errors verbatim.
   const nativeLoadFailed = Boolean(discordAuditError && (!discordAudit || scopedDiscordAudit));
@@ -162,11 +176,13 @@ export function ActivityView({
     return entries.filter((entry) => {
       if (nativeActionFilter === 'moderation' && !MODERATION_ACTION_TYPES.has(entry.actionType)) return false;
       if (nativeActionFilter === 'roles_channels' && !ROLE_CHANNEL_ACTION_TYPES.has(entry.actionType)) return false;
+      if (nativeActorId !== null && entry.actorUserId !== nativeActorId) return false;
+      if (nativeTargetId !== null && entry.targetId !== nativeTargetId) return false;
       return !query || [entry.actionLabel, entry.actorLabel, entry.targetId, entry.reason].some(
         (value) => value?.toLowerCase().includes(query),
       );
     });
-  }, [scopedDiscordAudit?.entries, nativeSearchQuery, nativeActionFilter]);
+  }, [scopedDiscordAudit?.entries, nativeSearchQuery, nativeActionFilter, nativeActorId, nativeTargetId]);
 
   const filterButtons: Array<{ value: FilterOption; label: string }> = [
     { value: 'all', label: 'All' },
@@ -447,6 +463,23 @@ export function ActivityView({
             </div>
           ) : null}
 
+          {!nativeLoadFailed && !loadingDiscordAudit && scopedDiscordAudit?.status === 'available' &&
+            (nativeActorId !== null || nativeTargetId !== null) ? (
+              <div role="group" aria-label="Exact Discord audit filters" className="flex flex-wrap items-center gap-2">
+                {([
+                  ['actorUserId', nativeActorId, 'Actor'],
+                  ['targetId', nativeTargetId, 'Target'],
+                ] as const).map(([field, id, label]) => id !== null ? (
+                  <Button key={field} type="button" size="sm" variant="secondary"
+                    aria-label={'Clear ' + label.toLowerCase() + ' ID filter ' + id}
+                    onClick={() => toggleNativeIdentity(field, id)}>
+                    <span className="font-mono">{label}: {id}</span>
+                    <span aria-hidden="true">&times;</span>
+                  </Button>
+                ) : null)}
+              </div>
+            ) : null}
+
           {nativeLoadFailed ? (
             <Alert variant="destructive">
               <AlertTitle>Could not load Discord audit log</AlertTitle>
@@ -495,7 +528,7 @@ export function ActivityView({
                     type="button"
                     size="sm"
                     variant="outline"
-                    onClick={() => setNativeFilters({ ...currentNativeFilters, action: 'all', query: '' })}
+                    onClick={() => setNativeFilters(emptyNativeFilters(guildId))}
                   >
                     Clear Discord filters
                   </Button>
@@ -519,7 +552,17 @@ export function ActivityView({
                       <TableCell className="pl-5 whitespace-normal">
                         <div className="font-medium text-foreground">{entry.actionLabel}</div>
                         <div className="text-[13px] text-muted-foreground wrap-anywhere">
-                          {entry.targetId ? 'Target ID: ' + entry.targetId : 'No target ID logged'}
+                          {entry.targetId ? (
+                            <>
+                              <span>Target ID: {entry.targetId}</span>{' '}
+                              <Button type="button" variant="link" size="sm" className="h-auto px-0 py-1 text-xs"
+                                aria-pressed={nativeTargetId === entry.targetId}
+                                aria-label={'Filter to target ID ' + entry.targetId}
+                                onClick={() => entry.targetId && toggleNativeIdentity('targetId', entry.targetId)}>
+                                Filter target
+                              </Button>
+                            </>
+                          ) : 'No target ID logged'}
                         </div>
                         <div className="text-[13px] text-muted-foreground wrap-anywhere">
                           {entry.reason ? 'Reason: ' + entry.reason : 'No reason logged'}
@@ -531,7 +574,17 @@ export function ActivityView({
                             </Fragment>
                           ) : null}
                       </TableCell>
-                      <TableCell className="text-sm text-foreground">{entry.actorLabel}</TableCell>
+                      <TableCell className="text-sm text-foreground whitespace-normal">
+                        <div>{entry.actorLabel}</div>
+                        {entry.actorUserId ? (
+                          <Button type="button" variant="link" size="sm" className="h-auto px-0 py-1 text-xs"
+                            aria-pressed={nativeActorId === entry.actorUserId}
+                            aria-label={'Filter to actor ID ' + entry.actorUserId}
+                            onClick={() => entry.actorUserId && toggleNativeIdentity('actorUserId', entry.actorUserId)}>
+                            Filter actor
+                          </Button>
+                        ) : null}
+                      </TableCell>
                       <TableCell>
                         <Badge variant="outline" className="font-mono text-[12px]">
                           discord_native

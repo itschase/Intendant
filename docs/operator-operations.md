@@ -32,3 +32,7 @@ See the [release record](operator-release-waves.md) for the check results and [s
 ## Compare two roles
 
 Open **Compare two roles** in Roles & Permissions and choose two roles from the loaded server. The comparison lists known direct grants unique to either role or shared by both. It is independent of role search, does not expand Administrator, and does not calculate member access, channel overwrites, or bot manageability. Previous observations are labeled and an unverified server shows no comparison. Selections do not follow you to another server. Neither selecting nor comparing roles refreshes Discord or changes any permissions.
+
+## Trace a Discord audit actor or target
+
+In **Activity → Discord native audit**, use **Filter actor** or **Filter target** on a row to match the exact Discord ID. Use both to isolate a single actor's actions on a target. This combines with the action category and search; clear either ID using its chip. Target IDs identify the exact target recorded in the [Discord audit entry](https://docs.discord.com/developers/resources/audit-log#audit-log-entry-object) (for example, the member on a role-assignment action), not every role or channel mentioned by the entry. Filters apply only to the 25 loaded entries and clear on server change. No additional Discord requests or audit records are created.
