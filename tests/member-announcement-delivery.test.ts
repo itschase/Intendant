@@ -327,4 +327,154 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     expect(posts).toEqual([]);
     expect(unexpectedDiscordCalls).toEqual([]);
   });
+
+  it('delivers joins immediately when Discord omits pending on servers without Membership Screening', async () => {
+    await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime });
+    await wake(start);
+    expect(await receipts()).toEqual([accepted('join', 1, start)]);
+    expect(posts).toEqual([
+      expect.objectContaining({ channel: welcomeChannel, content: 'join: FixtureMember1' }),
+    ]);
+  });
+
+  it('routes multiple explicitly allowlisted servers independently and fails closed on malformed scope', async () => {
+    const secondChannel = '400000000000000099';
+    const unlistedGuild = '100000000000000009';
+    const multiEnv: Env = {
+      ...env,
+      COMMUNITY_GATEWAY_GUILD_ID: undefined,
+      COMMUNITY_GATEWAY_GUILD_IDS: `${guild}, ${foreignGuild}`,
+    };
+    const multiFetcher: FetchLike = async (input, init) => {
+      const u = new URL(String(input));
+      const api = u.pathname.replace(/^\/api\/v10/, '');
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && api === '/guilds/' + foreignGuild) {
+        return Response.json({
+          id: foreignGuild, owner_id: owner, name: 'Second guild', icon: null,
+          roles: [
+            { id: foreignGuild, name: '@everyone', position: 0, permissions: '1024' },
+            { id: botRole, name: 'Bot role', position: 1, permissions: '8' },
+          ],
+        });
+      }
+      if (method === 'GET' && api === '/guilds/' + foreignGuild + '/members/' + bot) {
+        return Response.json({ user: { id: bot, username: 'fixture-bot' }, roles: [botRole] });
+      }
+      if (method === 'GET' && api === '/guilds/' + foreignGuild + '/channels') {
+        return Response.json([{ id: secondChannel, guild_id: foreignGuild, type: 0, permission_overwrites: [] }]);
+      }
+      if (method === 'POST' && api === '/channels/' + secondChannel + '/messages') {
+        const body = JSON.parse(String(init?.body)) as Omit<Post, 'channel'>;
+        posts.push({ ...body, channel: secondChannel });
+        return Response.json({ id: String(700000000000000100n + BigInt(posts.length)) });
+      }
+      return fetcher(input, init);
+    };
+
+    const foreignTemplateId = bannerInlineTemplateId(foreignGuild);
+    await db.batch([
+      db.prepare("INSERT INTO embed_templates (id,guild_id,name,category,message_mode,draft_payload_json,draft_sample_vars_json,created_by_user_id,updated_by_user_id,created_at,updated_at) VALUES (?,?,'Second announcements','announcement','classic','{}','{}',?,?,?,?)")
+        .bind(foreignTemplateId, foreignGuild, owner, owner, rootTime, rootTime),
+      db.prepare("INSERT INTO embed_template_revisions (id,guild_id,template_id,version,message_mode,payload_json,sample_vars_json,created_by_user_id,created_at) VALUES (?,?,?,1,'classic',?,?,?,?)")
+        .bind('foreign-rev', foreignGuild, foreignTemplateId, JSON.stringify(bannerPlainDraft('Second {member.name}')),
+          JSON.stringify({ __announcementMode: 'plain' }), owner, rootTime),
+      db.prepare("INSERT INTO announcement_rules (guild_id,id,name,kind,enabled,wait_for_screening,channel_id,template_id,revision_id,published_by,published_at) VALUES (?,'announcement-join','Welcome','join',1,1,?,?,?,?,?)")
+        .bind(foreignGuild, secondChannel, foreignTemplateId, 'foreign-rev', owner, start - 1),
+    ]);
+
+    const addGuildOne = normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_MEMBER_ADD', s: 1,
+      d: { guild_id: guild, user: { id: member(1), username: 'One' }, joined_at: rootTime },
+    }, 'multi-session', start)!;
+    const addGuildTwo = normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_MEMBER_ADD', s: 2,
+      d: { guild_id: foreignGuild, user: { id: member(2), username: 'Two' }, joined_at: rootTime },
+    }, 'multi-session', start)!;
+    const addUnlisted = normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_MEMBER_ADD', s: 3,
+      d: { guild_id: unlistedGuild, user: { id: member(3), username: 'Three' }, joined_at: rootTime },
+    }, 'multi-session', start)!;
+
+    await persistCommunityMemberEvent(multiEnv, addGuildOne, start, true);
+    await persistCommunityMemberEvent(multiEnv, addGuildTwo, start, true);
+    await persistCommunityMemberEvent(multiEnv, addUnlisted, start, true);
+
+    // Malformed allowlist must fail closed without dispatching or discarding events.
+    const invalidEnv: Env = { ...multiEnv, COMMUNITY_GATEWAY_GUILD_IDS: `${guild},not-a-snowflake` };
+    expect(await runAnnouncementTick(invalidEnv, multiFetcher, start)).toBe(false);
+    expect(posts).toHaveLength(0);
+
+    await runAnnouncementTick(multiEnv, multiFetcher, start);
+    expect(posts).toEqual([
+      expect.objectContaining({ channel: welcomeChannel, content: 'join: One' }),
+      expect.objectContaining({ channel: secondChannel, content: 'Second Two' }),
+    ]);
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM community_event_inbox WHERE guild_id = ?').bind(unlistedGuild).first())
+      .toEqual({ count: 0 });
+  });
+
+  it('records explicit failure codes instead of silent expiration when bot is absent or lacks Administrator', async () => {
+    await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });
+    await runAnnouncementTick(env, async (input, init) => {
+      const api = new URL(String(input)).pathname;
+      if (api.endsWith('/guilds/' + guild)) return new Response(null, { status: 404 });
+      return fetcher(input, init);
+    }, start);
+    expect(await db.prepare('SELECT status, error_code FROM announcement_deliveries WHERE guild_id = ? AND subject_id = ?')
+      .bind(guild, member(1)).first()).toEqual({ status: 'failed', error_code: 'ANNOUNCEMENT_BOT_NOT_INSTALLED' });
+
+    await frame('GUILD_MEMBER_ADD', 2, 2, start + 1, { joined_at: rootTime, pending: false });
+    await runAnnouncementTick(env, async (input, init) => {
+      const api = new URL(String(input)).pathname;
+      if (api.endsWith('/guilds/' + guild)) {
+        return Response.json({
+          id: guild, owner_id: owner, name: 'Fixture guild', icon: null,
+          roles: [
+            { id: guild, name: '@everyone', position: 0, permissions: '1024' },
+            { id: botRole, name: 'Fixture bot role', position: 1, permissions: '2048' },
+          ],
+        });
+      }
+      return fetcher(input, init);
+    }, start + 1);
+    expect(await db.prepare('SELECT status, error_code FROM announcement_deliveries WHERE guild_id = ? AND subject_id = ?')
+      .bind(guild, member(2)).first()).toEqual({ status: 'failed', error_code: 'ANNOUNCEMENT_ADMIN_REQUIRED' });
+  });
+
+  it('keeps DM delivery off by default and delivers Welcome DMs cleanly with graceful closed-DM handling', async () => {
+    const dmChannel = '400000000000000777';
+    await db.prepare("UPDATE announcement_rules SET dm_enabled = 1 WHERE guild_id = ? AND kind = 'join'").bind(guild).run();
+
+    const dmFetcher: FetchLike = async (input, init) => {
+      const u = new URL(String(input));
+      const api = u.pathname.replace(/^\/api\/v10/, '');
+      const method = init?.method ?? 'GET';
+      if (method === 'POST' && api === '/users/@me/channels') {
+        const body = JSON.parse(String(init?.body)) as { recipient_id?: string };
+        if (body.recipient_id === member(2)) return Response.json({ code: 50007 }, { status: 403 });
+        return Response.json({ id: dmChannel });
+      }
+      if (method === 'POST' && api === '/channels/' + dmChannel + '/messages') {
+        const body = JSON.parse(String(init?.body)) as Omit<Post, 'channel'>;
+        posts.push({ ...body, channel: dmChannel });
+        return Response.json({ id: String(700000000000000200n + BigInt(posts.length)) });
+      }
+      return fetcher(input, init);
+    };
+
+    await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });
+    await frame('GUILD_MEMBER_ADD', 2, 2, start + 1, { joined_at: rootTime, pending: false });
+    await runAnnouncementTick(env, dmFetcher, start + 1);
+
+    expect(posts.map((p) => p.channel)).toEqual([welcomeChannel, dmChannel, welcomeChannel]);
+    const dmRows = (await db.prepare("SELECT subject_id, status, error_code FROM announcement_deliveries WHERE guild_id = ? AND channel_id = 'dm' ORDER BY subject_id")
+      .bind(guild).all()).results;
+    expect(dmRows).toEqual([
+      { subject_id: member(1), status: 'sent', error_code: null },
+      { subject_id: member(2), status: 'failed', error_code: 'ANNOUNCEMENT_DM_CLOSED' },
+    ]);
+  });
 });
+
+

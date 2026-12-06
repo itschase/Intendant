@@ -38,7 +38,8 @@ export function AnnouncementDeliveryIssues({ guildId, fixture }: { guildId: stri
     : /^(?:gateway|socket)_close_4004$/.test(gateway?.reason ?? '') ? 'Credentials rejected'
     : /^(?:starting|connecting|receiver_retry|identify_cooldown|socket_open(?:ing)?|socket_waiting_for_.*)$/.test(gateway?.reason ?? '')
       ? 'Connecting' : 'Not verified';
-  const next = status?.dispatchBlockReason === 'outside_managed_guild' ? 'Intendant isn’t set up to post in this server yet. Turning on an announcement here won’t fix that.'
+  const next = status?.dispatchBlockReason === 'invalid_scope' ? 'The server allowlist configuration for managed announcement delivery is invalid.'
+    : status?.dispatchBlockReason === 'outside_managed_guild' ? 'Intendant isn’t set up to post in this server yet. Turning on an announcement here won’t fix that.'
     : status?.receiverConfigured === false ? 'The Discord event receiver needs to be configured. A channel webhook does not receive member events.'
     : gatewayLabel === 'Intent rejected' ? 'Check Server Members Intent in the Discord Developer Portal.'
     : gatewayLabel === 'Credentials rejected' ? 'Check the bot credentials in Intendant’s deployment.'

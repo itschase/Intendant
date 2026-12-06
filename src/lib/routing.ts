@@ -14,6 +14,7 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'activity',
   'notifications',
   'members',
+  'moderation',
   'appearance',
   'embeds',
   'announcements',
@@ -29,6 +30,7 @@ export type ActivityOutcomeFilter = 'all' | AuditOutcome;
 export type RoleFilter = 'all' | 'manageable' | 'above_bot' | 'managed' | 'elevated';
 export type NotificationsSubTab = 'inbox' | 'delivery' | 'preferences';
 export type MemberTypeFilter = 'all' | 'human' | 'bot';
+export type ModerationActionFilter = 'all' | 'warn' | 'timeout' | 'untimeout' | 'kick' | 'ban' | 'unban';
 
 export interface RouteQueryState {
   q?: string;
@@ -41,6 +43,8 @@ export interface RouteQueryState {
   unread?: boolean;
   type?: MemberTypeFilter;
   role?: string;
+  action?: ModerationActionFilter;
+  target?: string;
   page?: number;
   preview?: 'desktop' | 'mobile';
   archived?: boolean;
@@ -75,6 +79,7 @@ const VALID_ACTIVITY_OUTCOMES = new Set<string>([
 const VALID_ROLE_FILTERS = new Set<string>(['all', 'manageable', 'above_bot', 'managed', 'elevated']);
 const VALID_NOTIF_TABS = new Set<string>(['inbox', 'delivery', 'preferences']);
 const VALID_MEMBER_TYPES = new Set<string>(['all', 'human', 'bot']);
+const VALID_MODERATION_ACTIONS = new Set<string>(['all', 'warn', 'timeout', 'untimeout', 'kick', 'ban', 'unban']);
 const VALID_SOCIAL_PROVIDERS = new Set<string>(['twitch', 'youtube', 'rss', 'kick', 'github', 'bluesky']);
 
 function isSnowflake(val: string | undefined | null): val is string {
@@ -155,6 +160,17 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
       query.role = role;
     }
     if (page) query.page = page;
+  } else if (tab === 'moderation') {
+    const q = sanitizeSearchQuery(params.get('q'));
+    const action = params.get('action');
+    const target = params.get('target');
+    if (q) query.q = q;
+    if (action && VALID_MODERATION_ACTIONS.has(action) && action !== 'all') {
+      query.action = action as ModerationActionFilter;
+    }
+    if (isSnowflake(target)) {
+      query.target = target;
+    }
   } else if (tab === 'appearance') {
     const preview = params.get('preview');
     if (preview === 'mobile') {
@@ -401,6 +417,9 @@ export function buildDashboardPath(input: {
       if (q.type && q.type !== 'all') params.set('type', q.type);
       if (q.role && isSnowflake(q.role)) params.set('role', q.role);
       if (q.page && q.page > 1) params.set('page', String(q.page));
+    } else if (input.tab === 'moderation') {
+      if (q.action && q.action !== 'all') params.set('action', q.action);
+      if (q.target && isSnowflake(q.target)) params.set('target', q.target);
     } else if (input.tab === 'appearance') {
       if (q.preview === 'mobile') params.set('preview', 'mobile');
     } else if (input.tab === 'embeds') {

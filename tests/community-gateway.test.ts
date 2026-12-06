@@ -51,3 +51,14 @@ it('correlates bans in either order and requires observed screening and boost tr
   const screenedLater = { ...passed, observedAt: now + announcementFreshnessMs + 1 };
   expect(classifyAnnouncement(join, [screenedLater], screenedLater.observedAt, true)).toBe('join');
 });
+
+it('expands user, server, guild, and membercount aliases cleanly', async () => {
+  const { renderBannerMessage } = await import('../shared/announcement-design');
+  const rendered = renderBannerMessage('Hello {user.name} in {guild.name} ({membercount} members)', {
+    'member.name': 'Aster',
+    'server.name': 'Chadders',
+    'server.members': '42',
+  });
+  expect(rendered).toBe('Hello Aster in Chadders (42 members)');
+});
+

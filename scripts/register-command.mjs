@@ -39,6 +39,25 @@ const commandPayload = [
         description: 'Run a private installation and permission diagnostic for this server',
         type: 1, // SUB_COMMAND
       },
+      {
+        name: 'preview',
+        description: 'Preview a saved announcement privately without posting to any channel',
+        type: 1, // SUB_COMMAND
+        options: [
+          {
+            name: 'event',
+            description: 'Announcement event to preview',
+            type: 3, // STRING
+            required: false,
+            choices: [
+              { name: 'Welcome', value: 'join' },
+              { name: 'Goodbye', value: 'leave' },
+              { name: 'Boost', value: 'boost' },
+              { name: 'Ban', value: 'ban' },
+            ],
+          },
+        ],
+      },
     ],
   },
 ];

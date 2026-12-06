@@ -33,6 +33,10 @@ export async function enqueueSubjectAnnouncements(db: D1Database, guildId: strin
     if (!kind) continue;
     statements.push(insertDelivery(db, guildId, subjectId, results[index].event_key, event.observedAt, kind,
       kind !== 'join' || screened, immediate === null, now));
+    if (kind === 'join' || kind === 'ban') {
+      statements.push(insertDmDelivery(db, guildId, subjectId, results[index].event_key, event.observedAt, kind,
+        kind !== 'join' || screened, immediate === null, now));
+    }
   }
   let queued = 0;
   for (let offset = 0; offset < statements.length; offset += 25) {
@@ -55,3 +59,18 @@ function insertDelivery(db: D1Database, guildId: string, subjectId: string, even
     ON CONFLICT(guild_id, rule_id, event_key) DO NOTHING`)
     .bind(eventKey, subjectId, now, guildId, kind, defaultBannerRuleId(kind), observedAt, Number(screeningOnly), Number(screened));
 }
+
+function insertDmDelivery(db: D1Database, guildId: string, subjectId: string, eventKey: string, observedAt: number,
+  kind: 'join' | 'ban', screened: boolean, screeningOnly: boolean, now: number) {
+  return db.prepare(`INSERT INTO announcement_deliveries
+    (guild_id, rule_id, event_key, subject_id, channel_id, template_id, revision_id, queued_at, artwork_json)
+    SELECT r.guild_id, r.id, ?, ?, 'dm', r.template_id, r.revision_id, ?, r.artwork_json
+      FROM announcement_rules r
+      JOIN embed_templates t ON t.id = r.template_id AND t.guild_id = r.guild_id AND t.archived_at IS NULL
+      JOIN embed_template_revisions v ON v.id = r.revision_id AND v.guild_id = r.guild_id AND v.template_id = t.id
+      WHERE r.guild_id = ? AND r.kind = ? AND r.id = ? AND r.enabled = 1 AND r.dm_enabled = 1 AND r.published_at <= ?
+        AND ((r.wait_for_screening = 0 AND ? = 0) OR (r.wait_for_screening = 1 AND ? = 1))
+    ON CONFLICT(guild_id, rule_id, event_key) DO NOTHING`)
+    .bind(eventKey + ':dm', subjectId, now, guildId, kind, defaultBannerRuleId(kind), observedAt, Number(screeningOnly), Number(screened));
+}
+

@@ -1515,6 +1515,48 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { parse: [], roles: [] } });
   });
 
+  it('activates community_event_intake and wakes Gateway only when enabling a canonical announcement for a managed server', async () => {
+    const owner = await signInUser('code-user-a');
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const wakeForEnabledRule = vi.fn(async () => {});
+    const health = vi.fn(async () => ({ ready: false, reason: 'no_enabled_rules' }));
+    const receiver = { getByName: vi.fn(() => ({ health, wakeForEnabledRule })) } as unknown as Env['ANNOUNCEMENT_GATEWAY'];
+    const base = 'https://staging.example.workers.dev';
+    const ownerHeaders = {
+      Cookie: owner.sessionCookie, Origin: base, 'X-CSRF-Token': owner.csrfToken, 'Content-Type': 'application/json',
+    };
+    const channel = `${ALDER_ID.slice(0, 15)}901`;
+    const scopedEnv: Env = {
+      ...env,
+      ANNOUNCEMENT_GATEWAY: receiver,
+      COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true',
+      COMMUNITY_GATEWAY_GUILD_IDS: `${ALDER_ID},${BIRCH_ID}`,
+    };
+
+    const created = await handler.fetch(new Request(`${base}/api/guilds/${ALDER_ID}/announcements`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        defaultEvent: true, kind: 'join', name: 'Welcome', channelId: channel, enabled: false, waitForScreening: true,
+        message: { mode: 'plain', draft: { content: 'Welcome {member.name}', embeds: [], linkButtons: [], attachments: [], componentsV2: [] } },
+      }),
+    }), scopedEnv);
+    expect(created.status).toBe(201);
+    expect(await db.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(ALDER_ID).first()).toBeNull();
+    expect(wakeForEnabledRule).not.toHaveBeenCalled();
+
+    const toggled = await handler.fetch(new Request(`${base}/api/guilds/${ALDER_ID}/announcements`, {
+      method: 'PATCH',
+      headers: ownerHeaders,
+      body: JSON.stringify({ id: 'announcement-join', enabled: true, toggleOnly: true }),
+    }), scopedEnv);
+    expect(toggled.status).toBe(204);
+    expect(await db.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(ALDER_ID).first())
+      .toEqual({ enabled: 1 });
+    expect(wakeForEnabledRule).toHaveBeenCalledOnce();
+    expect(await db.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(BIRCH_ID).first()).toBeNull();
+  });
+
   it('rejects OAuth state replay, missing nonce binding, CSRF tampering, and revoked sessions', async () => {
     const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
     const sessionA = await signInUser('code-user-a');
@@ -1976,6 +2018,51 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const disabledJson = (await disabledResp.json()) as { data: { content: string } };
     expect(disabledJson.data.content).toContain('disabled');
     expect(botGuildFetchCount).toBe(0);
+
+    // /intendant preview returns an ephemeral preview of saved announcement settings with zero Discord channel writes
+    const base = 'https://staging.example.workers.dev';
+    const ownerHeaders = {
+      Cookie: sessionA.sessionCookie, Origin: base, 'X-CSRF-Token': sessionA.csrfToken, 'Content-Type': 'application/json',
+    };
+    const previewChannel = `${ALDER_ID.slice(0, 15)}901`;
+    const saved = await handler.fetch(new Request(`${base}/api/guilds/${ALDER_ID}/announcements`, {
+      method: 'POST',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        defaultEvent: true, kind: 'join', name: 'Welcome', channelId: previewChannel, enabled: false, waitForScreening: true,
+        message: { mode: 'plain', draft: { content: 'Welcome {user.name} to {guild.name}!', embeds: [], linkButtons: [], attachments: [], componentsV2: [] } },
+      }),
+    }), env);
+    expect(saved.status).toBe(201);
+
+    const previewBody = JSON.stringify({
+      id: '700000000000000003',
+      type: 2,
+      guild_id: ALDER_ID,
+      data: { name: 'intendant', options: [{ name: 'preview', type: 1, options: [{ name: 'event', value: 'join' }] }] },
+      member: {
+        permissions: String(1n << 5n),
+        user: { id: '500000000000000001', username: 'alice_alder', global_name: 'Alice' },
+      },
+    });
+    const previewSig = await signDiscordRequest(privateKey, ts, previewBody);
+    const previewResp = await handler.fetch(new Request(`${base}/interactions`, {
+      method: 'POST',
+      headers: {
+        'X-Signature-Ed25519': previewSig,
+        'X-Signature-Timestamp': ts,
+        'Content-Type': 'application/json',
+      },
+      body: previewBody,
+    }), env);
+    expect(previewResp.status).toBe(200);
+    const previewJson = (await previewResp.json()) as { type: number; data: { flags: number; content: string } };
+    expect(previewJson.type).toBe(4);
+    expect(previewJson.data.flags).toBe(64);
+    expect(previewJson.data.content).toContain('Welcome preview');
+    expect(previewJson.data.content).toContain('Welcome Alice to Alder Staging!');
+    expect(channelMessagePostCount).toBe(0);
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM announcement_deliveries').first()).toEqual({ count: 0 });
   });
 
   it('serves GET /api/install-url cleanly, gates guild-specific invites by live authority, and keeps /api/auth/login OAuth scopes separate', async () => {

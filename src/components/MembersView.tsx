@@ -86,6 +86,7 @@ interface MembersViewProps {
     channelId: string,
   ) => Promise<MemberChannelAccessResponse>;
   onSelectAudit?: (record: AuditRecord) => void;
+  onModerateMember?: (memberId: string) => void;
 }
 
 const PAGE_SIZE = 10;
@@ -193,6 +194,7 @@ export function MembersView({
   onLoadMore,
   onExplainChannelAccess,
   onSelectAudit,
+  onModerateMember,
 }: MembersViewProps) {
   const [selectedChannelId, setSelectedChannelId] = useState<string>('');
   const requestSequence = useRef(0);
@@ -729,6 +731,19 @@ export function MembersView({
                     )}
                   </div>
                 </div>
+
+                {onModerateMember && !selectedMember.isBot ? (
+                  <div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => onModerateMember(selectedMember.userId)}
+                    >
+                      Open moderation cases
+                    </Button>
+                  </div>
+                ) : null}
 
                 <Separator />
 

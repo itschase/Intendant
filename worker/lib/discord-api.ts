@@ -1758,6 +1758,53 @@ export async function createDiscordBotMessage(
   }
 }
 
+export type DmChannelResult =
+  | { ok: true; channelId: string }
+  | { ok: false; kind: 'rate_limited'; retryAfterSeconds: number; errorCode: 'DISCORD_RATE_LIMITED' }
+  | { ok: false; kind: 'closed_dm'; errorCode: 'ANNOUNCEMENT_DM_CLOSED' }
+  | { ok: false; kind: 'unavailable'; errorCode: 'DISCORD_UNAVAILABLE' };
+
+export async function createDiscordDmChannel(
+  env: Env,
+  userId: string,
+  fetcher: FetchLike = fetch,
+): Promise<DmChannelResult> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return { ok: false, kind: 'unavailable', errorCode: 'DISCORD_UNAVAILABLE' };
+  }
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/users/@me/channels`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ recipient_id: userId }),
+      signal: AbortSignal.timeout(4000),
+    });
+    if (resp.status === 429) {
+      const retryAfterSeconds = parseRetryAfterSeconds(resp.headers);
+      await resp.body?.cancel().catch(() => {});
+      return { ok: false, kind: 'rate_limited', retryAfterSeconds: retryAfterSeconds ?? 60, errorCode: 'DISCORD_RATE_LIMITED' };
+    }
+    if (resp.status === 400 || resp.status === 403 || resp.status === 404) {
+      await resp.body?.cancel().catch(() => {});
+      return { ok: false, kind: 'closed_dm', errorCode: 'ANNOUNCEMENT_DM_CLOSED' };
+    }
+    if (!resp.ok) {
+      await resp.body?.cancel().catch(() => {});
+      return { ok: false, kind: 'unavailable', errorCode: 'DISCORD_UNAVAILABLE' };
+    }
+    const data = (await resp.json().catch(() => null)) as { id?: unknown } | null;
+    if (typeof data?.id === 'string' && /^\d{17,20}$/.test(data.id)) {
+      return { ok: true, channelId: data.id };
+    }
+    return { ok: false, kind: 'unavailable', errorCode: 'DISCORD_UNAVAILABLE' };
+  } catch {
+    return { ok: false, kind: 'unavailable', errorCode: 'DISCORD_UNAVAILABLE' };
+  }
+}
+
 export async function editDiscordBotMessage(
   env: Env,
   params: {
@@ -2197,4 +2244,191 @@ export async function deleteDiscordWebhookMessage(
     return { ok: false, status: 503, error: 'Timed out deleting webhook message.' };
   }
 }
+
+export type DiscordModerationResult =
+  | { ok: true }
+  | { ok: false; status: number; code: 'BOT_UNCONFIGURED' | 'INVALID_TARGET' | 'MISSING_PERMISSIONS' | 'MEMBER_NOT_FOUND' | 'DISCORD_RATE_LIMITED' | 'DISCORD_UNAVAILABLE'; error: string; retryAfterSeconds?: number };
+
+async function executeDiscordModerationRequest(
+  env: Env,
+  params: {
+    guildId: string;
+    userId: string;
+    path: string;
+    method: 'PATCH' | 'PUT' | 'DELETE';
+    reason: string;
+    body?: Record<string, unknown>;
+    notFoundMessage: string;
+  },
+  fetcher: FetchLike = fetch,
+): Promise<DiscordModerationResult> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return {
+      ok: false,
+      status: 503,
+      code: 'BOT_UNCONFIGURED',
+      error: 'Bot token is not configured on the Worker.',
+    };
+  }
+  if (!isValidSnowflake(params.guildId) || !isValidSnowflake(params.userId)) {
+    return {
+      ok: false,
+      status: 400,
+      code: 'INVALID_TARGET',
+      error: 'Invalid Discord server or member ID.',
+    };
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+    'X-Audit-Log-Reason': encodeURIComponent(params.reason.slice(0, 480)),
+  };
+  if (params.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}${params.path}`, {
+      method: params.method,
+      headers,
+      body: params.body !== undefined ? JSON.stringify(params.body) : undefined,
+      signal: AbortSignal.timeout(5000),
+    });
+    if (resp.status === 200 || resp.status === 204) {
+      await resp.body?.cancel().catch(() => {});
+      return { ok: true };
+    }
+    if (resp.status === 429) {
+      const retryAfterSeconds = parseRetryAfterSeconds(resp.headers) ?? 60;
+      await resp.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        status: 429,
+        code: 'DISCORD_RATE_LIMITED',
+        error: `Discord rate limit reached. Try again in ${retryAfterSeconds}s.`,
+        retryAfterSeconds,
+      };
+    }
+    if (resp.status === 403) {
+      await resp.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        status: 403,
+        code: 'MISSING_PERMISSIONS',
+        error: 'Discord refused this action because the bot role lacks permission or ranks below this member.',
+      };
+    }
+    if (resp.status === 404) {
+      await resp.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        status: 404,
+        code: 'MEMBER_NOT_FOUND',
+        error: params.notFoundMessage,
+      };
+    }
+    await resp.body?.cancel().catch(() => {});
+    return {
+      ok: false,
+      status: 503,
+      code: 'DISCORD_UNAVAILABLE',
+      error: `Discord returned HTTP ${resp.status} while running this moderation action.`,
+    };
+  } catch {
+    return {
+      ok: false,
+      status: 503,
+      code: 'DISCORD_UNAVAILABLE',
+      error: 'Timed out waiting for Discord to confirm this moderation action.',
+    };
+  }
+}
+
+export async function patchDiscordGuildMemberTimeout(
+  env: Env,
+  params: {
+    guildId: string;
+    userId: string;
+    communicationDisabledUntil: string | null;
+    reason: string;
+  },
+  fetcher: FetchLike = fetch,
+): Promise<DiscordModerationResult> {
+  return executeDiscordModerationRequest(
+    env,
+    {
+      guildId: params.guildId,
+      userId: params.userId,
+      path: `/guilds/${params.guildId}/members/${params.userId}`,
+      method: 'PATCH',
+      reason: params.reason,
+      body: { communication_disabled_until: params.communicationDisabledUntil },
+      notFoundMessage: 'That member is no longer in this Discord server.',
+    },
+    fetcher,
+  );
+}
+
+export async function kickDiscordGuildMember(
+  env: Env,
+  params: { guildId: string; userId: string; reason: string },
+  fetcher: FetchLike = fetch,
+): Promise<DiscordModerationResult> {
+  return executeDiscordModerationRequest(
+    env,
+    {
+      guildId: params.guildId,
+      userId: params.userId,
+      path: `/guilds/${params.guildId}/members/${params.userId}`,
+      method: 'DELETE',
+      reason: params.reason,
+      notFoundMessage: 'That member is no longer in this Discord server.',
+    },
+    fetcher,
+  );
+}
+
+export async function banDiscordGuildMember(
+  env: Env,
+  params: { guildId: string; userId: string; deleteMessageSeconds?: number; reason: string },
+  fetcher: FetchLike = fetch,
+): Promise<DiscordModerationResult> {
+  const secs =
+    typeof params.deleteMessageSeconds === 'number' && Number.isFinite(params.deleteMessageSeconds)
+      ? Math.min(Math.max(Math.round(params.deleteMessageSeconds), 0), 604_800)
+      : 0;
+  return executeDiscordModerationRequest(
+    env,
+    {
+      guildId: params.guildId,
+      userId: params.userId,
+      path: `/guilds/${params.guildId}/bans/${params.userId}`,
+      method: 'PUT',
+      reason: params.reason,
+      body: secs > 0 ? { delete_message_seconds: secs } : {},
+      notFoundMessage: 'Discord could not find this user to ban.',
+    },
+    fetcher,
+  );
+}
+
+export async function unbanDiscordGuildMember(
+  env: Env,
+  params: { guildId: string; userId: string; reason: string },
+  fetcher: FetchLike = fetch,
+): Promise<DiscordModerationResult> {
+  return executeDiscordModerationRequest(
+    env,
+    {
+      guildId: params.guildId,
+      userId: params.userId,
+      path: `/guilds/${params.guildId}/bans/${params.userId}`,
+      method: 'DELETE',
+      reason: params.reason,
+      notFoundMessage: 'This user does not have an active Discord ban on this server.',
+    },
+    fetcher,
+  );
+}
+
 

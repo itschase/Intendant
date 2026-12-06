@@ -17,6 +17,10 @@ import {
   isValidSnowflake,
   jsonResponse,
 } from '../lib/http';
+import { bannerEvents, bannerInlineTemplateId, isBannerEvent } from '../../shared/announcement-design';
+import { announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
+import { bannerVariables } from '../../shared/announcement-profile';
+import type { EmbedMessageMode } from '../../shared/types';
 import { syncGuildIssuesFromCheck } from '../lib/issues';
 import type { Env } from '../types';
 
@@ -33,6 +37,7 @@ interface DiscordInteractionPayload {
     options?: Array<{
       name?: string;
       type?: number;
+      options?: Array<{ name?: string; value?: string }>;
     }>;
   };
   member?: {
@@ -114,10 +119,11 @@ export async function handleDiscordInteraction(
   }
 
   const commandName = payload.data?.name;
-  const subcommand = payload.data?.options?.[0]?.name;
-  if (commandName !== 'intendant' || subcommand !== 'check') {
+  const subcommandOption = payload.data?.options?.[0];
+  const subcommand = subcommandOption?.name;
+  if (commandName !== 'intendant' || (subcommand !== 'check' && subcommand !== 'preview')) {
     return ephemeralMessage(
-      'Only `/intendant check` is supported in Phase 0.',
+      'Supported commands: `/intendant check` and `/intendant preview`.',
     );
   }
 
@@ -177,7 +183,57 @@ export async function handleDiscordInteraction(
     }
 
     return ephemeralMessage(
-      'Access denied: you need Manage Server or Administrator permission to run `/intendant check`.',
+      'Access denied: you need Manage Server or Administrator permission to run `/intendant` commands.',
+    );
+  }
+
+  if (subcommand === 'preview') {
+    const rawEvent = subcommandOption?.options?.find((opt) => opt.name === 'event')?.value ?? 'join';
+    const eventKind = isBannerEvent(rawEvent) ? rawEvent : 'join';
+    const ruleId = 'announcement-' + eventKind;
+    const [guildRow, ruleRow] = await Promise.all([
+      env.DB.prepare('SELECT name FROM guilds WHERE id = ?').bind(guildId).first<{ name: string }>(),
+      env.DB.prepare(`SELECT r.name, r.enabled, r.dm_enabled, r.channel_id, r.template_id, r.artwork_json,
+          v.message_mode, v.payload_json, v.sample_vars_json
+        FROM announcement_rules r
+        JOIN embed_template_revisions v ON v.id = r.revision_id AND v.guild_id = r.guild_id AND v.template_id = r.template_id
+        WHERE r.guild_id = ? AND r.id = ?`).bind(guildId, ruleId).first<{
+          name: string; enabled: number; dm_enabled: number; channel_id: string; template_id: string; artwork_json: string | null;
+          message_mode: EmbedMessageMode; payload_json: string; sample_vars_json: string;
+        }>(),
+    ]);
+    if (!ruleRow) {
+      return ephemeralMessage(`No saved **${bannerEvents[eventKind].title}** announcement found for this server.`);
+    }
+    let previewText = '(Could not parse saved message.)';
+    try {
+      const payloadJson: unknown = JSON.parse(ruleRow.payload_json);
+      const metadata = JSON.parse(ruleRow.sample_vars_json) as { __announcementMode?: unknown };
+      const message = ruleRow.template_id === bannerInlineTemplateId(guildId) && metadata?.__announcementMode
+        ? parseAnnouncementMessage({ mode: metadata.__announcementMode, draft: payloadJson })
+        : announcementMessageFromRevision(ruleRow.message_mode, payloadJson);
+      if (message) {
+        const values = bannerVariables({
+          memberId: actorId,
+          profile: { displayName: actorLabel, username: payload.member.user?.username ?? actorLabel },
+          guildId,
+          guildName: guildRow?.name ?? 'This server',
+          kind: eventKind,
+          title: ruleRow.name,
+          at: options.nowMs ?? Date.now(),
+        });
+        const validated = validateAnnouncementMessage(message, values, Boolean(ruleRow.artwork_json));
+        previewText = validated.rendered.content?.trim()
+          || validated.rendered.embeds[0]?.title
+          || validated.rendered.embeds[0]?.description
+          || '(Rich message / Components V2 configured)';
+      }
+    } catch { /* Keep fallback notice */ }
+    const stateLabel = ruleRow.enabled === 1 ? 'On' : 'Off';
+    const dmLabel = (eventKind === 'join' || eventKind === 'ban') && ruleRow.dm_enabled === 1 ? ' · DM copy: On' : '';
+    const bannerLabel = ruleRow.artwork_json ? ' · Banner: WebP attached' : '';
+    return ephemeralMessage(
+      `**${bannerEvents[eventKind].title} preview** (${stateLabel} · <#${ruleRow.channel_id}>${dmLabel}${bannerLabel})\n\n${previewText}`,
     );
   }
 

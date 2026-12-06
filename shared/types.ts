@@ -41,6 +41,7 @@ export type NavTab =
   | 'activity'
   | 'notifications'
   | 'members'
+  | 'moderation'
   | 'appearance'
   | 'embeds'
   | 'announcements'

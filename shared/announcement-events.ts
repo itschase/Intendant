@@ -29,7 +29,7 @@ export function classifyAnnouncement(
     if ((event.replayed && !joinedAt) || (joinedAt && !withinWindow(Date.parse(joinedAt), event.observedAt))) return null;
     if (related.some((entry) => (entry.kind === 'member_leave' || entry.kind === 'ban_add') &&
       entry.observedAt >= event.observedAt)) return null;
-    if (!waitForScreening || event.member?.pending === false) return withinWindow(event.observedAt, now) ? 'join' : null;
+    if (!waitForScreening || event.member?.pending !== true) return withinWindow(event.observedAt, now) ? 'join' : null;
     if (!joinedAt) return null;
     const passed = related.some((entry) => entry.kind === 'member_update' && entry.observedAt >= event.observedAt &&
       !entry.replayed && withinWindow(entry.observedAt, now) && entry.member?.joinedAt === joinedAt && entry.member.pending === false);

@@ -4,6 +4,7 @@ import { connectGatewayWebSocket } from '../../shared/community-gateway-adapters
 import type { GatewayCheckpoint } from '../../shared/community-gateway';
 import { persistCommunityMemberEvent } from '../routes/community-ingest';
 import type { Env } from '../types';
+import { hasManagedAnnouncementConfig, isManagedAnnouncementGuild, parseManagedAnnouncementScope } from './announcement-scope';
 import { runAnnouncementTick } from './announcement-tick';
 import { createAnnouncementDispatchWake } from './announcement-dispatch-wake';
 import { createDepartureWakeScheduler } from './announcement-departure-wake';
@@ -29,6 +30,14 @@ export class AnnouncementGateway extends DurableObject<Env> {
     return { ready, reason: ready ? 'connected' : this.reason };
   }
 
+  async wakeForEnabledRule() {
+    if (!this.configured()) return;
+    if (!this.running && (this.reason === 'no_enabled_rules' || this.reason === 'starting' || this.reason === 'configuration_missing')) {
+      await this.ctx.storage.delete('retryAt');
+    }
+    await this.ensureRunning();
+  }
+
   async serviceTick() {
     if (!this.configured()) return;
     await this.ensureRunning();
@@ -37,7 +46,12 @@ export class AnnouncementGateway extends DurableObject<Env> {
   }
 
   private async ensureRunning() {
-    if (!this.configured()) { this.reason = 'configuration_missing'; return; }
+    if (!this.configured()) {
+      this.reason = hasManagedAnnouncementConfig(this.env) && !parseManagedAnnouncementScope(this.env).valid
+        ? 'configuration_invalid'
+        : 'configuration_missing';
+      return;
+    }
     if (this.running) return;
     const retryAt = await this.ctx.storage.get<number>('retryAt') ?? 0;
     if (!this.running && retryAt <= Date.now()) {
@@ -47,35 +61,41 @@ export class AnnouncementGateway extends DurableObject<Env> {
   }
 
   private configured() {
-    return Boolean(this.env.DISCORD_BOT_TOKEN && /^\d{17,20}$/.test(this.env.COMMUNITY_GATEWAY_GUILD_ID ?? '') &&
+    const scope = parseManagedAnnouncementScope(this.env);
+    return Boolean(this.env.DISCORD_BOT_TOKEN?.trim() && scope.valid && scope.guildIds.size > 0 &&
       this.env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true');
   }
 
   async alarm() {
     if (!this.configured() || this.running) return;
+    const scope = parseManagedAnnouncementScope(this.env);
+    if (!scope.valid || !scope.guildIds.size) return;
+    const scopedGuilds = [...scope.guildIds];
+    const placeholders = scopedGuilds.map(() => '?').join(',');
     this.running = true;
     this.lastAck = 0;
     this.reason = 'connecting';
     const storage = this.ctx.storage;
-    const guildId = this.env.COMMUNITY_GATEWAY_GUILD_ID!;
     const token = this.env.DISCORD_BOT_TOKEN!.trim();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), cycleMs);
     let nextDelay = 1_000;
     try {
-      // Only opt in this deployment's selected guild, and only if its owner has enabled an announcement.
+      // Opt in only explicitly allowlisted guilds that already have at least one enabled canonical rule.
       const intake = await this.env.DB.prepare(`INSERT INTO community_event_intake (guild_id, enabled)
-        SELECT guild_id, 1 FROM announcement_rules WHERE guild_id = ? AND enabled = 1
-          AND id = 'announcement-' || kind LIMIT 1
-        ON CONFLICT(guild_id) DO UPDATE SET enabled=1 WHERE enabled=0`).bind(guildId).run();
-      if (intake.meta.changes) console.info('Announcement intake enabled for scoped guild');
-      const optedIn = await this.env.DB.prepare('SELECT 1 AS ready FROM community_event_intake WHERE guild_id=? AND enabled=1')
-        .bind(guildId).first();
+        SELECT DISTINCT guild_id, 1 FROM announcement_rules WHERE guild_id IN (${placeholders}) AND enabled = 1
+          AND id = 'announcement-' || kind
+        ON CONFLICT(guild_id) DO UPDATE SET enabled=1 WHERE enabled=0`).bind(...scopedGuilds).run();
+      if (intake.meta.changes) console.info('Announcement intake enabled for scoped guild(s)');
+      const optedIn = await this.env.DB.prepare(`SELECT 1 AS ready FROM community_event_intake WHERE guild_id IN (${placeholders}) AND enabled=1 LIMIT 1`)
+        .bind(...scopedGuilds).first();
       if (!optedIn) {
         this.reason = 'no_enabled_rules';
         nextDelay = 60_000;
         return;
       }
+      // Drain any due work left across a DO restart/cycle rotation without waiting for cron.
+      this.ctx.waitUntil(this.requestDispatch());
       let hasCheckpoint = false;
       let identifyPermit = false;
       let replayMayHaveAnnouncements = false;
@@ -137,7 +157,7 @@ export class AnnouncementGateway extends DurableObject<Env> {
           hasCheckpoint = Boolean(checkpoint);
         },
         deliver: async (event, signal) => {
-          if (event.guildId !== guildId || signal.aborted) return;
+          if (!isManagedAnnouncementGuild(this.env, event.guildId) || signal.aborted) return;
           await persistCommunityMemberEvent(this.env, event, Date.now(), true);
           if (event.replayed) {
             // Only timestamped candidates can be eligible after a replay. Wait until the

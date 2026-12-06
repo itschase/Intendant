@@ -30,6 +30,7 @@ import { AutoRolesCard } from '@/components/AutoRolesCard';
 import { CommunityStatsView } from '@/components/CommunityStatsView';
 import { StatisticsChannelsView } from '@/components/StatisticsChannelsView';
 import { createCommunityStatsClient, createFixtureCommunityStatsClient } from '@/lib/community-stats-client';
+import { createFixtureModerationClient, createModerationClient } from '@/lib/moderation-client';
 import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
 import { AppearanceView } from '@/components/AppearanceView';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
@@ -39,6 +40,7 @@ import { ServerHome } from '@/components/ServerHome';
 import { EmbedStudioView } from '@/components/EmbedStudioView';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { MembersView } from '@/components/MembersView';
+import { ModerationView } from '@/components/ModerationView';
 import { NotificationsView } from '@/components/NotificationsView';
 import { OverviewView } from '@/components/OverviewView';
 import { RolesPermissionsView } from '@/components/RolesPermissionsView';
@@ -110,6 +112,7 @@ const SECTION_LABELS: Record<NavTab, string> = {
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
+  moderation: 'Moderation',
   embeds: 'Embed Studio',
   announcements: 'Announcements',
   stats: 'Stats',
@@ -169,6 +172,8 @@ export default function App({
   const [session, setSession] = useState<SessionResponse | null>(null);
   const statsClient = useMemo(() => adapter.mode === 'fixture' ? createFixtureCommunityStatsClient()
     : createCommunityStatsClient(() => session?.csrfToken ?? null), [adapter, session?.csrfToken]);
+  const moderationClient = useMemo(() => adapter.mode === 'fixture' ? createFixtureModerationClient()
+    : createModerationClient(() => session?.csrfToken ?? null), [adapter, session?.csrfToken]);
   const [serverLookupError, setServerLookupError] = useState<string | null>(null);
   const recoveredServer = useRef<string | undefined>(undefined);
   const [guilds, setGuilds] = useState<GuildSummary[]>([]);
@@ -1913,6 +1918,33 @@ export default function App({
             adapter.getMemberChannelAccess(selectedGuildId, memberId, channelId)
           }
           onSelectAudit={(record) => setSelectedAudit(record)}
+          onModerateMember={(memberId) =>
+            navigateToRoute({
+              guildId: selectedGuildId,
+              tab: 'moderation',
+              query: { target: memberId },
+            })
+          }
+        />
+      );
+    }
+
+    if (activeTab === 'moderation' && selectedGuildId) {
+      return (
+        <ModerationView
+          key={selectedGuildId}
+          guildId={selectedGuildId}
+          client={moderationClient}
+          initialActionFilter={routeQuery.action ?? 'all'}
+          initialSearchQuery={routeQuery.q ?? ''}
+          initialTargetUserId={routeQuery.target}
+          onFiltersChange={(next) =>
+            updateRouteQuery({
+              action: next.action && next.action !== 'all' ? next.action : undefined,
+              q: next.q || undefined,
+              target: next.target,
+            })
+          }
         />
       );
     }

@@ -271,7 +271,7 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
     }}>
     <Tabs className="min-w-0 gap-4" value={value.mode} onValueChange={mode=>changeMode(mode as AnnouncementMessage['mode'])} aria-label="Announcement message builder">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
-        <div><h3 className="font-semibold">Message builder</h3><p className="text-sm text-muted-foreground">Write what Intendant posts for this event. Saving does not send anything.</p></div>
+        <div><h3 className="font-semibold">Message builder</h3><p className="text-sm text-muted-foreground">Write what Intendant posts for this event.</p></div>
           <TabsList className="w-full max-w-full sm:w-fit" aria-label="Message format">
             {(Object.entries(modes) as [AnnouncementMessage['mode'],string][]).map(([id,label])=><TabsTrigger className="px-1 text-xs sm:px-2 sm:text-sm" key={id} value={id}>{label}</TabsTrigger>)}
           </TabsList>

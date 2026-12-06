@@ -166,3 +166,29 @@ it('saves different title and subtitle colors without replacing the authored tex
   const data=JSON.parse(localStorage.getItem('intendant:fixture:announcements:'+id)!);
   expect(JSON.parse(data.eventRules[0].artwork_json)).toMatchObject({titleColor:'#45B7FF',subtitleColor:'#FBBF60',title:'Hello, {member.name}'});
 });
+
+it('offers optional DM delivery only for Welcome and Ban, defaults it off, and keeps banned UI copy absent', async () => {
+  const { channel, open, id } = await setup();
+  open();
+  await tabs();
+  await waitFor(() => expect(destination()).toBeEnabled());
+  const welcomeDm = screen.getByRole('switch', { name: 'Welcome direct message' });
+  expect(welcomeDm).not.toBeChecked();
+  await choose('Destination', '#' + channel.name);
+  fireEvent.click(welcomeDm);
+  fireEvent.click(save());
+  expect(await screen.findByText('Welcome saved. No message was sent.')).toBeInTheDocument();
+
+  const saved = JSON.parse(localStorage.getItem('intendant:fixture:announcements:' + id)!);
+  expect(saved.eventRules[0].dm_enabled).toBe(1);
+
+  show('Goodbye');
+  expect(screen.queryByRole('switch', { name: /direct message/i })).not.toBeInTheDocument();
+  show('Boost');
+  expect(screen.queryByRole('switch', { name: /direct message/i })).not.toBeInTheDocument();
+  show('Ban');
+  expect(screen.getByRole('switch', { name: 'Ban direct message' })).not.toBeChecked();
+
+  expect(document.body.textContent ?? '').not.toMatch(/\bdispatcher\b|not confirmed|saving a preview does not send|ask the operator/i);
+});
+

@@ -6,6 +6,7 @@ import {
   communityClockWindowMs as clockWindow, communityInboxRetentionMs as retention,
   deriveCommunityGuildKey, verifyCommunitySignature,
 } from '../../shared/community-ingest-auth';
+import { isManagedAnnouncementGuild } from '../lib/announcement-scope';
 import { retirePersistentRolesForBan } from '../lib/persistent-role-enrollments';
 import { collectMembershipStats } from '../lib/community-stats';
 import { ingestActivityMinute, validActivityMinute, type ActivityMinute } from '../lib/stats-activity';
@@ -82,10 +83,10 @@ export async function handleCommunityIngest(request: Request, env: Env, now = Da
   return new Response(null, { status: 204 });
 }
 
-/** Internal Gateway callers are already bound to one approved guild. */
+/** Internal Gateway callers are already bound to explicitly allowed guilds. */
 export async function persistCommunityMemberEvent(env: Env, event: CommunityEvent, now: number, announcementOnly = false): Promise<void> {
   const guild = event.guildId;
-  if (announcementOnly && guild !== env.COMMUNITY_GATEWAY_GUILD_ID) return;
+  if (announcementOnly && !isManagedAnnouncementGuild(env, guild)) return;
   // Persist only the validated member fields. This inbox never issues Discord writes.
   const member = event.member || event.profile || event.replayed ? {
     profile: event.profile,

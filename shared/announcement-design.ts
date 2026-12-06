@@ -153,7 +153,10 @@ export const parseBannerTypography = (value: unknown) => fields(value,bannerText
 
 export const bannerVariableAliases:Readonly<Record<string,string>> = {
   user:'member.mention', 'user.mention':'member.mention', 'user.username':'member.username', 'user.id':'member.id',
-  membercount:'server.members','membercount.ordinal':'server.members.ordinal',
+  'user.name':'member.name', 'user.displayname':'member.name',
+  member:'member.mention', server:'server.name',
+  'guild.name':'server.name', 'guild.id':'server.id', 'guild.members':'server.members', 'guild.boosts':'server.boosts',
+  membercount:'server.members', 'membercount.count':'server.members', 'membercount.ordinal':'server.members.ordinal',
 };
 
 export function renderBannerMessage(raw:string, values:Record<string,string>) {

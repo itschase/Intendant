@@ -15,6 +15,7 @@ import { handleAnnouncements } from './routes/announcements';
 import { runAnnouncementTick } from './lib/announcement-tick';
 import type { FetchLike } from './lib/discord-api';
 import { errorResponse } from './lib/http';
+import { handleModeration } from './routes/moderation';
 import { runScheduledTasks } from './lib/social-providers';
 import {
   handleAuthCallback,
@@ -274,6 +275,23 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const memberAccessMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/members\/([^/]+)\/access$/);
       if (memberAccessMatch && request.method === 'GET') {
         return handleGetMemberChannelAccess(request, env, memberAccessMatch[1], decodeURIComponent(memberAccessMatch[2]), fetcher);
+      }
+
+      const modWorkspaceMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/moderation$/);
+      if (modWorkspaceMatch && request.method === 'GET') {
+        return handleModeration(request, env, modWorkspaceMatch[1], null, null, fetcher, deps.nowMs);
+      }
+      const modSettingsMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/moderation\/settings$/);
+      if (modSettingsMatch && request.method === 'PATCH') {
+        return handleModeration(request, env, modSettingsMatch[1], null, 'settings', fetcher, deps.nowMs);
+      }
+      const modCasesMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/moderation\/cases$/);
+      if (modCasesMatch && request.method === 'POST') {
+        return handleModeration(request, env, modCasesMatch[1], null, 'cases', fetcher, deps.nowMs);
+      }
+      const modRevokeMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/moderation\/cases\/([^/]+)\/revoke$/);
+      if (modRevokeMatch && request.method === 'POST') {
+        return handleModeration(request, env, modRevokeMatch[1], decodeURIComponent(modRevokeMatch[2]), 'revoke', fetcher, deps.nowMs);
       }
 
       const appearanceMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/appearance$/);

@@ -28,7 +28,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { IconBan, IconBolt, IconDoorEnter, IconDoorExit } from '@tabler/icons-react';
 
-type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null; disabled_artwork?: AnnouncementArtworkSettings | null };
+type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; dm_enabled?: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null; disabled_artwork?: AnnouncementArtworkSettings | null };
 type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number; attempted_at?: number | null; attempt_count?: number; next_attempt_at?: number };
 type Workspace = AnnouncementDeliveryStatus & { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; moreDeliveries?: boolean };
 type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channelsStatus'|'channelsNote'> & {
@@ -46,7 +46,7 @@ function stopForWriteAccess(status: number, code: string | undefined, onAccessDe
   if (status === 401) onAccessDenied(401);
   if (status === 403 && (code === 'OWNER_REQUIRED' || code === 'GUILD_ACCESS_DENIED')) onAccessDenied(403);
 }
-type Draft = { enabled: boolean; channelId: string; message: AnnouncementMessage; artwork: boolean; design: AnnouncementArtworkSettings };
+type Draft = { enabled: boolean; channelId: string; dmEnabled: boolean; message: AnnouncementMessage; artwork: boolean; design: AnnouncementArtworkSettings };
 const empty: Workspace = { eventRules: [], recentDeliveries: [], intakeEnabled: false, dispatchEnabled: false };
 const eventInfo = {
   join: { icon: IconDoorEnter, label: 'Welcome', description: 'Greet a member when they join the server.' },
@@ -69,8 +69,8 @@ function deliveryEvent(ruleId: string): BannerEvent | null {
 }
 type DeliveryOutcome = { filter: Exclude<HistoryFilter,'all'>; label:string; detail:string; messageId?:string };
 const deliveryOutcomes: Record<string, DeliveryOutcome> = {
-  pending: { filter:'processing', label: 'Queued', detail: 'Waiting for the dispatcher. Discord has not confirmed a message.' },
-  sending: { filter:'processing', label: 'Sending', detail: 'The dispatcher is attempting delivery. Discord has not confirmed a message.' },
+  pending: { filter:'processing', label: 'Queued', detail: 'Queued to send. Waiting for Discord confirmation.' },
+  sending: { filter:'processing', label: 'Sending', detail: 'Attempting delivery to Discord. Waiting for message ID.' },
   sent: { filter:'sent', label: 'Sent', detail: 'Discord accepted this message.' },
   failed: { filter:'attention', label: 'Failed', detail: 'Delivery failed. Check the reason below.' },
   cancelled: { filter:'cancelled', label: 'Cancelled', detail: 'This queued delivery was stopped before a post was confirmed.' },
@@ -208,8 +208,11 @@ const deliveryReasons: Record<string, string> = {
   ANNOUNCEMENT_OWNER_CHANGED: 'The current server owner must review and save these settings before future events can post.',
   ANNOUNCEMENT_CHANNEL_UNAVAILABLE: 'The saved channel is no longer an available text or announcement channel. Choose another destination and save the settings.',
   ANNOUNCEMENT_BAN_CHANNEL_NOT_PRIVATE: 'The saved Ban channel does not explicitly deny View Channel to @everyone. Choose a private moderation channel or restore its privacy, then review and save the settings.',
+  ANNOUNCEMENT_BOT_NOT_INSTALLED: 'Intendant is not currently installed in this server. Invite Intendant with Administrator permissions and recheck Setup.',
+  ANNOUNCEMENT_ADMIN_REQUIRED: 'Intendant is missing the Administrator permission in Discord. Restore Administrator for Intendant and recheck Setup.',
   ANNOUNCEMENT_CHANNEL_CANNOT_SEND: 'Intendant could not post to the saved channel. Check View Channel and Send Messages, or choose another destination.',
   ANNOUNCEMENT_CHANNEL_CANNOT_ATTACH: 'Intendant could not attach the banner in the saved channel. Check Attach Files or choose another destination.',
+  ANNOUNCEMENT_DM_CLOSED: 'The member does not accept direct messages from this server.',
   INVALID_OR_UNSUPPORTED_MESSAGE: 'The saved message could not be prepared.',
   ARTWORK_RENDER_FAILED: 'The banner could not be rendered or a required image was unavailable.',
 };
@@ -239,7 +242,9 @@ function fromSaved(kind: BannerEvent, saved?: SavedEvent): Draft {
   let design: AnnouncementArtworkSettings | null = null;
   try { if (saved?.artwork_json) design = parseAnnouncementArtwork(JSON.parse(saved.artwork_json)); } catch { /* Invalid historical image. */ }
   const message = saved?.message ?? defaultAnnouncementMessage(kind);
-  return { enabled: Boolean(saved?.enabled), channelId: saved?.channel_id ?? '', artwork: saved ? Boolean(design) : false,
+  return { enabled: Boolean(saved?.enabled), channelId: saved?.channel_id ?? '',
+    dmEnabled: Boolean(saved?.dm_enabled) && (kind === 'join' || kind === 'ban'),
+    artwork: saved ? Boolean(design) : false,
     design: design ?? saved?.disabled_artwork ?? newDesign, message: saved?.inline_message != null && !saved.message ? {...message,draft:{...message.draft,content:saved.inline_message}} : message };
 }
 
@@ -479,7 +484,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const messageIssue = announcementComposerIssue(preview,artwork);
   const channelIssue = !channel ? 'Choose a Discord channel.' : artwork && !channel.botCanAttach ? 'Intendant cannot attach images in this channel.' :
     preview.rendered.embeds.length && !channel.botCanEmbed ? 'Intendant cannot send embeds in this channel.' : '';
-  const disableOnly = Boolean(saved?.enabled && !draft.enabled && channelId === baseline.channelId && artwork === baseline.artwork &&
+  const disableOnly = Boolean(saved?.enabled && !draft.enabled && channelId === baseline.channelId && draft.dmEnabled === baseline.dmEnabled && artwork === baseline.artwork &&
     JSON.stringify(message) === JSON.stringify(baseline.message) && JSON.stringify(artworkDraft) === JSON.stringify(baseline.design));
   const canSave = Boolean(workspace && dirty && !working && (disableOnly || (!channelIssue && !messageIssue && (!artwork || artworkSettings))));
   const checkingDestinations=!resources&&!channelError;
@@ -577,8 +582,9 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     if (!canSave) return;
     setWorking(true); setNotice(''); setSaveError('');
     try {
+      const dmEnabled = (kind === 'join' || kind === 'ban') && draft.dmEnabled;
       const input={name,kind,channelId,message,defaultEvent:true,enabled:draft.enabled,waitForScreening:saved?.wait_for_screening===1,
-        artwork:artwork?artworkSettings:null, disabledArtwork:!artwork?artworkSettings:null};
+        dmEnabled, artwork:artwork?artworkSettings:null, disabledArtwork:!artwork?artworkSettings:null};
       const id=saved?.id??defaultBannerRuleId(kind);
       if(adapter.mode!=='fixture'){
         const session=await adapter.getSession();
@@ -592,7 +598,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         }
       }
       const row:SavedEvent=disableOnly&&saved?{...saved,enabled:0}:{id,name,kind,enabled:Number(input.enabled),channel_id:channelId,
-        wait_for_screening:Number(input.waitForScreening), message, artwork_json:input.artwork?JSON.stringify(input.artwork):null,disabled_artwork:input.disabledArtwork};
+        wait_for_screening:Number(input.waitForScreening), dm_enabled:Number(dmEnabled), message, artwork_json:input.artwork?JSON.stringify(input.artwork):null,disabled_artwork:input.disabledArtwork};
       const next={...workspace??empty,eventRules:[row,...(workspace?.eventRules??[]).filter(item=>item.kind!==kind)]};
       if(adapter.mode==='fixture')localStorage.setItem(storageKey,JSON.stringify(next));
       setWorkspace(next);
@@ -669,6 +675,15 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               ...destinations.map(c=>({value:c.id,label:'#'+c.name}))]}/>
           {resources && resources.channelsStatus!=='available' && <p className="text-xs text-muted-foreground">{resources.channelsNote || 'Discord channels are not available.'}</p>}
           {kind==='ban' && <p className="text-xs text-muted-foreground">Choose a private moderation channel that hides messages from @everyone.</p>}
+          {(kind==='join' || kind==='ban') && <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
+            <div>
+              <p className="text-sm font-medium">Also send in direct message</p>
+              <p className="text-xs text-muted-foreground">Optional. Sends a private copy when the member allows server DMs.</p>
+            </div>
+            <Switch className="rounded-full [&_[data-slot=switch-thumb]]:rounded-full [&_[data-slot=switch-thumb]]:data-[state=checked]:translate-x-3"
+              aria-label={eventInfo[kind].label+' direct message'} checked={draft.dmEnabled} disabled={working}
+              onCheckedChange={checked=>update({dmEnabled:checked})}/>
+          </div>}
           {dirty && <DraftPreflight label={draftLabel} details={draftSteps}
             setupPath={adapter.mode!=='fixture' && !disableOnly && (draft.enabled||dirty) && resources?.channelsStatus==='not_installed'
               ? buildDashboardPath({guildId,tab:'setup'}) : undefined}/>}
@@ -927,7 +942,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         const messageUrl=confirmedDiscordMessageUrl(guildId,d.channel_id,outcome);
         return <div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
           <p className="font-medium">{label} · {outcome.label}</p>
-          <p className="text-xs text-muted-foreground">{channelName?'#'+channelName:'Channel '+d.channel_id} · Queued {new Date(d.queued_at).toLocaleString('en-US')}</p>
+          <p className="text-xs text-muted-foreground">{d.channel_id==='dm'?'Direct message':channelName?'#'+channelName:'Channel '+d.channel_id} · Queued {new Date(d.queued_at).toLocaleString('en-US')}</p>
           {d.attempted_at!=null && <p className="text-xs text-muted-foreground">Last attempt {new Date(d.attempted_at).toLocaleString('en-US')}{d.attempt_count ? ' · '+d.attempt_count+' '+(d.attempt_count===1?'attempt':'attempts') : ''}</p>}
           <p className="text-xs text-muted-foreground">{outcome.detail}{reason?' '+reason:''}</p>
           <DeliveryRetryDeadline delivery={d} />
@@ -937,7 +952,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       }) : history.length>0 && (historyFilter!=='all' || historyEvent!=='all') ? <div className="flex flex-wrap items-center gap-2">
         <p className="text-sm text-muted-foreground">No deliveries match this filter on this page.</p>
         <Button size="sm" variant="outline" type="button" onClick={()=>{setHistoryFilter('all');setHistoryEvent('all');allHistoryButton.current?.focus();}}>Clear filter</Button>
-      </div> : <p className="text-sm text-muted-foreground">No delivery entries on this page. Saving and previewing do not create a receipt.</p>}
+      </div> : <p className="text-sm text-muted-foreground">No delivery entries on this page.</p>}
       {(historyPage>0||workspace.moreDeliveries)&&<nav aria-label="Delivery history pagination" className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" size="sm" disabled={paging||historyPage===0} onClick={()=>setHistoryPaging(previous=>({...previous,page:previous.page-1}))}>Previous</Button>
         <span className="text-xs tabular-nums">Page {loadedHistoryPage+1}{loadedHistoryPage!==historyPage ?
@@ -952,8 +967,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               <p className="font-medium">{eventEvidenceLabel}: {currentEventDelivery?.outcome.label??'No matching delivery recorded'}</p>
               <p className="text-muted-foreground">{currentEventDelivery?.outcome.detail??'An empty page does not show whether Discord sent an event.'}</p>
               {recordedChannelId && <p className="text-muted-foreground wrap-anywhere">
-                Recorded destination: {recordedChannel?'#'+recordedChannel:'Channel '+recordedChannelId}.
-                {recordedSavedChannel && recordedSavedChannel!==recordedChannelId ? ' The current saved destination is different.' : ''}
+                Recorded destination: {recordedChannelId==='dm'?'Direct message':recordedChannel?'#'+recordedChannel:'Channel '+recordedChannelId}.
+                {recordedChannelId!=='dm' && recordedSavedChannel && recordedSavedChannel!==recordedChannelId ? ' The current saved destination is different.' : ''}
               </p>}
               {recordedQueuedAt && <p className="text-muted-foreground">
                 Queued <time dateTime={recordedQueuedAt.toISOString()}>{recordedQueuedAt.toLocaleString('en-US')}</time>
