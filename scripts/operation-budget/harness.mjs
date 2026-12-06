@@ -62,6 +62,7 @@ export async function replay(events, {
   clock = new DeterministicClock(),
   adapter = new FakeAdapter({ clock }),
   maxOperations = 100,
+  until = null,
 } = {}) {
   const status = new Map();
   const counts = {
@@ -114,6 +115,10 @@ export async function replay(events, {
     }
   }
 
+  if (until !== null) {
+    clock.advanceTo(until);
+  }
+
   const allIds = new Set(events.map(e => e.id));
   for (const id of allIds) {
     if (status.get(id) !== 'applied') {
@@ -121,7 +126,7 @@ export async function replay(events, {
     }
   }
 
-  // Modeled estimates based on Cloudflare Workers/DO pricing:
+  // Modeled estimates based on Cloudflare Workers/DO pricing assumptions:
   // $0.15/1M requests + $12.50/1M GB-s (DOs metered at 128MB baseline).
   // 50ms at 128MB = 0.0064 GB-s per request.
   const requestCost = (counts.requests / 1_000_000) * 0.15;
@@ -135,6 +140,8 @@ export function scenarioEvents(name) {
   switch (name) {
     case 'idle':
       return [{ id: 'idle-1', at: 0 }, { id: 'idle-2', at: 60_000 }];
+    case 'idle-gap':
+      return [];
     case 'burst':
       return Array.from({ length: 8 }, (_, index) => ({ id: `burst-${index + 1}`, at: index }));
     case 'duplicates':
@@ -167,8 +174,9 @@ export async function runScenario(name, options = {}) {
     clock,
     adapter,
     maxOperations: options.maxOperations ?? 100,
+    until: options.until ?? (name === 'idle-gap' ? 3600_000 : null),
   });
   return { scenario: name, ...result };
 }
 
-export const scenarioNames = ['idle', 'burst', 'duplicates', 'outage-recovery'];
+export const scenarioNames = ['idle', 'idle-gap', 'burst', 'duplicates', 'outage-recovery'];

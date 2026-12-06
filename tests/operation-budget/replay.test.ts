@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   DeterministicClock,
   FakeAdapter,
@@ -7,12 +10,38 @@ import {
   runScenario,
 } from '../../scripts/operation-budget/harness.mjs';
 
+const cliPath = join(dirname(fileURLToPath(import.meta.url)), '../../scripts/operation-budget/replay.mjs');
+
 describe('offline operation-budget replay', () => {
   it('replays idle work with deterministic timestamps', async () => {
     const report = await runScenario('idle');
     expect(report.counts).toMatchObject({ scheduled: 2, requests: 2, applied: 2, duplicates: 0 });
     expect(report.now).toBe(60_000);
     expect(report.counts.cfDurationMs).toBe(100);
+  });
+
+  it('keeps a pure idle gap silent with zero modeled work', async () => {
+    const clock = new DeterministicClock();
+    const adapter = new FakeAdapter({ clock });
+    // Pure elapsed time with no events scheduled.
+    const report = await replay([], { clock, adapter, until: 3600_000 });
+    expect(report.now).toBe(3600_000);
+    expect(adapter.calls).toHaveLength(0);
+    expect(report.counts).toMatchObject({
+      scheduled: 0,
+      requests: 0,
+      applied: 0,
+      modeledRows: 0,
+      cfDurationMs: 0,
+      retries: 0,
+      backlog: 0,
+      duplicates: 0,
+      modeledEstimateUsd: 0,
+    });
+    // Scheduled polling comparator stays explicitly separate from the idle gap.
+    const polling = await runScenario('idle');
+    expect(polling.counts.requests).toBe(2);
+    expect(polling.counts.cfDurationMs).toBeGreaterThan(0);
   });
 
   it('rate-limits a burst without live calls', async () => {
@@ -62,5 +91,27 @@ describe('offline operation-budget replay', () => {
     // all fail
     expect(report.counts.applied).toBe(0);
     expect(report.counts.backlog).toBe(2); // retry-1 and new-1
+  });
+
+  it('emits valid JSON only when --json is set', () => {
+    const stdout = execFileSync(process.execPath, [cliPath, '--json'], { encoding: 'utf8' });
+    const parsed = JSON.parse(stdout);
+    expect(Array.isArray(parsed)).toBe(true);
+    expect(parsed).toHaveLength(5);
+    for (const entry of parsed) {
+      expect(entry).toHaveProperty('scenario');
+      expect(entry).toHaveProperty('counts');
+    }
+  });
+
+  it('exits nonzero when maxOperations is deliberately exceeded', () => {
+    try {
+      execFileSync(process.execPath, [cliPath, '--json', '--max-operations=1', 'burst'], { encoding: 'utf8' });
+      expect.fail('Should have exited with nonzero status');
+    } catch (error: any) {
+      expect(error.status).toBe(1);
+      const parsed = JSON.parse(error.stdout);
+      expect(parsed.error).toMatch(/operation budget exceeded: 1/);
+    }
   });
 });
