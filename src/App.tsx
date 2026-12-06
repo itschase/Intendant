@@ -25,7 +25,6 @@ import type {
   SocialWorkspaceResponse,
 } from '../shared/types';
 import { ActivityView } from '@/components/ActivityView';
-import { AnnouncementsView } from '@/components/AnnouncementsView';
 import { AutoRolesCard } from '@/components/AutoRolesCard';
 import { CommunityStatsView } from '@/components/CommunityStatsView';
 import { StatisticsChannelsView } from '@/components/StatisticsChannelsView';
@@ -1821,8 +1820,10 @@ export default function App({
     }
 
     if (activeTab === 'announcements' && selectedGuildId) {
-      return <AnnouncementsView key={selectedGuildId} guildId={selectedGuildId} adapter={adapter}
-        owner={guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.reason === 'owner'} />;
+      return <Suspense fallback={<DashboardLoadingSkeleton />}>
+        <AnnouncementsView key={selectedGuildId} guildId={selectedGuildId} adapter={adapter}
+          owner={guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.reason === 'owner'} />
+      </Suspense>;
     }
 
     if (activeTab === 'embeds' && selectedGuildId) {

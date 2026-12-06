@@ -3,7 +3,7 @@
 ## Two different workflows
 
 - **Embed Studio** is the manual publishing workspace. An authorized operator builds a message, chooses a Discord channel, and sends it. Existing templates, publishing and history are unchanged.
-- **Announcements** is for automatic member events. Welcome, Goodbye, Boost, and Ban are four tabs in one page, with one on/off switch, one Discord channel, an inline message editor, and an optional banner per event. No rule name, conditions, or published manual template is required. Changes stay in their own event tab until saved, and switching tabs preserves unfinished edits. Saving and previews do not post to Discord.
+- **Announcements** is for automatic member events. Welcome, Goodbye, Boost, and Ban are four tabs in one page, with one on/off switch, one Discord channel, an inline message editor, and an optional banner per event. No rule name, conditions, or published manual template is required. Turn the banner off without losing its design. Changes stay in their own event tab until saved, and switching tabs preserves unfinished edits. Saving and previews do not post to Discord.
 
 ## Workflow review
 

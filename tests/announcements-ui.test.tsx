@@ -94,6 +94,9 @@ it('copies artwork without overwriting the destination, message, or enable state
   fireEvent.change(screen.getByLabelText('Canvas preset'),{target:{value:'560x560'}});
   fireEvent.click(save());
   expect(await screen.findByText('Welcome saved. No message was sent.')).toBeInTheDocument();
+  fireEvent.click(banner());
+  fireEvent.click(save());
+  expect(await screen.findByText('Welcome saved. No message was sent.')).toBeInTheDocument();
   show('Boost');
   fireEvent.change(text(),{target:{value:'Thanks for your support!'}});
   fireEvent.click(banner());

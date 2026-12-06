@@ -811,9 +811,10 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const v2={mode:'components_v2',draft:{...fields,content:'',embeds:[],componentsV2:[
       {id:'nested',type:'container',blocks:[{id:'title',type:'text_display',content:'Welcome {member.mention}'}]},
     ]}};
-    const updated=await send('PATCH',{...setup,id:'announcement-join',enabled:false,message:v2});
+    const pausedBanner={width:560,height:560,layout:'left',background:'#222222',foreground:'#ffffff',accent:'#637d99',canvasRadius:24};
+    const updated=await send('PATCH',{...setup,id:'announcement-join',enabled:false,message:v2,disabledArtwork:pausedBanner});
     expect(updated.status).toBe(200);
-    expect(await (await send('GET')).json()).toMatchObject({eventRules:[{id:'announcement-join',enabled:0,message:v2}]});
+    expect(await (await send('GET')).json()).toMatchObject({eventRules:[{id:'announcement-join',enabled:0,message:v2,artwork_json:null,disabled_artwork:pausedBanner}]});
     expect((await db.prepare('SELECT template_id,message_mode FROM embed_template_revisions ORDER BY version').all()).results)
       .toEqual([{template_id:'alert_tpl_announcement_'+ALDER_ID,message_mode:'classic'},
         {template_id:'alert_tpl_announcement_'+ALDER_ID,message_mode:'components_v2'}]);
@@ -916,7 +917,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const channel = `${ALDER_ID.slice(0, 15)}901`;
     await db.prepare(`INSERT INTO announcement_rules
       (guild_id,id,name,kind,enabled,channel_id,template_id,revision_id,published_by,published_at,artwork_json)
-      VALUES (?,'welcome','Welcome','join',1,?,?,?,?,?,?)`)
+      VALUES (?,'announcement-join','Welcome','join',1,?,?,?,?,?,?)`)
       .bind(ALDER_ID, channel, revision.template_id, revision.id, '500000000000000001', nowMs - 1,
         JSON.stringify({ width: 320, height: 180, layout: 'left', background: '#20232b', foreground: '#f6f7fb', accent: '#3f5678' })).run();
 

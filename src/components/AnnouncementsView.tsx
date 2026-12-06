@@ -18,7 +18,7 @@ import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { IconBan, IconBolt, IconDoorEnter, IconDoorExit } from '@tabler/icons-react';
 
-type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null };
+type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null; disabled_artwork?: AnnouncementArtworkSettings | null };
 type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number };
 type Workspace = { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; intakeEnabled: boolean; dispatchEnabled: boolean; moreDeliveries?: boolean };
 type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channelsStatus'|'channelsNote'> & {
@@ -41,7 +41,7 @@ function fromSaved(kind: BannerEvent, saved?: SavedEvent): Draft {
   try { if (saved?.artwork_json) design = parseAnnouncementArtwork(JSON.parse(saved.artwork_json)); } catch { /* Invalid historical image. */ }
   const message = saved?.message ?? defaultAnnouncementMessage(kind);
   return { enabled: Boolean(saved?.enabled), channelId: saved?.channel_id ?? '', artwork: saved ? Boolean(design) : false,
-    design: design ?? newDesign, message: saved?.inline_message != null && !saved.message ? {...message,draft:{...message.draft,content:saved.inline_message}} : message };
+    design: design ?? saved?.disabled_artwork ?? newDesign, message: saved?.inline_message != null && !saved.message ? {...message,draft:{...message.draft,content:saved.inline_message}} : message };
 }
 
 export function AnnouncementsView({ guildId, adapter, owner }: Props) {
@@ -174,7 +174,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const destinations=kind==='ban'?channels.filter(c=>c.privateForEveryone!==false):channels;
   const channel = destinations.find(c => c.id === channelId);
   const preview = validateAnnouncementMessage(message,sampleVariables.values,artwork);
-  const copySources=(Object.keys(eventInfo) as BannerEvent[]).filter(key=>key!==kind && workspace?.eventRules?.some(row=>row.kind===key && row.artwork_json));
+  const copySources=(Object.keys(eventInfo) as BannerEvent[]).filter(key=>key!==kind && workspace?.eventRules?.some(row=>row.kind===key && (row.artwork_json || row.disabled_artwork)));
   const messageIssue = announcementComposerIssue(preview,artwork);
   const channelIssue = !channel ? 'Choose a Discord channel.' : artwork && !channel.botCanAttach ? 'Intendant cannot attach images in this channel.' :
     preview.rendered.embeds.length && !channel.botCanEmbed ? 'Intendant cannot send embeds in this channel.' : '';
@@ -214,7 +214,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     setWorking(true); setNotice(''); setSaveError('');
     try {
       const input={name,kind,channelId,message,defaultEvent:true,enabled:draft.enabled,waitForScreening:saved?.wait_for_screening===1,
-        artwork:artwork?artworkSettings:null};
+        artwork:artwork?artworkSettings:null, disabledArtwork:!artwork?artworkSettings:null};
       const id=saved?.id??defaultBannerRuleId(kind);
       if(adapter.mode!=='fixture'){
         const session=await adapter.getSession();
@@ -224,7 +224,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         if(!response.ok){const data=await response.json().catch(()=>({})) as {error?:string;message?:string};throw new Error(data.message??data.error??'Could not save ('+response.status+').');}
       }
       const row:SavedEvent=disableOnly&&saved?{...saved,enabled:0}:{id,name,kind,enabled:Number(input.enabled),channel_id:channelId,
-        wait_for_screening:Number(input.waitForScreening), message, artwork_json:input.artwork?JSON.stringify(input.artwork):null};
+        wait_for_screening:Number(input.waitForScreening), message, artwork_json:input.artwork?JSON.stringify(input.artwork):null,disabled_artwork:input.disabledArtwork};
       const next={...workspace??empty,eventRules:[row,...(workspace?.eventRules??[]).filter(item=>item.kind!==kind)]};
       if(adapter.mode==='fixture')localStorage.setItem(storageKey,JSON.stringify(next));
       setWorkspace(next);
@@ -291,7 +291,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
             </select>
           </label>
           <label className="grid gap-1.5 text-xs font-medium">Reuse a saved design
-            <select value="" className={fields} disabled={!copySources.length} onChange={e=>{const source=e.target.value; if(!isBannerEvent(source))return; const savedDesign=fromSaved(source,workspace.eventRules?.find(row=>row.kind===source)); if(savedDesign.artwork) { setArtHistory(hist=>({...hist,[kind]:{undo:[...undo.slice(-39),artworkDraft],redo:[]}})); update({design:savedDesign.design}); }}}>
+            <select value="" className={fields} disabled={!copySources.length} onChange={e=>{const source=e.target.value; if(!isBannerEvent(source))return; const savedDesign=fromSaved(source,workspace.eventRules?.find(row=>row.kind===source)); setArtHistory(hist=>({...hist,[kind]:{undo:[...undo.slice(-39),artworkDraft],redo:[]}})); update({design:savedDesign.design});}}>
               <option value="">{copySources.length?'Copy banner style from…':'No other saved banners'}</option>
               {copySources.map(event=><option key={event} value={event}>{eventInfo[event].label}</option>)}
             </select>

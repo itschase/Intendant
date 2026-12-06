@@ -59,11 +59,14 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const eventSettings = eventRules.results.map(({saved_mode,saved_payload,saved_vars,...rule})=>{
       try {
         const payload:unknown = JSON.parse(String(saved_payload));
-        const savedMode:unknown = JSON.parse(String(saved_vars))?.__announcementMode;
+        const metadata = JSON.parse(String(saved_vars));
+        const savedMode:unknown = metadata?.__announcementMode;
         const message = rule.template_id===bannerInlineTemplateId(guildId) && savedMode
           ? parseAnnouncementMessage({mode:savedMode,draft:payload})
           : announcementMessageFromRevision(saved_mode as EmbedMessageMode,payload);
-        return {...rule,message};
+        const disabled_artwork = rule.template_id===bannerInlineTemplateId(guildId) && !rule.artwork_json
+          ? parseAnnouncementArtwork(metadata?.__disabledArtwork) : null;
+        return {...rule,message,disabled_artwork};
       } catch { return {...rule,message:null}; }
     });
     const legacyRows = rules.results.slice(0,20).map(({saved_mode,saved_payload,saved_vars,...row})=>{
@@ -146,7 +149,10 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
   const templateId=message?bannerInlineTemplateId(guildId):data.templateId;
   const revisionId=message?crypto.randomUUID():data.revisionId;
   const artwork = data.artwork == null ? null : parseAnnouncementArtwork(data.artwork);
-  if (data.artwork != null && !artwork) return errorResponse(400, 'Invalid announcement artwork.', 'INVALID_ARTWORK');
+  const disabledArtwork = message && !artwork && data.disabledArtwork != null ? parseAnnouncementArtwork(data.disabledArtwork) : null;
+  if ((data.artwork != null && !artwork) || (message && !artwork && data.disabledArtwork != null && !disabledArtwork)) {
+    return errorResponse(400, 'Invalid announcement artwork.', 'INVALID_ARTWORK');
+  }
   const name = typeof data.name === 'string' ? data.name.trim() : '';
   if (!name || name.length > 100 || !isBannerEvent(kind) ||
       typeof channelId !== 'string' || !isValidSnowflake(channelId) || typeof templateId !== 'string' || typeof revisionId !== 'string') {
@@ -199,7 +205,7 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     inlineStatements.push(env.DB.prepare(`INSERT INTO embed_template_revisions
       (id,guild_id,template_id,version,message_mode,payload_json,sample_vars_json,created_by_user_id,created_at)
       SELECT ?,?,?,COALESCE(MAX(version),0)+1,?,?,?,?,? FROM embed_template_revisions WHERE template_id=? AND guild_id=?`)
-      .bind(revisionId,guildId,templateId,mode,payload,JSON.stringify({__announcementMode:message.mode}),owner,at,templateId,guildId));
+      .bind(revisionId,guildId,templateId,mode,payload,JSON.stringify({__announcementMode:message.mode,...(disabledArtwork ? {__disabledArtwork:disabledArtwork} : {})}),owner,at,templateId,guildId));
   }
   if (editing) {
     const results = await env.DB.batch([...inlineStatements,
