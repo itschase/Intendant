@@ -40,6 +40,13 @@ it('retains a fixture rule after remount without sending a Discord message', asy
   fireEvent.change(screen.getByLabelText('Accent placement'), { target: { value: 'frame' } });
   fireEvent.click(screen.getByLabelText('Gradient background'));
   fireEvent.change(screen.getByLabelText('Gradient end color'), { target: { value: '#315162' } });
+  fireEvent.change(screen.getByLabelText('Gradient direction'), { target: { value: 'diagonal' } });
+  fireEvent.change(screen.getByLabelText('Text alignment'), { target: { value: 'right' } });
+  fireEvent.change(screen.getByLabelText('Background pattern'), { target: { value: 'dots' } });
+  fireEvent.click(screen.getByLabelText('Use accent for pattern'));
+  fireEvent.change(screen.getByLabelText('Pattern color'), { target: { value: '#c44956' } });
+  fireEvent.change(screen.getByLabelText('Pattern spacing'), { target: { value: '38' } });
+  fireEvent.change(screen.getByLabelText('Pattern opacity'), { target: { value: '48' } });
   fireEvent.click(screen.getByLabelText('Customize card text'));
   fireEvent.change(screen.getByLabelText('Card title'), { target: { value: 'Meet {member.name}' } });
   expect(screen.getByText('Meet Aster Lin')).toBeInTheDocument();
@@ -57,6 +64,12 @@ it('retains a fixture rule after remount without sending a Discord message', asy
   expect(screen.getByLabelText('Image format')).toHaveValue('png');
   expect(screen.getByLabelText('Accent placement')).toHaveValue('frame');
   expect(screen.getByLabelText('Gradient end color')).toHaveValue('#315162');
+  expect(screen.getByLabelText('Gradient direction')).toHaveValue('diagonal');
+  expect(screen.getByLabelText('Text alignment')).toHaveValue('right');
+  expect(screen.getByLabelText('Background pattern')).toHaveValue('dots');
+  expect(screen.getByLabelText('Pattern color')).toHaveValue('#c44956');
+  expect(screen.getByLabelText('Pattern spacing')).toHaveValue('38');
+  expect(screen.getByLabelText('Pattern opacity')).toHaveValue('48');
   expect(screen.getByLabelText('Card title')).toHaveValue('Meet {member.name}');
   fireEvent.change(screen.getByLabelText('Rule name'), { target: { value: 'Welcome back' } });
   fireEvent.change(screen.getByLabelText('Layout'), { target: { value: 'right' } });

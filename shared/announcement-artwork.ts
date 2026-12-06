@@ -9,6 +9,12 @@ export interface AnnouncementArtworkSettings {
   foreground: string;
   accent: string;
   gradientEnd?: string;
+  gradientDirection?: 'down' | 'right' | 'diagonal';
+  pattern?: 'dots' | 'grid' | 'diagonal';
+  patternColor?: string;
+  patternSpacing?: number;
+  patternOpacity?: number;
+  textAlign?: 'left' | 'center' | 'right';
   edge?: 'bottom' | 'top' | 'frame' | 'none';
   badge?: 'circle' | 'square' | 'hidden';
   placement?: 'above' | 'below';
@@ -29,7 +35,7 @@ export const defaultAnnouncementArtwork: AnnouncementArtworkSettings = {
 
 export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSettings | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const { format, width, height, layout, background, foreground, accent, gradientEnd, edge, badge, placement, textSize, title, subtitle } = input as Record<string, unknown>;
+  const { format, width, height, layout, background, foreground, accent, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, title, subtitle } = input as Record<string, unknown>;
   if (typeof width !== 'number' || !Number.isInteger(width) || width < 320 || width > 1200 ||
       typeof height !== 'number' || !Number.isInteger(height) || height < 180 || height > 600 ||
       width * height > 480_000 ||
@@ -37,6 +43,12 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
       (format !== undefined && format !== 'webp' && format !== 'png') ||
       !isHexColor(background) || !isHexColor(foreground) || !isHexColor(accent)) return null;
   if ((gradientEnd !== undefined && !isHexColor(gradientEnd)) ||
+      (gradientDirection !== undefined && gradientDirection !== 'down' && gradientDirection !== 'right' && gradientDirection !== 'diagonal') ||
+      (pattern !== undefined && pattern !== 'dots' && pattern !== 'grid' && pattern !== 'diagonal') ||
+      (patternColor !== undefined && !isHexColor(patternColor)) ||
+      (patternSpacing !== undefined && (typeof patternSpacing !== 'number' || !Number.isInteger(patternSpacing) || patternSpacing < 12 || patternSpacing > 80)) ||
+      (patternOpacity !== undefined && (typeof patternOpacity !== 'number' || !Number.isInteger(patternOpacity) || patternOpacity < 5 || patternOpacity > 60)) ||
+      (textAlign !== undefined && textAlign !== 'left' && textAlign !== 'center' && textAlign !== 'right') ||
       (edge !== undefined && edge !== 'bottom' && edge !== 'top' && edge !== 'frame' && edge !== 'none') ||
       (badge !== undefined && badge !== 'circle' && badge !== 'square' && badge !== 'hidden') ||
       (placement !== undefined && placement !== 'above' && placement !== 'below') ||
@@ -44,8 +56,48 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
       !validLine(title) || !validLine(subtitle)) return null;
   return { format: format === 'png' ? 'png' : 'webp', width, height, layout, background, foreground, accent,
     ...(gradientEnd === undefined ? {} : { gradientEnd }), ...(edge === undefined ? {} : { edge }),
+    ...(gradientDirection === undefined ? {} : { gradientDirection }), ...(pattern === undefined ? {} : { pattern }),
+    ...(patternColor === undefined ? {} : { patternColor }), ...(patternSpacing === undefined ? {} : { patternSpacing }),
+    ...(patternOpacity === undefined ? {} : { patternOpacity }), ...(textAlign === undefined ? {} : { textAlign }),
     ...(badge === undefined ? {} : { badge }), ...(placement === undefined ? {} : { placement }), ...(textSize === undefined ? {} : { textSize }),
     ...(title === undefined ? {} : { title }), ...(subtitle === undefined ? {} : { subtitle }) };
+}
+
+export function announcementTextAlignment(card: AnnouncementArtworkSettings) {
+  const side = card.badge !== 'hidden' && (card.layout === 'left' || card.layout === 'right');
+  return card.textAlign ?? (side ? 'left' : 'center');
+}
+
+export function announcementBackgroundPreview(card: AnnouncementArtworkSettings): {
+  backgroundColor: string; backgroundImage?: string; backgroundSize?: string;
+} {
+  const layers: string[] = [];
+  const sizes: string[] = [];
+  if (card.pattern) {
+    const alpha = Math.round((card.patternOpacity ?? 20) * 2.55).toString(16).padStart(2, '0');
+    const ink = (card.patternColor ?? card.accent) + alpha;
+    const spacing = card.patternSpacing ?? 24;
+    const tile = spacing + 'px ' + spacing + 'px';
+    if (card.pattern === 'dots') {
+      layers.push('radial-gradient(circle at 2px 2px,' + ink + ' 1.5px,transparent 2px)');
+      sizes.push(tile);
+    } else if (card.pattern === 'grid') {
+      // One SVG-free tile intersection, without doubling opacity where strokes cross.
+      layers.push('conic-gradient(from 90deg at 1px 1px,transparent 25%,' + ink + ' 0)');
+      sizes.push(tile);
+    } else {
+      const interval = (spacing / Math.SQRT2).toFixed(2);
+      layers.push('repeating-linear-gradient(135deg,' + ink + ' 0 1px,transparent 1px ' + interval + 'px)');
+      sizes.push('auto');
+    }
+  }
+  if (card.gradientEnd) {
+    const direction = card.gradientDirection === 'right' ? 'to right' :
+      card.gradientDirection === 'diagonal' ? 'to bottom right' : 'to bottom';
+    layers.push('linear-gradient(' + direction + ',' + card.background + ',' + card.gradientEnd + ')');
+    sizes.push('auto');
+  }
+  return { backgroundColor: card.background, ...(layers.length ? { backgroundImage: layers.join(','), backgroundSize: sizes.join(',') } : {}) };
 }
 
 const cardTokenPattern = /\{(?:member\.name|server\.name|event\.title)\}/g;
@@ -88,3 +140,4 @@ export function announcementArtworkPayload(message: EmbedValidationResult, filen
 function isHexColor(value: unknown): value is string {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 }
+

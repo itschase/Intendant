@@ -8,3 +8,4 @@
 - codex/community-color-palettes adds a shared color library on top of codex/community-auto-roles. Review against that branch while the community release is still stacked.
 - codex/auto-role-screening hardens delayed screening on top of codex/community-color-palettes. It does not change production activation.
 - codex/community-multi-role-rules adds independent automatic join role rules on top of codex/auto-role-screening.
+- codex/announcement-card-styling adds independent background texture, gradient direction, and text alignment on top of codex/community-multi-role-rules.

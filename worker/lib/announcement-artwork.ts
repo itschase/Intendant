@@ -1,4 +1,4 @@
-import { parseAnnouncementArtwork } from '../../shared/announcement-artwork';
+import { announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
 import { encodeAnnouncementWebp } from './announcement-webp';
 
 // Each glyph stores five columns of pixels per row, from the top row to the bottom.
@@ -68,11 +68,29 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
   const background = rgb(card.background);
   const stride = width * 3 + 1;
   const rows = new Uint8Array(stride * height);
-  if (card.gradientEnd && card.gradientEnd !== card.background) {
-    const end = rgb(card.gradientEnd);
+  if (card.pattern || (card.gradientEnd && card.gradientEnd !== card.background)) {
+    const end = card.gradientEnd ? rgb(card.gradientEnd) : background;
+    const direction = card.gradientDirection ?? 'down';
+    const ink = rgb(card.patternColor ?? card.accent);
+    const spacing = card.patternSpacing ?? 24;
+    const opacity = (card.patternOpacity ?? 20) / 100;
     for (let y = 0; y < height; y += 1) {
-      const color = background.map((component, i) => Math.round(component + (end[i] - component) * y / (height - 1)));
-      for (let x = 0; x < width; x += 1) rows.set(color, y * stride + 1 + x * 3);
+      const row = y * stride + 1;
+      const dy = y % spacing;
+      const vertical = y / (height - 1);
+      for (let x = 0; x < width; x += 1) {
+        const horizontal = x / (width - 1);
+        const t = direction === 'right' ? horizontal : direction === 'diagonal' ? (horizontal + vertical) / 2 : vertical;
+        const dx = x % spacing;
+        const patterned = card.pattern === 'grid' ? dx === 0 || dy === 0 :
+          card.pattern === 'dots' ? (dx - 2) ** 2 + (dy - 2) ** 2 <= 2 :
+          card.pattern === 'diagonal' && (x + y) % spacing === 0;
+        const pixel = row + x * 3;
+        for (let i = 0; i < 3; i += 1) {
+          const base = background[i] + (end[i] - background[i]) * t;
+          rows[pixel + i] = Math.round(patterned ? base + (ink[i] - base) * opacity : base);
+        }
+      }
     }
   } else {
     for (let x = 0; x < width; x += 1) rows.set(background, 1 + x * 3);
@@ -109,9 +127,12 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
   const textHeight = lineOffset + (subtitle.width ? subtitle.scale * 7 : 0);
   const badgeOffset = hasBadge && layout === 'centered' ? radius * 2 + (textHeight ? gap : 0) : 0;
   const startY = Math.floor((height - textHeight - badgeOffset) / 2) + badgeOffset;
-  const left = layout === 'left' ? padding + radius * 2 + gap : padding;
-  draw(title, side ? left : Math.floor((width - title.width) / 2), startY);
-  draw(subtitle, side ? left : Math.floor((width - subtitle.width) / 2), startY + lineOffset);
+  const left = side && layout === 'left' ? padding + radius * 2 + gap : padding;
+  const alignment = announcementTextAlignment(card);
+  const textX = (size: number) => left + (alignment === 'right' ? available - size :
+    alignment === 'center' ? Math.floor((available - size) / 2) : 0);
+  draw(title, textX(title.width), startY);
+  draw(subtitle, textX(subtitle.width), startY + lineOffset);
   const edge = card.edge ?? 'bottom';
   if (edge === 'bottom' || edge === 'frame') rectangle(0, height - 3, width, 3, accent);
   if (edge === 'top' || edge === 'frame') rectangle(0, 0, width, 3, accent);
@@ -157,3 +178,4 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
   }
   return { filename: 'welcome-card.png', contentType: 'image/png', bytes } as const;
 }
+

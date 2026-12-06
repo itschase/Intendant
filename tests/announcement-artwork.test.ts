@@ -92,3 +92,60 @@ it('reserves one Discord component for a V2 gallery and preserves authored order
   expect(announcementMessageIssue(full, false)).toBeNull();
   expect(announcementMessageIssue(full, true)).toMatch(/remove one component/i);
 });
+
+
+it('renders horizontal or diagonal gradients and independently blended pattern pixels', async () => {
+  const settings = { ...defaultAnnouncementArtwork, format: 'png', width: 320, height: 180,
+    background: '#000000', gradientEnd: '#ffffff', edge: 'none', badge: 'hidden' };
+  const read = async (overrides: Record<string, unknown>) => {
+    const png = Buffer.from((await renderAnnouncementArtwork({ ...settings, ...overrides }, { title: '' })).bytes);
+    const rgb = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+    return (x: number, y: number) => [...rgb.subarray(y * 961 + x * 3 + 1, y * 961 + x * 3 + 4)];
+  };
+  const horizontal = await read({ gradientDirection: 'right' });
+  expect(horizontal(0, 179)).toEqual([0, 0, 0]);
+  expect(horizontal(319, 0)).toEqual([255, 255, 255]);
+  const diagonal = await read({ gradientDirection: 'diagonal' });
+  expect(diagonal(0, 179)).toEqual([128, 128, 128]);
+  expect(diagonal(319, 179)).toEqual([255, 255, 255]);
+  const dotted = await read({ gradientEnd: undefined, pattern: 'dots', patternColor: '#ff0000', patternOpacity: 40, patternSpacing: 20 });
+  expect(dotted(22, 22)).toEqual([102, 0, 0]);
+  expect(dotted(24, 22)).toEqual([0, 0, 0]);
+  const grid = await read({ gradientEnd: undefined, pattern: 'grid', patternColor: '#00ff00', patternOpacity: 20 });
+  expect(grid(24, 5)).toEqual([0, 51, 0]);
+  expect(grid(5, 24)).toEqual([0, 51, 0]);
+  expect(grid(24, 24)).toEqual([0, 51, 0]);
+  const lines = await read({ gradientEnd: undefined, pattern: 'diagonal', patternColor: '#0000ff', patternOpacity: 60 });
+  expect(lines(12, 12)).toEqual([0, 0, 153]);
+  expect(lines(12, 13)).toEqual([0, 0, 0]);
+});
+
+it('persists bounded styling alongside old designs and rejects malformed styling', () => {
+  const styling = { gradientDirection: 'diagonal', pattern: 'grid', patternColor: '#f0a0b0',
+    patternSpacing: 80, patternOpacity: 60, textAlign: 'right' };
+  expect(parseAnnouncementArtwork({ ...defaultAnnouncementArtwork, ...styling })).toMatchObject(styling);
+  expect(parseAnnouncementArtwork(defaultAnnouncementArtwork)).toEqual(defaultAnnouncementArtwork);
+  for (const invalid of [{ gradientDirection: 'reverse' }, { pattern: 'remote' }, { patternColor: '#123' },
+    { patternSpacing: 81 }, { patternOpacity: 4 }, { patternSpacing: 24.5 }, { textAlign: 'justify' }]) {
+    expect(parseAnnouncementArtwork({ ...defaultAnnouncementArtwork, ...invalid })).toBeNull();
+  }
+});
+
+it('places artwork text within its content area without overwriting a badge', async () => {
+  const settings = { ...defaultAnnouncementArtwork, format: 'png', width: 320, height: 180,
+    edge: 'none', foreground: '#ffffff', accent: '#444444', background: '#000000' };
+  const firstTextPixel = async (layout: 'left' | 'right', textAlign?: 'left' | 'center' | 'right') => {
+    const png = Buffer.from((await renderAnnouncementArtwork({ ...settings, layout, textAlign }, { title: 'TEST' })).bytes);
+    const pixels = inflateSync(png.subarray(41, 41 + png.readUInt32BE(33)));
+    let left = Infinity;
+    let right = -1;
+    for (let y = 0; y < 180; y++) for (let x = 0; x < 320; x++) if (pixels[y * 961 + x * 3 + 1] === 255) {
+      left = Math.min(left, x); right = Math.max(right, x);
+    }
+    return { left, right };
+  };
+  expect(await firstTextPixel('left')).toEqual(await firstTextPixel('left', 'left'));
+  expect((await firstTextPixel('left', 'center')).left).toBeGreaterThan((await firstTextPixel('left', 'left')).left);
+  expect((await firstTextPixel('left', 'right')).left).toBeGreaterThan((await firstTextPixel('left', 'center')).left);
+  expect((await firstTextPixel('right', 'right')).right).toBeLessThan(215);
+});

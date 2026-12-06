@@ -1,7 +1,7 @@
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EmbedsWorkspaceResponse } from '../../shared/types';
-import { announcementMessageIssue, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
+import { announcementBackgroundPreview, announcementMessageIssue, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -236,6 +236,40 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
               {artworkDraft.gradientEnd && <input aria-label="Gradient end color" className="h-7 w-10 rounded border" type="color"
                 value={artworkDraft.gradientEnd} onChange={e => updateArtwork({ gradientEnd: e.target.value })} />}
             </div>
+            {artworkDraft.gradientEnd && <label className="flex flex-col gap-1 text-sm">Gradient direction
+              <select className={fields} value={artworkDraft.gradientDirection ?? 'down'}
+                onChange={e => updateArtwork({ gradientDirection: e.target.value as AnnouncementArtworkSettings['gradientDirection'] })}>
+                <option value="down">Top to bottom</option><option value="right">Left to right</option><option value="diagonal">Top left to bottom right</option>
+              </select>
+            </label>}
+            <label className="flex flex-col gap-1 text-sm">Text alignment
+              <select className={fields} value={artworkDraft.textAlign ?? ''}
+                onChange={e => updateArtwork({ textAlign: (e.target.value || undefined) as AnnouncementArtworkSettings['textAlign'] })}>
+                <option value="">Match layout</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm">Background pattern
+              <select className={fields} value={artworkDraft.pattern ?? ''}
+                onChange={e => updateArtwork({ pattern: (e.target.value || undefined) as AnnouncementArtworkSettings['pattern'] })}>
+                <option value="">None</option><option value="dots">Dots</option><option value="grid">Grid</option><option value="diagonal">Diagonal lines</option>
+              </select>
+            </label>
+            {artworkDraft.pattern && <>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <label className="flex items-center gap-2"><input type="checkbox" checked={!artworkDraft.patternColor}
+                  onChange={e => updateArtwork({ patternColor: e.target.checked ? undefined : artworkDraft.accent })} /> Use accent for pattern</label>
+                {artworkDraft.patternColor && <input aria-label="Pattern color" className="h-7 w-10 rounded border" type="color"
+                  value={artworkDraft.patternColor} onChange={e => updateArtwork({ patternColor: e.target.value })} />}
+              </div>
+              <label className="flex flex-col gap-1 text-sm">Pattern spacing ({artworkDraft.patternSpacing ?? 24}px)
+                <input aria-label="Pattern spacing" className="w-full" type="range" min={12} max={80}
+                  value={artworkDraft.patternSpacing ?? 24} onChange={e => updateArtwork({ patternSpacing: Number(e.target.value) })} />
+              </label>
+              <label className="flex flex-col gap-1 text-sm">Pattern opacity ({artworkDraft.patternOpacity ?? 20}%)
+                <input aria-label="Pattern opacity" className="w-full" type="range" min={5} max={60}
+                  value={artworkDraft.patternOpacity ?? 20} onChange={e => updateArtwork({ patternOpacity: Number(e.target.value) })} />
+              </label>
+            </>}
             <label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox"
               checked={artworkDraft.title !== undefined || artworkDraft.subtitle !== undefined}
               onChange={e => updateArtwork(e.target.checked ? { title: '{event.title}', subtitle: '{member.name} / {server.name}' } :
@@ -263,13 +297,13 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
             <img src={imagePreview.url} alt="Sample announcement card" className="max-w-full rounded-md" />
             <p className="mt-1 text-xs text-muted-foreground">Rendered as {imagePreview.mime === 'image/webp' ? 'WebP' : 'PNG'}.</p>
           </div> : <div className="flex min-h-28 w-full max-w-xl flex-wrap items-center justify-center gap-3 overflow-hidden rounded-md border-solid p-4"
-            style={{ background: artworkDraft.gradientEnd ? 'linear-gradient(' + artworkDraft.background + ', ' + artworkDraft.gradientEnd + ')' : artworkDraft.background,
+            style={{ ...announcementBackgroundPreview(artworkSettings ?? defaultAnnouncementArtwork),
               color: artworkDraft.foreground, borderColor: artworkDraft.accent,
               borderWidth: edge === 'frame' ? '3px' : edge === 'top' ? '3px 0 0' : edge === 'bottom' ? '0 0 3px' : 0,
               aspectRatio: artworkSettings ? artworkSettings.width + ' / ' + artworkSettings.height : undefined,
               flexDirection: artworkDraft.layout === 'centered' ? 'column' : artworkDraft.layout === 'right' ? 'row-reverse' : 'row' }}>
             {artworkDraft.layout !== 'text-only' && artworkDraft.badge !== 'hidden' && <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full font-semibold" style={{ background: artworkDraft.accent, borderRadius: artworkDraft.badge === 'square' ? 0 : undefined }}>AL</span>}
-            <div className="min-w-0 break-words text-center" style={{ fontSize: artworkDraft.textSize === 'small' ? '0.875rem' : artworkDraft.textSize === 'large' ? '1.25rem' : undefined }}>
+            <div className="min-w-0 flex-1 break-words" style={{ textAlign: announcementTextAlignment(artworkDraft), fontSize: artworkDraft.textSize === 'small' ? '0.875rem' : artworkDraft.textSize === 'large' ? '1.25rem' : undefined }}>
               {sample.title && <p className="font-semibold">{sample.title}</p>}
               {sample.subtitle && <p className="text-[0.875em]">{sample.subtitle}</p>}</div>
           </div>}
@@ -302,3 +336,4 @@ function Pages({ label, busy, page, more, setPage }: { label: string; busy: bool
     <Button variant="outline" size="sm" disabled={busy || !more} onClick={() => setPage(page + 1)}>Next</Button>
   </nav>;
 }
+
