@@ -113,7 +113,7 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
 
   async function frame(
     type: string, sequence: number, n: number, at: number,
-    fields: Record<string, unknown> = {}, scope = guild, session = 'fixture-gateway',
+    fields: Record<string, unknown> = {}, scope = guild, session = 'fixture-gateway', replayed = false,
   ) {
     const event = normalizeCommunityDispatch({
       op: 0, t: type, s: sequence,
@@ -121,7 +121,7 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     }, session, at);
     if (!event) throw new Error('Invalid fixture dispatch ' + type);
     // This is the real scoped persistence called by the Gateway Durable Object.
-    await persistCommunityMemberEvent(env, event, at, true);
+    await persistCommunityMemberEvent(env, replayed ? { ...event, replayed: true } : event, at, true);
   }
 
   const wake = (at: number, settings = env) => runAnnouncementTick(settings, fetcher, at);
@@ -137,6 +137,25 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       attempt_count: 1, discord_message_id: expect.stringMatching(/^7[0-9]{17}$/),
     };
   }
+
+  it('recovers only eligible timestamped announcements when a replay drains', async () => {
+    const replay = (type: string, sequence: number, subject: number, fields: Record<string, unknown> = {}) =>
+      frame(type, sequence, subject, start, fields, guild, 'resumed-gateway', true);
+    await replay('GUILD_MEMBER_ADD', 1, 1, { joined_at: rootTime, pending: false });
+    await replay('GUILD_MEMBER_UPDATE', 2, 2, { joined_at: rootTime, premium_since: rootTime });
+    await replay('GUILD_MEMBER_ADD', 3, 3, { joined_at: rootTime, pending: false });
+    await replay('GUILD_MEMBER_REMOVE', 4, 3);
+    await replay('GUILD_BAN_ADD', 5, 4);
+    await replay('GUILD_MEMBER_REMOVE', 6, 5);
+    const tick = vi.fn(() => wake(start));
+    const requestDispatch = createAnnouncementDispatchWake(tick);
+    expect(posts).toHaveLength(0);
+    await requestDispatch();
+    expect(tick).toHaveBeenCalledOnce();
+    expect(await receipts()).toEqual([accepted('boost', 2, start), accepted('join', 1, start)]);
+    await wake(start + departureCorrelationMs);
+    expect(posts).toHaveLength(2);
+  });
 
   it('clears 11 same-slot Goodbyes on one wake without waiting for cron', async () => {
     for (let index = 1; index <= 11; index++) {

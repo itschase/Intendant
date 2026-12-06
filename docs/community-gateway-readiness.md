@@ -36,3 +36,9 @@ The local member-announcement test uses a mock response arriving 2.5 seconds int
 A managed wake can run a second bounded pass if the first fills its planning or delivery batch. Eleven Goodbyes due in the same slot can now post in that wake rather than leaving the eleventh to the minute recovery schedule. A wake still makes at most two passes; excess work remains durable. Due-time, cooldown, intake, destination, and uncertain-send checks still apply.
 
 The isolated D1 and mocked Discord cases in `tests/member-announcement-delivery.test.ts` verify eleven same-slot departures and a 21-departure backlog, with no real posts.
+
+## Reconnect catch-up
+
+On a successful [Discord Gateway resume](https://docs.discord.com/developers/events/gateway#resuming), the managed receiver wakes dispatch once for a replay containing timestamped Welcome or Boost candidates, but only after the replay and the RESUMED checkpoint are durable. The usual freshness, screening, current rule, and later departure checks still apply. Untimestamped replayed departures and bans do not post. The periodic check remains the recovery path if the replay or wake is interrupted.
+
+The companion transport fixture delays checkpoint persistence to prove the wake is not signaled early. The local D1 fixture verifies that eligible Welcome and Boost can post but a replayed join followed by a departure does not. Both use mocked transport only.

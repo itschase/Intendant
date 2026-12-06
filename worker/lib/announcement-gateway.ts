@@ -78,6 +78,7 @@ export class AnnouncementGateway extends DurableObject<Env> {
       }
       let hasCheckpoint = false;
       let identifyPermit = false;
+      let replayMayHaveAnnouncements = false;
       await runGatewayCompanion({
         token, url: defaultGateway, shard: [0, 1], intents,
         connect: async (url, signal) => {
@@ -138,7 +139,13 @@ export class AnnouncementGateway extends DurableObject<Env> {
         deliver: async (event, signal) => {
           if (event.guildId !== guildId || signal.aborted) return;
           await persistCommunityMemberEvent(this.env, event, Date.now(), true);
-          if (event.replayed) return;
+          if (event.replayed) {
+            // Only timestamped candidates can be eligible after a replay. Wait until the
+            // complete batch is durable so a later disappearance still suppresses Welcome.
+            replayMayHaveAnnouncements ||= (event.kind === 'member_join' && Boolean(event.member?.joinedAt)) ||
+              (event.kind === 'member_update' && Boolean(event.member?.premiumSince && event.member.joinedAt));
+            return;
+          }
           if (event.kind === 'member_leave') {
             // Give a corresponding ban time to arrive before classifying it as Goodbye.
             this.scheduleDepartureWake(event.observedAt);
@@ -146,6 +153,11 @@ export class AnnouncementGateway extends DurableObject<Env> {
             // Start Welcome, Boost, and Ban immediately after durable intake.
             this.ctx.waitUntil(this.requestDispatch());
           }
+        },
+        onResumeDrained: () => {
+          if (!replayMayHaveAnnouncements) return;
+          replayMayHaveAnnouncements = false;
+          this.ctx.waitUntil(this.requestDispatch());
         },
         onDisconnect: () => { this.lastAck = 0; },
         report: (state, reason) => {

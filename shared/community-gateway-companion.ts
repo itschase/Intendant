@@ -22,6 +22,7 @@ interface CompanionOptions {
   deliverReaction?(event: ReactionRoleEvent, signal: AbortSignal): Promise<void>;
   observeLiveDispatch?(type: 'GUILD_CREATE' | 'GUILD_DELETE' | 'MESSAGE_CREATE' | 'VOICE_STATE_UPDATE', data: unknown, observedAt: number): void;
   onDisconnect?(): void;
+  onResumeDrained?(): void;
   report?(state: 'coverage_gap' | 'blocked' | 'reconnecting', reason: string): void;
   random?: () => number;
   now?: () => number;
@@ -120,7 +121,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
     let sessionReady = false;
     let awaitingAck = false;
     let observedSequence: number | null = null;
-    const queue: { frame: unknown; observedAt: number; replayed: boolean }[] = [];
+    const queue: { frame: unknown; observedAt: number; replayed: boolean; resumeBoundary: boolean }[] = [];
     let dispatch: Promise<void> | undefined;
     let authentication: Promise<void> | undefined;
     let outcome = reconnect as Outcome;
@@ -239,6 +240,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
           // Message volume must not drive the durable community event checkpoint.
           // Replay remains harmless because activity observations wait for RESUMED.
           if (isActivityDispatch) return;
+          const resumeBoundary = Boolean(saved && !sessionReady && packet.t === 'RESUMED');
           if (packet.t === (saved ? 'RESUMED' : 'READY')) {
             sessionReady = true;
             clearTimeout(handshake);
@@ -249,7 +251,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
             finish({ kind: 'resume', reason: 'dispatch_backlog_limit' });
             return;
           }
-          queue.push({ frame, observedAt: now(), replayed: !!saved && !sessionReady });
+          queue.push({ frame, observedAt: now(), replayed: !!saved && !sessionReady, resumeBoundary });
           startDispatch();
         }
       }
@@ -273,6 +275,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
           if (committed !== checkpoint && !attemptSignal.aborted) {
             await options.saveCheckpoint(committed, attemptSignal);
             checkpoint = committed;
+            if (next.resumeBoundary && !attemptSignal.aborted) options.onResumeDrained?.();
           }
         }
       } catch (error) {

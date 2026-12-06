@@ -49,6 +49,7 @@ function setup(initial: GatewayCheckpoint | null = null) {
     deliver: vi.fn(async (_event: unknown, signal: AbortSignal) => signal.throwIfAborted()),
     observeLiveDispatch: vi.fn(),
     onDisconnect: vi.fn(),
+    onResumeDrained: vi.fn(),
     report: vi.fn(),
   };
   return { options, sockets, controller, start: () => runGatewayCompanion(options, controller.signal) };
@@ -197,6 +198,35 @@ it('signs exact bytes with the scoped key and never sends unassigned guilds or f
   expect(await verifyCommunitySignature(key, guild, String(now), raw, mac)).toBe(true);
   expect(await verifyCommunitySignature(other, guild, String(now), raw, mac)).toBe(false);
   expect(await verifyCommunitySignature(key, guild, String(now), raw.slice(1), mac)).toBe(false);
+});
+
+it('signals one completed resume only after replayed deliveries and the RESUMED checkpoint are durable', async () => {
+  const { sockets, start, options, controller } = setup(saved);
+  let complete!: () => void;
+  options.saveCheckpoint.mockImplementation(async (checkpoint) => {
+    if (checkpoint?.sequence === 4) await new Promise<void>(resolve => { complete = resolve; });
+  });
+  const run = start();
+  await flush();
+  const socket = sockets[0];
+  socket.receive(hello);
+  socket.receive(join);
+  socket.receive({ op: 0, t: 'GUILD_MEMBER_REMOVE', s: 3, d: join.d });
+  socket.receive({ op: 0, t: 'RESUMED', s: 4, d: {} });
+  await flush();
+  expect(options.deliver.mock.calls.map(call => call[0])).toMatchObject([
+    { kind: 'member_join', replayed: true }, { kind: 'member_leave', replayed: true },
+  ]);
+  expect(options.saveCheckpoint).toHaveBeenLastCalledWith({ ...saved, sequence: 4 }, expect.any(AbortSignal));
+  expect(options.onResumeDrained).not.toHaveBeenCalled();
+  complete();
+  await flush();
+  expect(options.onResumeDrained).toHaveBeenCalledOnce();
+  socket.receive({ op: 0, t: 'RESUMED', s: 5, d: {} });
+  await flush();
+  expect(options.onResumeDrained).toHaveBeenCalledOnce();
+  controller.abort();
+  await run;
 });
 
 it('ignores replayed activity and keeps live high-volume activity out of checkpoint writes', async () => {
