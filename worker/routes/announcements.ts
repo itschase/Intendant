@@ -1,7 +1,7 @@
 import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent } from '../../shared/announcement-design';
 import { activeAnnouncementDraft, announcementComposerIssue, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
 import type { EmbedMessageMode } from '../../shared/types';
-import { bannerProfile } from '../../shared/announcement-profile';
+import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
 import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
 import { computeBotChannelCapabilities, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets } from '../lib/embeds-store';
@@ -102,6 +102,10 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const artwork = parseAnnouncementArtwork(data.artwork);
     const title = typeof data.name === 'string' ? data.name.trim().slice(0, 100) : '';
     if (!artwork) return errorResponse(400, 'Invalid announcement artwork.', 'INVALID_ARTWORK');
+    const previewAt=data.previewAt??Date.now();
+    if(typeof previewAt!=='number'||!Number.isSafeInteger(previewAt)||previewAt<946684800000||previewAt>=4102444800000) {
+      return errorResponse(400,'Invalid preview date.','INVALID_PREVIEW_DATE');
+    }
     const provided=data.previewAvatarPng===undefined?undefined:await decodePreviewAvatarPng(data.previewAvatarPng);
     if(provided===null || (provided&&!bannerNeedsAvatar(artwork))) {
       return errorResponse(400,'Invalid preview profile image.','INVALID_PREVIEW_AVATAR');
@@ -114,13 +118,14 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       const live=appearance?.id===auth.session.user_id?appearance:null;
       const profile=bannerProfile({displayName:auth.session.global_name??auth.session.username,username:auth.session.username,
         avatarHash:live?live.avatar:auth.session.avatar_hash,discriminator:live&&'discriminator' in live?live.discriminator:undefined});
-      const member=profile.displayName??'Aster Lin', server=authorization.guild.name, rule=title||bannerEvents[kind].title;
-      const values=bannerVariables({memberId:auth.session.user_id,profile,guildId,guildName:server,kind,title:rule,at:Date.now(),members:125,boosts:8});
+      const server=authorization.guild.name, rule=title||bannerEvents[kind].title;
+      const values=bannerVariables({memberId:auth.session.user_id,profile,guildId,guildName:server,kind,title:rule,at:previewAt,members:125,boosts:8,fallbackName:'Aster Lin'});
+      const member=values['member.name'];
       const variables = {member,server,rule,values};
       const images=await loadBannerInputs(env.DB,guildId,artwork,auth.session.user_id,profile,fetcher,provided);
       if(images.missing)return errorResponse(400,'The selected background is unavailable. Choose another image.','INVALID_BACKGROUND');
       const image = await renderAnnouncementArtwork(artwork, {
-        ...resolveAnnouncementArtworkText(artwork, variables), variables, ...images, kind, initials:member.split(' ').slice(0,2).map(part=>Array.from(part)[0]).join(''),
+        ...resolveAnnouncementArtworkText(artwork, variables), variables, ...images, kind, initials:bannerInitials(member),
       });
       return new Response(Uint8Array.from(image.bytes), { headers: { 'Content-Type': image.contentType, 'Cache-Control': 'no-store',
         'X-Intendant-Preview-Avatar':images.avatarMode } });

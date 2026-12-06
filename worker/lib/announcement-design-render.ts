@@ -35,6 +35,8 @@ import barlowDisplay from './announcement-font-data/barlow-display';
 import { bannerFontNativeWeight, bannerPhotoFitGeometry, bannerShadowFootprint, photoBrightness, type BannerFont, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
 import type { BannerRaster } from './announcement-png-input';
 import { bannerTextEffectMasks } from './announcement-text-effects';
+import { bannerGraphemeLines, layoutBannerLines } from './announcement-text-layout';
+import { preserveBannerCounters } from './announcement-text-counters';
 
 type Ink = readonly number[];
 export type Paint = (x:number,y:number,ink:Ink,opacity:number)=>void;
@@ -294,6 +296,7 @@ async function loadFont(font:keyof typeof fonts) {
 // Normalized OpenType line metrics from the bundled WOFF2 faces. These are
 // independent of the displayed string (unlike ink bounds). That keeps e.g.
 // "CHASE", "Chase" and "Chaz" on the same baseline as the browser.
+const compactDisplayFaces=new Set<BannerFont>(['bungee','anton','archivo','barlow','spartan','oswald','saira']);
 const typeMetrics:Record<Exclude<BannerFont,'pixel'>,readonly [number,number]>={
   sans:[1.069,.293], serif:[1.069,.293], mono:[1.069,.293], manrope:[1.066,.3],
   space:[.984,.292], oswald:[1.193,.289], baskerville:[.97,.27], playfair:[1.082,.251],
@@ -311,68 +314,54 @@ export async function measureBannerText(input:string,w:number,availableHeight:nu
   const scale=style.fontSize/48, step=style.fontSize*style.leading/100;
   const [asc,desc]=typeMetrics[style.font==='pixel'?'mono':style.font];
   const baseline=(step+(asc-desc)*style.fontSize)/2;
-  const nfd=(c:string)=>c.normalize('NFD')[0];
-  const glyphFont=(c:string)=>(font.map[c]||(!fallback.map[c]&&font.map[nfd(c)]))?font:fallback;
-  const find=(c:string, face=glyphFont(c))=>face.map[c]??face.map[nfd(c)]??fallback.map['?'];
-  const advance=(c:string)=>Math.max(1,find(c)[0]*scale/64+style.tracking);
-  const text=(style.casing==='uppercase'?input.toUpperCase():style.casing==='lowercase'?input.toLowerCase():input).normalize('NFC').slice(0,700);
-  const max=Math.max(1,Math.floor((availableHeight+.5)/step));
-  const lines: string[][]=[], widths:number[]=[];
-  let clipped=false;
-  function add(line:string[],width:number){
-    if(lines.length===max){clipped=true;return false;}
-    lines.push(line);widths.push(width);return true;
-  }
-  for(const paragraph of text.split('\n')) {
-    if(lines.length===max){clipped=true;break;}
-    let line:string[]=[], span=0;
-    for(const word of paragraph.match(/[^\s]+\s*|\s+/gu) ?? []) {
-      const chars=Array.from(word), wordWidth=chars.reduce((sum,c)=>sum+advance(c),0);
-      if(style.wrap && line.length && span+wordWidth>w && word.trim()){
-        if(!add(line,span))break;
-        line=[];span=0;
+  const {paragraphs,truncated}=bannerGraphemeLines(input,style.casing);
+  const prepared=new Map<string,{c:string;info:Glyph;ink:Uint8Array;density:number;advance:number;left:number;right:number}>();
+  function prepare(c:string) {
+    const cached=prepared.get(c);if(cached)return cached;
+    let key=c,face=font;
+    if(!font.map[key]){
+      face=fallback;
+      if(!fallback.map[key]){
+        // Handle a grapheme with a supported Latin/Greek/Cyrillic base as one
+        // unit. Unsupported emoji/scripts use one missing-glyph box, not one
+        // question mark per surrogate, joiner or combining mark.
+        const [base,...marks]=Array.from(c.normalize('NFD'));
+        if(marks.length&&marks.every(char=>/^\p{Mark}$/u.test(char))&&(font.map[base]||fallback.map[base])){
+          key=base;face=font.map[base]?font:fallback;
+        }else key=c==='\t'?' ':c==='…'?'…':'□';
       }
-      for(const c of chars){
-        const next=advance(c);
-        if(span+next>w){
-          if(!style.wrap){clipped=true;break;}
-          if(line.length){
-            if(!add(line,span))break;
-            line=[];span=0;
-          }
-        }
-        line.push(c);span+=next;
-      }
-      if(clipped)break;
     }
-    if(lines.length<max)add(line,span);
-    if(clipped)break;
+    const original=face.map[key]??fallback.map['?'];
+    const display=face===font?detail?.map[key]:undefined,density=display?144:48;
+    const info=display??original,ink=display&&detail?detail.mask:face.mask;
+    const [,,ly,gw,gh]=info,gs=style.fontSize/density;
+    const hidden=c==='\u200b'||c==='\u00ad';
+    const advance=hidden?0:Math.max(1,original[0]*scale/64*(c==='\t'?4:1)+style.tracking);
+    const left=gw&&gh&&!hidden?info[1]*gs:0;
+    const right=gw&&gh&&!hidden?left+gw*gs+(style.italic?Math.max(0,-ly*gs)*.21:0):0;
+    const result={c,info,ink,density,advance,left,right};
+    prepared.set(c,result);return result;
   }
-  if(clipped&&lines.length&&widths.at(-1)!>w-advance('.')){
-    const last=lines.length-1;
-    while(lines[last].length&&widths[last]+advance('.')>w)widths[last]-=advance(lines[last].pop()!);
-    lines[last].push('.');widths[last]+=advance('.');
-  }
-  const glyphLines=lines.map(line=>line.map(c=>{
-    const face=glyphFont(c), glyph=face.map[c]??face.map[nfd(c)];
-    const display=face===font?detail?.map[c]:undefined;
-    // Retain the original advances/line metrics. Only the raster coverage
-    // changes, so large headlines don't reflow or move when detail is enabled.
-    return display&&detail?{c,info:display,ink:detail.mask,density:144}:
-      {c,info:glyph??fallback.map['?'],ink:(glyph?face:fallback).mask,density:48};
-  }));
-  return {step,baseline,weight,glyphLines,widths,advance,height:lines.length*step,ascent:asc*style.fontSize,descent:desc*style.fontSize};
+  const supported=paragraphs.map(line=>line.filter(c=>c==='\t'||c==='\u200b'||c==='\u00ad'||!/^([\p{Cc}\p{Cf}])+$/u.test(c)).map(prepare));
+  const max=Math.max(1,Math.floor((availableHeight+.5)/step));
+  const {rows:glyphLines,extents}=layoutBannerLines(supported,prepare('…'),prepare('-'),w,max,style.wrap,truncated);
+  return {step,baseline,weight,glyphLines,widths:extents.map(line=>line.width),extents,height:glyphLines.length*step,
+    ascent:asc*style.fontSize,descent:desc*style.fontSize};
 }
 
 export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:number;w:number;h:number},foreground:Ink,
   style:BannerTypography,align:'left'|'center'|'right',opacity=1,plan?:Awaited<ReturnType<typeof measureBannerText>>) {
   opacity*= (style.textOpacity??100)/100;
   if(box.w<=0||box.h<=0||!input||opacity<=0)return;
-  const {step,baseline,weight,glyphLines,widths,advance,height,ascent,descent}=
+  const {step,baseline,weight,glyphLines,widths,extents,height,ascent,descent}=
     plan??await measureBannerText(input,box.w,box.h,style);
   const y0=(box.h-height)/2+baseline;
   const shear=style.italic?.21:0;
-  const fat=Math.max(0,(style.fontWeight-weight)*style.fontSize/12500);
+  const synthetic=Math.max(0,(style.fontWeight-weight)*style.fontSize/12500);
+  // A static display font's Regular master is often already drawn like a
+  // Black face. Large fake-bold gains can close the naturally narrow counters.
+  const compact=compactDisplayFaces.has(style.font);
+  const fat=compact?Math.min(synthetic,style.fontSize*.009):synthetic;
   const thin=Math.max(0,(weight-style.fontWeight)*style.fontSize/16000);
   const softThreshold=thin>0?Math.min(150,thin*75):0;
   const effect=Math.ceil(fat)+style.outline;
@@ -391,9 +380,13 @@ export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:n
   };
 
   for(let l=0;l<glyphLines.length;l++){
-    let x=pad+(align==='right'?box.w-widths[l]:align==='center'?(box.w-widths[l])/2:0);
+    const alignment=align==='right'?box.w-widths[l]:align==='center'?(box.w-widths[l])/2:0;
+    // Preserve ordinary advances/alignment; nudge only a real glyph overhang
+    // (e.g. script flourishes, italic tips) back into the available ink box.
+    const line=extents[l];
+    let x=pad+Math.max(-line.left,Math.min(box.w-line.right,alignment));
     const lineBase=y0+above+l*step;
-    for(const {c,info,ink,density} of glyphLines[l]){
+    for(const {info,ink,density,advance} of glyphLines[l]){
       const scale=style.fontSize/density,inverse=1/scale;
       const [,lx,ly,w,h,offset]=info;
       if(w&&h){
@@ -417,7 +410,7 @@ export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:n
           }
         }
       }
-      x+=advance(c);
+      x+=advance;
     }
   }
   if(maxX<minX)return;
@@ -438,6 +431,12 @@ export async function paintBannerText(paint:Paint,input:string,box:{x:number;y:n
   }
   const {fill,outer,shadow}=bannerTextEffectMasks(trim,inkWidth,inkHeight,fat,style.outline,style.shadowOpacity?style.shadowBlur:null);
   const stroke=color(style.outlineColor),shadowColor=color(style.shadowColor),ink=[0,0,0];
+  // With the same paint on both sides, a stroke sealing a counter makes a
+  // letter read as an opaque block. Protect only that interior negative space;
+  // contrast-colored strokes and the exterior outline keep their full width.
+  if(compact&&style.outline&&stroke.every((channel,i)=>Math.abs(channel-foreground[i])<=8)){
+    preserveBannerCounters(trim,fill,outer,inkWidth,inkHeight);
+  }
   if(shadow)for(let y=0;y<inkHeight;y++)for(let x=0;x<inkWidth;x++){
     const value=shadow[y*inkWidth+x];if(value)paint(originX+x+style.shadowX,originY+y+style.shadowY,shadowColor,value*opacity*style.shadowOpacity/25500);
   }

@@ -34,8 +34,8 @@ function BannerColor({name,value,onChange}:{name:string;value:string;onChange(va
     <input type="color" className="size-6 rounded" value={value} onChange={e=>onChange(e.target.value)} /><span className="font-mono text-xs text-muted-foreground">{value.toUpperCase()}</span>
   </span></label>;
 }
-export function BannerVariablePicker({onInsert,message=false,label='Insert a variable'}:{onInsert(value:string):void;message?:boolean;label?:string}) {
-  return <StudioSelect label={label} placeholder="Choose a variable" value="" onChange={next=>{if(next)onInsert('{'+next+'}');}}
+export function BannerVariablePicker({onInsert,message=false,label='Insert a variable',onCloseAutoFocus}:{onInsert(value:string):void;message?:boolean;label?:string;onCloseAutoFocus?(event:Event):void}) {
+  return <StudioSelect label={label} onCloseAutoFocus={onCloseAutoFocus} placeholder="Choose a variable" value="" onChange={next=>{if(next)onInsert('{'+next+'}');}}
     options={(message?bannerMessageVariables:bannerVariableChoices).filter(([key])=>key!=='event.type')
       .map(([value,label])=>({value,label:label+' ('+value+')'}))}/>;
 }

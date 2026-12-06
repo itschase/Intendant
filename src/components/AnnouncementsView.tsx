@@ -7,6 +7,7 @@ import { StudioSelect } from '@/components/ui/studio-select';
 import { BannerTextField } from './BannerTextField';
 import { BannerPhotoCanvas } from './BannerPhotoCanvas';
 import { BannerTextColors } from './BannerTextColors';
+import { bannerInitials, bannerProfile, bannerVariables } from '../../shared/announcement-profile';
 import { bannerBrowserAvatarPng } from '@/lib/banner-browser-avatar';
 import { AnnouncementLayerEditor, AnnouncementLayerPreview } from './AnnouncementLayerEditor';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
@@ -72,6 +73,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const [revision, refresh] = useState(0);
   const [avatarUrl,setAvatarUrl]=useState<string>();
   const [previewMember,setPreviewMember]=useState({name:'Aster Lin',username:'aster',id:'100000000000000001'});
+  const [previewAt]=useState(()=>Date.now());
+  const [profileReady,setProfileReady]=useState(false);
   const [assetUrls,setAssetUrls]=useState<Record<string,string>>({});
   const localUrls = useRef<string[]>([]);
   useEffect(() => () => { localUrls.current.forEach(url => URL.revokeObjectURL(url)); localUrls.current = []; }, []);
@@ -97,15 +100,17 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const dirty = Boolean(drafts[kind] && JSON.stringify(drafts[kind]) !== JSON.stringify(baseline));
   const anyDirty = (Object.keys(drafts) as BannerEvent[]).some(key => JSON.stringify(drafts[key]) !== JSON.stringify(fromSaved(key,workspace?.eventRules?.find(row=>row.kind===key))));
   const undo = artHistory[kind]?.undo ?? [], redo = artHistory[kind]?.redo ?? [];
-  const artworkPreviewKey = JSON.stringify([kind, artworkDraft]);
+  const sampleServer=resources?.guild.id===guildId?resources.guild.name:'Example server';
+  const artworkPreviewKey = JSON.stringify([kind, artworkDraft, guildId, sampleServer, previewMember, avatarUrl, previewAt]);
+  const previewInputsReady=profileReady&&(resources?.guild.id===guildId||Boolean(channelError));
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview.url); }, [imagePreview]);
   const artworkSettings = parseAnnouncementArtwork(artworkDraft);
   const shadowBudgetExceeded=estimatedPhotoShadowPixels(artworkDraft)>allowanceForPhotoShadows(artworkDraft);
   const artworkFormat = artworkDraft.format ?? 'webp';
-  const sampleVariables = { rule: name, member:previewMember.name, server: resources?.guild.name ?? 'Example server',
-    values:{'member.name':previewMember.name,'member.username':previewMember.username,'member.id':previewMember.id,'member.mention':'@'+previewMember.name,
-      'server.name':resources?.guild.name??'Example server','server.id':guildId,'server.members':'125','server.members.ordinal':'125th','server.boosts':'8',
-      'event.title':name,'event.type':kind,'event.date':'2026-12-06','event.timestamp':'2026-12-06T18:00:00.000Z'} };
+  const values=bannerVariables({memberId:previewMember.id,profile:{displayName:previewMember.name,username:previewMember.username},
+    guildId,guildName:sampleServer,kind,title:name,at:previewAt,members:125,boosts:8});
+  const sampleVariables={rule:name,member:values['member.name'],server:sampleServer,
+    values:{...values,'member.mention':'@'+values['member.name'],'timestamp.iso':new Date(previewAt).toISOString()}};
   const sample = resolveAnnouncementArtworkText(artworkDraft, sampleVariables);
   const edge=artworkDraft.edge??'bottom';
   const frame=artworkDraft.frame;
@@ -170,11 +175,15 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     let current=true;
     void adapter.getSession().then(({user}) => {
       if(!current || !user || !/^\d{17,20}$/.test(user.id)) return;
-      if(adapter.mode!=='fixture')setPreviewMember({name:user.globalName??user.username,username:user.username,id:user.id});
+      if(adapter.mode!=='fixture'){
+        const profile=bannerProfile({displayName:user.globalName??user.username,username:user.username});
+        const member=profile.displayName??profile.username??'Aster Lin';
+        setPreviewMember({name:member,username:profile.username??member,id:user.id});
+      }
       setAvatarUrl(user.avatarHash && /^(?:a_)?[a-f0-9]{32}$/i.test(user.avatarHash)
         ? 'https://cdn.discordapp.com/avatars/'+user.id+'/'+user.avatarHash+'.png?size=512'
         : 'https://cdn.discordapp.com/embed/avatars/'+Number((BigInt(user.id)>>22n)%6n)+'.png');
-    }).catch(() => {});
+    }).catch(() => {}).finally(()=>{if(current)setProfileReady(true);});
     return () => { current=false; };
   }, [adapter, owner]);
   const load = useCallback(async (requestedHistory: number, current: () => boolean) => {
@@ -262,7 +271,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
       const cached=previewAvatarCache.current;
       const ask=(previewAvatarPng?:string)=>fetch(path,{method:'POST',signal,credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''},
-        body:JSON.stringify({preview:true,name,kind,artwork:design,...(previewAvatarPng?{previewAvatarPng}:{})})});
+        body:JSON.stringify({preview:true,previewAt,name,kind,artwork:design,...(previewAvatarPng?{previewAvatarPng}:{})})});
       const known=cached&&cached.url===avatarUrl?cached.base64:undefined;
       let reply=await ask(known);
       if(!known&&avatarUrl&&reply.headers.get('X-Intendant-Preview-Avatar')==='initials'&&!signal?.aborted){
@@ -282,7 +291,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
       if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,kind,mime:blob.type,width:design.width,height:design.height,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
     }catch(err){if(!signal?.aborted)setArtPreviewError(err instanceof Error?err.message:'Could not generate this preview.');}
     finally{if(activePreview.current===controller){activePreview.current=null;setPreviewing(false);}}
-  },[adapter,artworkPreviewKey,avatarUrl,kind,name,path]);
+  },[adapter,artworkPreviewKey,avatarUrl,kind,name,path,previewAt]);
   useEffect(()=>{
     const panel=previewPanel.current;
     if(!artwork||!panel||typeof IntersectionObserver==='undefined')return;
@@ -291,11 +300,11 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     return()=>observer.disconnect();
   },[artwork]);
   useEffect(()=>{
-    if(!artwork||!autoRender||!showExport||!previewVisible||hasCurrentRender||adapter.mode==='fixture')return;
+    if(!artwork||!autoRender||!showExport||!previewVisible||!previewInputsReady||hasCurrentRender||adapter.mode==='fixture')return;
     const controller=new AbortController();
     const timer=window.setTimeout(()=>void previewCard(controller.signal),1100);
     return()=>{window.clearTimeout(timer);controller.abort();};
-  },[adapter.mode,artwork,autoRender,showExport,previewVisible,hasCurrentRender,previewCard]);
+  },[adapter.mode,artwork,autoRender,showExport,previewVisible,previewInputsReady,hasCurrentRender,previewCard]);
   useEffect(()=>()=>activePreview.current?.abort(),[artworkPreviewKey]);
   async function save() {
     if (!canSave) return;
@@ -517,7 +526,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
               <div className="relative grid shrink-0 place-items-center text-[5cqw] font-semibold" style={{
                 width:avatarSize,height:avatarSize,background:hasAvatar?'transparent':artworkDraft.accent,
                 borderRadius:artworkDraft.avatar?bannerPhotoCorner(artworkDraft.avatar,artworkDraft.width):artworkDraft.badge==='square'?0:'50%'}}>
-                {hasAvatar&&artworkDraft.avatar&&avatarUrl?<BannerPhotoCanvas src={avatarUrl} photo={artworkDraft.avatar} canvasWidth={artworkDraft.width} className="absolute inset-0 size-full"/>:previewMember.name.split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]).join('')}
+                {hasAvatar&&artworkDraft.avatar&&avatarUrl?<BannerPhotoCanvas src={avatarUrl} photo={artworkDraft.avatar} canvasWidth={artworkDraft.width} className="absolute inset-0 size-full"/>:bannerInitials(sampleVariables.member)}
               </div>}
             <div className="relative flex min-w-0 w-full flex-col break-words" style={{textAlign:announcementTextAlignment(artworkDraft),
                 flex:centered?'0 1 auto':'1 1 auto',alignSelf:centered?undefined:vertical,

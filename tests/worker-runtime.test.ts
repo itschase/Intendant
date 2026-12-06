@@ -850,6 +850,13 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const rendered=await (await import('../worker/lib/announcement-png-input')).decodeBannerPng(new Uint8Array(await picture.arrayBuffer()));
     expect([...rendered!.rgba.slice((160*720+116)*4,(160*720+116)*4+4)]).toEqual([35,104,175,255]);
     expect(avatarRequests).toBe(0);
+    const previewAt=Date.UTC(2024,1,29,23,59);
+    const datedArtwork={...body.artwork,layout:'text-only',title:'{event.date}',subtitle:''};
+    const dated=await send({...body,previewAt,artwork:datedArtwork});
+    expect(dated.status).toBe(200);
+    const expected=await (await import('../worker/lib/announcement-artwork')).renderAnnouncementArtwork(datedArtwork,{title:'2024-02-29',kind:'join'});
+    expect(new Uint8Array(await dated.arrayBuffer())).toEqual(expected.bytes);
+    expect((await send({...body,previewAt:Number.MAX_SAFE_INTEGER})).status).toBe(400);
     expect((await send({...body,previewAvatarPng},'invalid')).status).toBe(403);
     expect((await send({...body,previewAvatarPng,preview:false})).status).toBe(400);
     expect(await db.prepare('SELECT COUNT(*) AS count FROM guild_media_assets').first()).toEqual({count:0});

@@ -1,6 +1,7 @@
 import { BannerAdjustment, BannerNumber, BannerPhotoControls, BannerPhotoEffects, BannerPhotoShadowControls, BannerTypeControls } from './BannerDesignControls';
 import { bannerTextDefaults, photoDefaults } from '../../shared/announcement-design';
 import { useState } from 'react';
+import { bannerInitials } from '../../shared/announcement-profile';
 import type { GuildMediaAsset } from '../../shared/types';
 import { announcementLayerMax, announcementLayerPaintBudget, newArtworkLayer, starterArtworkLayers,
   substituteArtworkVariables, type ArtworkLayer, type ArtworkVariables } from '../../shared/announcement-layers';
@@ -45,7 +46,7 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange, 
       {layers && <span className="text-xs text-muted-foreground">{layers.length} layers · top of this list paints first</span>}
     </div>
     {layers && <>
-      <p className="text-xs text-muted-foreground">Position and size use percentages of the canvas. Add shapes, text, or initials. Use Render preview to check the actual attachment.</p>
+      <p className="text-xs text-muted-foreground">Position and size use percentages of the canvas. Add shapes, text, or initials. Use Render exact to check the actual attachment.</p>
       <StudioSelect label="Add artwork layer" value="" disabled={controlsDisabled} placeholder="Choose a layer type"
         options={kinds} onChange={kind=>{if(Object.hasOwn(kinds,kind))add(kind as ArtworkLayer['kind']);}}/>
       {painted > announcementLayerPaintBudget && <p role="alert" className="text-xs text-destructive">
@@ -134,6 +135,7 @@ export function AnnouncementLayerPreview({ layers, variables, avatarUrl, onMove,
   avatarUrl?: string; onMove?(index:number,x:number,y:number):void; canvasWidth:number; imageFor?(id:string):string|undefined }) {
   const [drag,setDrag]=useState<{index:number;left:number;top:number;pointerX:number;pointerY:number;pageWidth:number;pageHeight:number}>();
   const [snapping,setSnapping]=useState(true);
+  const initials=bannerInitials(variables.member??'Aster Lin');
   return <div className="absolute inset-0 overflow-hidden" aria-label="Layered artwork preview">
     {layers.map((layer, i) => {
       const shape = ['rectangle','ellipse','diamond','triangle'].includes(layer.kind);
@@ -167,8 +169,8 @@ export function AnnouncementLayerPreview({ layers, variables, avatarUrl, onMove,
           ...bannerTypePreviewStyle(options,canvasWidth,layer.opacity/100),
           textAlign:layer.align??'center',
           justifyContent: layer.align === 'left' ? 'flex-start' : layer.align === 'right' ? 'flex-end' : 'center' }}>
-        {picture?(source?<BannerPhotoCanvas src={source} photo={photo} canvasWidth={canvasWidth} className="absolute inset-0 size-full"/>:<span>{layer.kind==='avatar'?'AL':''}</span>):
-          layer.kind === 'initials' ? 'AL' : layer.kind === 'text' ? substituteArtworkVariables(layer.text ?? '', variables) : null}
+        {picture?(source?<BannerPhotoCanvas src={source} photo={photo} canvasWidth={canvasWidth} className="absolute inset-0 size-full"/>:<span>{layer.kind==='avatar'?initials:''}</span>):
+          layer.kind === 'initials' ? initials : layer.kind === 'text' ? substituteArtworkVariables(layer.text ?? '', variables) : null}
       </div>;
     })}
     {onMove&&<label className="absolute bottom-1 right-1 flex items-center gap-1 rounded bg-background/90 px-2 py-1 text-[11px] text-foreground">

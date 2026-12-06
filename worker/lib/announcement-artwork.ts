@@ -185,19 +185,68 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     const gap = card.avatarGap ?? Math.max(10, Math.floor(height / 16));
     const available = width - padding * 2 - (side ? radius * 2 + gap : 0);
     const scale = card.textSize === 'small' ? 0.75 : card.textSize === 'large' ? 1.3 : 1;
-    const title = fitText(cardText(input.title), available, Math.max(3, Math.floor(height * scale / 36)), 2);
-    const subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height * scale / 63)), 2);
-    const titleStyle=card.titleStyle??{...bannerTextDefaults,fontSize:Math.max(24,Math.floor(height*.12*scale))};
-    const subtitleStyle=card.subtitleStyle??{...bannerTextDefaults,fontSize:Math.max(16,Math.floor(height*.065*scale)),fontWeight:400};
-    const [titlePlan,subtitlePlan]=await Promise.all([
+    let title = fitText(cardText(input.title), available, Math.max(3, Math.floor(height * scale / 36)), 2);
+    let subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height * scale / 63)), 2);
+    let titleStyle=card.titleStyle??{...bannerTextDefaults,fontSize:Math.max(24,Math.floor(height*.12*scale))};
+    let subtitleStyle=card.subtitleStyle??{...bannerTextDefaults,fontSize:Math.max(16,Math.floor(height*.065*scale)),fontWeight:400};
+    let [titlePlan,subtitlePlan]=await Promise.all([
       input.title&&titleStyle.font!=='pixel'?measureBannerText(input.title,available,height*.45,titleStyle):undefined,
       input.subtitle&&subtitleStyle.font!=='pixel'?measureBannerText(input.subtitle,available,height*.32,subtitleStyle):undefined,
     ]);
-    const titleHeight=input.title?Math.ceil(titlePlan?.height??title.scale*7):0;
-    const subtitleHeight=input.subtitle?Math.ceil(subtitlePlan?.height??subtitle.scale*7):0;
-    const lineGap = titleHeight&&subtitleHeight ? card.textGap??Math.max(10,Math.floor(height/16)) : 0;
-    const textHeight = Math.floor(titleHeight+subtitleHeight+lineGap);
-    const badgeOffset = hasBadge && layout === 'centered' ? radius * 2 + (textHeight ? gap : 0) : 0;
+    let titleHeight=input.title?Math.ceil(titlePlan?.height??title.scale*7):0;
+    let subtitleHeight=input.subtitle?Math.ceil(subtitlePlan?.height??subtitle.scale*7):0;
+    let lineGap=titleHeight&&subtitleHeight?card.textGap??Math.max(10,Math.floor(height/16)):0;
+    const portraitHeight=hasBadge&&layout==='centered'?radius*2:0;
+    let badgeGap=portraitHeight&&(titleHeight||subtitleHeight)?gap:0;
+    if(layout==='centered'&&portraitHeight+badgeGap+lineGap+titleHeight+subtitleHeight>height){
+      // A square portrait and both type rows share one vertical footprint.
+      // For geometrically impossible sizes, keep the configured proportion and
+      // some inset instead of placing the portrait off-canvas or clipping text.
+      const rowMin=(height:number,style:typeof titleStyle)=>height
+        ?Math.min(height,style.font==='pixel'?7:Math.ceil(6*style.leading/100)):0;
+      const minTitle=rowMin(titleHeight,titleStyle),minSubtitle=rowMin(subtitleHeight,subtitleStyle);
+      const room=Math.max(0,height-portraitHeight),minText=minTitle+minSubtitle;
+      const readable=(height:number,style:typeof titleStyle)=>height
+        ?Math.min(height,style.font==='pixel'?14:Math.ceil(16*style.leading/100)):0;
+      const desiredText=Math.min(room,Math.max(minText,readable(titleHeight,titleStyle)+readable(subtitleHeight,subtitleStyle)));
+      const margin=Math.min(padding,4,Math.max(0,Math.floor((room-desiredText)/2)));
+      const gapRoom=Math.max(0,room-desiredText-2*margin);
+      if(badgeGap+lineGap>gapRoom){
+        const gapRatio=gapRoom/(badgeGap+lineGap);
+        badgeGap=Math.floor(badgeGap*gapRatio);lineGap=Math.floor(lineGap*gapRatio);
+      }
+      const afterGaps=room-badgeGap-lineGap;
+      // Keep enough breathing room for legible rows; don't spend every free
+      // pixel on padding when it would reduce both lines to the 6px floor.
+      const preferredRows=Math.min(afterGaps,desiredText);
+      const keepInset=Math.min(padding,Math.max(0,Math.floor((afterGaps-preferredRows)/2)));
+      const budget=afterGaps-2*keepInset;
+      const demand=titleHeight+subtitleHeight-minText,residual=budget-minText;
+      const titleBudget=minTitle+(demand?Math.round(residual*(titleHeight-minTitle)/demand):0);
+      const subtitleBudget=budget-titleBudget;
+      if(titleHeight){
+        if(titleStyle.font==='pixel'){
+          title=fitText(cardText(input.title),available,Math.max(1,Math.min(title.scale,Math.floor(titleBudget/7))),1);
+          titleHeight=title.scale*7;
+        }else{
+          titleStyle={...titleStyle,fontSize:Math.max(6,Math.min(titleStyle.fontSize,Math.floor(titleBudget*100/titleStyle.leading)))};
+          titlePlan=await measureBannerText(input.title,available,Math.max(0,titleBudget-.5),titleStyle);
+          titleHeight=Math.ceil(titlePlan.height);
+        }
+      }
+      if(subtitleHeight){
+        if(subtitleStyle.font==='pixel'){
+          subtitle=fitText(cardText(input.subtitle??''),available,Math.max(1,Math.min(subtitle.scale,Math.floor(subtitleBudget/7))),1);
+          subtitleHeight=subtitle.scale*7;
+        }else{
+          subtitleStyle={...subtitleStyle,fontSize:Math.max(6,Math.min(subtitleStyle.fontSize,Math.floor(subtitleBudget*100/subtitleStyle.leading)))};
+          subtitlePlan=await measureBannerText(input.subtitle??'',available,Math.max(0,subtitleBudget-.5),subtitleStyle);
+          subtitleHeight=Math.ceil(subtitlePlan.height);
+        }
+      }
+    }
+    const textHeight=titleHeight+subtitleHeight+lineGap;
+    const badgeOffset=portraitHeight+badgeGap;
     const free = height - textHeight - badgeOffset;
     const insetY = Math.max(0,Math.min(padding,Math.floor(free/2)));
     const top = card.verticalAlign === 'top' ? insetY : card.verticalAlign === 'bottom' ? free-insetY : Math.floor(free/2);
@@ -215,7 +264,7 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     else if(input.subtitle)draw(subtitle,textX(subtitle.width),subtitleY,subtitleColor,(subtitleStyle.textOpacity??100)/100);
     if (hasBadge) {
       const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
-      const y = layout === 'centered' ? startY - (textHeight ? gap : 0) - radius : Math.floor(height / 2);
+      const y = layout === 'centered' ? startY - badgeGap - radius : Math.floor(height / 2);
       if(card.avatar) {
         paintPhoto(paint,input.avatar??{width:1,height:1,rgba:Uint8Array.of(...accent,255)},x-radius,y-radius,radius*2,radius*2,card.avatar,width,height);
         if(!input.avatar){

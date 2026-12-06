@@ -1,4 +1,3 @@
-import { bannerEvents, type BannerEvent } from '../../shared/announcement-design';
 import { bannerProfile, type BannerProfile } from '../../shared/announcement-profile';
 import { announcementPresetAvatarGeometry, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import { getGuildMediaBinaryRecords } from './embeds-store';
@@ -135,17 +134,6 @@ export async function loadBannerInputs(db:D1Database,guild:string,card:Announcem
   return {avatar,avatarMode,background,imageLayers,missing};
 
 }
-export function bannerVariables(data:{memberId:string;profile:BannerProfile;guildId:string;guildName:string;kind:BannerEvent;title:string;
-  at:number;members?:number;boosts?:number;fallbackName?:string}) {
-  const {memberId,guildId,guildName,kind,title,at,members,boosts}=data, p=bannerProfile(data.profile);
-  const member=p.displayName??p.username??data.fallbackName??'Member';
-  const suffix=(n:number)=>n%100>=11&&n%100<=13?'th':({1:'st',2:'nd',3:'rd'} as Record<number,string>)[n%10]??'th';
-  return {'member.name':member,'member.username':p.username??member,'member.id':memberId,'member.mention':/^\d{17,20}$/.test(memberId)?'<@'+memberId+'>':member,
-    'server.name':guildName,'server.id':guildId,'server.members':members===undefined?'':String(members),
-    'server.members.ordinal':members===undefined?'':String(members)+suffix(members),
-    'server.boosts':boosts===undefined?'':String(boosts),'event.title':title||bannerEvents[kind].title,
-    'event.type':kind,'event.date':new Date(at).toISOString().slice(0,10)};
-}
 export async function saveBannerBackground(db:D1Database,guildId:string,owner:string,stream:ReadableStream<Uint8Array>|null,name:string) {
   const bytes=await limitedBytes(stream,bannerUploadMax);
   const image=bytes?await decodeBannerPng(bytes):null;
@@ -157,3 +145,5 @@ export async function saveBannerBackground(db:D1Database,guildId:string,owner:st
     VALUES (?,?,?,'banner','uploaded','image/png',?,?,?,?,?,?)`).bind(id,guildId,label,bytes.length,image.width,image.height,btoa(chunks.join('')),owner,new Date().toISOString()).run();
   return {id,name:label};
 }
+
+export { bannerVariables } from '../../shared/announcement-profile';

@@ -4,6 +4,7 @@ import type { EmbedMessageMode } from '../../shared/types';
 import { isBannerEvent } from '../../shared/announcement-design';
 import { bannerProfile, type BannerProfile } from '../../shared/announcement-profile';
 import { bannerVariables, loadBannerInputs } from './announcement-inputs';
+import { bannerInitials } from '../../shared/announcement-profile';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { Env } from '../types';
 import { computeBotChannelCapabilities, createDiscordBotMessage, fetchDiscordGuildLiveContext,
@@ -98,7 +99,7 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
         if(images.missing)throw new Error('Missing background');
         attachment = await renderAnnouncementArtwork(card, {
           ...resolveAnnouncementArtworkText(card, variables), variables, ...images, kind,
-          initials: memberName?.split(' ').slice(0, 2).map(part => Array.from(part)[0]).join(''),
+          initials: bannerInitials(memberName??'Member'),
         });
         payload = message ? announcementComposerPayload(rendered,attachment.filename,card.placement) : announcementArtworkPayload(rendered, attachment.filename, card.placement);
       } catch {
