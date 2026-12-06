@@ -37,7 +37,7 @@ import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { DiscordAccountAvatar, DiscordAccountProfile } from '@/components/DiscordAccount';
 import { ServerHome } from '@/components/ServerHome';
-import { EmbedStudioView } from '@/components/EmbedStudioView';
+import { DashboardRouteBoundary } from '@/components/DashboardRouteBoundary';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { MembersView } from '@/components/MembersView';
 import { ModerationView } from '@/components/ModerationView';
@@ -45,7 +45,6 @@ import { NotificationsView } from '@/components/NotificationsView';
 import { OverviewView } from '@/components/OverviewView';
 import { RolesPermissionsView } from '@/components/RolesPermissionsView';
 import { SetupView } from '@/components/SetupView';
-import { SocialAlertsView } from '@/components/SocialAlertsView';
 import {
   AccessDeniedState,
   DashboardLoadingSkeleton,
@@ -122,6 +121,8 @@ const SECTION_LABELS: Record<NavTab, string> = {
 };
 
 const IssuesView = lazy(() => import('@/components/IssuesView'));
+const EmbedStudioView = lazy(() => import('@/components/EmbedStudioView').then(module => ({ default: module.EmbedStudioView })));
+const SocialAlertsView = lazy(() => import('@/components/SocialAlertsView').then(module => ({ default: module.SocialAlertsView })));
 const AnnouncementsView = lazy(() => import('@/components/AnnouncementsView').then(module => ({ default: module.AnnouncementsView })));
 
 function getRecoveredServer(userId: string | undefined): string | undefined {
@@ -1968,7 +1969,7 @@ export default function App({
     if (activeTab === 'embeds' && selectedGuildId) {
       const activeEmbeds =
         embedsData && embedsData.guild.id === selectedGuildId ? embedsData : null;
-      return (
+      return <DashboardRouteBoundary key="EmbedStudioView" label="Embed Studio">
         <EmbedStudioView
           key={selectedGuildId}
           workspace={activeEmbeds}
@@ -2331,13 +2332,13 @@ export default function App({
             }
           }}
         />
-      );
+      </DashboardRouteBoundary>;
     }
 
     if (activeTab === 'social' && selectedGuildId) {
       const activeSocial =
         socialData && socialData.guild.id === selectedGuildId ? socialData : null;
-      return (
+      return <DashboardRouteBoundary key="SocialAlertsView" label="Social Alerts">
         <SocialAlertsView
           key={selectedGuildId}
           workspace={activeSocial}
@@ -2503,7 +2504,7 @@ export default function App({
             }
           }}
         />
-      );
+      </DashboardRouteBoundary>;
     }
 
     if (activeTab === 'appearance' && selectedGuildId) {

@@ -138,3 +138,22 @@ it('does not route sign-out through the unsaved draft confirmation',async()=>{
     expect(fetcher).not.toHaveBeenCalled();
   } finally {vi.unstubAllGlobals();}
 });
+it('opens Social Alerts through the sidebar after Studio without loading Social data before navigation', async () => {
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const fetchSocial = vi.spyOn(adapter, 'getSocialWorkspace');
+  await open(adapter);
+  expect(fetchSocial).not.toHaveBeenCalled();
+  fireEvent.click(await navigate('Social Alerts'));
+  await screen.findByRole('heading', { name: 'Alert delivery history' });
+  expect(fetchSocial).toHaveBeenCalledExactlyOnceWith(alder.id);
+  expect(location.pathname).toBe('/app/servers/' + alder.id + '/social');
+});
+
+it('loads Social Alerts from a direct server URL', async () => {
+  history.replaceState({}, '', '/app/servers/' + alder.id + '/social');
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const fetchStudio = vi.spyOn(adapter, 'getEmbedsWorkspace');
+  render(<App adapter={adapter} />);
+  expect(await screen.findByRole('heading', { name: 'Alert delivery history' })).toBeVisible();
+  expect(fetchStudio).not.toHaveBeenCalled();
+});
