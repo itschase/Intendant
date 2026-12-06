@@ -1489,13 +1489,13 @@ export default function App({
     avatarUrl?: string | null;
     defaultWebhookId?: string | null;
   }) => {
-    if (!selectedGuildId) return;
+    if (!selectedGuildId) return false;
     const targetGuildId = selectedGuildId;
     setSavingAppearance(true);
     setActionError(null);
     try {
       const res = await adapter.saveSenderProfile(targetGuildId, input);
-      if (targetGuildId !== selectedGuildId) return;
+      if (targetGuildId !== routeStateRef.current.guildId) return false;
       setAppearanceData((prev) =>
         prev && prev.guild.id === targetGuildId
           ? { ...prev, senderProfiles: res.senderProfiles }
@@ -1507,6 +1507,7 @@ export default function App({
           : prev,
       );
       toast.success('Webhook sender identity saved');
+      return true;
     } catch (err) {
       if (!handleGuildAuthError(err)) {
         const msg =
@@ -1514,6 +1515,7 @@ export default function App({
         setActionError(msg);
         toast.error(msg);
       }
+      return false;
     } finally {
       setSavingAppearance(false);
     }
