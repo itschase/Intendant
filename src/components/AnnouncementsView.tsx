@@ -25,7 +25,7 @@ import { IconBan, IconBolt, IconDoorEnter, IconDoorExit } from '@tabler/icons-re
 
 type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null; disabled_artwork?: AnnouncementArtworkSettings | null };
 type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number };
-type Workspace = { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; intakeEnabled: boolean; receiverConfigured?: boolean; dispatchEnabled: boolean; moreDeliveries?: boolean };
+type Workspace = { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; intakeEnabled: boolean; receiverConfigured?: boolean; gatewayStatus?: { ready: boolean; reason: string }; dispatchEnabled: boolean; moreDeliveries?: boolean };
 type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channelsStatus'|'channelsNote'> & {
   guild:{id:string;name:string}; availableChannels:(DestinationChannelOption & {privateForEveryone?:boolean})[];
 };
@@ -337,6 +337,11 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(bgAsset.assetId)+'/content'):undefined;
   const deliveryBlockers = workspace ? [
     workspace.receiverConfigured === false ? 'The Discord event receiver is unconfigured.' : '',
+    workspace.gatewayStatus && !workspace.gatewayStatus.ready ? (
+      workspace.gatewayStatus.reason === 'gateway_close_4014' ? 'Discord rejected member events. Enable Server Members Intent in the Discord Developer Portal.' :
+      workspace.gatewayStatus.reason === 'gateway_close_4004' ? 'Discord rejected the bot credentials.' :
+      'The Discord event receiver is not connected yet.'
+    ) : '',
     !workspace.intakeEnabled ? 'Event intake is off for this server.' : '',
     !workspace.dispatchEnabled ? 'The announcement dispatcher is off.' : '',
   ].filter(Boolean) : [];

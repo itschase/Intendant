@@ -120,7 +120,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
     let sessionReady = false;
     let awaitingAck = false;
     let observedSequence: number | null = null;
-    const queue: { frame: unknown; observedAt: number }[] = [];
+    const queue: { frame: unknown; observedAt: number; replayed: boolean }[] = [];
     let dispatch: Promise<void> | undefined;
     let authentication: Promise<void> | undefined;
     let outcome = reconnect as Outcome;
@@ -249,7 +249,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
             finish({ kind: 'resume', reason: 'dispatch_backlog_limit' });
             return;
           }
-          queue.push({ frame, observedAt: now() });
+          queue.push({ frame, observedAt: now(), replayed: !!saved && !sessionReady });
           startDispatch();
         }
       }
@@ -268,7 +268,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
         while (queue.length && !attemptSignal.aborted) {
           const next = queue.shift()!;
           const committed = await consumeGatewayDispatch(next.frame, checkpoint,
-            (event) => options.deliver(event, attemptSignal), next.observedAt,
+            (event) => options.deliver(next.replayed ? { ...event, replayed: true } : event, attemptSignal), next.observedAt,
             options.deliverReaction && ((event) => options.deliverReaction!(event, attemptSignal)));
           if (committed !== checkpoint && !attemptSignal.aborted) {
             await options.saveCheckpoint(committed, attemptSignal);

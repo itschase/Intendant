@@ -10,6 +10,7 @@ export interface CommunityEvent {
   observedAt: number;
   sessionId: string;
   sequence: number;
+  replayed?: true;
   profile?: BannerProfile;
   member: { displayName?: string; bot: boolean; pending: boolean | null; joinedAt: string | null; premiumSince: string | null; boostKnown: boolean } | null;
 }
@@ -38,6 +39,7 @@ export function isCommunityEvent(value: unknown): value is CommunityEvent {
       !COMMUNITY_EVENT_KINDS.some((kind) => kind === event.kind) ||
       typeof event.sessionId !== 'string' || !/^[\w-]{1,128}$/.test(event.sessionId) ||
       typeof event.sequence !== 'number' || !Number.isSafeInteger(event.sequence) || event.sequence < 0 ||
+      (event.replayed !== undefined && event.replayed !== true) ||
       typeof event.observedAt !== 'number' || !Number.isSafeInteger(event.observedAt) || event.observedAt <= 0) return false;
   if(event.profile !== undefined){
     const raw=record(event.profile), clean=bannerProfile(event.profile) as Record<string,unknown>;

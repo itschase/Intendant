@@ -4,8 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { persistCommunityMemberEvent } from '../worker/routes/community-ingest';
 import { communityAnnouncementCron, communityMaintenanceCron, createWorkerHandler } from '../worker/index';
-import { communityInboxRetentionMs, deriveCommunityGuildKey } from '../shared/community-ingest-auth';
+import { communityInboxRetentionMs, deriveCommunityGuildKey, signCommunityEvent } from '../shared/community-ingest-auth';
 import { createCommunityIntakeDelivery } from '../shared/community-gateway-adapters';
 import { runGatewayCompanion } from '../shared/community-gateway-companion';
 import type { GatewayCheckpoint } from '../shared/community-gateway';
@@ -1255,6 +1256,83 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(await db.prepare('SELECT status, error_code FROM announcement_deliveries WHERE rule_id = ?').bind(created.id).first())
       .toMatchObject({ status: 'cancelled', error_code: 'RULE_UPDATED' });
     expect(channelMessagePostCount).toBe(1);
+  });
+
+  it('dispatches one fresh join, leave, boost, and ban through announcement intake without backfill or overlap', async () => {
+    const root = 'fixture-announcement-intake-root-only';
+    const active = { ...env, COMMUNITY_INGEST_ROOT: root, COMMUNITY_ANNOUNCEMENTS_ENABLED: 'true', COMMUNITY_GATEWAY_GUILD_ID: ALDER_ID };
+    const checked = nowMs + 60_000;
+    const joinedAt = new Date(nowMs).toISOString();
+    const channel = `${ALDER_ID.slice(0, 15)}901`;
+    await db.prepare('INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)')
+      .bind(ALDER_ID, 'Alder', joinedAt, joinedAt).run();
+    await db.prepare('INSERT INTO community_event_intake (guild_id,enabled) VALUES (?,1)').bind(ALDER_ID).run();
+    await ensureStarterTemplatesForGuild(db, { guildId: ALDER_ID, guildName: 'Alder', iconHash: null, actorUserId: 'fixture' });
+    const revision = (await db.prepare('SELECT id, template_id FROM embed_template_revisions WHERE guild_id = ? LIMIT 1')
+      .bind(ALDER_ID).first<{ id: string; template_id: string }>())!;
+    await db.prepare('UPDATE embed_template_revisions SET message_mode = ?, payload_json = ? WHERE id = ?')
+      .bind('classic', JSON.stringify({ content: '{event.type} fixture', embeds: [], linkButtons: [], attachments: [], componentsV2: [] }),
+        revision.id).run();
+
+    for (const kind of ['join', 'leave', 'boost', 'ban']) {
+      await db.prepare(`INSERT INTO announcement_rules
+        (guild_id,id,name,kind,enabled,wait_for_screening,channel_id,template_id,revision_id,published_by,published_at)
+        VALUES (?,?,?,?,1,1,?,?,?,?,?)`)
+        .bind(ALDER_ID, 'announcement-' + kind, kind, kind, channel, revision.template_id, revision.id,
+          '500000000000000001', nowMs - 1).run();
+    }
+
+    const fetcher: FetchLike = async (input, init) => {
+      const response = await mockFetcher(input, init);
+      if (!String(input).endsWith(`/guilds/${ALDER_ID}/channels`) || !response.ok) return response;
+      const channels = await response.json() as Array<{ id: string }>;
+      return Response.json(channels.map((entry) => entry.id === channel
+        ? { ...entry, permission_overwrites: [{ id: ALDER_ID, type: 0, allow: '0', deny: '1024' }] }
+        : entry));
+    };
+    const handler = createWorkerHandler({ fetcher, nowMs: checked });
+    const key = await deriveCommunityGuildKey(root, ALDER_ID);
+    async function intake(type: string, sequence: number, subject: number,
+      fields: Record<string, unknown> = {}, replayed = false) {
+      const event = normalizeCommunityDispatch({ op: 0, t: type, s: sequence, d: {
+        guild_id: ALDER_ID, user: { id: String(900000000000000000n + BigInt(subject)) }, ...fields,
+      } }, 'integration-session', nowMs + sequence)!;
+      if (sequence <= 4) {
+        await persistCommunityMemberEvent(active, { ...event, guildId: '900000000000000009' }, checked, true);
+        await persistCommunityMemberEvent(active, event, checked, true);
+        return;
+      }
+      const signed = await signCommunityEvent(replayed ? { ...event, replayed: true } : event, key, checked);
+      const response = await handler.fetch(new Request('https://staging.example.workers.dev/api/internal/community/events', {
+        ...signed, method: 'POST',
+      }), active);
+      expect(response.status).toBe(204);
+    }
+
+    await intake('GUILD_MEMBER_ADD', 1, 1, { joined_at: joinedAt, pending: false });
+    await intake('GUILD_MEMBER_REMOVE', 2, 2);
+    await intake('GUILD_MEMBER_UPDATE', 3, 3, { joined_at: joinedAt, premium_since: joinedAt });
+    await intake('GUILD_MEMBER_UPDATE', 4, 3, { joined_at: joinedAt, premium_since: joinedAt });
+    await intake('GUILD_MEMBER_REMOVE', 5, 4);
+    await intake('GUILD_BAN_ADD', 6, 4);
+    await intake('GUILD_BAN_ADD', 7, 5, {}, true);
+    await intake('GUILD_MEMBER_REMOVE', 8, 6, {}, true);
+    await intake('GUILD_MEMBER_ADD', 9, 7, { joined_at: new Date(nowMs - 360_000).toISOString(), pending: false }, true);
+    await intake('GUILD_MEMBER_ADD', 1, 1, { joined_at: joinedAt, pending: false });
+    await db.prepare(`INSERT INTO announcement_deliveries
+      (guild_id,rule_id,event_key,subject_id,channel_id,template_id,revision_id,queued_at)
+      VALUES (?,'announcement-join','old','900000000000000008',?,?,?,?)`)
+      .bind(ALDER_ID, channel, revision.template_id, revision.id, nowMs - 360_000).run();
+
+    await handler.scheduled({ cron: communityAnnouncementCron }, active);
+    const rows = (await db.prepare(`SELECT rule_id, status, error_code, discord_message_id
+      FROM announcement_deliveries ORDER BY rule_id, status`).all()).results;
+    expect(channelMessagePostCount).toBe(4);
+    expect(rows.filter((row) => row.status === 'sent').map((row) => row.rule_id))
+      .toEqual(['announcement-ban', 'announcement-boost', 'announcement-join', 'announcement-leave']);
+    expect(rows.every((row) => row.status === 'sent' ? typeof row.discord_message_id === 'string' :
+      row.status === 'cancelled' && row.error_code === 'EVENT_EXPIRED')).toBe(true);
+    expect(lastPostedChannelMessageBody).toMatchObject({ allowed_mentions: { parse: [], roles: [] } });
   });
 
   it('rejects OAuth state replay, missing nonce binding, CSRF tampering, and revoked sessions', async () => {

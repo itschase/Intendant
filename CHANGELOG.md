@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Activated the Discord Gateway receiver and scheduled sender for the selected test server. Existing per-event switches and destinations stay unchanged; stale events are not replayed as announcements.
+
 - Added exact hex entry and presets to banner color controls. Failed exact previews show a retry and preserve the draft.
 - Announcements now identify which delivery settings are off so a saved rule is easier to distinguish from confirmed Discord delivery.
 

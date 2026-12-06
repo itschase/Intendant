@@ -8,3 +8,8 @@ References: [Gateway reaction events](https://docs.discord.com/developers/events
 ### Statistics Channel refresh
 
 Saved counters may be scheduled separately from private stats collection or Gateway intake. The existing minute tick does not rename them unless COMMUNITY_COUNTER_REFRESH_ENABLED=true and the owner has saved an interval. Confirm the first name manually and use dedicated public voice channels. The scheduler revalidates owner and channel, does nothing for unchanged counts, and pauses instead of overwriting an outside name change. A definite 429 uses the shared Discord backoff; an unconfirmed write needs manual reconciliation.
+
+
+### Cloudflare-hosted announcement pilot
+
+Production uses one SQLite Durable Object for shard 0. The minute schedule wakes the receiver and drains eligible announcements for the server set by the COMMUNITY_GATEWAY_GUILD_ID variable. The receiver uses the existing Worker bot token, verifies Discord's single-shard session budget before identifying, and rotates resumable connections before Cloudflare's outbound keepalive cap. No token export, public intake root, new service, or user computer is required. Discord Server Members Intent is required; Message Content and presence intents are not requested. The receiver enables intake only for the selected guild when that guild has an enabled canonical rule and does not change notification templates, destinations, or event switches. Stop new managed reception and dispatch with COMMUNITY_ANNOUNCEMENTS_ENABLED=false and leave job history intact. A healthy heartbeat proves connection, not a delivered message.

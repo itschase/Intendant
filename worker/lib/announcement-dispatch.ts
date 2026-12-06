@@ -1,4 +1,5 @@
 import { bannerInlineTemplateId } from '../../shared/announcement-design';
+import { announcementFreshnessMs } from '../../shared/announcement-events';
 import { announcementComposerIssue, announcementComposerPayload, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
 import type { EmbedMessageMode } from '../../shared/types';
 import { isBannerEvent } from '../../shared/announcement-design';
@@ -22,10 +23,10 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
     LEFT JOIN community_event_inbox e ON e.guild_id = d.guild_id AND e.event_key = d.event_key AND e.subject_id = d.subject_id
     JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1 AND r.id = 'announcement-' || r.kind
     JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
-    WHERE d.guild_id = ? AND d.status = 'pending' AND d.next_attempt_at <= ?
+    WHERE d.guild_id = ? AND d.status = 'pending' AND d.next_attempt_at <= ? AND d.queued_at >= ?
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
     ORDER BY d.queued_at, d.rule_id, d.event_key LIMIT 10`)
-    .bind(guildId, now, now).all<{ rule_id: string; event_key: string; channel_id: string; template_id: string;
+    .bind(guildId, now, now - announcementFreshnessMs, now).all<{ rule_id: string; event_key: string; channel_id: string; template_id: string;
       revision_id: string; subject_id:string; kind: string; name: string; published_by: string; attempt_count: number; artwork_json: string | null; member_json: string | null; observed_at: number | null }>();
   if (!pending.results.length) return 0;
 
@@ -79,8 +80,11 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
       WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'pending' AND next_attempt_at <= ?
       AND EXISTS (SELECT 1 FROM community_event_intake WHERE guild_id = ? AND enabled = 1)
       AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff WHERE guild_id = ? AND retry_at > ?)
-      AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND id = ? AND enabled = 1 AND published_by = ? AND id = 'announcement-' || kind)`)
-      .bind(now, guildId, row.rule_id, row.event_key, now, guildId, guildId, now, guildId, row.rule_id, row.published_by).run();
+      AND NOT EXISTS (SELECT 1 FROM announcement_deliveries WHERE guild_id = ? AND status = 'sending')
+      AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND id = ? AND enabled = 1
+        AND published_by = ? AND revision_id = ? AND channel_id = ? AND id = 'announcement-' || kind)`)
+      .bind(now, guildId, row.rule_id, row.event_key, now, guildId, guildId, now, guildId,
+        guildId, row.rule_id, row.published_by, row.revision_id, row.channel_id).run();
     if (claim.meta.changes !== 1) continue;
     attempted += 1;
 
@@ -106,6 +110,16 @@ export async function dispatchGuildAnnouncements(env: Env, guildId: string, fetc
         await finish('failed', null, 'ARTWORK_RENDER_FAILED');
         continue;
       }
+    }
+    const current = await db.prepare(`SELECT 1 FROM announcement_deliveries d
+      JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id
+      JOIN community_event_intake i ON i.guild_id = r.guild_id AND i.enabled = 1
+      WHERE d.guild_id = ? AND d.rule_id = ? AND d.event_key = ? AND d.status = 'sending' AND d.attempted_at = ?
+        AND r.enabled = 1 AND r.revision_id = ? AND r.channel_id = ? AND r.published_by = ?`)
+      .bind(guildId, row.rule_id, row.event_key, now, row.revision_id, row.channel_id, row.published_by).first();
+    if (!current) {
+      await finish('cancelled', null, 'RULE_CHANGED');
+      continue;
     }
     const sent = await createDiscordBotMessage(env, {
       targetChannelOrThreadId: row.channel_id, payload, allowedRoleIds: [],

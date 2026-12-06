@@ -1,4 +1,8 @@
+import type { AnnouncementGateway } from './lib/announcement-gateway';
+
 export interface Env {
+  ANNOUNCEMENT_GATEWAY?: DurableObjectNamespace<AnnouncementGateway>;
+  COMMUNITY_GATEWAY_GUILD_ID?: string;
   DB: D1Database;
   COMMUNITY_INGEST_ROOT?: string;
   COMMUNITY_INGEST_PREVIOUS_ROOT?: string;

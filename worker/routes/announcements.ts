@@ -74,12 +74,17 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       void saved_mode; void saved_payload; void saved_vars;
       return row;
     });
+    const managedReceiver = env.COMMUNITY_GATEWAY_GUILD_ID === guildId && env.ANNOUNCEMENT_GATEWAY;
+    const gatewayStatus = managedReceiver
+      ? await managedReceiver.getByName('discord-shard-0').health().catch(() => ({ ready: false, reason: 'receiver_unreachable' }))
+      : undefined;
     return jsonResponse({ rules:legacyRows, eventRules:eventSettings, recentDeliveries: deliveries.results.slice(0, 20),
       moreRules: rules.results.length > 20, moreDeliveries: deliveries.results.length > 20,
       intakeEnabled: (intake.results[0] as { enabled?: number } | undefined)?.enabled === 1,
-      receiverConfigured: [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
+      gatewayStatus,
+      receiverConfigured: Boolean(managedReceiver) || [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
         .some((root) => typeof root === 'string' && root.length >= 32),
-      dispatchEnabled: env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' });
+      dispatchEnabled: env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' && (!env.COMMUNITY_GATEWAY_GUILD_ID || guildId === env.COMMUNITY_GATEWAY_GUILD_ID) });
   }
   if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
     return errorResponse(403, 'Request verification failed.', 'REQUEST_VERIFICATION_FAILED');

@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { consumeGatewayDispatch } from '../shared/community-gateway';
-import { classifyAnnouncement, departureCorrelationMs } from '../shared/announcement-events';
+import { announcementFreshnessMs, classifyAnnouncement, departureCorrelationMs } from '../shared/announcement-events';
 import { normalizeCommunityDispatch } from '../shared/community-events';
 
 it('resumes from the last acknowledged dispatch after an ingest failure and skips replay', async () => {
@@ -38,6 +38,16 @@ it('correlates bans in either order and requires observed screening and boost tr
   const boosted = event('GUILD_MEMBER_UPDATE', 3, { joined_at: joinedAt, premium_since: new Date(now + 3).toISOString() });
   expect(classifyAnnouncement(join, [], now + 3, true)).toBeNull();
   expect(classifyAnnouncement(join, [passed], now + 3, true)).toBe('join');
-  expect(classifyAnnouncement(boosted, [], now + 3, true)).toBeNull();
+  expect(classifyAnnouncement(boosted, [], now + 3, true)).toBe('boost');
   expect(classifyAnnouncement(boosted, [passed, join], now + 3, true)).toBe('boost');
+  const duplicateUpdate = { ...boosted, observedAt: now + 4, sequence: 4 };
+  expect(classifyAnnouncement(duplicateUpdate, [boosted, duplicateUpdate], now + 4, true)).toBeNull();
+  const olderBoost = { ...boosted, observedAt: now + announcementFreshnessMs + 4 };
+  expect(classifyAnnouncement(olderBoost, [], olderBoost.observedAt, true)).toBeNull();
+  expect(classifyAnnouncement({ ...leave, replayed: true }, [], now + departureCorrelationMs + 3, true)).toBeNull();
+  expect(classifyAnnouncement({ ...event('GUILD_BAN_ADD', 3), replayed: true }, [], now + 4, true)).toBeNull();
+  const oldJoin = { ...join, replayed: true as const, observedAt: now + announcementFreshnessMs + 1 };
+  expect(classifyAnnouncement(oldJoin, [], oldJoin.observedAt, false)).toBeNull();
+  const screenedLater = { ...passed, observedAt: now + announcementFreshnessMs + 1 };
+  expect(classifyAnnouncement(join, [screenedLater], screenedLater.observedAt, true)).toBe('join');
 });

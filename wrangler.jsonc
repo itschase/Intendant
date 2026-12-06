@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "intendant",
-  "main": "worker/index.ts",
+  "main": "worker/production.ts",
   "compatibility_date": "2026-10-01",
   "workers_dev": true,
   "preview_urls": false,
@@ -10,6 +10,15 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*", "/interactions"]
   },
+  "vars": {
+    "COMMUNITY_GATEWAY_GUILD_ID": "1463387834940657803",
+    "COMMUNITY_ANNOUNCEMENTS_ENABLED": "true"
+  },
+  "triggers": { "crons": ["* * * * *"] },
+  "durable_objects": {
+    "bindings": [{ "name": "ANNOUNCEMENT_GATEWAY", "class_name": "AnnouncementGateway" }]
+  },
+  "migrations": [{ "tag": "announcements-gateway-v1", "new_sqlite_classes": ["AnnouncementGateway"] }],
   "d1_databases": [
     {
       "binding": "DB",

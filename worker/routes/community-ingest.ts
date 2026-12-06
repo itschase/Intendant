@@ -1,7 +1,7 @@
 import { isReactionRoleEvent } from '../../shared/reaction-role-events';
 import { applyReactionRoleEvent, reactionRoleWindowMs } from '../lib/reaction-roles';
 import { departureCorrelationMs } from '../../shared/announcement-events';
-import { communityEventKey, isCommunityEvent } from '../../shared/community-events';
+import { communityEventKey, isCommunityEvent, type CommunityEvent } from '../../shared/community-events';
 import {
   communityClockWindowMs as clockWindow, communityInboxRetentionMs as retention,
   deriveCommunityGuildKey, verifyCommunitySignature,
@@ -78,9 +78,18 @@ export async function handleCommunityIngest(request: Request, env: Env, now = Da
   if (!isCommunityEvent(event) || event.guildId !== guild || event.observedAt > now + clockWindow ||
       event.observedAt <= now - retention) return new Response(null, { status: 400 });
 
+  await persistCommunityMemberEvent(env, event, now);
+  return new Response(null, { status: 204 });
+}
+
+/** Internal Gateway callers are already bound to one approved guild. */
+export async function persistCommunityMemberEvent(env: Env, event: CommunityEvent, now: number, announcementOnly = false): Promise<void> {
+  const guild = event.guildId;
+  if (announcementOnly && guild !== env.COMMUNITY_GATEWAY_GUILD_ID) return;
   // Persist only the validated member fields. This inbox never issues Discord writes.
-  const member = event.member || event.profile ? {
+  const member = event.member || event.profile || event.replayed ? {
     profile: event.profile,
+    replayed: event.replayed,
     displayName: event.member?.displayName ?? event.profile?.displayName, bot: event.member?.bot, pending: event.member?.pending, joinedAt: event.member?.joinedAt,
     premiumSince: event.member?.premiumSince, boostKnown: event.member?.boostKnown,
   } : null;
@@ -97,11 +106,10 @@ export async function handleCommunityIngest(request: Request, env: Env, now = Da
         AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND enabled = 1 AND id = 'announcement-' || kind)
       ON CONFLICT(guild_id, event_key) DO NOTHING`)
       .bind(Math.max(now, event.observedAt + (event.kind === 'member_leave' ? departureCorrelationMs : 0)), guild, eventKey, guild),
-    ...(event.kind === 'ban_add' ? [retirePersistentRolesForBan(env.DB, guild, event.subjectId, eventKey, event.observedAt)] : []),
+    ...(!announcementOnly && event.kind === 'ban_add' ? [retirePersistentRolesForBan(env.DB, guild, event.subjectId, eventKey, event.observedAt)] : []),
     env.DB.prepare(`DELETE FROM community_event_inbox WHERE guild_id = ? AND event_key IN (
       SELECT event_key FROM community_event_inbox WHERE guild_id = ? AND received_at <= ? LIMIT 100
     )`).bind(guild, guild, now - retention),
   ]);
-  await collectMembershipStats(env.DB, event, now, true);
-  return new Response(null, { status: 204 });
+  if (!announcementOnly) await collectMembershipStats(env.DB, event, now, true);
 }
