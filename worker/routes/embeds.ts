@@ -3,6 +3,7 @@ import {
   exportPortableTemplate,
   validateAndRenderEmbedDraft,
 } from '../../shared/embed-validation';
+import { validateScheduleInstant } from '../../shared/schedule-time';
 import type {
   DestinationChannelOption,
   EmbedMessageDraft,
@@ -962,8 +963,12 @@ export async function handleManageScheduledPublication(
   const senderMode = VALID_SENDER_MODES.has(body.senderMode as PublishSenderMode)
     ? (body.senderMode as PublishSenderMode)
     : 'bot';
-  if (!templateId || !isValidSnowflake(channelId) || Number.isNaN(Date.parse(nextRunRaw))) {
-    return errorResponse(400, 'Provide a template, channel, and valid ISO schedule time.', 'INVALID_SCHEDULE');
+  const scheduleTime = validateScheduleInstant(nextRunRaw);
+  if (!templateId || !isValidSnowflake(channelId) || (!scheduleTime.ok && scheduleTime.reason === 'invalid')) {
+    return errorResponse(400, 'Provide a template, channel, and valid ISO schedule time with a UTC offset.', 'INVALID_SCHEDULE');
+  }
+  if (!scheduleTime.ok) {
+    return errorResponse(400, 'Choose a schedule time in the future.', 'SCHEDULE_TIME_NOT_FUTURE');
   }
   const bundle = await getGuildTemplateAndRevision(
     env.DB,
@@ -1003,7 +1008,7 @@ export async function handleManageScheduledPublication(
           : [],
       ),
       timezone,
-      new Date(nextRunRaw).toISOString(),
+      scheduleTime.iso,
       recurrence,
       auth.session.user_id,
       nowIso,
@@ -1021,7 +1026,7 @@ export async function handleManageScheduledPublication(
     actorUserId: auth.session.user_id,
     actorLabel,
     outcome: 'ok',
-    summary: `Scheduled "${bundle.template.name}" v${bundle.revision.version} for ${new Date(nextRunRaw).toISOString()} (${recurrence}).`,
+    summary: `Scheduled "${bundle.template.name}" v${bundle.revision.version} for ${scheduleTime.iso} (${recurrence}).`,
     detail: { scheduleId: id, channelId, revisionId: bundle.revision.id, recurrence },
     createdAt: nowIso,
   });

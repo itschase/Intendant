@@ -63,10 +63,13 @@ created, or choose a specific older revision. Draft edits and the separate
 send-now revision selector do not affect the schedule. An explicit older
 choice stays selected while Studio is open; if it is no longer loaded, choose
 another revision or refresh before scheduling. Later publishes do not change an
-existing schedule. The ISO timestamp determines the first run. Daily and weekly jobs advance by fixed
-24-hour and seven-day intervals rather than shifting with the saved timezone
-label. The schedule cards display browser-local timestamps separately from
-that label.
+existing schedule. Choose a future **Run date** and **Run time** in the displayed
+browser timezone. Studio converts that choice to UTC for storage and the server
+rejects elapsed times. If the clocks skip the chosen time, choose a different
+one; if the time occurs twice, choose its UTC offset. Daily and weekly jobs
+advance by fixed 24-hour and seven-day intervals, so their local times can shift
+when the clocks change. Existing schedule rows keep their stored times and
+timezone labels.
 
 Only scheduled and paused jobs have Pause or Resume controls and a planned
 or stored run time. Completed, failed, and cancelled jobs do not have another

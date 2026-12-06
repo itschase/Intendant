@@ -13,7 +13,7 @@ const messageId='100000000000000103';
 const lastRunAt='2026-12-06T07:00:00Z';
 const nextRunAt='2026-12-07T07:00:00Z';
 beforeAll(()=>{Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:()=>undefined});});
-afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
 async function open(isFixture=false) {
   const adapter=new FixturePreviewAdapter('dual_operator','normal');
@@ -111,6 +111,11 @@ it('keeps fixture schedule history simulated and offers no live Discord links',a
   expect(pane.queryByRole('link')).not.toBeInTheDocument();
 });
 
+function enterLocalTime(pane: ReturnType<typeof within>, date='2099-12-15', time='18:30') {
+  fireEvent.change(pane.getByLabelText('Run date'), { target:{ value:date } });
+  fireEvent.change(pane.getByLabelText('Run time'), { target:{ value:time } });
+}
+
 async function pick(label:string, option:string|RegExp) {
   const field=screen.getByRole('combobox',{name:label});
   field.focus();
@@ -124,6 +129,8 @@ it('defaults to the latest revision, independently of the send-now selector, and
   await pick('Revision to send',/Revision v1/);
   expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Latest published (v2)');
   expect(schedule).not.toHaveBeenCalled();
+  expect(pane.getByRole('button',{name:'Add schedule'})).toBeDisabled();
+  enterLocalTime(pane);
   fireEvent.click(pane.getByRole('button',{name:'Add schedule'}));
   expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({revisionId:latest.id}));
   await waitFor(async()=>expect((await adapter.getEmbedsWorkspace(guildId)).scheduledJobs[0].revisionId).toBe(latest.id));
@@ -138,6 +145,7 @@ it('keeps an explicitly pinned older revision across a newer saved version and p
   const pane=schedulePane();
   expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Revision v1');
   expect(pane.getByText(/keep revision v1 even after later revisions/)).toBeInTheDocument();
+  enterLocalTime(pane);
   fireEvent.click(pane.getByRole('button',{name:'Add schedule'}));
   expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({revisionId:revision.id}));
   await waitFor(async()=>expect((await adapter.getEmbedsWorkspace(guildId)).scheduledJobs[0].revisionId).toBe(revision.id));
@@ -152,6 +160,7 @@ it('never falls back to latest when a pinned revision disappears and blocks unpu
   expect(pane.getByText(/selected revision is not loaded/)).toBeInTheDocument();
   expect(pane.getByRole('button',{name:'Add schedule'})).toBeDisabled();
   await pick('Scheduled revision',/Latest published/);
+  enterLocalTime(pane);
   expect(pane.getByRole('button',{name:'Add schedule'})).toBeEnabled();
   update({...workspace,templates:[{...template,updatedAt:'2026-12-06T10:00:00Z',publishedRevisionId:null,publishedVersion:0,revisions:[]}]});
   pane=schedulePane();
@@ -159,4 +168,29 @@ it('never falls back to latest when a pinned revision disappears and blocks unpu
   expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toBeDisabled();
   expect(pane.getByRole('button',{name:'Add schedule'})).toBeDisabled();
   expect(schedule).not.toHaveBeenCalled();
+});
+
+it('blocks past times, requires a choice for repeated local time, and sends canonical UTC ISO',async()=>{
+  const original=Intl.DateTimeFormat.prototype.resolvedOptions;
+  vi.spyOn(Intl.DateTimeFormat.prototype,'resolvedOptions').mockImplementation(function(this: Intl.DateTimeFormat) {
+    return {...original.call(this),timeZone:'America/New_York'};
+  });
+  const {pane,schedule,fetcher}=await open();
+  const add=pane.getByRole('button',{name:'Add schedule'});
+  enterLocalTime(pane,'2001-02-03','09:30');
+  expect(pane.getByText('Choose a date and time in the future.')).toBeInTheDocument();
+  expect(add).toBeDisabled();
+  enterLocalTime(pane,'2099-03-08','02:30');
+  expect(pane.getByText(/This local time does not occur/)).toBeInTheDocument();
+  expect(add).toBeDisabled();
+  enterLocalTime(pane,'2099-11-01','01:30');
+  expect(pane.getByText(/This local time occurs twice/)).toBeInTheDocument();
+  expect(add).toBeDisabled();
+  await pick('Clock change: UTC offset',/Second occurrence/);
+  expect(pane.getByText(/2099-11-01T06:30:00.000Z/)).toBeInTheDocument();
+  fireEvent.click(add);
+  expect(schedule).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    timezone:'America/New_York',nextRunAt:'2099-11-01T06:30:00.000Z',recurrence:'once',
+  }));
+  expect(fetcher).not.toHaveBeenCalled();
 });

@@ -80,6 +80,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { formatLocalTime } from '@/lib/audit-format';
+import { resolveLocalScheduleTime, validateScheduleInstant } from '../../shared/schedule-time';
 
 interface EmbedStudioViewProps {
   workspace: EmbedsWorkspaceResponse | null;
@@ -549,8 +550,20 @@ function EmbedStudioBody({
 
   // Schedule controls
   const [schedRecurrence, setSchedRecurrence] = useState<'once' | 'daily' | 'weekly'>('once');
-  const [schedRunAt, setSchedRunAt] = useState('2026-12-15T18:00:00Z');
-  const [schedTimezone, setSchedTimezone] = useState('UTC');
+  const [scheduleDate, setScheduleDate] = useState('');
+  const [scheduleClock, setScheduleClock] = useState('');
+  const [scheduleOffsetChoice, setScheduleOffsetChoice] = useState('');
+  const [scheduleSubmitIssue, setScheduleSubmitIssue] = useState('');
+  const scheduleTimeZone = useMemo(() => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', []);
+  const localSchedule = useMemo(() => resolveLocalScheduleTime(scheduleDate, scheduleClock, scheduleTimeZone),
+    [scheduleDate, scheduleClock, scheduleTimeZone]);
+  const availableTimes = 'candidates' in localSchedule ? localSchedule.candidates : [];
+  const pickedTime = localSchedule.kind === 'unique' ? availableTimes[0] : availableTimes.find(time => time.iso === scheduleOffsetChoice);
+  const scheduleInstant = pickedTime ? validateScheduleInstant(pickedTime.iso) : null;
+  const scheduleTimeIssue = scheduleSubmitIssue ||
+    (localSchedule.kind === 'nonexistent' ? 'This local time does not occur in this timezone. Pick a time outside the clock change.'
+      : localSchedule.kind === 'invalid' ? 'Enter a valid date and time.'
+      : scheduleInstant && !scheduleInstant.ok ? 'Choose a date and time in the future.' : '');
   const availableScheduleRevisions = activeTemplate?.revisions.filter(rev => rev.templateId === activeTemplate.id && rev.guildId === workspace.guild.id) ?? [];
   const latestScheduleRevision = availableScheduleRevisions.find(rev => rev.id === activeTemplate?.publishedRevisionId);
   const scheduledRevision = scheduleRevisionChoice === 'latest' ? latestScheduleRevision
@@ -2509,27 +2522,44 @@ function EmbedStudioBody({
                       <SelectItem value="weekly">Weekly</SelectItem>
                     </SelectContent>
                   </Select>
-                  <Input
-                    aria-label="Scheduled run ISO time"
-                    value={schedRunAt}
-                    onChange={(e) => setSchedRunAt(e.target.value)}
-                  />
-                  <Input
-                    aria-label="Timezone label"
-                    value={schedTimezone}
-                    onChange={(e) => setSchedTimezone(e.target.value)}
-                  />
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor="schedule-date">Run date</Label>
+                    <Input id="schedule-date" type="date" value={scheduleDate} aria-invalid={Boolean(scheduleTimeIssue)} aria-describedby="schedule-time-note"
+                      onChange={(event) => { setScheduleDate(event.target.value); setScheduleOffsetChoice(''); setScheduleSubmitIssue(''); }} />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <Label htmlFor="schedule-clock">Run time</Label>
+                    <Input id="schedule-clock" type="time" value={scheduleClock} aria-invalid={Boolean(scheduleTimeIssue)} aria-describedby="schedule-time-note"
+                      onChange={(event) => { setScheduleClock(event.target.value); setScheduleOffsetChoice(''); setScheduleSubmitIssue(''); }} />
+                  </div>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  The ISO timestamp sets the first run. Daily and weekly repeats add 24 hours or 7 days; the timezone label does not change this interval.
+                <p className="text-xs text-muted-foreground">Date and time use your browser timezone: {scheduleTimeZone}.</p>
+                {localSchedule.kind === 'ambiguous' && <div className="max-w-xs space-y-1">
+                  <Label htmlFor="schedule-offset">Clock change: UTC offset</Label>
+                  <Select value={scheduleOffsetChoice} onValueChange={(choice) => { setScheduleOffsetChoice(choice); setScheduleSubmitIssue(''); }}>
+                    <SelectTrigger id="schedule-offset" aria-describedby="schedule-time-note"><SelectValue placeholder="Choose an occurrence" /></SelectTrigger>
+                    <SelectContent>
+                      {availableTimes.map((time, index) => <SelectItem key={time.iso} value={time.iso}>
+                        {index === 0 ? 'First occurrence' : index === 1 ? 'Second occurrence' : `Occurrence ${index + 1}`} ({time.offset})
+                      </SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>}
+                <p id="schedule-time-note" role="status" className={scheduleTimeIssue ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+                  {scheduleTimeIssue || (scheduleInstant?.ok ? `First run (UTC): ${scheduleInstant.iso}. Local offset: ${pickedTime?.offset}.`
+                    : localSchedule.kind === 'ambiguous' ? 'This local time occurs twice. Choose which occurrence to use.'
+                    : 'Choose a future date and time to schedule the first run.')}
                 </p>
+                <p className="text-xs text-muted-foreground">Daily and weekly repeats add 24 hours or 7 days; local time may shift when the clocks change.</p>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={mutating || !scheduledRevision || !selectedChannelId}
+                  disabled={mutating || !scheduledRevision || !selectedChannelId || !scheduleInstant?.ok || Boolean(scheduleSubmitIssue)}
                   onClick={() => {
-                    if (!scheduledRevision || !selectedChannelId || mutating) return;
+                    if (!scheduledRevision || !selectedChannelId || !pickedTime || mutating) return;
+                    const freshInstant = validateScheduleInstant(pickedTime.iso);
+                    if (!freshInstant.ok) { setScheduleSubmitIssue('Choose a date and time in the future.'); return; }
                     void onSchedulePublication({
                       templateId: activeTemplate.id,
                       revisionId: scheduledRevision.id,
@@ -2544,8 +2574,8 @@ function EmbedStudioBody({
                       senderProfileId:
                         selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
                       allowedRoleIds,
-                      timezone: schedTimezone,
-                      nextRunAt: schedRunAt,
+                      timezone: scheduleTimeZone,
+                      nextRunAt: freshInstant.iso,
                       recurrence: schedRecurrence,
                     });
                   }}
