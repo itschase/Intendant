@@ -1,3 +1,4 @@
+import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { EmbedsWorkspaceResponse } from '../../shared/types';
 import { announcementMessageIssue, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
@@ -202,6 +203,11 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
           {(['background', 'foreground', 'accent'] as const).map((key) => <label key={key} className="flex items-center gap-1.5 text-sm capitalize">
             {key}<input className="h-7 w-10 rounded border bg-background" type="color" value={artworkDraft[key]} onChange={e => updateArtwork({ [key]: e.target.value })} />
           </label>)}
+        </div>
+        <div className="sm:col-span-2">
+          <PaletteLibrary guildId={guildId} fixture={adapter.mode === 'fixture'}
+            onApply={colors => updateArtwork({ ...colors, gradientEnd: colors.gradientEnd })}
+            manage={{ colors: artworkDraft, csrfToken: async () => (await adapter.getSession()).csrfToken ?? '' }} />
         </div>
         <details className="rounded-md border p-3 sm:col-span-2">
           <summary className="cursor-pointer select-none text-sm font-medium">More card options</summary>

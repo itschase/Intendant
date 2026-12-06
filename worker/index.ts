@@ -1,3 +1,4 @@
+import { handleColorPalettes } from './routes/color-palettes';
 import { communityIntakePath } from '../shared/community-ingest-auth';
 import { handleCommunityIngest } from './routes/community-ingest';
 import { handleCommunityAutoRoles } from './routes/community-auto-roles';
@@ -117,6 +118,9 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (announcements && ['GET', 'POST', 'PATCH'].includes(request.method)) {
         return handleAnnouncements(request, env, announcements[1], fetcher);
       }
+
+      const palettes = /^\/api\/guilds\/([^/]+)\/color-palettes$/.exec(pathname);
+      if (palettes) return handleColorPalettes(request, env, palettes[1], fetcher);
 
       const autoRoles = /^\/api\/guilds\/([^/]+)\/community\/auto-roles$/.exec(pathname);
       if (autoRoles) return handleCommunityAutoRoles(request, env, autoRoles[1], fetcher,

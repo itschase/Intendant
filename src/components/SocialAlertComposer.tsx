@@ -1,3 +1,4 @@
+import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { SocialAlertMessage, SocialProviderId, TemplateSampleVariables, YouTubeUploadList } from '../../shared/types';
 import { buildSocialAlertDraft, socialAlertPreviewVars, socialMessagePreset, withYouTubeAlertThumbnail } from '../../shared/social-alert-message';
@@ -13,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { cn } from '@/lib/utils';
 
 interface ComposerProps {
+  paletteScope?: { guildId: string; fixture: boolean };
   provider: SocialProviderId;
   value: SocialAlertMessage;
   onChange: (next: SocialAlertMessage) => void;
@@ -37,7 +39,7 @@ const TOKENS = [
 ] as const;
 
 export function SocialAlertComposer({
-  provider, value, onChange, ruleId, sourceName, sourceHandle, sourceAvatarUrl,
+  provider, value, onChange, paletteScope, ruleId, sourceName, sourceHandle, sourceAvatarUrl,
   senderName = 'Intendant', senderAvatarUrl, previewRoles = [], previewVariables, onLoadUploads,
 }: ComposerProps) {
   const id = useId();
@@ -179,6 +181,8 @@ export function SocialAlertComposer({
               </div>
             ) : null}
           </div>
+          {value.layout === 'card' && paletteScope && <PaletteLibrary {...paletteScope}
+            onApply={colors => set({ accentColor: colors.accent })} />}
           {provider === 'youtube' ? (
             <label className="flex items-center gap-2 text-sm">
               <Checkbox checked={value.showThumbnail ?? value.layout === 'card'} onCheckedChange={(checked) => set({ showThumbnail: checked === true })} />

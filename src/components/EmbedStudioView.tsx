@@ -1,3 +1,4 @@
+import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useMemo, useState, type ChangeEvent } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
@@ -1127,6 +1128,8 @@ function EmbedStudioBody({
                                       updateEmbedAt(eIdx, { colorHex: e.target.value })
                                     }
                                   />
+                                  <PaletteLibrary guildId={workspace.guild.id} fixture={isFixture}
+                                    onApply={colors => updateEmbedAt(eIdx, { colorHex: colors.accent })} />
                                 </div>
                               </div>
 
@@ -1521,6 +1524,11 @@ function EmbedStudioBody({
                                     }
                                   />
                                 </div>
+                                  <PaletteLibrary guildId={workspace.guild.id} fixture={isFixture}
+                                    onApply={colors => setDraftPayload(prev => ({ ...prev,
+                                      componentsV2: prev.componentsV2.map((item, i) => i === bIdx && item.type === 'container'
+                                        ? { ...item, accentColorHex: colors.accent } : item),
+                                    }))} />
                                 <p className="text-xs text-muted-foreground">
                                   Container wraps {blk.blocks.length} nested block(s) (previewed cleanly to the right).
                                 </p>

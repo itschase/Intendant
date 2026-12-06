@@ -635,7 +635,7 @@ function SocialAlertsBody({
               </div>
             </fieldset>
             <AlertRolePicker roles={workspace.roles} selected={allowRoleMentions} onChange={setAllowRoleMentions} />
-            <SocialAlertComposer key={provider} provider={provider} value={message} onChange={setMessage}
+            <SocialAlertComposer key={provider} provider={provider} value={message} onChange={setMessage} paletteScope={{ guildId: workspace.guild.id, fixture: isFixture }}
               previewRoles={workspace.roles.filter((role) => allowRoleMentions.includes(role.id))}
               {...senderForPreview(workspace, wizardSenderMode, wizardWebhook?.id ?? null, senderProfileId,
                 undefined, undefined, provider === 'youtube' ? youtubeSenderName : undefined)} />
@@ -710,7 +710,7 @@ function SocialAlertsBody({
               {!editingRule?.message ? ' Saving will replace the older layout with the one shown below.' : ''}
             </DialogDescription>
           </DialogHeader>
-          {editingRule ? <SocialAlertComposer key={editingRule.id} provider={editingRule.provider} value={editMessage} onChange={setEditMessage}
+          {editingRule ? <SocialAlertComposer key={editingRule.id} provider={editingRule.provider} value={editMessage} onChange={setEditMessage} paletteScope={{ guildId: workspace.guild.id, fixture: isFixture }}
             ruleId={editingRule.id} sourceName={editingRule.source.displayName} sourceHandle={editingRule.source.handle}
             sourceAvatarUrl={editingRule.source.avatarUrl} onLoadUploads={onLoadUploads}
             previewRoles={workspace.roles.filter((role) => editingRule.allowRoleMentions.includes(role.id))}
