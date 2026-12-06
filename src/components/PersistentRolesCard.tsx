@@ -7,7 +7,11 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Input } from '@/components/ui/input';
 
 type Enrollment = { member_id: string; role_id: string; expires_at: number };
-type Page = { enrollments: Enrollment[]; nextCursor: string | null; maxDays: number; active: boolean };
+type Review = { member_id: string; role_id: string; status: string; created_at: number;
+  readback?: 'present' | 'absent' | 'different_join' | 'unavailable' | null };
+const reviewText = { present: 'Role present at last check', absent: 'Role not present at last check',
+  different_join: 'Different membership since the attempt', unavailable: 'Current role could not be verified' };
+type Page = { recent?: Review[]; enrollments: Enrollment[]; nextCursor: string | null; maxDays: number; active: boolean };
 type Props = { guildId: string; roles: AutoRoleOption[]; csrfToken: string | null; fixture: boolean };
 const orderKey = (item: Enrollment) => item.member_id + ':' + item.role_id;
 
@@ -111,6 +115,12 @@ export function PersistentRolesCard({ guildId, roles, csrfToken, fixture }: Prop
               onClick={() => void save(item.member_id, item.role_id, true)}>Forget</Button>
           </li>)}
         </ul> : <p className="text-sm text-muted-foreground">No remembered roles on this page.</p>}
+        {!!page.recent?.length && <ul aria-label="Recent Persistent Roles outcomes" className="grid gap-1 text-sm">
+          {page.recent.map((item, i) => <li className="break-words" key={String(item.created_at) + ':' + i}>
+            {roles.find(role => role.id === item.role_id)?.name ?? item.role_id} · <code>{item.member_id}</code> · {item.status}
+            {item.readback && <span className="block text-xs text-muted-foreground">{reviewText[item.readback]}</span>}
+          </li>)}
+        </ul>}
         {(cursor || page.nextCursor) && <div className="flex flex-wrap gap-2">
           {cursor && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setPage(undefined); setCursor(''); }}>First page</Button>}
           {page.nextCursor && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setPage(undefined); setCursor(page.nextCursor!); }}>Next enrollments</Button>}

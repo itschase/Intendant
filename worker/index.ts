@@ -1,3 +1,4 @@
+import { runJoinRoleReadback } from './lib/role-delivery-readback';
 import { runStatsCounterRefresh } from './lib/stats-counter-refresh';
 import { runReactionRoleTick } from './lib/reaction-role-tick';
 import { handleReactionRoles } from './routes/reaction-roles';
@@ -101,6 +102,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (event.cron === communityAnnouncementCron) {
         await runAnnouncementTick(env, fetcher, deps.nowMs);
         await runAutoRoleTick(env, fetcher, deps.nowMs);
+        await runJoinRoleReadback(env, fetcher, deps.nowMs);
         await runReactionRoleTick(env, fetcher, deps.nowMs);
         await runStatsCounterRefresh(env, fetcher, deps.nowMs);
         return;

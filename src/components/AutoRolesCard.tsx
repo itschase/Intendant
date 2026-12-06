@@ -9,7 +9,13 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/com
 import { Input } from '@/components/ui/input';
 
 type Settings = { role_id: string; enabled: number };
-type Data = { rules: Settings[]; active: boolean; recent: { role_id: string; status: string; created_at: number }[] };
+type Data = { rules: Settings[]; active: boolean; recent: { role_id: string; status: string; created_at: number; readback?: 'present' | 'absent' | 'different_join' | 'unavailable' | null }[] };
+const readbackLabels = {
+  present: 'Role present at last check',
+  absent: 'Role not present at last check',
+  different_join: 'Member rejoined since this attempt',
+  unavailable: 'Could not verify the member’s current roles',
+};
 const empty: Data = { rules: [], active: false, recent: [] };
 
 export type AutoRoleOption = Pick<GuildRoleItem, 'id' | 'name' | 'isEveryone' | 'manageability' | 'hasAdministrator' | 'rawPermissions' | 'channelOverwrites'>;
@@ -114,6 +120,7 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
         {!!data.recent.length && <ul aria-label="Recent outcomes" className="grid gap-1 text-sm">
           {data.recent.map((item, i) => <li key={String(item.created_at) + ':' + i}>
             {new Date(item.created_at).toLocaleString()} · {roles.find(role => role.id === item.role_id)?.name ?? item.role_id} · {item.status}
+            {item.readback && <span className="block text-xs text-muted-foreground">{readbackLabels[item.readback]}</span>}
           </li>)}
         </ul>}
       </>}

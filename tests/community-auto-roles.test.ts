@@ -1,3 +1,4 @@
+import { runJoinRoleReadback } from '../worker/lib/role-delivery-readback';
 // @vitest-environment node
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath, URL } from 'node:url';
@@ -34,7 +35,7 @@ describe('auto roles with durable D1 receipts', () => {
   beforeAll(async () => {
     mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'roles-test' } });
     db = await mf.getD1Database('DB') as unknown as D1Database;
-    for (const file of ['0001_initial.sql', '0006_community_event_inbox.sql', '0010_community_auto_roles.sql', '0014_auto_role_join_dispatch.sql', '0016_multiple_auto_role_rules.sql', '0017_persistent_role_enrollments.sql']) {
+    for (const file of ['0001_initial.sql', '0006_community_event_inbox.sql', '0010_community_auto_roles.sql', '0014_auto_role_join_dispatch.sql', '0016_multiple_auto_role_rules.sql', '0017_persistent_role_enrollments.sql', '0020_join_role_readback.sql']) {
       const sql = await readFile(fileURLToPath(new URL(`../migrations/${file}`, import.meta.url)), 'utf8');
       for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter((s) => s.trim())) await db.prepare(statement).run();
     }
@@ -326,6 +327,27 @@ describe('auto roles with durable D1 receipts', () => {
     expect(await rememberPersistentRole(db, { ...starter, now: banAt + 1 })).toBe(false);
     expect((await listPersistentRoles(db, guildId, ['', ''])).enrollments.map(item => item.member_id)).toEqual([unrelated]);
     expect(api.add).not.toHaveBeenCalled();
+  });
+
+  it('reads back an ambiguous join grant without retrying a Discord mutation or assuming who added it', async () => {
+    const guildId = '150000000000000001';
+    const time = now + 50 * 86_400_000;
+    await db.prepare("INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,'Review','x','x')").bind(guildId).run();
+    await db.prepare('INSERT INTO community_event_intake (guild_id,enabled) VALUES (?,1)').bind(guildId).run();
+    await db.prepare(`INSERT INTO community_auto_role_receipts
+      (guild_id,event_key,member_id,role_id,config_revision,status,created_at,updated_at)
+      VALUES (?,?,?,?,1,'uncertain',?,?)`).bind(guildId, 'join:' + member + ':' + time, member, role, time, time).run();
+    const api = vi.fn<FetchLike>(async (_input, options) => {
+      expect(options?.method).toBeUndefined();
+      return Response.json({ user: { id: member }, roles: [role], joined_at: new Date(time).toISOString() });
+    });
+    const env = { DB: db, DISCORD_BOT_TOKEN: 'test-token', COMMUNITY_AUTO_ROLES_ENABLED: 'true' } as Env;
+    expect(await runJoinRoleReadback(env, api, time + 59_999)).toBe(0);
+    expect(await runJoinRoleReadback(env, api, time + 60_000)).toBe(1);
+    expect(await runJoinRoleReadback(env, api, time + 120_000)).toBe(0);
+    expect(api).toHaveBeenCalledTimes(1);
+    expect(await db.prepare('SELECT status,readback FROM community_auto_role_receipts WHERE guild_id=?').bind(guildId).first())
+      .toEqual({ status: 'uncertain', readback: 'present' });
   });
 
 });

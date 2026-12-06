@@ -26,7 +26,9 @@ export async function handlePersistentRoles(request: Request, env: Env, guildId:
     }
     const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id=?').bind(guildId).first<number>('enabled');
     const page = await listPersistentRoles(env.DB, guildId, cursor);
-    return jsonResponse({ ...page, maxDays: maxPersistentRoleDays, active: env.COMMUNITY_PERSISTENT_ROLES_ENABLED === 'true' && intake === 1 });
+    const recent = await env.DB.prepare(`SELECT member_id,role_id,status,created_at,readback FROM community_auto_role_receipts
+      WHERE guild_id=? AND source='persistent' ORDER BY created_at DESC LIMIT 5`).bind(guildId).all();
+    return jsonResponse({ ...page, recent: recent.results, maxDays: maxPersistentRoleDays, active: env.COMMUNITY_PERSISTENT_ROLES_ENABLED === 'true' && intake === 1 });
   }
   if (request.method !== 'PUT' && request.method !== 'DELETE') return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
   if (!verifySameOrigin(request, env) || !await verifyCsrfHeader(request, auth.session.csrf_token_hash)) {

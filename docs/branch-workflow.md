@@ -14,3 +14,4 @@
 - codex/reaction-role-grants adds verified, add-only Reaction Roles on top of codex/persistent-role-enrollment.
 - codex/scheduled-statistics-channels adds optional per-channel refresh schedules on top of codex/reaction-role-grants.
 - codex/announcement-artwork-layers adds custom positioning, layering and per-layer styles on top of codex/scheduled-statistics-channels.
+- codex/role-delivery-readback verifies current roles after uncertain join grants, without resending. codex/community-automation-release is the combined, non-deploying review branch.

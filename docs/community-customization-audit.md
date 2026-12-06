@@ -18,7 +18,7 @@ The pagination change replaces the former 100-rule and 50-receipt display ceilin
 
 * Keep production on main with existing secrets and variables. No staging deployment is required; local fixtures and mocked Discord are not one.
 * This branch is not release complete. Do not merge on a mocked green build alone. Keep an end-to-end readiness checklist that includes live WebP/V2 rendering, owner-approved destinations and role behavior, verified retention and coverage, D1 usage and Discord throttles.
-* Migrations through 0019 are required for the combined community release. Do not activate Cron, setting flags, Gateway or guild intake simply because the database is compatible.
+* Migrations through 0020 are required for the combined community release. Do not activate Cron, setting flags, Gateway or guild intake simply because the database is compatible.
 * Discord documentation: [Components reference](https://docs.discord.com/developers/components/reference#media-gallery), [Gateway lifecycle and intents](https://docs.discord.com/developers/events/gateway).
 
 ## Verification on this branch
