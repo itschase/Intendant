@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell as Bell,
   IconLogout as LogOut,
@@ -1007,91 +1007,89 @@ export default function App({
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Initial boot: session -> guilds -> detail (+ deep-linked tab data)
+  // Initial boot depends on the data source, not on route helper identities.
+  const bootDashboard = useEffectEvent(async (
+    bootRoute: ReturnType<typeof parseDashboardUrl>,
+    isCurrent: () => boolean,
+  ) => {
+    try {
+      const nextSession = await adapter.getSession();
+      if (!isCurrent()) return;
+      setSession(nextSession);
+
+      if (!nextSession.authenticated) {
+        setGuilds([]);
+        setSelectedGuildId(null);
+        setGuildDetail(null);
+        resetGuildScopedBuffers();
+        setLoadingSession(false);
+        return;
+      }
+
+      setLoadingGuilds(true);
+      recoveredServer.current = isFixture
+        ? undefined
+        : getRecoveredServer(nextSession.user?.id);
+      const list = await loadManagedGuilds();
+      if (!isCurrent()) return;
+      setGuilds(list);
+      setLoadingGuilds(false);
+      setLoadingSession(false);
+
+      if (bootRoute.kind === 'not_found') {
+        setNotFoundRoute(true);
+        return;
+      }
+
+      if (bootRoute.kind === 'root' || !bootRoute.guildId) {
+        returnToServerHome(false);
+        if (window.location.pathname !== '/app') writeBrowserUrl('/app', true);
+        return;
+      }
+
+      const nextId = bootRoute.guildId;
+      setSelectedGuildId(nextId);
+      setLoadingDetail(true);
+      const detail = await adapter.getGuildDetail(nextId);
+      if (!isCurrent()) return;
+      if (detail.guild.id !== nextId) {
+        throw new AdapterError(503, 'DISCORD_API_UNAVAILABLE', 'Discord could not verify the requested server.');
+      }
+      setGuildDetail(detail);
+      setGuilds((prev) => mergeGuildSummary(prev, detail.guild));
+      setLoadingDetail(false);
+
+      if (bootRoute.kind === 'server') {
+        ensureTabDataLoaded(nextId, bootRoute.tab, bootRoute.query);
+      }
+    } catch (err) {
+      if (!isCurrent()) return;
+      setGuildDetail(null);
+      resetGuildScopedBuffers();
+      setLoadingSession(false);
+      setLoadingGuilds(false);
+      setLoadingDetail(false);
+      if (err instanceof AdapterError) {
+        setViewError(err);
+      } else {
+        setViewError(
+          new AdapterError(
+            503,
+            'DISCORD_API_UNAVAILABLE',
+            'Unable to connect to Intendant API.',
+          ),
+        );
+      }
+    }
+  });
+
   useEffect(() => {
     let cancelled = false;
     const reqId = ++detailRequestSeqRef.current;
     rolesRequestSeqRef.current += 1;
-    const bootRoute = parseDashboardUrl(
-      window.location.pathname,
-      window.location.search,
-    );
-
-    (async () => {
-      try {
-        const nextSession = await adapter.getSession();
-        if (cancelled || reqId !== detailRequestSeqRef.current) return;
-        setSession(nextSession);
-
-        if (!nextSession.authenticated) {
-          setGuilds([]);
-          setSelectedGuildId(null);
-          setGuildDetail(null);
-          resetGuildScopedBuffers();
-          setLoadingSession(false);
-          return;
-        }
-
-        setLoadingGuilds(true);
-        recoveredServer.current = isFixture
-          ? undefined
-          : getRecoveredServer(nextSession.user?.id);
-        const list = await loadManagedGuilds();
-        if (cancelled || reqId !== detailRequestSeqRef.current) return;
-        setGuilds(list);
-        setLoadingGuilds(false);
-        setLoadingSession(false);
-
-        if (bootRoute.kind === 'not_found') {
-          setNotFoundRoute(true);
-          return;
-        }
-
-        if (bootRoute.kind === 'root' || !bootRoute.guildId) {
-          returnToServerHome(false);
-          if (window.location.pathname !== '/app') writeBrowserUrl('/app', true);
-          return;
-        }
-
-        const nextId = bootRoute.guildId;
-        setSelectedGuildId(nextId);
-        setLoadingDetail(true);
-        const detail = await adapter.getGuildDetail(nextId);
-        if (cancelled || reqId !== detailRequestSeqRef.current) return;
-        if (detail.guild.id !== nextId) {
-          throw new AdapterError(503, 'DISCORD_API_UNAVAILABLE', 'Discord could not verify the requested server.');
-        }
-        setGuildDetail(detail);
-        setGuilds((prev) => mergeGuildSummary(prev, detail.guild));
-        setLoadingDetail(false);
-
-        if (bootRoute.kind === 'server') {
-          ensureTabDataLoaded(nextId, bootRoute.tab, bootRoute.query);
-        }
-      } catch (err) {
-        if (cancelled || reqId !== detailRequestSeqRef.current) return;
-        setGuildDetail(null);
-        resetGuildScopedBuffers();
-        setLoadingSession(false);
-        setLoadingGuilds(false);
-        setLoadingDetail(false);
-        if (err instanceof AdapterError) {
-          setViewError(err);
-        } else {
-          setViewError(
-            new AdapterError(
-              503,
-              'DISCORD_API_UNAVAILABLE',
-              'Unable to connect to Intendant API.',
-            ),
-          );
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
+    const bootRoute = parseDashboardUrl(window.location.pathname, window.location.search);
+    void bootDashboard(bootRoute, () => !cancelled && reqId === detailRequestSeqRef.current);
+    return () => { cancelled = true; };
   }, [adapter, isFixture]);
 
   // Track active audit dialog record (either clicked directly or deep-linked in URL)
