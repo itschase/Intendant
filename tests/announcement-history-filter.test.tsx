@@ -2,6 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { announcementHistoryCursorHeader, parseAnnouncementHistoryCursor } from '../shared/announcement-history';
 import { AnnouncementsView } from '../src/components/AnnouncementsView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 
@@ -28,10 +29,20 @@ it('filters only loaded receipts, verifies sent IDs, and preserves the filter ac
   const adapter = new FixturePreviewAdapter('dual_operator','normal');
   const resources = await adapter.getEmbedsWorkspace(guildId);
   Object.defineProperty(adapter,'mode',{value:'live'});
+  let failedPage=false;
   const fetcher=vi.fn(async (url:string, init?:RequestInit)=>{
     expect(init?.method??'GET').toBe('GET');
     if (url.endsWith('?resources=1')) return Response.json(resources);
-    if (url.endsWith('historyOffset=20')) return Response.json({ ...workspace, recentDeliveries:[row('failed')] });
+    if (url.endsWith('historyOffset=20')) {
+      expect(url).not.toContain('future-status');
+      expect(parseAnnouncementHistoryCursor(new Headers(init?.headers).get(announcementHistoryCursorHeader)??''))
+        .toMatchObject({ event_key:'future-status', rule_id:'announcement-join', queued_at:10 });
+      if (!failedPage) {
+        failedPage=true;
+        return Response.json({message:'History temporarily unavailable.'},{status:503});
+      }
+      return Response.json({ ...workspace, recentDeliveries:[row('failed')] });
+    }
     return Response.json({ ...workspace, moreDeliveries:true, recentDeliveries:[
       row('sent',messageId), row('sent','malformed'), row('failed'), row('ambiguous'), row('pending'), row('sending'), row('cancelled'), row('future-status'),
     ] });
@@ -62,6 +73,9 @@ it('filters only loaded receipts, verifies sent IDs, and preserves the filter ac
   expect(draft).toHaveValue('Local draft');
 
   fireEvent.click(history.getByRole('button',{name:'Next'}));
+  expect(await history.findByText('Page 1 (could not load page 2)')).toBeInTheDocument();
+  expect(history.getByRole('button',{name:'Next'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Retry',exact:true}));
   expect(await history.findByText('No deliveries match this filter on this page.')).toBeInTheDocument();
   expect(history.getByRole('status')).toHaveTextContent('Showing 0 of 1 entry on this page.');
   const paginationRequests=fetcher.mock.calls.length;

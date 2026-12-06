@@ -1,5 +1,6 @@
 import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent } from '../../shared/announcement-design';
 import { activeAnnouncementDraft, announcementComposerIssue, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
+import { announcementHistoryCursorHeader, parseAnnouncementHistoryCursor } from '../../shared/announcement-history';
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
 import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
@@ -45,16 +46,26 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     }
     const rulesOffset = parsePageOffset(query.get('rulesOffset'));
     const historyOffset = parsePageOffset(query.get('historyOffset'));
-    if (rulesOffset === null || historyOffset === null) return errorResponse(400, 'Invalid page.', 'INVALID_PAGE');
+    const historyAfter = request.headers.get(announcementHistoryCursorHeader);
+    const cursor = historyAfter === null ? null : parseAnnouncementHistoryCursor(historyAfter);
+    if (rulesOffset === null || historyOffset === null || (historyAfter !== null && !cursor)) {
+      return errorResponse(400, 'Invalid page.', 'INVALID_PAGE');
+    }
+    const deliverySelect = `SELECT rule_id, event_key, channel_id, revision_id, status, discord_message_id, error_code, queued_at,
+          attempted_at, attempt_count, next_attempt_at FROM announcement_deliveries WHERE guild_id = ?`;
+    const deliveryOrder = ' ORDER BY queued_at DESC, rule_id, event_key LIMIT 21';
+    // queued_at range can use the existing guild/queued index. IDs break ties in that same ordering.
+    const deliveryHistory = cursor
+      ? env.DB.prepare(deliverySelect + ' AND queued_at <= ? AND (queued_at < ? OR (rule_id,event_key) > (?,?))' + deliveryOrder)
+        .bind(guildId, cursor.queued_at, cursor.queued_at, cursor.rule_id, cursor.event_key)
+      : env.DB.prepare(deliverySelect + deliveryOrder + ' OFFSET ?').bind(guildId, historyOffset);
     const select = `SELECT r.*, CASE WHEN r.template_id = ? AND v.message_mode='classic' THEN json_extract(v.payload_json, '$.content') END AS inline_message,
       v.message_mode AS saved_mode, v.payload_json AS saved_payload, v.sample_vars_json AS saved_vars
       FROM announcement_rules r JOIN embed_template_revisions v ON v.id=r.revision_id AND v.guild_id=r.guild_id AND v.template_id=r.template_id WHERE r.guild_id=?`;
     const [rules, deliveries, intake, eventRules] = await env.DB.batch<Record<string,unknown>>([
       env.DB.prepare(select+' AND r.id NOT IN (?,?,?,?) ORDER BY r.published_at DESC,r.id LIMIT 21 OFFSET ?')
         .bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k),rulesOffset),
-      env.DB.prepare(`SELECT rule_id, event_key, channel_id, revision_id, status, discord_message_id, error_code, queued_at,
-          attempted_at, attempt_count, next_attempt_at
-        FROM announcement_deliveries WHERE guild_id = ? ORDER BY queued_at DESC, rule_id, event_key LIMIT 21 OFFSET ?`).bind(guildId, historyOffset),
+      deliveryHistory,
       env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(guildId),
       env.DB.prepare(select+' AND r.id IN (?,?,?,?)').bind(bannerInlineTemplateId(guildId),guildId,...Object.keys(bannerEvents).map(k=>'announcement-'+k)),
     ]);

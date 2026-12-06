@@ -1,3 +1,4 @@
+import { announcementHistoryCursorHeader, encodeAnnouncementHistoryCursor } from '../../shared/announcement-history';
 import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
@@ -197,7 +198,10 @@ function fromSaved(kind: BannerEvent, saved?: SavedEvent): Draft {
 export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const tabKey = 'intendant:announcement-tab:' + guildId;
   const [kind, setKind] = useState<BannerEvent>(() => { try { const key = sessionStorage.getItem(tabKey); return isBannerEvent(key) ? key : 'join'; } catch { return 'join'; } });
-  const [historyPage, setHistoryPage] = useState(0);
+  const [historyPaging, setHistoryPaging] = useState<{page:number; cursors:string[]}>({page:0,cursors:[]});
+  const [loadedHistoryPage, setLoadedHistoryPage] = useState(0);
+  const historyPage=historyPaging.page;
+  const historyCursor=historyPaging.cursors[historyPage-1];
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('all');
   const [historyEvent, setHistoryEvent] = useState<HistoryEventFilter>('all');
   const allHistoryButton = useRef<HTMLButtonElement>(null);
@@ -342,7 +346,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     }).catch(() => {}).finally(()=>{if(current)setProfileReady(true);});
     return () => { current=false; };
   }, [adapter, owner]);
-  const load = useCallback(async (requestedHistory: number, current: () => boolean) => {
+  const load = useCallback(async (requestedHistory: number, cursor: string | undefined, current: () => boolean) => {
     if (!owner || !current()) return;
     setLoadError(''); setPaging(true);
     try {
@@ -350,23 +354,24 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
       if (adapter.mode === 'fixture') {
         try { result = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Workspace ?? empty; } catch { result = empty; }
       } else {
-        const response = await fetch(path+'?'+new URLSearchParams({ historyOffset:String(requestedHistory*20) }), { credentials:'same-origin' });
+        const response = await fetch(path+'?'+new URLSearchParams({ historyOffset:String(requestedHistory*20) }), { credentials:'same-origin',
+          headers:cursor ? {[announcementHistoryCursorHeader]:cursor} : undefined });
         if (!response.ok) {
           const data = await response.json().catch(() => ({})) as { error?: string; message?: string };
           throw new Error(data.message ?? data.error ?? 'Could not load announcements ('+response.status+').');
         }
         result = await response.json() as Workspace;
       }
-      if (current()) { setWorkspace(result); setCheckedAt(Date.now()); }
+      if (current()) { setWorkspace(result); setLoadedHistoryPage(requestedHistory); setCheckedAt(Date.now()); }
     } catch (err) {
       if (current()) setLoadError(err instanceof Error ? err.message : 'Could not load announcements.');
     } finally { if (current()) setPaging(false); }
   }, [adapter.mode, owner, path, storageKey]);
   useEffect(() => {
     let current=true;
-    void Promise.resolve().then(() => load(historyPage, () => current));
+    void Promise.resolve().then(() => load(historyPage, historyCursor, () => current));
     return () => { current=false; };
-  }, [load,revision,historyPage]);
+  }, [load,revision,historyPage,historyCursor]);
   const loadResources=useCallback(async ():Promise<AnnouncementResources>=>{
     if(adapter.mode==='fixture') return adapter.getEmbedsWorkspace(guildId);
     const result=await fetch(path+'?resources=1',{credentials:'same-origin'});
@@ -524,6 +529,12 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     ? confirmedDiscordMessageUrl(guildId,currentEventDelivery.delivery.channel_id,currentEventDelivery.outcome) : null;
   const currentEventReason=describeDeliveryReason(currentEventDelivery?.delivery.error_code??null);
   const eventEvidenceLabel=loadError?'Last successful history check':paging?'Previous history page':'On this history page';
+  function nextHistoryPage() {
+    const boundary=workspace?.recentDeliveries.at(-1);
+    if (!boundary || !workspace?.moreDeliveries || paging || loadError || historyPage!==loadedHistoryPage) return;
+    setHistoryPaging({page:historyPage+1,
+      cursors:[...historyPaging.cursors.slice(0,historyPage),encodeAnnouncementHistoryCursor(boundary)]});
+  }
   function reviewCurrentEventHistory() {
     setHistoryEvent(kind);
     setHistoryFilter('all');
@@ -854,9 +865,10 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         <Button size="sm" variant="outline" type="button" onClick={()=>{setHistoryFilter('all');setHistoryEvent('all');allHistoryButton.current?.focus();}}>Clear filter</Button>
       </div> : <p className="text-sm text-muted-foreground">No delivery entries on this page. Saving and previewing do not create a receipt.</p>}
       {(historyPage>0||workspace.moreDeliveries)&&<nav aria-label="Delivery history pagination" className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" disabled={paging||historyPage===0} onClick={()=>setHistoryPage(page=>page-1)}>Previous</Button>
-        <span className="text-xs tabular-nums">Page {historyPage+1}</span>
-        <Button type="button" variant="outline" size="sm" disabled={paging||!workspace.moreDeliveries} onClick={()=>setHistoryPage(page=>page+1)}>Next</Button>
+        <Button type="button" variant="outline" size="sm" disabled={paging||historyPage===0} onClick={()=>setHistoryPaging(previous=>({...previous,page:previous.page-1}))}>Previous</Button>
+        <span className="text-xs tabular-nums">Page {loadedHistoryPage+1}{loadedHistoryPage!==historyPage ?
+          (loadError ? ' (could not load page '+(historyPage+1)+')' : ' (loading page '+(historyPage+1)+')') : ''}</span>
+        <Button type="button" variant="outline" size="sm" disabled={paging||Boolean(loadError)||historyPage!==loadedHistoryPage||!workspace.moreDeliveries} onClick={nextHistoryPage}>Next</Button>
       </nav>}</div>
     </details>}
   </main>;

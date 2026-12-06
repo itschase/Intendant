@@ -19,6 +19,7 @@ import { runAnnouncementTick } from '../worker/lib/announcement-tick';
 import { createDiscordBotMessage } from '../worker/lib/discord-api';
 import { ensureStarterTemplatesForGuild } from '../worker/lib/embeds-store';
 import type { Env } from '../worker/types';
+import { announcementHistoryCursorHeader, encodeAnnouncementHistoryCursor, type AnnouncementHistoryCursor } from '../shared/announcement-history';
 
 const ALDER_ID = '100000000000000001';
 const BIRCH_ID = '200000000000000002';
@@ -687,6 +688,59 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
 
   afterAll(async () => {
     await mf.dispose();
+  });
+
+
+  it('pages announcement history past a stable boundary when newer rows arrive', async () => {
+    const owner=await signInUser('code-user-a');
+    const manager=await signInUser('code-user-b');
+    const handler=createWorkerHandler({fetcher:mockFetcher,nowMs});
+    const url='https://staging.example.workers.dev/api/guilds/'+ALDER_ID+'/announcements';
+    const channel='100000000000009901';
+    const when=new Date(nowMs).toISOString();
+    for(const guild of [ALDER_ID,BIRCH_ID]){
+      await db.prepare('INSERT OR IGNORE INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)').bind(guild,'History fixture',when,when).run();
+      await ensureStarterTemplatesForGuild(db,{guildId:guild,guildName:'Fixture',iconHash:null,actorUserId:'fixture'});
+      const revision=(await db.prepare('SELECT id, template_id FROM embed_template_revisions WHERE guild_id=? LIMIT 1').bind(guild).first<{id:string;template_id:string}>())!;
+      for(const kind of ['join','boost']){
+        await db.prepare(`INSERT INTO announcement_rules
+          (guild_id,id,name,kind,channel_id,template_id,revision_id,published_by,published_at)
+          VALUES (?,?,?,?,?,?,?,?,?)`).bind(guild,'announcement-'+kind,kind,kind,channel,revision.template_id,revision.id,'fixture',nowMs).run();
+      }
+    }
+    async function insert(key:string,queued:number,guild=ALDER_ID,kind='join'){
+      await db.prepare(`INSERT INTO announcement_deliveries
+        (guild_id,rule_id,event_key,subject_id,channel_id,template_id,revision_id,queued_at)
+        SELECT guild_id,id,?, 'synthetic-subject', channel_id, template_id, revision_id, ?
+        FROM announcement_rules WHERE guild_id=? AND id=?`).bind(key,queued,guild,'announcement-'+kind).run();
+    }
+    for(let i=0;i<25;i++) await insert('event-'+String(i).padStart(2,'0'),nowMs);
+    await insert('separate-rule',nowMs,ALDER_ID,'boost');
+    await insert('separate-guild',nowMs,BIRCH_ID);
+    const request=(historyAfter?:string,cookie=owner.sessionCookie,offset=0)=>handler.fetch(
+      new Request(url+'?historyOffset='+offset,{headers:{Cookie:cookie,...historyAfter?{
+        [announcementHistoryCursorHeader]:historyAfter,
+      }:{}}}),env);
+    const first=await request();
+    expect(first.status).toBe(200);
+    expect(first.headers.get('Cache-Control')).toBe('no-store');
+    const firstPage=await first.json() as {recentDeliveries:AnnouncementHistoryCursor[];moreDeliveries:boolean};
+    expect(firstPage.moreDeliveries).toBe(true);
+    expect(firstPage.recentDeliveries.map(row=>row.event_key)).toEqual([
+      'separate-rule',...Array.from({length:19},(_,i)=>'event-'+String(i).padStart(2,'0')),
+    ]);
+    const cursor=encodeAnnouncementHistoryCursor(firstPage.recentDeliveries[19]);
+    await insert('newer-event',nowMs+1);
+    const legacy=await request(undefined,owner.sessionCookie,20);
+    expect(((await legacy.json()) as typeof firstPage).recentDeliveries[0].event_key).toBe('event-18');
+    const next=await request(cursor,owner.sessionCookie,20);
+    expect(next.status).toBe(200);
+    const nextPage=await next.json() as typeof firstPage;
+    expect(nextPage.moreDeliveries).toBe(false);
+    expect(nextPage.recentDeliveries.map(row=>row.event_key)).toEqual(['event-19','event-20','event-21','event-22','event-23','event-24']);
+    expect((await request('%XX')).status).toBe(400);
+    expect((await request(cursor,manager.sessionCookie)).status).toBe(403);
+    expect(channelMessagePostCount).toBe(0);
   });
 
   beforeEach(async () => {
