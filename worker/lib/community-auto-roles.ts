@@ -8,7 +8,9 @@ export interface AutoRoleSettings { role_id: string; enabled: number; enabled_si
 export interface AutoRoleDiscord {
   /** Fetch fresh guild, all channels, bot and exact member; null means unavailable. */
   load(guildId: string, memberId: string): Promise<Pick<CommunityRoleAction, 'guild' | 'channels' | 'bot' | 'member'> | null>;
-  add(guildId: string, memberId: string, roleId: string): Promise<'accepted' | 'rejected' | 'uncertain'>;
+  add(guildId: string, memberId: string, roleId: string): Promise<'accepted' | 'rejected' | 'uncertain' | 'throttled'>;
+  /** True only once a shared backoff is durably in place. */
+  backedOff?(): Promise<boolean>;
 }
 
 /** Call only after owner authorization, origin and CSRF checks. Disabling never removes roles. */
@@ -61,9 +63,11 @@ export async function processAutoRoleJoin(db: D1Database, discord: AutoRoleDisco
     ON CONFLICT(guild_id, event_key, role_id) DO NOTHING`)
     .bind(key, event.subjectId, now, now, event.guildId, config.role_id, config.revision, event.observedAt).run();
   if (claim.meta.changes !== 1) return { status: 'duplicate_or_changed' as const };
-  let outcome: 'accepted' | 'rejected' | 'uncertain' | 'skipped' = 'skipped';
+  let outcome: 'accepted' | 'rejected' | 'uncertain' | 'skipped' | 'throttled' = 'skipped';
   try {
+    if (await discord.backedOff?.()) return { status: outcome = 'throttled' };
     const context = await discord.load(event.guildId, event.subjectId);
+    if (await discord.backedOff?.()) return { status: outcome = 'throttled' };
     const latest = await getAutoRole(db, event.guildId, config.role_id);
     if (!context || context.guild.id !== event.guildId || context.member?.user?.id !== event.subjectId ||
         context.member.pending === true || context.member.user.bot === true || !latest?.enabled || latest.revision !== config.revision ||
@@ -78,13 +82,21 @@ export async function processAutoRoleJoin(db: D1Database, discord: AutoRoleDisco
       "SELECT 1 FROM community_event_inbox e WHERE e.guild_id=c.guild_id AND e.subject_id=? " +
       "AND e.kind IN ('member_leave','ban_add') AND e.observed_at >= ?)",
     ).bind(event.guildId, config.role_id, config.revision, event.subjectId, event.observedAt).first())) return { status: outcome };
+    if (await discord.backedOff?.()) return { status: outcome = 'throttled' };
     // A claimed receipt is intentionally never replayed after a crash. A write may have succeeded.
     outcome = 'uncertain';
     outcome = await discord.add(event.guildId, event.subjectId, config.role_id);
     return { status: outcome, preview: decision };
   } finally {
-    await db.prepare('UPDATE community_auto_role_receipts SET status = ?, updated_at = ? WHERE guild_id = ? AND event_key = ? AND role_id = ? AND status = ?')
-      .bind(outcome, now, event.guildId, key, config.role_id, 'claimed').run();
+    if (outcome === 'throttled') {
+      // We know no Discord write happened (or Discord definitively answered 429).
+      // Do not finalize this claim: the next eligible tick must re-check the whole join.
+      await db.prepare("DELETE FROM community_auto_role_receipts WHERE guild_id=? AND event_key=? AND role_id=? AND status='claimed'")
+        .bind(event.guildId, key, config.role_id).run();
+    } else {
+      await db.prepare('UPDATE community_auto_role_receipts SET status = ?, updated_at = ? WHERE guild_id = ? AND event_key = ? AND role_id = ? AND status = ?')
+        .bind(outcome, now, event.guildId, key, config.role_id, 'claimed').run();
+    }
   }
 }
 

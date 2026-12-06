@@ -187,4 +187,68 @@ describe('auto roles with durable D1 receipts', () => {
     expect([...writes].sort()).toEqual(users);
   });
 
+  it.each(['read', 'write', 'disabled'] as const)('handles a definite %s throttle without losing the join or granting stale roles', async (stage) => {
+    const time = now + 20 * 24 * 60 * 60_000;
+    const guildId = '11000000000000000' + ({ read: 1, write: 2, disabled: 3 }[stage]);
+    const owner = '500000000000000001';
+    const joinedAt = new Date(time).toISOString();
+    const eventKey = 'join:' + member + ':' + time;
+    await db.prepare('DELETE FROM auto_role_dispatch_backoff').run();
+    await db.prepare('INSERT INTO guilds (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+      .bind(guildId, 'Throttle fixtures', 'x', 'x').run();
+    await db.prepare('INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)').bind(guildId).run();
+    await setAutoRole(db, guildId, role, true, owner, time - 1);
+    await db.prepare(`INSERT INTO community_event_inbox
+      (guild_id,event_key,kind,subject_id,observed_at,received_at,member_json) VALUES (?,?,?,?,?,?,?)`)
+      .bind(guildId, eventKey, 'member_join', member, time, time, JSON.stringify({ ...event().member, joinedAt })).run();
+    let throttled = false;
+    let writes = 0, reads = 0;
+    const fetcher: FetchLike = async (input, options) => {
+      const path = new URL(String(input)).pathname;
+      const limited = () => {
+        throttled = true;
+        return Response.json({ retry_after: 95 }, { status: 429 });
+      };
+      if (options?.method === 'PUT') {
+        writes++;
+        if (!throttled && stage !== 'read') return limited();
+        return new Response(null, { status: 204 });
+      }
+      reads++;
+      if (path.endsWith('/members/' + bot)) return Response.json({ user: { id: bot }, roles: [botRole] });
+      if (path.includes('/members/')) {
+        if (!throttled && stage === 'read') return limited();
+        return Response.json({ user: { id: member }, roles: [], pending: false, joined_at: joinedAt });
+      }
+      if (path.endsWith('/channels')) return Response.json([{ id: '600000000000000001', type: 0, permission_overwrites: [] }]);
+      return Response.json({ id: guildId, owner_id: owner, roles: [
+        { id: guildId, name: '@everyone', position: 0, permissions: '1024' },
+        { id: role, name: 'Members', position: 1, permissions: '0' },
+        { id: botRole, name: 'Bot', position: 2, permissions: '8' },
+      ] });
+    };
+    const env = { DB: db, DISCORD_CLIENT_ID: bot, DISCORD_BOT_TOKEN: 'fixture-token', COMMUNITY_AUTO_ROLES_ENABLED: 'true' } as Env;
+    const receipt = () => db.prepare('SELECT status FROM community_auto_role_receipts WHERE guild_id=? AND event_key=?')
+      .bind(guildId, eventKey).first<string>('status');
+    expect(await runAutoRoleTick(env, fetcher, time + 1)).toBe(1);
+    expect(throttled).toBe(true);
+    expect(writes).toBe(stage === 'read' ? 0 : 1);
+    const initialReads = reads;
+    expect(await receipt()).toBeNull();
+    expect(await runAutoRoleTick(env, fetcher, time + 60_000)).toBe(0);
+    expect(reads).toBe(initialReads);
+    if (stage === 'disabled') await setAutoRole(db, guildId, role, false, owner, time + 90_000);
+    await Promise.all([runAutoRoleTick(env, fetcher, time + 95_001), runAutoRoleTick(env, fetcher, time + 95_001)]);
+    if (stage === 'disabled') {
+      expect(await receipt()).toBeNull();
+      expect(reads).toBe(initialReads);
+      expect(writes).toBe(1);
+    } else {
+      expect(writes).toBe(stage === 'read' ? 1 : 2);
+      expect(reads).toBeGreaterThan(initialReads);
+      expect(await receipt()).toBe('accepted');
+    }
+    await db.prepare('DELETE FROM guilds WHERE id=?').bind(guildId).run();
+  });
+
 });

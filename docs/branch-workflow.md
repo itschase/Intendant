@@ -9,3 +9,4 @@
 - codex/auto-role-screening hardens delayed screening on top of codex/community-color-palettes. It does not change production activation.
 - codex/community-multi-role-rules adds independent automatic join role rules on top of codex/auto-role-screening.
 - codex/announcement-card-styling adds independent background texture, gradient direction, and text alignment on top of codex/community-multi-role-rules.
+- codex/auto-role-rate-limit-recovery preserves eligible Auto Roles jobs on definite Discord throttles; review it against codex/announcement-card-styling.

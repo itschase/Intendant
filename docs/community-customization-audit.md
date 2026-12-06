@@ -27,3 +27,5 @@ The pagination change replaces the former 100-rule and 50-receipt display ceilin
 - D1 migrations 0012 and 0013 applied locally. An in-memory upgrade protected an existing counter's name, cooldown and uncertain outcome, accepted a second counter for the same server, and passed SQLite foreign-key validation.
 - Typecheck, lint (no errors; three existing unrelated warnings), Worker and host builds, and production dependency audit passed.
 - Automated Discord tests use synthetic accounts and mocked REST. No Discord message, role, server or channel was changed for verification.
+
+A definite Discord throttle during role verification or assignment leaves the join eligible for a later tick after the durable backoff. That tick must repeat screening, membership, role safety, and configuration checks. An ambiguous assignment is not retried automatically.

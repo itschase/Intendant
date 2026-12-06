@@ -3,12 +3,13 @@ import type { CommunityEvent } from '../../shared/community-events';
 import type { Env } from '../types';
 import { createAutoRoleDiscord } from './community-auto-role-discord';
 import { autoRoleReadyWindowMs, processAutoRoleJoin } from './community-auto-roles';
-import type { FetchLike } from './discord-api';
+import { discordRetryAfterSeconds, type FetchLike } from './discord-api';
 
 export async function runAutoRoleTick(env: Env, fetcher: FetchLike = fetch, now = Date.now()) {
   if (env.COMMUNITY_AUTO_ROLES_ENABLED !== 'true') return 0;
   const db = env.DB;
-  if (await db.prepare('SELECT 1 FROM auto_role_dispatch_backoff WHERE id = 1 AND resume_at > ?').bind(now).first()) return 0;
+  const backedOff = async () => Boolean(await db.prepare('SELECT 1 FROM auto_role_dispatch_backoff WHERE id = 1 AND resume_at > ?').bind(now).first());
+  if (await backedOff()) return 0;
 
   const { results } = await db.prepare(`WITH ready_join_events AS (
     SELECT j.guild_id, j.event_key, j.subject_id, j.observed_at, j.member_json, j.observed_at AS ready_at
@@ -41,22 +42,31 @@ export async function runAutoRoleTick(env: Env, fetcher: FetchLike = fetch, now 
         AND e.kind IN ('member_leave', 'ban_add') AND e.observed_at >= j.observed_at)
     ORDER BY j.ready_at, j.guild_id, j.event_key, c.role_id LIMIT 4`).bind(now - autoRoleReadyWindowMs, now, now - communityInboxRetentionMs)
     .all<{ guild_id: string; subject_id: string; observed_at: number; member_json: string; ready_at: number; role_id: string }>();
-  let retryAt = 0;
+  let pause: Promise<unknown> | undefined;
   const guardedFetch: FetchLike = async (input, init) => {
-    if (retryAt) return new Response(null, { status: 429 });
+    if (pause) {
+      await pause;
+      return new Response(null, { status: 429 });
+    }
     const result = await fetcher(input, init);
     if (result.status === 429) {
-      const retryAfter = Number(result.headers.get('Retry-After') ?? 60);
-      retryAt = now + 1000 * Math.max(60, Number.isFinite(retryAfter) ? retryAfter : 60);
-      await db.prepare(`INSERT INTO auto_role_dispatch_backoff (id, resume_at) VALUES (1, ?)
-        ON CONFLICT(id) DO UPDATE SET resume_at=MAX(resume_at,excluded.resume_at)`).bind(retryAt).run();
+      const persist = async () => {
+        // A concurrent read may discover a longer route or global limit.
+        const seconds = await discordRetryAfterSeconds(result);
+        const retryAt = now + 1000 * Math.max(60, seconds ?? 60);
+        await db.prepare(`INSERT INTO auto_role_dispatch_backoff (id, resume_at) VALUES (1, ?)
+          ON CONFLICT(id) DO UPDATE SET resume_at=MAX(resume_at,excluded.resume_at)`).bind(retryAt).run();
+      };
+      const priorPause = pause;
+      pause = Promise.all([priorPause, persist()]);
+      await pause;
     }
     return result;
   };
-  const discord = createAutoRoleDiscord(env, guardedFetch);
+  const discord = { ...createAutoRoleDiscord(env, guardedFetch), backedOff };
   let processed = 0;
   for (const row of results) {
-    if (retryAt) break;
+    if (pause || await backedOff()) break;
     const member = JSON.parse(row.member_json) as CommunityEvent['member'];
     if (!member) continue;
     // The queue verified the corresponding screening update. Keep the canonical join, not the update, as the receipt key.

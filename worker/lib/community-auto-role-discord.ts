@@ -26,6 +26,7 @@ export function createAutoRoleDiscord(env: Env, fetcher: FetchLike): AutoRoleDis
           headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN, 'X-Audit-Log-Reason': 'Intendant Auto Roles' },
         });
         if (response.status === 204) return 'accepted';
+        if (response.status === 429) return 'throttled';
         return response.status >= 400 && response.status < 500 && response.status !== 408 ? 'rejected' : 'uncertain';
       } catch { return 'uncertain'; }
     },
