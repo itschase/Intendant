@@ -97,13 +97,13 @@ describe('offline operation-budget replay', () => {
     // Noisy server generates 10 events, quiet server generates 2.
     // Rate limit: 2 events per window.
     const report = await runScenario('fairness-backpressure', { perServerRateLimit: { maxCalls: 2, windowMs: 1_000 } });
-    
+
     // Noisy should hit the limit, but quiet should be processed if scheduled in the same window,
     // assuming per-server isolation.
     // Actually, per-server isolation means noisy server can't block quiet server.
     const noisy = report.counts.perServer['server-noisy'];
     const quiet = report.counts.perServer['server-quiet'];
-    
+
     expect(noisy.applied).toBe(2);
     expect(quiet.applied).toBe(2);
   });
@@ -242,5 +242,32 @@ describe('offline operation-budget replay', () => {
       results.push(await adapter.apply({ id: `e-${at}`, at }));
     }
     expect(results.map((r) => r.status)).toEqual(['outage', 'applied', 'rate_limited']);
+  });
+});
+
+describe('review regressions', () => {
+  it('keeps delimiter-containing identities separate and clears only recovered backlog', async () => {
+    const clock = new DeterministicClock();
+    const adapter = new FakeAdapter({ clock, outage: [[0, 10]] });
+    const result = await replay([
+      { id: 'c', serverId: 'a:b', at: 0 },
+      { id: 'b:c', serverId: 'a', at: 2 },
+      { id: 'c', serverId: 'a:b', at: 4 },
+      { id: 'b:c', serverId: 'a', at: 11 },
+      { id: 'b:c', serverId: 'a', at: 12 },
+    ], { clock, adapter });
+    expect(result.counts).toMatchObject({ requests: 4, retries: 2, duplicates: 1, backlog: 1 });
+    expect(result.counts.perServer['a:b'].backlog).toBe(1);
+    expect(result.counts.perServer.a.backlog).toBe(0);
+  });
+
+  it('rejects unsafe integer limits before any adapter work', async () => {
+    const clock = new DeterministicClock();
+    const adapter = new FakeAdapter({ clock });
+    expect(() => parseMaxOperations('9007199254740993')).toThrow(TypeError);
+    await expect(replay([{ id: 'x', at: 0 }], {
+      clock, adapter, maxOperations: Number.MAX_SAFE_INTEGER + 1,
+    })).rejects.toThrow(TypeError);
+    expect(adapter.calls).toHaveLength(0);
   });
 });

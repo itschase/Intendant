@@ -67,4 +67,3 @@ The per-run cap is configurable; a deliberately exceeded cap exits nonzero with 
 ```bash
 node scripts/operation-budget/replay.mjs --max-operations=1 burst
 ```
-

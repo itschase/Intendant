@@ -30,7 +30,8 @@ export class FakeAdapter {
   #outage;
   #rateLimit;
   #perServerRateLimit;
-  #serverWindows = new Map();
+  #serverWindow = null;
+  #serverCounts = new Map();
   #globalWindow = null;
   calls = [];
 
@@ -49,15 +50,14 @@ export class FakeAdapter {
 
     // Bounded per-window counters replace the prior full-history scan. Every call still
     // counts against its window (an outage is a Discord call too), so behavior matches the
-    // original filter; only the cost drops from O(calls) to O(1) with a constant footprint.
+    // original filter without retaining counters from earlier windows.
     if (this.#perServerRateLimit) {
       const window = Math.floor(timestamp / this.#perServerRateLimit.windowMs);
-      let entry = this.#serverWindows.get(serverId);
-      if (!entry || entry.window !== window) {
-        entry = { window, count: 0 };
-        this.#serverWindows.set(serverId, entry);
+      if (this.#serverWindow !== window) {
+        this.#serverWindow = window;
+        this.#serverCounts = new Map();
       }
-      entry.count += 1;
+      this.#serverCounts.set(serverId, (this.#serverCounts.get(serverId) ?? 0) + 1);
     }
     if (this.#rateLimit) {
       const window = Math.floor(timestamp / this.#rateLimit.windowMs);
@@ -71,7 +71,7 @@ export class FakeAdapter {
       return { status: 'outage' };
     }
 
-    if (this.#perServerRateLimit && this.#serverWindows.get(serverId).count > this.#perServerRateLimit.maxCalls) {
+    if (this.#perServerRateLimit && this.#serverCounts.get(serverId) > this.#perServerRateLimit.maxCalls) {
       return { status: 'rate_limited' };
     }
 
@@ -95,7 +95,7 @@ export function parseMaxOperations(raw) {
     throw new TypeError(`--max-operations must be a positive integer, got "${raw}"`);
   }
   const value = Number(text);
-  if (!Number.isInteger(value) || value < 1) {
+  if (!Number.isSafeInteger(value) || value < 1) {
     throw new TypeError(`--max-operations must be a positive integer, got "${raw}"`);
   }
   return value;
@@ -107,10 +107,10 @@ export async function replay(events, {
   maxOperations = 100,
   until = null,
 } = {}) {
-  if (!Number.isInteger(maxOperations) || maxOperations < 1) {
+  if (!Number.isSafeInteger(maxOperations) || maxOperations < 1) {
     throw new TypeError(`maxOperations must be a positive integer, got ${maxOperations}`);
   }
-  const status = new Map();
+  const statusByServer = new Map();
   const counts = {
     scheduled: events.length,
     requests: 0,
@@ -124,7 +124,7 @@ export async function replay(events, {
     cfDurationMs: 0,
     modeledEstimateUsd: 0,
     budgetFailures: 0,
-    perServer: {},
+    perServer: Object.create(null),
   };
 
   const sorted = [...events].sort((left, right) => left.at - right.at || left.id.localeCompare(right.id));
@@ -148,15 +148,20 @@ export async function replay(events, {
     }
     counts.perServer[serverId].scheduled += 1;
 
-    const eventKey = `${serverId}:${event.id}`;
+    let status = statusByServer.get(serverId);
+    if (!status) {
+      status = new Map();
+      statusByServer.set(serverId, status);
+    }
+    const previous = status.get(event.id);
 
-    if (status.get(eventKey) === 'applied') {
+    if (previous === 'applied') {
       counts.duplicates += 1;
       counts.perServer[serverId].duplicates += 1;
       continue;
     }
 
-    if (status.has(eventKey)) {
+    if (previous === 'failed') {
       counts.retries += 1;
       counts.perServer[serverId].retries += 1;
     }
@@ -175,11 +180,19 @@ export async function replay(events, {
     if (result.status === 'applied') {
       counts.applied += 1;
       counts.modeledRows += 1;
-      status.set(eventKey, 'applied');
+      status.set(event.id, 'applied');
+      if (previous === 'failed') {
+        counts.backlog -= 1;
+        counts.perServer[serverId].backlog -= 1;
+      }
       counts.perServer[serverId].applied += 1;
       counts.perServer[serverId].modeledRows += 1;
     } else {
-      status.set(eventKey, 'failed');
+      status.set(event.id, 'failed');
+      if (previous === undefined) {
+        counts.backlog += 1;
+        counts.perServer[serverId].backlog += 1;
+      }
       if (result.status === 'rate_limited') {
         counts.rateLimited += 1;
         counts.perServer[serverId].rateLimited += 1;
@@ -193,18 +206,6 @@ export async function replay(events, {
 
   if (until !== null) {
     clock.advanceTo(until);
-  }
-
-  // Calculate backlogs per server and globally
-  const allEventKeys = new Set(events.map(e => `${e.serverId ?? 'default'}:${e.id}`));
-  for (const eventKey of allEventKeys) {
-    const [serverId] = eventKey.split(':');
-    if (status.get(eventKey) !== 'applied') {
-      counts.backlog += 1;
-      if (counts.perServer[serverId]) {
-        counts.perServer[serverId].backlog += 1;
-      }
-    }
   }
 
   // Modeled estimates based on Cloudflare Workers/DO pricing assumptions:
