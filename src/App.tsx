@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type ComponentType, type MouseEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell as Bell,
   IconLogout as LogOut,
@@ -114,32 +114,32 @@ const SECTION_LABELS: Record<NavTab, string> = {
 // Keep infrequently opened workspaces out of the initial dashboard script.
 function lazyDashboardRoute<Props extends object>(
   label: string,
-  load: () => Promise<{ default: ComponentType<Props> }>,
+  load: () => Promise<(props: Props) => ReactNode>,
 ) {
-  const Route = lazy(load);
+  const Route = lazy(async () => ({ default: await load() }));
   return function DashboardRoute(props: Props) {
     return <DashboardRouteBoundary label={label}><Route {...props} /></DashboardRouteBoundary>;
   };
 }
 
-const ActivityView = lazyDashboardRoute('Activity', () =>
-  import('@/components/ActivityView').then(module => ({ default: module.ActivityView })));
-const AutoRolesCard = lazyDashboardRoute('Auto Roles', () =>
-  import('@/components/AutoRolesCard').then(module => ({ default: module.AutoRolesCard })));
-const CommunityStatsView = lazyDashboardRoute('Stats', () =>
-  import('@/components/CommunityStatsView').then(module => ({ default: module.CommunityStatsView })));
-const StatisticsChannelsView = lazyDashboardRoute('Statistics Channels', () =>
-  import('@/components/StatisticsChannelsView').then(module => ({ default: module.StatisticsChannelsView })));
-const AppearanceView = lazyDashboardRoute('Appearance', () =>
-  import('@/components/AppearanceView').then(module => ({ default: module.AppearanceView })));
-const MembersView = lazyDashboardRoute('Members', () =>
-  import('@/components/MembersView').then(module => ({ default: module.MembersView })));
-const ModerationView = lazyDashboardRoute('Moderation', () =>
-  import('@/components/ModerationView').then(module => ({ default: module.ModerationView })));
-const NotificationsView = lazyDashboardRoute('Notifications', () =>
-  import('@/components/NotificationsView').then(module => ({ default: module.NotificationsView })));
-const RolesPermissionsView = lazyDashboardRoute('Roles & Permissions', () =>
-  import('@/components/RolesPermissionsView').then(module => ({ default: module.RolesPermissionsView })));
+const ActivityView = lazyDashboardRoute('Activity', async () =>
+  (await import('@/components/ActivityView')).ActivityView);
+const AutoRolesCard = lazyDashboardRoute('Auto Roles', async () =>
+  (await import('@/components/AutoRolesCard')).AutoRolesCard);
+const CommunityStatsView = lazyDashboardRoute('Stats', async () =>
+  (await import('@/components/CommunityStatsView')).CommunityStatsView);
+const StatisticsChannelsView = lazyDashboardRoute('Statistics Channels', async () =>
+  (await import('@/components/StatisticsChannelsView')).StatisticsChannelsView);
+const AppearanceView = lazyDashboardRoute('Appearance', async () =>
+  (await import('@/components/AppearanceView')).AppearanceView);
+const MembersView = lazyDashboardRoute('Members', async () =>
+  (await import('@/components/MembersView')).MembersView);
+const ModerationView = lazyDashboardRoute('Moderation', async () =>
+  (await import('@/components/ModerationView')).ModerationView);
+const NotificationsView = lazyDashboardRoute('Notifications', async () =>
+  (await import('@/components/NotificationsView')).NotificationsView);
+const RolesPermissionsView = lazyDashboardRoute('Roles & Permissions', async () =>
+  (await import('@/components/RolesPermissionsView')).RolesPermissionsView);
 
 const IssuesView = lazy(() => import('@/components/IssuesView'));
 const EmbedStudioView = lazy(() => import('@/components/EmbedStudioView').then(module => ({ default: module.EmbedStudioView })));

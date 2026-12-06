@@ -4,8 +4,8 @@ These are production build bytes, not a network speed or Cloudflare bill estimat
 
 | Initial dashboard | JavaScript bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Previous production build | 810,085 | 220,169 |
-| Deferred workspaces | 637,575 | 182,870 |
+| Previous production build | 810,187 | 220,210 |
+| Deferred workspaces | 638,114 | 183,004 |
 
 The initial gzip download is **16.9% smaller** than the previous release. Activity, Appearance, Members, Moderation, Notifications, Roles, Stats, and Statistics Channels load on demand. Home and Setup still load normally. A route that cannot load leaves the sidebar available and offers a manual refresh.
 
