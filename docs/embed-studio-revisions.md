@@ -127,3 +127,15 @@ discarding local edits. **Keep editing** preserves the draft and route; **Leave
 and discard edits** continues. Switching templates does not ask. Browser
 Back/Forward, sign-out, and lost access or other automatic routing are not
 intercepted. Save before leaving when you need to keep the edits.
+
+## Reviewing a live send
+
+**Publish to Discord** opens a review of the exact channel and optional
+thread, sender, selected published revision, and allowed role mentions. It
+does not send until **Publish now**. Unsaved editor changes are not sent. If
+the loaded destination, revision, sender, or other send inputs change while
+the review is open, close it and review the current values again. A missing
+or unverified destination or sender must be resolved before live review.
+Studio prevents a second confirmation while the first send is pending and
+does not retry an unconfirmed send automatically. Discord authorization is
+still checked at send time. **Send test** is a separate action.
