@@ -168,7 +168,8 @@ it('separates a rate-limited retry from normal queueing and terminal failure', a
   render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
   const evidence=await screen.findByRole('region',{name:'Welcome delivery evidence'});
   expect(within(evidence).getByText('On this history page: Waiting to retry')).toBeInTheDocument();
-  expect(evidence.querySelector('time')).toHaveAttribute('datetime',new Date(deadline).toISOString());
+  expect(within(evidence).getByText(/Retry no earlier than/).querySelector('time'))
+    .toHaveAttribute('datetime',new Date(deadline).toISOString());
   const history=await historyPanel();
   fireEvent.click(history.getByRole('button',{name:'Queued or sending'}));
   expect(history.getByText(/Welcome.+Waiting to retry/)).toBeInTheDocument();
@@ -193,4 +194,44 @@ it('shows the current event’s repair reason without changing or resending the 
   const history=await historyPanel();
   expect(history.getByText(/current server owner must review and save/)).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('shows when and where the selected event was delivered without needing to open history', async () => {
+  const adapter = new FixturePreviewAdapter('dual_operator','normal');
+  const resources = await adapter.getEmbedsWorkspace(guildId);
+  Object.defineProperty(adapter,'mode',{value:'live'});
+  const historicalChannel = '100000000000000002';
+  const savedChannel = '100000000000000005';
+  const queued = Date.UTC(2026,11,5,19,10);
+  const attempted = queued + 1200;
+  const fetcher = vi.fn(async (url:string, init?:RequestInit) => {
+    expect(init?.method??'GET').toBe('GET');
+    if(url.endsWith('?resources=1')) return Response.json({
+      ...resources, availableChannels:[{id:historicalChannel,name:'old-welcome',type:0,botCanSend:true}],
+    });
+    return Response.json({ ...workspace, eventRules:[{
+      id:'announcement-join', name:'Welcome', kind:'join', enabled:1, channel_id:savedChannel, wait_for_screening:0,
+    }], recentDeliveries:[
+      {...row('sent',messageId), queued_at:queued, attempted_at:attempted},
+      {...row('sent',messageId), rule_id:'announcement-ban', event_key:'malformed-path', channel_id:'../not-a-channel'},
+    ] });
+  });
+  vi.stubGlobal('fetch',fetcher);
+  render(<AnnouncementsView guildId={guildId} adapter={adapter} owner />);
+  const evidence=within(await screen.findByRole('region',{name:'Welcome delivery evidence'}));
+  expect(await evidence.findByText(/Recorded destination: #old-welcome/)).toHaveTextContent('The current saved destination is different.');
+  expect(evidence.getByText(/Queued/).querySelector('time')).toHaveAttribute('datetime',new Date(queued).toISOString());
+  expect(evidence.getByText(/Last attempt/).querySelectorAll('time')[1]).toHaveAttribute('datetime',new Date(attempted).toISOString());
+  expect(evidence.getByRole('link',{name:'Open recorded Discord message'}))
+    .toHaveAttribute('href','https://discord.com/channels/'+guildId+'/'+historicalChannel+'/'+messageId);
+  expect(screen.getByText('Delivery history').closest('details')).not.toHaveAttribute('open');
+  const reads=fetcher.mock.calls.length;
+  fireEvent.mouseDown(screen.getByRole('tab',{name:'Ban'}),{button:0,ctrlKey:false});
+  const ban=within(await screen.findByRole('region',{name:'Ban delivery evidence'}));
+  expect(ban.queryByRole('link')).not.toBeInTheDocument();
+  const history=await historyPanel();
+  const eventFilters=within(history.getByRole('group',{name:'Filter history by event'}));
+  fireEvent.click(eventFilters.getByRole('button',{name:'Ban'}));
+  expect(history.queryByRole('link')).not.toBeInTheDocument();
+  expect(fetcher.mock.calls).toHaveLength(reads);
 });

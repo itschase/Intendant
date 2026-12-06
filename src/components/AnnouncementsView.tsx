@@ -78,6 +78,18 @@ function describeDelivery(delivery: Delivery, fixture:boolean): DeliveryOutcome 
   return Object.hasOwn(deliveryOutcomes,delivery.status) ? deliveryOutcomes[delivery.status]
     : { filter:'attention', label:'Unrecognized status', detail:'No delivery result can be confirmed from this status.' };
 }
+function confirmedDiscordMessageUrl(guildId: string, channelId: string, outcome: DeliveryOutcome) {
+  const snowflake = /^[0-9]{17,20}$/;
+  return outcome.messageId && snowflake.test(guildId) && snowflake.test(channelId)
+    ? 'https://discord.com/channels/' + guildId + '/' + channelId + '/' + outcome.messageId
+    : null;
+}
+
+function deliveryTimestamp(ms: number | null | undefined) {
+  if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms < 0 || ms > 8_640_000_000_000_000) return null;
+  return new Date(ms);
+}
+
 function DeliveryRetryDeadline({ delivery }: { delivery: Delivery }) {
   const deadline = delivery.next_attempt_at;
   if (delivery.status!=='pending' || delivery.error_code!=='DISCORD_RATE_LIMITED' ||
@@ -503,6 +515,13 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const visibleHistory=history.filter(({event,outcome})=>
     (historyEvent==='all'||event===historyEvent) && (historyFilter==='all'||outcome.filter===historyFilter));
   const currentEventDelivery=history.find(({event})=>event===kind);
+  const recordedChannelId=currentEventDelivery?.delivery.channel_id;
+  const recordedChannel=resources?.availableChannels.find(candidate=>candidate.id===recordedChannelId)?.name;
+  const recordedSavedChannel=saved?.channel_id;
+  const recordedQueuedAt=deliveryTimestamp(currentEventDelivery?.delivery.queued_at);
+  const recordedAttemptAt=deliveryTimestamp(currentEventDelivery?.delivery.attempted_at);
+  const currentEventUrl=currentEventDelivery
+    ? confirmedDiscordMessageUrl(guildId,currentEventDelivery.delivery.channel_id,currentEventDelivery.outcome) : null;
   const currentEventReason=describeDeliveryReason(currentEventDelivery?.delivery.error_code??null);
   const eventEvidenceLabel=loadError?'Last successful history check':paging?'Previous history page':'On this history page';
   function reviewCurrentEventHistory() {
@@ -541,12 +560,24 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
             <div className="space-y-1 text-xs">
               <p className="font-medium">{eventEvidenceLabel}: {currentEventDelivery?.outcome.label??'No matching delivery recorded'}</p>
               <p className="text-muted-foreground">{currentEventDelivery?.outcome.detail??'An empty page does not show whether Discord sent an event.'}</p>
+              {recordedChannelId && <p className="text-muted-foreground wrap-anywhere">
+                Recorded destination: {recordedChannel?'#'+recordedChannel:'Channel '+recordedChannelId}.
+                {recordedSavedChannel && recordedSavedChannel!==recordedChannelId ? ' The current saved destination is different.' : ''}
+              </p>}
+              {recordedQueuedAt && <p className="text-muted-foreground">
+                Queued <time dateTime={recordedQueuedAt.toISOString()}>{recordedQueuedAt.toLocaleString('en-US')}</time>
+                {recordedAttemptAt && <>. Last attempt <time dateTime={recordedAttemptAt.toISOString()}>{recordedAttemptAt.toLocaleString('en-US')}</time></>}.
+              </p>}
               {currentEventDelivery && <DeliveryRetryDeadline delivery={currentEventDelivery.delivery} />}
               {currentEventReason && <p className="text-muted-foreground">{currentEventReason}</p>}
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={reviewCurrentEventHistory}>
-              Review {eventInfo[kind].label} history
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {currentEventUrl && <a className="text-xs underline underline-offset-4" href={currentEventUrl}
+                target="_blank" rel="noreferrer">Open recorded Discord message</a>}
+              <Button type="button" variant="outline" size="sm" onClick={reviewCurrentEventHistory}>
+                Review {eventInfo[kind].label} history
+              </Button>
+            </div>
           </section>
           <StudioSelect className="max-w-xl" label="Destination" disabled={!resources||resources.channelsStatus!=='available'||working}
             value={channelId} onChange={channelId=>update({channelId})}
@@ -808,13 +839,14 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         const label=event?eventInfo[event].label:'Announcement';
         const channelName=resources?.availableChannels.find(candidate=>candidate.id===d.channel_id)?.name;
         const reason=describeDeliveryReason(d.error_code);
+        const messageUrl=confirmedDiscordMessageUrl(guildId,d.channel_id,outcome);
         return <div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
           <p className="font-medium">{label} · {outcome.label}</p>
           <p className="text-xs text-muted-foreground">{channelName?'#'+channelName:'Channel '+d.channel_id} · Queued {new Date(d.queued_at).toLocaleString('en-US')}</p>
           {d.attempted_at!=null && <p className="text-xs text-muted-foreground">Last attempt {new Date(d.attempted_at).toLocaleString('en-US')}{d.attempt_count ? ' · '+d.attempt_count+' '+(d.attempt_count===1?'attempt':'attempts') : ''}</p>}
           <p className="text-xs text-muted-foreground">{outcome.detail}{reason?' '+reason:''}</p>
           <DeliveryRetryDeadline delivery={d} />
-          {outcome.messageId && <a className="w-fit text-xs underline underline-offset-4" href={'https://discord.com/channels/'+guildId+'/'+d.channel_id+'/' + outcome.messageId} target="_blank" rel="noreferrer">Open Discord message</a>}
+          {messageUrl && <a className="w-fit text-xs underline underline-offset-4" href={messageUrl} target="_blank" rel="noreferrer">Open Discord message</a>}
           {d.error_code && <p className="break-all text-xs text-muted-foreground">Code: {d.error_code}</p>}
         </div>;
       }) : history.length>0 && (historyFilter!=='all' || historyEvent!=='all') ? <div className="flex flex-wrap items-center gap-2">
