@@ -37,6 +37,7 @@ import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { DiscordAccountAvatar, DiscordAccountProfile } from '@/components/DiscordAccount';
 import { ServerHome } from '@/components/ServerHome';
+import { DashboardRouteBoundary } from '@/components/DashboardRouteBoundary';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { MembersView } from '@/components/MembersView';
 import { ModerationView } from '@/components/ModerationView';
@@ -1968,7 +1969,7 @@ export default function App({
     if (activeTab === 'embeds' && selectedGuildId) {
       const activeEmbeds =
         embedsData && embedsData.guild.id === selectedGuildId ? embedsData : null;
-      return <Suspense fallback={<DashboardLoadingSkeleton />}>
+      return <DashboardRouteBoundary key="EmbedStudioView" label="Embed Studio">
         <EmbedStudioView
           key={selectedGuildId}
           workspace={activeEmbeds}
@@ -2331,13 +2332,13 @@ export default function App({
             }
           }}
         />
-      </Suspense>;
+      </DashboardRouteBoundary>;
     }
 
     if (activeTab === 'social' && selectedGuildId) {
       const activeSocial =
         socialData && socialData.guild.id === selectedGuildId ? socialData : null;
-      return <Suspense fallback={<DashboardLoadingSkeleton />}>
+      return <DashboardRouteBoundary key="SocialAlertsView" label="Social Alerts">
         <SocialAlertsView
           key={selectedGuildId}
           workspace={activeSocial}
@@ -2503,7 +2504,7 @@ export default function App({
             }
           }}
         />
-      </Suspense>;
+      </DashboardRouteBoundary>;
     }
 
     if (activeTab === 'appearance' && selectedGuildId) {

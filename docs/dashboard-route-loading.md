@@ -1,6 +1,6 @@
 # Dashboard route loading
 
-The dashboard loads Embed Studio and Social Alerts when the operator opens them. Other routes no longer download those editors at startup. The sidebar stays visible while a feature loads; direct links and the Studio unsaved-draft guard still work.
+The dashboard loads Embed Studio and Social Alerts when the operator opens them. Other routes no longer download those editors at startup. The sidebar stays visible while a feature loads; direct links and the Studio unsaved-draft guard still work. If an editor chunk cannot load, the workspace offers a manual page refresh and leaves the sidebar usable.
 
 Same lockfiles, Windows checkout, Node/Vite production build, HTML entry script:
 
