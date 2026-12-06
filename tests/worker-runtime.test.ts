@@ -788,6 +788,37 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(channelMessagePostCount).toBe(0);
   });
 
+  it('uses the signed-in current Discord profile instead of an old OAuth avatar in exact preview', async()=>{
+    const owner=await signInUser('code-user-a');
+    const app='https://staging.example.workers.dev',path=app+'/api/guilds/'+ALDER_ID+'/announcements';
+    const user='500000000000000001',fresh='b'.repeat(32),stale='a'.repeat(32);
+    await db.prepare('UPDATE sessions SET avatar_hash=? WHERE user_id=?').bind(stale,user).run();
+    const generated=await (await import('../worker/lib/announcement-artwork')).renderAnnouncementArtwork({
+      width:320,height:320,format:'png',layout:'text-only',background:'#356fb1',foreground:'#ffffff',accent:'#111111',edge:'none',
+    },{title:''});
+    const lookedUp:string[]=[];
+    const fetcher:FetchLike=async (input,init)=>{
+      const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
+      if(url.pathname==='/api/v10/users/@me')return Response.json({id:user,username:'alice_alder',global_name:'Alice',discriminator:'0',avatar:fresh});
+      if(url.hostname==='cdn.discordapp.com'){
+        lookedUp.push(url.href);
+        if(url.pathname==='/avatars/'+user+'/'+fresh+'.png')return new Response(Uint8Array.from(generated.bytes),{headers:{'Content-Type':'image/png'}});
+        return new Response(null,{status:404});
+      }
+      return mockFetcher(input,init);
+    };
+    const handler=createWorkerHandler({fetcher,nowMs});
+    const reply=await handler.fetch(new Request(path,{method:'POST',headers:{Cookie:owner.sessionCookie,Origin:app,
+      'X-CSRF-Token':owner.csrfToken,'Content-Type':'application/json'},body:JSON.stringify({preview:true,kind:'join',artwork:{
+        width:720,height:320,format:'png',layout:'left',background:'#101014',foreground:'#ffffff',accent:'#111111',edge:'none',avatar:{radius:100},
+      }})}),env);
+    expect(reply.status).toBe(200);
+    const pixels=await (await import('../worker/lib/announcement-png-input')).decodeBannerPng(new Uint8Array(await reply.arrayBuffer()));
+    expect([...pixels!.rgba.slice((160*720+116)*4,(160*720+116)*4+4)]).toEqual([53,111,177,255]);
+    expect(lookedUp).toEqual(['https://cdn.discordapp.com/avatars/'+user+'/'+fresh+'.png?size=256']);
+    expect(channelMessagePostCount).toBe(0);
+  });
+
   it('saves and returns an independent inline Classic and V2 message without creating a manual template', async()=>{
     const owner=await signInUser('code-user-a');
     const base='https://staging.example.workers.dev',path=base+'/api/guilds/'+ALDER_ID+'/announcements';

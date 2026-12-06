@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeAll, expect, it } from 'vitest';
 import { AnnouncementsView } from '../src/components/AnnouncementsView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 import { buildDashboardPath, parseDashboardUrl } from '../src/lib/routing';
+
+beforeAll(()=>{Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:()=>undefined});});
 
 const guildId = '100000000000000001';
 afterEach(() => { cleanup(); localStorage.clear(); sessionStorage.clear(); });
@@ -21,7 +23,8 @@ async function setup() {
 const show=(name:string)=>fireEvent.mouseDown(screen.getByRole('tab',{name}),{button:0,ctrlKey:false});
 const tabs=()=>screen.findByRole('tablist',{name:'Announcement types'});
 const text=()=>screen.getByRole('textbox',{name:/Message text/i});
-const destination=()=>screen.getByLabelText('Destination');
+const destination=()=>screen.getByRole('combobox',{name:'Destination'});
+const choose=async(label:string,option:string|RegExp)=>{const field=screen.getByRole('combobox',{name:label});field.focus();fireEvent.keyDown(field,{key:'ArrowDown'});fireEvent.keyDown(await screen.findByRole('option',{name:option}),{key:'Enter'});};
 const save=()=>screen.getByRole('button',{name:'Save announcement'});
 const banner=()=>screen.getByRole('switch',{name:'Attach a generated banner'});
 const enabled=(name:string)=>screen.getByRole('switch',{name:name+' announcement'});
@@ -42,13 +45,13 @@ it('keeps exactly four event tabs, an inline builder, and independent drafts and
   expect(screen.queryByRole('button',{name:/rule/i})).not.toBeInTheDocument();
   expect(screen.queryByRole('link',{name:/Embed Studio/i})).not.toBeInTheDocument();
   await waitFor(()=>expect(destination()).toBeEnabled());
-  fireEvent.change(destination(),{target:{value:channel.id}});
+  await choose('Destination','#'+channel.name);
   fireEvent.change(text(),{target:{value:'Hi {member.name} from Welcome'}});
   fireEvent.click(enabled('Welcome'));
   show('Goodbye');
   expect(text()).toHaveValue('{member.name} left **{server.name}**.');
   expect(enabled('Goodbye')).not.toBeChecked();
-  fireEvent.change(destination(),{target:{value:channel.id}});
+  await choose('Destination','#'+channel.name);
   fireEvent.change(text(),{target:{value:'Bye {member.name} from Goodbye'}});
   fireEvent.click(save());
   expect(await screen.findByText('Goodbye saved. No message was sent.')).toBeInTheDocument();
@@ -72,7 +75,7 @@ it('stores an inline Classic embed and reopens it without a manual template',asy
   const {open,channel}=await setup();
   const first=open(); await tabs();
   await waitFor(()=>expect(destination()).toBeEnabled());
-  fireEvent.change(destination(),{target:{value:channel.id}});
+  await choose('Destination','#'+channel.name);
   show('Classic embed');
   fireEvent.click(screen.getByRole('button',{name:'Add embed'}));
   fireEvent.change(screen.getByLabelText('Embed title'),{target:{value:'Hello {member.name}'}});
@@ -88,10 +91,12 @@ it('stores an inline Classic embed and reopens it without a manual template',asy
 it('copies artwork without overwriting the destination, message, or enable state',async()=>{
   const {channel,open}=await setup(); open(); await tabs();
   await waitFor(()=>expect(destination()).toBeEnabled());
-  fireEvent.change(destination(),{target:{value:channel.id}});
+  await choose('Destination','#'+channel.name);
   fireEvent.click(banner());
-  fireEvent.change(screen.getByLabelText('Banner corner radius (px)'),{target:{value:'24'}});
-  fireEvent.change(screen.getByLabelText('Canvas preset'),{target:{value:'560x560'}});
+  show('Images');
+  fireEvent.change(screen.getByRole('spinbutton',{name:'Banner corner radius (px)'}),{target:{value:'24'}});
+  show('Layout');
+  await choose('Canvas preset',/Square/);
   fireEvent.click(save());
   expect(await screen.findByText('Welcome saved. No message was sent.')).toBeInTheDocument();
   fireEvent.click(banner());
@@ -100,14 +105,39 @@ it('copies artwork without overwriting the destination, message, or enable state
   show('Boost');
   fireEvent.change(text(),{target:{value:'Thanks for your support!'}});
   fireEvent.click(banner());
-  fireEvent.change(screen.getByLabelText('Reuse a saved design'),{target:{value:'join'}});
-  expect(screen.getByLabelText('Banner corner radius (px)')).toHaveValue(24);
-  expect(screen.getByLabelText('Canvas preset')).toHaveValue('560x560');
-  expect(destination()).toHaveValue('');
+  await choose('Reuse a saved design','Welcome');
+  expect(screen.getByRole('combobox',{name:'Canvas preset'})).toHaveTextContent('560 x 560');
+  show('Images');
+  expect(screen.getByRole('spinbutton',{name:'Banner corner radius (px)'})).toHaveValue(24);
+  expect(destination()).toHaveTextContent('Choose a channel');
   expect(text()).toHaveValue('Thanks for your support!');
   expect(enabled('Boost')).not.toBeChecked();
   fireEvent.click(screen.getByRole('button',{name:'Undo'}));
-  expect(screen.getByLabelText('Banner corner radius (px)')).not.toHaveValue(24);
+  expect(screen.getByRole('spinbutton',{name:'Banner corner radius (px)'})).not.toHaveValue(24);
   fireEvent.click(screen.getByRole('button',{name:'Discard changes'}));
   expect(banner()).not.toBeChecked();
+});
+
+it('uses English banner labels, smart insertion, a transparent accent, and an event line above the name',async()=>{
+  const {channel,open,id}=await setup();open();await tabs();
+  await waitFor(()=>expect(destination()).toBeEnabled());
+  await choose('Destination','#'+channel.name);
+  fireEvent.click(banner());
+  await choose('Accent placement','Bottom edge');
+  fireEvent.change(screen.getByRole('spinbutton',{name:'Accent opacity (%)'}),{target:{value:'0'}});
+  show('Text');
+  fireEvent.click(screen.getByRole('button',{name:'Event above name'}));
+  const title=screen.getByRole<HTMLInputElement>('textbox',{name:'Title text'});
+  fireEvent.change(title,{target:{value:'Meet'}});title.focus();title.setSelectionRange(4,4);fireEvent.select(title);
+  await choose('Insert a variable into title text',/Display name/);
+  expect(title).toHaveValue('Meet {member.name}');
+  expect(screen.getByText('Meet Aster Lin')).toBeInTheDocument();
+  expect(screen.getByRole('combobox',{name:'Line order'})).toHaveTextContent('Subtitle above title');
+  await choose('Text alignment','Center');
+  await choose('Vertical alignment','Top');
+  fireEvent.click(save());
+  await screen.findByText('Welcome saved. No message was sent.');
+  const data=JSON.parse(localStorage.getItem('intendant:fixture:announcements:'+id)!);
+  expect(JSON.parse(data.eventRules[0].artwork_json)).toMatchObject({accentOpacity:0,textOrder:'subtitle-first',
+    verticalAlign:'top',textAlign:'center',title:'Meet {member.name}',subtitle:'{event.title}',titleStyle:{fontWeight:900}});
 });

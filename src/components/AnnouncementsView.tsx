@@ -1,18 +1,19 @@
-import { BannerDesignControls, BannerVariablePicker } from './BannerDesignControls';
+import { BannerDesignControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerPhotoPreviewStyle, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults } from '../../shared/announcement-design';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
 import { announcementComposerIssue, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
+import { StudioSelect } from '@/components/ui/studio-select';
+import { BannerTextField } from './BannerTextField';
 import { AnnouncementLayerEditor, AnnouncementLayerPreview } from './AnnouncementLayerEditor';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EmbedsWorkspaceResponse, DestinationChannelOption } from '../../shared/types';
-import { announcementBackgroundPreview, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
+import { announcementBackgroundPreview, announcementPresetAvatarGeometry, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -27,14 +28,21 @@ type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channel
 type Props = { guildId: string; adapter: IntendantAdapter; owner: boolean };
 type Draft = { enabled: boolean; channelId: string; message: AnnouncementMessage; artwork: boolean; design: AnnouncementArtworkSettings };
 const empty: Workspace = { eventRules: [], recentDeliveries: [], intakeEnabled: false, dispatchEnabled: false };
-const fields = 'min-h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-2 text-sm';
 const eventInfo = {
   join: { icon: IconDoorEnter, label: 'Welcome', description: 'Greet a member when they join the server.' },
   leave: { icon: IconDoorExit, label: 'Goodbye', description: 'Post a message when a member leaves the server.' },
   boost: { icon: IconBolt, label: 'Boost', description: 'Thank a member when they start boosting the server.' },
   ban: { icon: IconBan, label: 'Ban', description: 'Notify moderators when a member is banned.' },
 } as const;
-const newDesign: AnnouncementArtworkSettings = {...defaultAnnouncementArtwork, placement:'auto', avatar:{...photoDefaults,radius:100},titleStyle:bannerTextDefaults,subtitleStyle:{...bannerTextDefaults,fontSize:21,fontWeight:400}};
+function bannerTypePreset(style:'name'|'eyebrow'|'event'):Partial<AnnouncementArtworkSettings>{
+  const primary={...bannerTextDefaults,fontSize:54,fontWeight:900,leading:100};
+  const secondary={...bannerTextDefaults,fontSize:20,fontWeight:700,leading:100,casing:'uppercase' as const,tracking:1};
+  return {title:style==='event'?'{event.title}':'{member.name}',subtitle:style==='event'?'{member.name}':'{event.title}',
+    textOrder:style==='eyebrow'?'subtitle-first':'title-first',textGap:8,
+    titleStyle:{...primary,casing:style==='event'?'uppercase':'none'},subtitleStyle:{...secondary,casing:style==='event'?'none':'uppercase'}};
+}
+const newDesign:AnnouncementArtworkSettings={...defaultAnnouncementArtwork,placement:'auto',edge:'none',
+  avatar:{...photoDefaults,radius:100},...bannerTypePreset('eyebrow')};
 
 function fromSaved(kind: BannerEvent, saved?: SavedEvent): Draft {
   let design: AnnouncementArtworkSettings | null = null;
@@ -60,11 +68,14 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const [working, setWorking] = useState(false);
   const [revision, refresh] = useState(0);
   const [avatarUrl,setAvatarUrl]=useState<string>();
+  const [previewMember,setPreviewMember]=useState({name:'Aster Lin',username:'aster',id:'100000000000000001'});
   const [assetUrls,setAssetUrls]=useState<Record<string,string>>({});
   const localUrls = useRef<string[]>([]);
   useEffect(() => () => { localUrls.current.forEach(url => URL.revokeObjectURL(url)); localUrls.current = []; }, []);
   const [imagePreview, setImagePreview] = useState<{ url: string; key: string; mime: string }>();
   const [previewing, setPreviewing] = useState(false);
+  const [showExport,setShowExport]=useState(false);
+  const [autoRender,setAutoRender]=useState(false);
   const [zoom,setZoom]=useState(100);
   const [artPreviewError, setArtPreviewError] = useState('');
   const storageKey = 'intendant:fixture:announcements:' + guildId;
@@ -81,14 +92,20 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview.url); }, [imagePreview]);
   const artworkSettings = parseAnnouncementArtwork(artworkDraft);
   const artworkFormat = artworkDraft.format ?? 'webp';
-  const sampleVariables = { rule: name, member: 'Aster Lin', server: resources?.guild.name ?? 'Example server',
-    values:{'member.name':'Aster Lin','member.username':'aster','member.id':'100000000000000001','member.mention':'@Aster Lin',
+  const sampleVariables = { rule: name, member:previewMember.name, server: resources?.guild.name ?? 'Example server',
+    values:{'member.name':previewMember.name,'member.username':previewMember.username,'member.id':previewMember.id,'member.mention':'@'+previewMember.name,
       'server.name':resources?.guild.name??'Example server','server.id':guildId,'server.members':'125','server.members.ordinal':'125th','server.boosts':'8',
       'event.title':name,'event.type':kind,'event.date':'2026-12-06','event.timestamp':'2026-12-06T18:00:00.000Z'} };
   const sample = resolveAnnouncementArtworkText(artworkDraft, sampleVariables);
   const edge = artworkDraft.edge ?? 'bottom';
-  const avatarDiameter=2*Math.floor(Math.min(artworkDraft.height*(artworkDraft.layout==='centered'?.15:.25),artworkDraft.width*.12));
-  const avatarSize=(avatarDiameter/Math.max(1,artworkDraft.width)*100)+'cqw';
+  const {padding:inset,radius}=announcementPresetAvatarGeometry(artworkDraft);
+  const avatarDiameter=2*radius;
+  const canvasPx=(n:number)=>(n/Math.max(1,artworkDraft.width)*100)+'cqw';
+  const avatarSize=canvasPx(avatarDiameter);
+  const exact=showExport&&imagePreview?.key===artworkPreviewKey?imagePreview:undefined;
+  const titleBelow=artworkDraft.textOrder==='subtitle-first';
+  const centered=artworkDraft.layout==='centered';
+  const vertical=artworkDraft.verticalAlign==='top'?'flex-start':artworkDraft.verticalAlign==='bottom'?'flex-end':'center';
   function update(patch: Partial<Draft>) {
     setDrafts(current => ({ ...current, [kind]: { ...(current[kind] ?? baseline), ...patch } }));
     setNotice('');
@@ -96,7 +113,8 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   }
   function updateArtwork(patch: Partial<AnnouncementArtworkSettings>) {
     setArtHistory(current => ({...current,[kind]:{undo:[...undo.slice(-39),artworkDraft],redo:[]}}));
-    update({ design: {...artworkDraft,...patch} });
+    setDrafts(current=>{const item=current[kind]??baseline;return {...current,[kind]:{...item,design:{...item.design,...patch}}};});
+    setNotice('');setSaveError('');
   }
   function changeHistory(back: boolean) {
     const value = (back ? undo : redo).at(-1);
@@ -112,7 +130,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   }
   function selectEvent(event: string) {
     if (!isBannerEvent(event) || event === kind || working) return;
-    setKind(event); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100);
+    setKind(event); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setShowExport(autoRender);
     try { sessionStorage.setItem(tabKey,event); } catch { /* Selection still works. */ }
   }
   useEffect(() => {
@@ -120,8 +138,9 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     let current=true;
     void adapter.getSession().then(({user}) => {
       if(!current || !user || !/^\d{17,20}$/.test(user.id)) return;
+      if(adapter.mode!=='fixture')setPreviewMember({name:user.globalName??user.username,username:user.username,id:user.id});
       setAvatarUrl(user.avatarHash && /^(?:a_)?[a-f0-9]{32}$/i.test(user.avatarHash)
-        ? 'https://cdn.discordapp.com/avatars/'+user.id+'/'+user.avatarHash+'.png?size=128'
+        ? 'https://cdn.discordapp.com/avatars/'+user.id+'/'+user.avatarHash+'.png?size=512'
         : 'https://cdn.discordapp.com/embed/avatars/'+Number((BigInt(user.id)>>22n)%6n)+'.png');
     }).catch(() => {});
     return () => { current=false; };
@@ -196,19 +215,30 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     void loadResources().then(setResources).catch(()=>{});
     return id;
   }
-  async function previewCard() {
-    if (!artworkSettings || adapter.mode==='fixture' || previewing) return;
-    setPreviewing(true); setArtPreviewError('');
-    try {
+  const previewCard=useCallback(async (signal?:AbortSignal)=>{
+    const [,raw]=JSON.parse(artworkPreviewKey) as [BannerEvent,unknown];
+    const design=parseAnnouncementArtwork(raw);
+    if(!design||adapter.mode==='fixture'||signal?.aborted)return;
+    setPreviewing(true);setArtPreviewError('');
+    try{
       const session=await adapter.getSession();
-      const reply=await fetch(path,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''},
-        body:JSON.stringify({preview:true,name,kind,artwork:artworkSettings})});
+      if(signal?.aborted)return;
+      const reply=await fetch(path,{method:'POST',signal,credentials:'same-origin',
+        headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''},
+        body:JSON.stringify({preview:true,name,kind,artwork:design})});
       if(!reply.ok){const data=await reply.json().catch(()=>({})) as {error?:string};throw new Error(data.error||'Could not generate this preview.');}
       const blob=await reply.blob();
       if(!['image/webp','image/png'].includes(blob.type))throw new Error('The preview did not return an image.');
-      setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,mime:blob.type});
-    }catch(err){setArtPreviewError(err instanceof Error?err.message:'Could not generate this preview.');}finally{setPreviewing(false);}
-  }
+      if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,mime:blob.type});
+    }catch(err){if(!signal?.aborted)setArtPreviewError(err instanceof Error?err.message:'Could not generate this preview.');}
+    finally{if(!signal?.aborted)setPreviewing(false);}
+  },[adapter,artworkPreviewKey,kind,name,path]);
+  useEffect(()=>{
+    if(!artwork||!autoRender||adapter.mode==='fixture')return;
+    const controller=new AbortController();
+    const timer=window.setTimeout(()=>void previewCard(controller.signal),1500);
+    return()=>{window.clearTimeout(timer);controller.abort();setPreviewing(false);};
+  },[adapter.mode,artwork,autoRender,previewCard]);
   async function save() {
     if (!canSave) return;
     setWorking(true); setNotice(''); setSaveError('');
@@ -236,7 +266,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
   const bgImageUrl=bgAsset?(assetUrls[bgAsset.assetId]??resources?.mediaAssets.find(a=>a.id===bgAsset.assetId)?.previewUrl??
     '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(bgAsset.assetId)+'/content'):undefined;
   if (!owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
-  return <main className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-5 p-4 md:p-6">
+  return <main className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 md:p-6 2xl:px-8">
     <header className="flex flex-col gap-1"><h1 className="text-2xl font-semibold tracking-tight">Announcements</h1><p className="text-sm text-muted-foreground">Automatic Discord messages for member events.</p></header>
     {(loadError || channelError) && <Alert role="alert"><AlertDescription className="flex flex-wrap items-center gap-2">{loadError || channelError}<Button variant="outline" size="sm" onClick={() => refresh(n => n + 1)}>Retry</Button></AlertDescription></Alert>}
     {workspace && (!workspace.intakeEnabled || !workspace.dispatchEnabled) && <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">Delivery paused.</span> You can save and preview announcements without posting to Discord.</p>}
@@ -260,19 +290,17 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
             {draft.enabled?'On':'Off'}
           </label>
         </CardHeader><CardContent className="grid gap-2">
-          <label className="grid max-w-xl gap-1.5 text-sm font-medium">Destination
-            <select aria-label="Destination" className={fields} disabled={!resources||resources.channelsStatus!=='available'||working} value={channelId} onChange={e=>update({channelId:e.target.value})}>
-              <option value="">{resources?.channelsStatus==='available'?(destinations.length?'Choose a channel':kind==='ban'?'No eligible private channels':'No writable channels'):resources?'Channels unavailable':'Loading channels…'}</option>
-              {channelId&&!channel&&<option value={channelId}>Previously selected channel (unavailable)</option>}
-              {destinations.map(c=><option key={c.id} value={c.id}>#{c.name}</option>)}
-            </select>
-          </label>
+          <StudioSelect className="max-w-xl" label="Destination" disabled={!resources||resources.channelsStatus!=='available'||working}
+            value={channelId} onChange={channelId=>update({channelId})}
+            placeholder={resources?.channelsStatus==='available'?(destinations.length?'Choose a channel':kind==='ban'?'No eligible private channels':'No writable channels'):resources?'Channels unavailable':'Loading channels'}
+            options={[...(channelId&&!channel?[{value:channelId,label:'Previously selected channel (unavailable)',disabled:true}]:[]),
+              ...destinations.map(c=>({value:c.id,label:'#'+c.name}))]}/>
           {resources && resources.channelsStatus!=='available' && <p className="text-xs text-muted-foreground">{resources.channelsNote || 'Discord channels are not available.'}</p>}
           {kind==='ban' && <p className="text-xs text-muted-foreground">Choose a private moderation channel that hides messages from @everyone.</p>}
           {channel && channelIssue && <p role="alert" className="text-xs text-destructive">{channelIssue}</p>}
         </CardContent></Card>
         <Card className="overflow-visible"><CardHeader><CardTitle>Message</CardTitle></CardHeader>
-          <CardContent className="min-w-0"><fieldset disabled={working} className="min-w-0"><AnnouncementMessageBuilder value={message} onChange={next=>update({message:next})} variables={sampleVariables.values} hasArtwork={artwork} mediaAssets={resources?.mediaAssets} bannerPreviewUrl={artwork && imagePreview?.key===artworkPreviewKey ? imagePreview.url : undefined}/></fieldset></CardContent>
+          <CardContent className="min-w-0"><fieldset disabled={working} className="min-w-0"><AnnouncementMessageBuilder key={kind} value={message} onChange={next=>update({message:next})} variables={sampleVariables.values} hasArtwork={artwork} mediaAssets={resources?.mediaAssets} bannerPreviewUrl={artwork && imagePreview?.key===artworkPreviewKey ? imagePreview.url : undefined}/></fieldset></CardContent>
         </Card>
         <Card className="overflow-visible"><CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5"><CardTitle>Banner</CardTitle><CardDescription>Add a generated image with the member’s Discord profile photo.</CardDescription></div>
@@ -280,163 +308,152 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
         </CardHeader>
         <CardContent className={artwork?'min-w-0':'hidden'}>
 
-      {artwork && <fieldset disabled={working} className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      {artwork && <fieldset disabled={working} className="grid min-w-0 gap-5 lg:grid-cols-[minmax(330px,.85fr)_minmax(0,1.25fr)] 2xl:grid-cols-[minmax(370px,.8fr)_minmax(0,1.3fr)]">
         <legend className="sr-only">Banner editor</legend>
-        <div className="order-2 grid min-w-0 content-start gap-3 sm:grid-cols-2 xl:order-1">
-        <div className="grid min-w-0 gap-3 rounded-md border border-border p-3 sm:col-span-2 sm:grid-cols-2">
-          <label className="grid gap-1.5 text-xs font-medium">Canvas preset
-            <select value={artworkDraft.width+'x'+artworkDraft.height} className={fields} onChange={e=>{const [width,height]=e.target.value.split('x').map(Number); if(width&&height)updateArtwork({width,height});}}>
-              <option value={artworkDraft.width+'x'+artworkDraft.height}>Current · {artworkDraft.width} × {artworkDraft.height}</option>
-              {[[960,320,'Wide'],[900,450,'Standard'],[800,450,'Landscape'],[560,560,'Square']].filter(([w,h])=>w!==artworkDraft.width||h!==artworkDraft.height).map(([w,h,label]) => <option key={w+'x'+h} value={w+'x'+h}>{label} · {w} × {h}</option>)}
-            </select>
-          </label>
-          <label className="grid gap-1.5 text-xs font-medium">Reuse a saved design
-            <select value="" className={fields} disabled={!copySources.length} onChange={e=>{const source=e.target.value; if(!isBannerEvent(source))return; const savedDesign=fromSaved(source,workspace.eventRules?.find(row=>row.kind===source)); setArtHistory(hist=>({...hist,[kind]:{undo:[...undo.slice(-39),artworkDraft],redo:[]}})); update({design:savedDesign.design});}}>
-              <option value="">{copySources.length?'Copy banner style from…':'No other saved banners'}</option>
-              {copySources.map(event=><option key={event} value={event}>{eventInfo[event].label}</option>)}
-            </select>
-          </label>
-        </div>
-        <BannerDesignControls value={artworkDraft} patch={updateArtwork} assets={resources?.mediaAssets??[]} upload={uploadBackground}/>
-        <div className="flex flex-wrap gap-2 sm:col-span-2">
-          <Button type="button" variant="outline" size="sm" disabled={!undo.length} onClick={()=>changeHistory(true)}>Undo</Button>
-          <Button type="button" variant="outline" size="sm" disabled={!redo.length} onClick={()=>changeHistory(false)}>Redo</Button>
-        </div>
-        <label className="flex flex-col gap-1 text-sm">Image format<select className={fields} value={artworkFormat}
-          onChange={e => updateArtwork({ format: e.target.value === 'png' ? 'png' : 'webp' })}>
-          <option value="webp">WebP (recommended)</option><option value="png">PNG</option></select></label>
-        <label className="flex flex-col gap-1 text-sm">Layout<select className={fields} disabled={Boolean(artworkDraft.layers)} value={artworkDraft.layout}
-          onChange={e => updateArtwork({ layout: e.target.value as AnnouncementArtworkSettings['layout'] })}>
-          <option value="left">Avatar left</option><option value="right">Avatar right</option>
-          <option value="centered">Centered</option><option value="text-only">Text only</option></select></label>
-        {(['width', 'height'] as const).map((key) => <label key={key} className="flex flex-col gap-1 text-sm">
-          {key === 'width' ? 'Width (px)' : 'Height (px)'}<Input type="number" value={artworkDraft[key] || ''}
-            min={key === 'width' ? 320 : 180} max={key === 'width' ? 1200 : 600}
-            onChange={(e) => updateArtwork({ [key]: Number(e.target.value) })} /></label>)}
-        <div className="flex flex-wrap gap-3 sm:col-span-2">
-          {(['background', 'foreground', 'accent'] as const).map((key) => <label key={key} className="flex items-center gap-1.5 text-sm capitalize">
-            {key}<input className="h-7 w-10 rounded border bg-background" type="color" value={artworkDraft[key]} onChange={e => updateArtwork({ [key]: e.target.value })} />
-          </label>)}
-        </div>
-        <div className="sm:col-span-2">
-          <PaletteLibrary guildId={guildId} fixture={adapter.mode === 'fixture'}
-            onApply={colors => updateArtwork({ ...colors, gradientEnd: colors.gradientEnd })}
-            manage={{ colors: artworkDraft, csrfToken: async () => (await adapter.getSession()).csrfToken ?? '' }} />
-        </div>
-        <details className="rounded-md border p-3 sm:col-span-2">
-          <summary className="cursor-pointer select-none text-sm font-medium">More card options</summary>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            {<label className="flex flex-col gap-1 text-sm">Card position
-              <select className={fields} value={artworkDraft.placement ?? 'below'}
-                onChange={e => updateArtwork({ placement: e.target.value as AnnouncementArtworkSettings['placement'] })}>
-                <option value="above">Above message</option><option value="below">Attachment below message</option><option value="auto">Automatic</option>{message.mode!=='components_v2'&&<option value="embed">Inside an embed</option>}
-              </select>
-            </label>}
-            <label className="flex flex-col gap-1 text-sm">Accent placement<select className={fields} value={edge}
-              onChange={e => updateArtwork({ edge: e.target.value as AnnouncementArtworkSettings['edge'] })}>
-              <option value="bottom">Bottom</option><option value="top">Top</option><option value="frame">Frame</option><option value="none">None</option>
-            </select></label>
-            <label className="flex flex-col gap-1 text-sm">Avatar shape<select className={fields} value={artworkDraft.badge ?? 'circle'}
-              disabled={Boolean(artworkDraft.layers) || artworkDraft.layout === 'text-only'} onChange={e => updateArtwork({ badge: e.target.value as AnnouncementArtworkSettings['badge'] })}>
-              <option value="circle">Circle</option><option value="square">Square</option><option value="hidden">Hidden</option>
-            </select></label>
-            <label className="flex flex-col gap-1 text-sm">Text size<select className={fields} disabled={Boolean(artworkDraft.layers)} value={artworkDraft.textSize ?? 'standard'}
-              onChange={e => updateArtwork({ textSize: e.target.value as AnnouncementArtworkSettings['textSize'] })}>
-              <option value="small">Small</option><option value="standard">Standard</option><option value="large">Large</option>
-            </select></label>
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              <label className="flex items-center gap-2"><input type="checkbox" checked={artworkDraft.gradientEnd !== undefined}
-                onChange={e => updateArtwork({ gradientEnd: e.target.checked ? artworkDraft.accent : undefined })} /> Gradient background</label>
-              {artworkDraft.gradientEnd && <input aria-label="Gradient end color" className="h-7 w-10 rounded border" type="color"
-                value={artworkDraft.gradientEnd} onChange={e => updateArtwork({ gradientEnd: e.target.value })} />}
+        <Tabs defaultValue={artworkDraft.layers?'layers':'layout'} className="order-2 min-w-0 lg:order-1">
+          <TabsList aria-label="Banner controls" variant="line" className="grid h-auto w-full grid-cols-4 border-b px-0">
+            <TabsTrigger value="layout" className="min-w-0 py-2 text-xs sm:text-sm">Layout</TabsTrigger>
+            <TabsTrigger value="text" className="min-w-0 py-2 text-xs sm:text-sm">Text</TabsTrigger>
+            <TabsTrigger value="images" className="min-w-0 py-2 text-xs sm:text-sm">Images</TabsTrigger>
+            <TabsTrigger value="layers" className="min-w-0 py-2 text-xs sm:text-sm">Layers</TabsTrigger>
+          </TabsList>
+          <TabsContent value="layout" className="grid min-w-0 content-start gap-4 py-2">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <StudioSelect label="Canvas preset" value={artworkDraft.width+'x'+artworkDraft.height} onChange={value=>{const [width,height]=value.split('x').map(Number);if(width&&height)updateArtwork({width,height});}}
+                options={[{value:artworkDraft.width+'x'+artworkDraft.height,label:artworkDraft.width+' x '+artworkDraft.height+' px (current)'}, ...[[960,320,'Wide'],[900,450,'Standard'],[1024,500,'Wide landscape'],[800,450,'Landscape'],[560,560,'Square']]
+                  .filter(([w,h])=>w!==artworkDraft.width||h!==artworkDraft.height).map(([w,h,label])=>({value:w+'x'+h,label:label+' ('+w+' x '+h+')'}))]}/>
+              <StudioSelect label="Reuse a saved design" value="" disabled={!copySources.length} placeholder={copySources.length?'Copy from another event':'No other saved banners'}
+                options={copySources.map(event=>({value:event,label:eventInfo[event].label}))}
+                onChange={source=>{if(isBannerEvent(source))updateArtwork(fromSaved(source,workspace.eventRules?.find(row=>row.kind===source)).design);}}/>
+              <StudioSelect label="Avatar layout" value={artworkDraft.layout} disabled={Boolean(artworkDraft.layers)} options={{left:'Avatar left',right:'Avatar right',centered:'Avatar above text','text-only':'Text only'}}
+                onChange={layout=>updateArtwork({layout:layout as AnnouncementArtworkSettings['layout']})}/>
+              <StudioSelect label="Banner position in Discord" value={artworkDraft.placement??'below'} options={{auto:'Automatic',above:'Above message',below:'Attachment below message',...(message.mode!=='components_v2'?{embed:'Inside an embed'}:{})}}
+                onChange={placement=>updateArtwork({placement:placement as AnnouncementArtworkSettings['placement']})}/>
+              <StudioSelect label="Accent placement" value={edge} options={{none:'No accent',bottom:'Bottom edge',top:'Top edge',frame:'Full frame'}}
+                onChange={next=>updateArtwork({edge:next as AnnouncementArtworkSettings['edge']})}/>
+              <StudioSelect label="Image format" value={artworkFormat} options={{webp:'WebP (recommended)',png:'PNG (lossless)'}}
+                onChange={format=>updateArtwork({format:format==='png'?'png':'webp'})}/>
             </div>
-            {artworkDraft.gradientEnd && <label className="flex flex-col gap-1 text-sm">Gradient direction
-              <select className={fields} value={artworkDraft.gradientDirection ?? 'down'}
-                onChange={e => updateArtwork({ gradientDirection: e.target.value as AnnouncementArtworkSettings['gradientDirection'] })}>
-                <option value="down">Top to bottom</option><option value="right">Left to right</option><option value="diagonal">Top left to bottom right</option>
-              </select>
-            </label>}
-            <label className="flex flex-col gap-1 text-sm">Text alignment
-              <select className={fields} disabled={Boolean(artworkDraft.layers)} value={artworkDraft.textAlign ?? ''}
-                onChange={e => updateArtwork({ textAlign: (e.target.value || undefined) as AnnouncementArtworkSettings['textAlign'] })}>
-                <option value="">Match layout</option><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm">Background pattern
-              <select className={fields} value={artworkDraft.pattern ?? ''}
-                onChange={e => updateArtwork({ pattern: (e.target.value || undefined) as AnnouncementArtworkSettings['pattern'] })}>
-                <option value="">None</option><option value="dots">Dots</option><option value="grid">Grid</option><option value="diagonal">Diagonal lines</option>
-              </select>
-            </label>
-            {artworkDraft.pattern && <>
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <label className="flex items-center gap-2"><input type="checkbox" checked={!artworkDraft.patternColor}
-                  onChange={e => updateArtwork({ patternColor: e.target.checked ? undefined : artworkDraft.accent })} /> Use accent for pattern</label>
-                {artworkDraft.patternColor && <input aria-label="Pattern color" className="h-7 w-10 rounded border" type="color"
-                  value={artworkDraft.patternColor} onChange={e => updateArtwork({ patternColor: e.target.value })} />}
-              </div>
-              <label className="flex flex-col gap-1 text-sm">Pattern spacing ({artworkDraft.patternSpacing ?? 24}px)
-                <input aria-label="Pattern spacing" className="w-full" type="range" min={12} max={80}
-                  value={artworkDraft.patternSpacing ?? 24} onChange={e => updateArtwork({ patternSpacing: Number(e.target.value) })} />
-              </label>
-              <label className="flex flex-col gap-1 text-sm">Pattern opacity ({artworkDraft.patternOpacity ?? 20}%)
-                <input aria-label="Pattern opacity" className="w-full" type="range" min={5} max={60}
-                  value={artworkDraft.patternOpacity ?? 20} onChange={e => updateArtwork({ patternOpacity: Number(e.target.value) })} />
-              </label>
-            </>}
-            {!artworkDraft.layers && <><label className="flex items-center gap-2 text-sm sm:col-span-2"><input type="checkbox"
-              checked={artworkDraft.title !== undefined || artworkDraft.subtitle !== undefined}
-              onChange={e => updateArtwork(e.target.checked ? { title: '{event.title}', subtitle: '{member.name} / {server.name}' } :
-                { title: undefined, subtitle: undefined })} /> Customize card text</label>
-            {(artworkDraft.title !== undefined || artworkDraft.subtitle !== undefined) && <>
-              {(['title', 'subtitle'] as const).map(field => <label className="flex flex-col gap-1 text-sm capitalize" key={field}>
-                Card {field}<Input maxLength={120} value={artworkDraft[field] ?? ''} onChange={e => updateArtwork({ [field]: e.target.value })} />
+            {!artworkDraft.layers&&artworkDraft.layout!=='text-only'&&<div className="grid gap-3 sm:grid-cols-2">
+              <BannerNumber name="Avatar size (%)" min={50} max={170} value={artworkDraft.avatarScale??100} onChange={avatarScale=>updateArtwork({avatarScale})}/>
+              <BannerNumber name="Space around avatar (px)" min={0} max={64} value={artworkDraft.avatarGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={avatarGap=>updateArtwork({avatarGap})}/>
+            </div>}
+            <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2">
+              {(['background','foreground','accent'] as const).map(key=><label key={key} className="flex min-h-8 items-center justify-between gap-2 text-sm capitalize">{key}
+                <input className="h-7 w-12 rounded border border-input bg-background" type="color" value={artworkDraft[key]} onChange={e=>updateArtwork({[key]:e.target.value})}/>
               </label>)}
-              <div className="sm:col-span-2"><BannerVariablePicker onInsert={token=>updateArtwork({title:((artworkDraft.title??'')+token).slice(0,120)})}/></div>
-              <p className="break-words text-xs text-muted-foreground sm:col-span-2">
-                Use {['{member.name}', '{server.name}', '{event.title}'].map((token, i) => <span key={token}>{i > 0 && ', '}<code>{token}</code></span>)}. Leave a line empty to hide it.
-              </p>
+              <BannerNumber name="Accent opacity (%)" min={0} max={100} value={artworkDraft.accentOpacity??100} onChange={accentOpacity=>updateArtwork({accentOpacity})}/>
+              <p className="text-xs text-muted-foreground sm:col-span-2">Set accent opacity to 0 for a transparent edge. It won’t hide your text, image, or avatar.</p>
+            </div>
+            <details className="rounded-md border p-3">
+              <summary className="cursor-pointer select-none text-sm font-medium">Canvas size, gradient, and pattern</summary>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <BannerNumber name="Width (px)" min={320} max={1200} value={artworkDraft.width} onChange={width=>updateArtwork({width})}/>
+                <BannerNumber name="Height (px)" min={180} max={600} value={artworkDraft.height} onChange={height=>updateArtwork({height})}/>
+                <label className="flex min-h-9 items-center gap-2 text-sm"><Switch checked={Boolean(artworkDraft.gradientEnd)} onCheckedChange={checked=>updateArtwork({gradientEnd:checked?artworkDraft.accent:undefined})}/>Gradient background</label>
+                {artworkDraft.gradientEnd&&<>
+                  <label className="flex items-center gap-2 text-sm">Gradient end color<input aria-label="Gradient end color" type="color" className="h-7 w-12 rounded border" value={artworkDraft.gradientEnd} onChange={e=>updateArtwork({gradientEnd:e.target.value})}/></label>
+                  <StudioSelect label="Gradient direction" value={artworkDraft.gradientDirection??'down'} options={{down:'Top to bottom',right:'Left to right',diagonal:'Diagonal'}} onChange={v=>updateArtwork({gradientDirection:v as AnnouncementArtworkSettings['gradientDirection']})}/>
+                </>}
+                <StudioSelect label="Background pattern" value={artworkDraft.pattern??''} options={{'':'None',dots:'Dots',grid:'Grid',diagonal:'Diagonal lines'}} onChange={v=>updateArtwork({pattern:(v||undefined) as AnnouncementArtworkSettings['pattern']})}/>
+                {artworkDraft.pattern&&<>
+                  <label className="flex items-center gap-2 text-sm">Pattern color<input aria-label="Pattern color" type="color" className="h-7 w-12 rounded border" value={artworkDraft.patternColor??artworkDraft.accent} onChange={e=>updateArtwork({patternColor:e.target.value})}/></label>
+                  <BannerNumber name="Pattern spacing (px)" min={12} max={80} value={artworkDraft.patternSpacing??24} onChange={patternSpacing=>updateArtwork({patternSpacing})}/>
+                  <BannerNumber name="Pattern opacity (%)" min={5} max={60} value={artworkDraft.patternOpacity??20} onChange={patternOpacity=>updateArtwork({patternOpacity})}/>
+                </>}
+              </div>
+            </details>
+            <PaletteLibrary guildId={guildId} fixture={adapter.mode==='fixture'} onApply={colors=>updateArtwork({...colors,gradientEnd:colors.gradientEnd})}
+              manage={{colors:artworkDraft,csrfToken:async ()=>(await adapter.getSession()).csrfToken??''}}/>
+          </TabsContent>
+          <TabsContent value="text" className="grid min-w-0 content-start gap-4 py-2">
+            {artworkDraft.layers ? <p className="text-sm text-muted-foreground">Custom banners edit each text box in Layers. The text styles here apply to preset layouts.</p> : <>
+              <div className="grid gap-2">
+                <p className="text-sm font-medium">Start with a text style</p>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork(bannerTypePreset('name'))}>Name leads</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork(bannerTypePreset('eyebrow'))}>Event above name</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork(bannerTypePreset('event'))}>Event leads</Button>
+                  <Button type="button" variant="outline" size="sm" onClick={()=>updateArtwork({...bannerTypePreset('event'),layout:'centered',avatarScale:150,textAlign:'center',avatarGap:10,edge:'none'})}>Centered welcome</Button>
+                </div>
+              </div>
+              <div className="grid gap-3 rounded-md border p-3 sm:grid-cols-2">
+                <StudioSelect label="Line order" value={artworkDraft.textOrder??'title-first'} options={{'title-first':'Title above subtitle','subtitle-first':'Subtitle above title'}} onChange={v=>updateArtwork({textOrder:v as AnnouncementArtworkSettings['textOrder']})}/>
+                <StudioSelect label="Text alignment" value={artworkDraft.textAlign??''} options={{'':'Match layout',left:'Left',center:'Center',right:'Right'}} onChange={v=>updateArtwork({textAlign:(v||undefined) as AnnouncementArtworkSettings['textAlign']})}/>
+                <StudioSelect label="Vertical alignment" value={artworkDraft.verticalAlign??'center'} options={{top:'Top',center:'Middle',bottom:'Bottom'}} onChange={v=>updateArtwork({verticalAlign:v as AnnouncementArtworkSettings['verticalAlign']})}/>
+                <BannerNumber name="Space between lines (px)" min={0} max={48} value={artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={textGap=>updateArtwork({textGap})}/>
+                <BannerNumber name="Canvas inset (px)" min={0} max={64} value={artworkDraft.inset??Math.min(64,Math.max(18,Math.floor(artworkDraft.width/20)))} onChange={inset=>updateArtwork({inset})}/>
+              </div>
+              <div className="grid gap-3">
+                <BannerTextField label="Title text" value={artworkDraft.title??'{event.title}'} onChange={title=>updateArtwork({title})}/>
+                <BannerTextField label="Subtitle text" value={artworkDraft.subtitle??'{member.name} / {server.name}'} onChange={subtitle=>updateArtwork({subtitle})}/>
+                <p className="text-xs text-muted-foreground">Leave either line blank to hide it. Variables use the member and event details when Discord posts the banner.</p>
+              </div>
+              <details className="rounded-md border p-3"><summary className="cursor-pointer select-none text-sm font-medium">Title font and effects</summary><div className="mt-3">
+                <BannerTypeControls prefix="Title" value={artworkDraft.titleStyle??bannerTextDefaults} patch={next=>updateArtwork({titleStyle:{...bannerTextDefaults,...artworkDraft.titleStyle,...next}})}/>
+              </div></details>
+              <details className="rounded-md border p-3"><summary className="cursor-pointer select-none text-sm font-medium">Subtitle font and effects</summary><div className="mt-3">
+                <BannerTypeControls prefix="Subtitle" value={artworkDraft.subtitleStyle??{...bannerTextDefaults,fontSize:21}} patch={next=>updateArtwork({subtitleStyle:{...bannerTextDefaults,fontSize:21,...artworkDraft.subtitleStyle,...next}})}/>
+              </div></details>
             </>}
-            </>}
+          </TabsContent>
+          <TabsContent value="images" className="min-w-0 py-2">
+            <BannerDesignControls value={artworkDraft} patch={updateArtwork} assets={resources?.mediaAssets??[]} upload={uploadBackground}/>
+          </TabsContent>
+          <TabsContent value="layers" className="min-w-0 py-2">
+            <AnnouncementLayerEditor layers={artworkDraft.layers} foreground={artworkDraft.foreground} accent={artworkDraft.accent}
+              onChange={layers=>updateArtwork({layers})} media={resources?.mediaAssets??[]}/>
+          </TabsContent>
+          {!artworkSettings&&<p role="alert" className="text-sm text-destructive">Choose valid layers, text and dimensions. The canvas supports 320 x 180 through 1200 x 600, up to 600,000 pixels.</p>}
+        </Tabs>
+        <div className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
+          <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
+            <div><h3 className="text-sm font-semibold">Banner preview</h3><p className="text-xs text-muted-foreground">{exact?'Exact Discord attachment':'Live design preview'}{showExport&&!exact&&previewing?' (rendering)':''}</p></div>
+            {adapter.mode!=='fixture'&&<div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="outline" aria-pressed={!showExport} onClick={()=>setShowExport(false)}>Live design</Button>
+              <Button type="button" size="sm" variant="outline" aria-pressed={showExport} disabled={!artworkSettings||previewing}
+                onClick={()=>{setShowExport(true);void previewCard();}}>{previewing?'Rendering':'Render exact'}</Button>
+            </div>}
           </div>
-        </details>
-        <AnnouncementLayerEditor layers={artworkDraft.layers} foreground={artworkDraft.foreground} accent={artworkDraft.accent}
-          onChange={layers => updateArtwork({ layers })} media={resources?.mediaAssets??[]} />
-        {!artworkSettings && <p role="alert" className="text-sm text-destructive sm:col-span-2">
-          Check banner layers, text variables, and dimensions (320x180 to 1200x600, up to 600,000 pixels).</p>}
-        </div>
-        <div className="order-1 min-w-0 xl:sticky xl:top-4 xl:order-2 xl:self-start">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <p className="text-xs text-muted-foreground">Banner preview · sample member</p>
-            {adapter.mode !== 'fixture' && <Button type="button" size="sm" variant="outline" disabled={!artworkSettings || previewing}
-              onClick={() => void previewCard()}>{previewing ? 'Generating…' : 'Render preview'}</Button>}
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1" aria-label="Preview zoom">
+              <Button type="button" variant="ghost" size="sm" disabled={zoom<=50} onClick={()=>setZoom(v=>v-25)} aria-label="Zoom out">-</Button>
+              <Button type="button" variant="outline" size="sm" onClick={()=>setZoom(100)}>{zoom===100?'Fit':zoom+'% (Fit)'}</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={zoom>=225} onClick={()=>setZoom(v=>v+25)} aria-label="Zoom in">+</Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-1" aria-label="Design history">
+              <Button type="button" variant="ghost" size="sm" disabled={!undo.length} onClick={()=>changeHistory(true)}>Undo</Button>
+              <Button type="button" variant="ghost" size="sm" disabled={!redo.length} onClick={()=>changeHistory(false)}>Redo</Button>
+            </div>
           </div>
-          <div className="mb-2 flex flex-wrap items-center gap-1" aria-label="Preview zoom">
-            <Button type="button" variant="ghost" size="sm" disabled={zoom<=50} onClick={()=>setZoom(v=>v-25)} aria-label="Zoom out">−</Button>
-            <Button type="button" variant="outline" size="sm" onClick={()=>setZoom(100)}>{zoom===100?'Fit':zoom+'% · Fit'}</Button>
-            <Button type="button" variant="ghost" size="sm" disabled={zoom>=225} onClick={()=>setZoom(v=>v+25)} aria-label="Zoom in">+</Button>
-          </div>
+          {adapter.mode!=='fixture'&&<label className="mb-3 flex items-center gap-2 text-xs text-muted-foreground"><Switch size="sm" checked={autoRender}
+            onCheckedChange={enabled=>{setAutoRender(enabled);if(enabled)setShowExport(true);}}/>Auto-render exact output after edits</label>}
           {artPreviewError && <p className="mb-2 text-xs text-destructive" role="alert">{artPreviewError}</p>}
           <div className="min-w-0 overflow-x-auto rounded-md"><div className="[container-type:inline-size]" style={{width:zoom+'%'}}>
-          {imagePreview?.key === artworkPreviewKey ? <div>
-            <img src={imagePreview.url} alt="Sample announcement card" className="max-w-full rounded-md" />
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>Exact {imagePreview.mime === 'image/webp' ? 'WebP' : 'PNG'} output</span><a className="underline underline-offset-4" href={imagePreview.url} download={kind+'-banner.'+(imagePreview.mime==='image/webp'?'webp':'png')}>Download preview</a></div>
-          </div> : <div className="relative flex w-full items-center justify-center gap-[3cqw] overflow-hidden rounded-md border-solid p-[4cqw]"
+          {exact ? <div>
+            <img src={exact.url} alt="Rendered announcement banner" className="max-w-full rounded-md" />
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span>Exact {exact.mime === 'image/webp' ? 'WebP' : 'PNG'} output</span><a className="underline underline-offset-4" href={exact.url} download={kind+'-banner.'+(exact.mime==='image/webp'?'webp':'png')}>Download preview</a></div>
+          </div> : <div className="relative flex w-full items-center justify-center overflow-hidden rounded-md border-solid"
             style={{ ...announcementBackgroundPreview(artworkSettings ?? defaultAnnouncementArtwork),
               borderRadius:artworkDraft.canvasRadius?(artworkDraft.canvasRadius/artworkDraft.width*100)+'cqw':undefined,
-              color: artworkDraft.foreground, borderColor: artworkDraft.accent,
+              color:artworkDraft.foreground, borderColor:artworkDraft.accent+Math.round((artworkDraft.accentOpacity??100)*2.55).toString(16).padStart(2,'0'),
+              gap:canvasPx(artworkDraft.avatarGap??Math.max(10,Math.floor(artworkDraft.height/16))),padding:artworkDraft.layers?0:canvasPx(inset),
+              justifyContent:centered?vertical:undefined,
               borderWidth: edge === 'frame' ? '3px' : edge === 'top' ? '3px 0 0' : edge === 'bottom' ? '0 0 3px' : 0,
               aspectRatio: artworkSettings ? artworkSettings.width + ' / ' + artworkSettings.height : undefined,
-              flexDirection: artworkDraft.layout === 'centered' ? 'column' : artworkDraft.layout === 'right' ? 'row-reverse' : 'row' }}>
+              flexDirection: centered ? 'column' : artworkDraft.layout === 'right' ? 'row-reverse' : 'row' }}>
             {bgImageUrl&&bgAsset&&<><img src={bgImageUrl} alt="" className="pointer-events-none absolute inset-0 size-full" style={bannerPhotoPreviewStyle(bgAsset,artworkDraft.width)}/>
               <span className="pointer-events-none absolute inset-0" style={{background:bgAsset.overlayColor,opacity:bgAsset.overlayOpacity/100}}/></>}
             {artworkDraft.layers ? <AnnouncementLayerPreview layers={artworkDraft.layers} variables={sampleVariables} avatarUrl={avatarUrl} canvasWidth={artworkDraft.width}
               imageFor={id=>assetUrls[id]?? '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(id)+'/content'}
               onMove={(index,x,y)=>updateArtwork({layers:artworkDraft.layers!.map((item,i)=>i===index?{...item,x,y}:item)})}/> : <>
-            {artworkDraft.layout !== 'text-only' && artworkDraft.badge !== 'hidden' && <span className="relative grid shrink-0 place-items-center overflow-hidden rounded-full text-[5cqw] font-semibold" style={{ background: artworkDraft.accent, width:avatarSize, height:avatarSize, borderRadius: artworkDraft.badge === 'square' ? 0 : undefined }}>{avatarUrl&&artworkDraft.avatar?<img className="size-full object-cover" style={bannerPhotoPreviewStyle(artworkDraft.avatar,artworkDraft.width)} src={avatarUrl} alt=""/>:'AL'}</span>}
-            <div className="relative min-w-0 flex-1 break-words" style={{ textAlign: announcementTextAlignment(artworkDraft), fontSize: artworkDraft.textSize === 'small' ? '0.875rem' : artworkDraft.textSize === 'large' ? '1.25rem' : undefined }}>
-              {sample.title && <p className="font-semibold" style={bannerTypePreviewStyle(artworkDraft.titleStyle,artworkDraft.width)}>{sample.title}</p>}
-              {sample.subtitle && <p className="text-[0.875em]" style={bannerTypePreviewStyle(artworkDraft.subtitleStyle,artworkDraft.width)}>{sample.subtitle}</p>}</div>
+            {artworkDraft.layout !== 'text-only' && artworkDraft.badge !== 'hidden' && <span className="relative grid shrink-0 place-items-center overflow-hidden rounded-full text-[5cqw] font-semibold" style={{ background: artworkDraft.accent, width:avatarSize, height:avatarSize, borderRadius: artworkDraft.badge === 'square' ? 0 : undefined }}>{avatarUrl&&artworkDraft.avatar?<img className="size-full object-cover" style={bannerPhotoPreviewStyle(artworkDraft.avatar,artworkDraft.width)} src={avatarUrl} alt=""/>:previewMember.name.split(/\s+/).slice(0,2).map(w=>Array.from(w)[0]).join('')}</span>}
+            <div className="relative flex min-w-0 w-full flex-col break-words" style={{textAlign:announcementTextAlignment(artworkDraft),
+                flex:centered?'0 1 auto':'1 1 auto',alignSelf:centered?undefined:vertical,
+                gap:sample.title&&sample.subtitle?canvasPx(artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))):0}}>
+              {sample.title&&<p className="font-semibold" style={{...bannerTypePreviewStyle(artworkDraft.titleStyle??bannerTextDefaults,artworkDraft.width),order:titleBelow?2:1}}>{sample.title}</p>}
+              {sample.subtitle&&<p className="text-[0.875em]" style={{...bannerTypePreviewStyle(artworkDraft.subtitleStyle??{...bannerTextDefaults,fontSize:21,fontWeight:400},artworkDraft.width),order:titleBelow?1:2}}>{sample.subtitle}</p>}
+            </div>
             </>}
           </div>}
           </div></div>
@@ -459,7 +476,7 @@ export function AnnouncementsView({ guildId, adapter, owner }: Props) {
     {workspace&&<details className="rounded-lg border border-border p-3">
       <summary className="cursor-pointer select-none text-sm font-medium">Delivery history</summary>
       <div className="mt-3 grid gap-2" aria-busy={paging}>{workspace.recentDeliveries.length ? workspace.recentDeliveries.map(d=><div key={d.rule_id+':'+d.event_key} className="grid gap-0.5 border-b pb-2 text-sm">
-        <p className="font-medium capitalize">{d.status.replaceAll('_',' ')} <span className="font-normal text-muted-foreground">· {new Date(d.queued_at).toLocaleString()}</span></p>
+        <p className="font-medium capitalize">{d.status.replaceAll('_',' ')} <span className="font-normal text-muted-foreground">· {new Date(d.queued_at).toLocaleString('en-US')}</span></p>
         <p className="text-xs text-muted-foreground">{channels.find(candidate=>candidate.id===d.channel_id)?.name ? '#'+channels.find(candidate=>candidate.id===d.channel_id)?.name : 'Channel '+d.channel_id}</p>
         {d.discord_message_id && <a className="w-fit text-xs underline underline-offset-4" href={'https://discord.com/channels/'+guildId+'/'+d.channel_id+'/'+d.discord_message_id} target="_blank" rel="noreferrer">Open Discord message</a>}
         {d.error_code && <p className="break-all text-xs text-muted-foreground">{d.error_code}</p>}

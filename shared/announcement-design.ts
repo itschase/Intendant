@@ -18,6 +18,7 @@ export const bannerMessageVariables = [...bannerVariableChoices, ['member.mentio
 export const bannerFontGroups = {
   'Sans serif': { sans: 'Noto Sans', manrope: 'Manrope', space: 'Space Grotesk', oswald: 'Oswald' },
   'Serif': { serif: 'Noto Serif', baskerville: 'Libre Baskerville', playfair: 'Playfair Display' },
+  'Bold display': { anton: 'Anton', archivo: 'Archivo Black', barlow: 'Barlow Condensed Black' },
   'Script / mono': { pacifico: 'Pacifico', mono: 'Noto Sans Mono' },
 } as const;
 type FontGroup = keyof typeof bannerFontGroups;

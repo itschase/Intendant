@@ -25,8 +25,17 @@ extra = [
     ('playfair', 'PlayfairDisplay[wght].ttf'),
     ('pacifico', 'Pacifico-Regular.ttf'),
     ('space', 'SpaceGrotesk[wght].ttf'),
+    ('anton', 'Anton-Regular.ttf'),
+    ('archivo', 'ArchivoBlack-Regular.ttf'),
+    ('barlow', 'BarlowCondensed-Black.ttf'),
+    ('sans-bold', 'NotoSans-Regular.ttf'),
+    ('sans-heavy', 'NotoSans-Regular.ttf'),
 ]
+font_weights = {'sans-bold': 700, 'sans-heavy': 900}
+only = set(next((option.split('=', 1)[1].split(',') for option in argv[2:] if option.startswith('--faces=')), []))
 for name, filename in noto + extra:
+    if only and name not in only:
+        continue
     path = font_dir / filename
     if not path.exists() and (name, filename) in noto:
         # Allow building only the extended collection with existing Noto atlases.
@@ -35,7 +44,7 @@ for name, filename in noto + extra:
         supported = tt.getBestCmap()
         # The renderer uses its own weight and italic treatment at runtime.
         if 'fvar' in tt:
-            instantiateVariableFont(tt, {axis.axisTag: (400 if axis.axisTag == 'wght' else axis.defaultValue)
+            instantiateVariableFont(tt, {axis.axisTag: (font_weights.get(name,400) if axis.axisTag == 'wght' else axis.defaultValue)
                                         for axis in tt['fvar'].axes}, inplace=True)
         static = BytesIO()
         tt.save(static)

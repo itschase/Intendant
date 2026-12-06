@@ -31,7 +31,11 @@ export async function encodeAnnouncementWebp(rows: Uint8Array, width: number, he
     }
   }
   const result = module.encode(pixels, width, height, {
-    ...defaultOptions, method: 0, quality: photographic ? 87 : 60, lossless: photographic ? 0 : 1, alpha_quality:100, thread_level: 0,
+    ...defaultOptions, method:0, quality:photographic?93:60, lossless:photographic?0:1,
+    // Sharp YUV protects saturated edges on small cards, but approximately
+    // doubles encode time at 720×320. Keep it off larger production canvases.
+    use_sharp_yuv:photographic&&width*height<=115_200?1:0,
+    filter_strength:photographic?25:0, alpha_quality:100, thread_level:0,
   });
   if (!result || result.length < 16 || result.length > 512 * 1024 ||
       new TextDecoder().decode(result.subarray(0, 4)) !== 'RIFF' ||

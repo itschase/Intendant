@@ -1,27 +1,54 @@
 import { bannerEvents, type BannerEvent } from '../../shared/announcement-design';
 import { bannerProfile, type BannerProfile } from '../../shared/announcement-profile';
-import type { AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
+import { announcementPresetAvatarGeometry, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import { getGuildMediaBinaryRecords } from './embeds-store';
 import { bannerUploadMax, decodeBannerPng, limitedBytes } from './announcement-png-input';
 import type { FetchLike } from './discord-api';
 
-export function avatarPngUrl(id:string,profile:BannerProfile,guildId?:string) {
+type AvatarSize = 128 | 256 | 512;
+export function bannerNeedsAvatar(card:AnnouncementArtworkSettings) {
+  return card.layers ? card.layers.some(layer=>layer.kind==='avatar') :
+    Boolean(card.avatar && card.layout!=='text-only' && card.badge!=='hidden');
+}
+
+export function bannerAvatarSize(card:AnnouncementArtworkSettings):AvatarSize {
+  function span(w:number,h:number,style?:{fit:string;zoom:number}) {
+    return (style?.fit==='contain'?Math.min(w,h):Math.max(w,h))*(style?.zoom??100)/100;
+  }
+  const diameter=2*announcementPresetAvatarGeometry(card).radius;
+  const wanted=card.layers?Math.max(0,...card.layers.filter(layer=>layer.kind==='avatar').map(layer=>
+    span(card.width*layer.width/100,card.height*layer.height/100,layer.photo))):span(diameter,diameter,card.avatar);
+  return wanted>256?512:wanted>128?256:128;
+}
+
+export function avatarPngUrl(id:string,profile:BannerProfile,guildId?:string,size:AvatarSize=128) {
   if(!/^\d{17,20}$/.test(id))return null;
   const p=bannerProfile(profile),base='https://cdn.discordapp.com/';
-  if(p.guildAvatarHash&&guildId&&/^\d{17,20}$/.test(guildId))return base+'guilds/'+guildId+'/users/'+id+'/avatars/'+p.guildAvatarHash+'.png?size=128';
-  if(p.avatarHash)return base+'avatars/'+id+'/'+p.avatarHash+'.png?size=128';
+  if(p.guildAvatarHash&&guildId&&/^\d{17,20}$/.test(guildId))return base+'guilds/'+guildId+'/users/'+id+'/avatars/'+p.guildAvatarHash+'.png?size='+size;
+  if(p.avatarHash)return base+'avatars/'+id+'/'+p.avatarHash+'.png?size='+size;
   const index=p.discriminator&&p.discriminator!=='0'?Number(p.discriminator)%5:Number((BigInt(id)>>22n)%6n);
   return base+'embed/avatars/'+index+'.png';
 }
 const recentBackgrounds = new Map<string,Awaited<ReturnType<typeof decodeBannerPng>>>();
 export async function loadBannerInputs(db:D1Database,guild:string,card:AnnouncementArtworkSettings,id:string,profile:BannerProfile,fetcher:FetchLike) {
-  const url=(card.avatar||card.layers?.some(x=>x.kind==='avatar'))?avatarPngUrl(id,profile,guild):null;
-  const avatarPromise=url?(async()=>{
-    try {
-      const response=await fetcher(url,{redirect:'error',signal:AbortSignal.timeout(3500)});
-      const bytes=response.ok?await limitedBytes(response.body,260_000):null;
-      return bytes?decodeBannerPng(bytes):null;
-    }catch{return null;}
+  const size=bannerAvatarSize(card);
+  const avatarPromise=bannerNeedsAvatar(card)?(async()=>{
+    // Prefer the member's server image, then their global image. Retry at a smaller
+    // CDN size only for an oversized response; don't issue a chain of timed-out requests.
+    const first=avatarPngUrl(id,profile,guild,size);
+    const alternate=profile.guildAvatarHash&&profile.avatarHash?avatarPngUrl(id,{...profile,guildAvatarHash:undefined},guild,size):null;
+    const smaller=size===512?avatarPngUrl(id,profile,guild,256):null;
+    const signal=AbortSignal.timeout(3500);
+    for(const url of [...new Set([first,alternate,smaller])]) {
+      if(!url||signal.aborted)continue;
+      try{
+        const response=await fetcher(url,{redirect:'error',signal});
+        const bytes=response.ok?await limitedBytes(response.body,size===512?600_000:300_000):null;
+        const avatar=bytes?await decodeBannerPng(bytes):null;
+        if(avatar)return avatar;
+      }catch{if(signal.aborted)break;}
+    }
+    return null;
   })():null;
   const assetIds=[...new Set([card.backgroundImage?.assetId,...card.layers?.filter(x=>x.kind==='image').map(x=>x.assetId)??[]]
     .filter((v):v is string=>Boolean(v)))];

@@ -2,8 +2,8 @@ import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRu
 import { activeAnnouncementDraft, announcementComposerIssue, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerProfile } from '../../shared/announcement-profile';
-import { bannerVariables, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
-import { computeBotChannelCapabilities, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
+import { bannerNeedsAvatar, bannerVariables, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
+import { computeBotChannelCapabilities, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import { resolveWorkerAppOrigin } from '../lib/publisher';
@@ -98,12 +98,20 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     if (!artwork) return errorResponse(400, 'Invalid announcement artwork.', 'INVALID_ARTWORK');
     try {
       const kind=isBannerEvent(data.kind)?data.kind:'join';
-      const profile=bannerProfile({displayName:auth.session.global_name??auth.session.username,username:auth.session.username,avatarHash:auth.session.avatar_hash});
+      // Match the browser session avatar, which can be newer than the OAuth login row.
+      const appearance=bannerNeedsAvatar(artwork)
+        ? await fetchDiscordCurrentUser(auth.accessToken,fetcher,1300).catch(()=>null) : null;
+      const live=appearance?.id===auth.session.user_id?appearance:null;
+      const profile=bannerProfile({displayName:auth.session.global_name??auth.session.username,username:auth.session.username,
+        avatarHash:live?live.avatar:auth.session.avatar_hash,discriminator:live&&'discriminator' in live?live.discriminator:undefined});
       const member=profile.displayName??'Aster Lin', server=authorization.guild.name, rule=title||bannerEvents[kind].title;
       const values=bannerVariables({memberId:auth.session.user_id,profile,guildId,guildName:server,kind,title:rule,at:Date.now(),members:125,boosts:8});
       const variables = {member,server,rule,values};
       const images=await loadBannerInputs(env.DB,guildId,artwork,auth.session.user_id,profile,fetcher);
       if(images.missing)return errorResponse(400,'The selected background is unavailable. Choose another image.','INVALID_BACKGROUND');
+      if(bannerNeedsAvatar(artwork)&&!images.avatar&&profile.avatarHash) {
+        return errorResponse(503,'Discord’s profile picture could not load. Try rendering again.','AVATAR_UNAVAILABLE');
+      }
       const image = await renderAnnouncementArtwork(artwork, {
         ...resolveAnnouncementArtworkText(artwork, variables), variables, ...images, kind, initials:member.split(' ').slice(0,2).map(part=>Array.from(part)[0]).join(''),
       });

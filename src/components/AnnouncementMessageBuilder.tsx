@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { IconArrowDown, IconArrowUp, IconCopy, IconPlus, IconTrash } from '@tabler/icons-react';
 import { bannerMessageVariables } from '../../shared/announcement-design';
 import { announcementImageToken, previewAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
@@ -7,6 +7,7 @@ import type { ClassicEmbedSpec, ComponentsV2Block, EmbedLinkButtonSpec, GuildMed
 import { EmbedPreview } from './EmbedPreview';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -49,15 +50,41 @@ function duplicate<T>(value:T):T {
 }
 
 type TextControl = HTMLInputElement | HTMLTextAreaElement;
-type TokenTarget = { element: TextControl; change: (value:string)=>void; title:string; max?:number; };
+type TokenTarget = {
+  element: TextControl;
+  change: (value:string)=>void;
+  title: string;
+  max?: number;
+  range: readonly [number,number];
+};
+function textRange(element:TextControl): readonly [number,number] {
+  const start=element.selectionStart??element.value.length;
+  return [start,element.selectionEnd??start];
+}
+function isUsableTarget(target:TokenTarget|null): target is TokenTarget {
+  return Boolean(target?.element.isConnected && !target.element.matches(':disabled') &&
+    !target.element.closest('[hidden], details:not([open])'));
+}
 const TokenFocus=createContext<(value:TokenTarget)=>void>(()=>undefined);
 function TextField({name,value,change,max,multiline,placeholder,token=true}:{
   name:string;value?:string;change:(v:string)=>void;max?:number;multiline?:boolean;placeholder?:string;token?:boolean;
 }) {
   const focus=useContext(TokenFocus);
   const id=useId();
-  const properties={id,value:value??'',maxLength:max,placeholder,onChange:(e:React.ChangeEvent<TextControl>)=>change(e.target.value),
-    onFocus:(e:React.FocusEvent<TextControl>)=>{if(token)focus({element:e.currentTarget,change,title:name,max});}};
+  const latestChange=useRef(change);
+  useLayoutEffect(()=>{latestChange.current=change;},[change]);
+  function capture(e:React.SyntheticEvent<TextControl>) {
+    if(!token)return;
+    const element=e.currentTarget;
+    // The event picker can keep this field as its target even when other parts
+    // of the draft changed after it lost focus. Never keep a stale draft setter.
+    focus({element,change:next=>latestChange.current(next),title:name,max,range:textRange(element)});
+  }
+  const properties={id,value:value??'',maxLength:max,placeholder,
+    onChange:(e:React.ChangeEvent<TextControl>)=>{capture(e);change(e.currentTarget.value);},
+    onFocus:capture,onBlur:capture,onSelect:capture,onPointerUp:capture,onKeyUp:capture,
+    'data-announcement-variable-field':token?'':undefined,
+  };
   return <div className="grid min-w-0 gap-1.5 text-sm font-medium"><label htmlFor={id}>{name}</label>
     {multiline?<Textarea {...properties} rows={3} className="min-h-20 resize-y font-normal"/>:<Input {...properties} className="font-normal"/>}
     {multiline&&max&&<span className="text-right text-xs font-normal tabular-nums text-muted-foreground">{(value??'').length} / {max}</span>}
@@ -179,10 +206,17 @@ function V2Editor({items,change,hasArtwork,nested=false}:{items:ComponentsV2Bloc
         <V2Editor items={item.blocks} change={next=>setItem({...item,blocks:next})} hasArtwork={hasArtwork} nested/>
       </div>}
     </>}</EditorList>
-    <div className="flex flex-wrap gap-2" aria-label={nested?'Add a container block':'Add a message block'}>
-      {(Object.entries(blocks) as [ComponentsV2Block['type'],string][]).filter(([type])=>!nested||type!=='container').map(([type,label])=>
-        <Button key={type} type="button" variant="outline" size="sm" disabled={items.length>=40} onClick={()=>change([...items,newBlock(type)])}><IconPlus/>{label}</Button>)}
-    </div>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button type="button" variant="outline" size="sm" disabled={items.length>=40} className="justify-self-start">
+          <IconPlus/>{nested?'Add container block':'Add message block'}
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {(Object.entries(blocks) as [ComponentsV2Block['type'],string][]).filter(([type])=>!nested||type!=='container').map(([type,label])=>
+          <DropdownMenuItem key={type} onSelect={()=>change([...items,newBlock(type)])}>{label}</DropdownMenuItem>)}
+      </DropdownMenuContent>
+    </DropdownMenu>
   </div>;
 }
 
@@ -197,27 +231,44 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
   const update=(patch:Partial<AnnouncementMessage['draft']>)=>onChange({...value,draft:{...draft,...patch}});
   const validation=validateAnnouncementMessage(value,variables,hasArtwork);
   function changeMode(mode:AnnouncementMessage['mode']) {
-    focused.current=null; setFocusedName('');
+    focused.current=null; setFocusedName(''); setInsertNotice('');
     if(mode==='components_v2'&&!draft.componentsV2.length&&draft.content.trim()){
       onChange({mode,draft:{...draft,componentsV2:[{id:copyId(),type:'text_display',content:draft.content}]}});
     }else onChange({mode,draft});
   }
   function insert() {
-    const anchor=focused.current;
-    if(!anchor?.element.isConnected){
-      mainInput.current?.querySelector('textarea')?.focus();
-      if(!focused.current?.element.isConnected){setInsertNotice('Select a text field first.');return;}
+    if(!token)return;
+    if(focused.current&&!isUsableTarget(focused.current)){
+      setInsertNotice('Select a visible message field first.');
+      return;
     }
-    const {element,change,title,max}=focused.current!;
+    if(!focused.current){
+      const available=Array.from(mainInput.current?.querySelectorAll<TextControl>('[data-announcement-variable-field]')??[]);
+      available.find(element=>!element.matches(':disabled')&&!element.closest('[hidden], details:not([open])'))?.focus({preventScroll:true});
+    }
+    const anchor=focused.current;
+    if(!isUsableTarget(anchor)){setInsertNotice('Select a text field first.');return;}
+    const {element,change,title,max,range}=anchor;
     const marker='{'+token+'}', current=element.value;
-    const start=element.selectionStart??current.length,end=element.selectionEnd??start;
+    // Select and button interactions move the browser's focus. Use the last
+    // known selection of the actual editor rather than reading the picker.
+    const [rawStart,rawEnd]=document.activeElement===element?textRange(element):range;
+    const start=Math.min(rawStart,current.length),end=Math.min(rawEnd,current.length);
     const next=current.slice(0,start)+marker+current.slice(end);
     if(max&&next.length>max){setInsertNotice('There is not enough room in '+title.toLowerCase()+'.');return;}
     change(next);
-    requestAnimationFrame(()=>{if(element.isConnected){element.focus();element.setSelectionRange(start+marker.length,start+marker.length);}});
-    setInsertNotice('Inserted '+marker+'.');
+    requestAnimationFrame(()=>{
+      if(!isUsableTarget(anchor))return;
+      element.focus({preventScroll:true});
+      element.setSelectionRange(start+marker.length,start+marker.length);
+      focused.current={...anchor,range:textRange(element)};
+    });
+    setInsertNotice('Inserted '+marker+' in '+title.toLowerCase()+'.');
   }
-  return <TokenFocus.Provider value={target=>{focused.current=target;setFocusedName(target.title);}}>
+  return <TokenFocus.Provider value={target=>{
+      if(focused.current?.element!==target.element){setFocusedName(target.title);setInsertNotice('');}
+      focused.current=target;
+    }}>
     <Tabs className="min-w-0 gap-4" value={value.mode} onValueChange={mode=>changeMode(mode as AnnouncementMessage['mode'])} aria-label="Announcement message builder">
       <div className="flex min-w-0 flex-wrap items-end justify-between gap-3">
         <div><h3 className="font-semibold">Message builder</h3><p className="text-sm text-muted-foreground">Write what Intendant posts for this event. Saving does not send anything.</p></div>
@@ -229,7 +280,7 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
         <div className="grid min-w-0 content-start gap-4" ref={mainInput}>
           <div className="rounded-lg border bg-muted/25 p-3">
             <div className="flex flex-wrap items-end gap-2">
-              <div className="min-w-40 flex-1"><Choice name="Announcement variables" value={token||'pick'} change={value=>{setToken(value==='pick'?'':value);setInsertNotice('');}}
+              <div className="min-w-0 basis-48 flex-1"><Choice name="Announcement variables" value={token||'pick'} change={value=>{setToken(value==='pick'?'':value);setInsertNotice('');}}
                 options={{pick:'Choose a variable',...Object.fromEntries(bannerMessageVariables.map(([k,label])=>[k,label+' ({'+k+'})']))}}/></div>
               <Button type="button" size="sm" variant="outline" disabled={!token} onClick={insert}>Insert variable</Button>
             </div>
@@ -249,7 +300,7 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
         </div>
         <div className="min-w-0 xl:sticky xl:top-4 xl:self-start">
           <EmbedPreview messageMode={value.mode==='components_v2'?'components_v2':'classic'} validation={previewAnnouncementMessage(validation,bannerPreviewUrl)} senderName="Intendant"
-            previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} socialComposer/>
+            previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} timestampLocale="en-US" socialComposer/>
           {hasArtwork&&<p className="mt-2 text-xs text-muted-foreground">Use the banner editor to render the exact artwork. Custom image positions appear here after rendering.</p>}
           <p className="mt-1 text-xs text-muted-foreground">Preview uses sample values. Member, role and everyone mentions never notify.</p>
         </div>

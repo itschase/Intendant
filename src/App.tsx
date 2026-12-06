@@ -2751,7 +2751,7 @@ export default function App({
             <main
               id="main-content"
               data-appearance-preset={activeAppearanceSettings?.presetId ?? 'neutral_graphite'}
-              className="mx-auto w-full min-w-0 max-w-5xl flex-1 px-4 py-6 sm:px-6 space-y-4"
+              className={activeTab==='announcements'?'w-full min-w-0 flex-1 space-y-4':'mx-auto w-full min-w-0 max-w-5xl flex-1 px-4 py-6 sm:px-6 space-y-4'}
             >
               {installReturnNotice ? (
                 <Alert className="bg-card pr-10 relative">

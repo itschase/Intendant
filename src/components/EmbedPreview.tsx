@@ -53,6 +53,7 @@ interface EmbedPreviewProps {
   previewWidth: 'desktop' | 'mobile';
   onPreviewWidthChange: (width: 'desktop' | 'mobile') => void;
   socialComposer?: boolean;
+  timestampLocale?: string;
   previewSocialRoles?: Array<{ id: string; name: string }>;
 }
 
@@ -72,11 +73,11 @@ function resolveDisplayUrl(
   return hitByDiscordUrl ? hitByDiscordUrl.previewUrl : trimmed;
 }
 
-function formatPreviewTimestamp(iso: string | undefined): string {
+function formatPreviewTimestamp(iso: string | undefined, locale?: string): string {
   if (!iso) return '';
   const ms = Date.parse(iso);
   if (Number.isNaN(ms)) return iso;
-  return new Date(ms).toLocaleString(undefined, {
+  return new Date(ms).toLocaleString(locale, {
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
@@ -210,6 +211,7 @@ export function EmbedPreview({
   previewWidth,
   onPreviewWidthChange,
   socialComposer,
+  timestampLocale,
   previewSocialRoles = [],
 }: EmbedPreviewProps) {
   const { rendered, stats, errors, warnings } = validation;
@@ -361,7 +363,7 @@ export function EmbedPreview({
                   const thumb = resolveDisplayUrl(embed.thumbnailUrl, mediaAssets);
                   const img = resolveDisplayUrl(embed.imageUrl, mediaAssets);
                   const footerIcon = resolveDisplayUrl(embed.footerIconUrl, mediaAssets);
-                  const ts = formatPreviewTimestamp(embed.customTimestamp);
+                  const ts = formatPreviewTimestamp(embed.customTimestamp, timestampLocale);
 
                   return (
                     <div

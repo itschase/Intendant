@@ -10,6 +10,13 @@ export interface AnnouncementArtworkSettings {
   background: string;
   foreground: string;
   accent: string;
+  accentOpacity?: number;
+  textOrder?: 'title-first' | 'subtitle-first';
+  verticalAlign?: 'top' | 'center' | 'bottom';
+  textGap?: number;
+  inset?: number;
+  avatarScale?: number;
+  avatarGap?: number;
   gradientEnd?: string;
   gradientDirection?: 'down' | 'right' | 'diagonal';
   pattern?: 'dots' | 'grid' | 'diagonal';
@@ -43,7 +50,7 @@ export const defaultAnnouncementArtwork: AnnouncementArtworkSettings = {
 
 export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSettings | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const { format, width, height, layout, background, foreground, accent, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, titleStyle, subtitleStyle } = input as Record<string, unknown>;
+  const { format, width, height, layout, background, foreground, accent, accentOpacity, textOrder, verticalAlign, textGap, inset, avatarScale, avatarGap, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, titleStyle, subtitleStyle } = input as Record<string, unknown>;
   if (typeof width !== 'number' || !Number.isInteger(width) || width < 320 || width > 1200 ||
       typeof height !== 'number' || !Number.isInteger(height) || height < 180 || height > 600 ||
       width * height > 600_000 ||
@@ -62,6 +69,10 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
       (placement !== undefined && placement !== 'above' && placement !== 'below' && placement !== 'embed' && placement !== 'auto') ||
       (textSize !== undefined && textSize !== 'small' && textSize !== 'standard' && textSize !== 'large') ||
       (title !== undefined && (!validArtworkLine(title) || title.length > 120)) || (subtitle !== undefined && (!validArtworkLine(subtitle) || subtitle.length > 120))) return null;
+  if (!numericOption(accentOpacity,100) || !numericOption(textGap,48) || !numericOption(inset,64) || !numericOption(avatarGap,64) ||
+      (avatarScale!==undefined && (typeof avatarScale!=='number' || !Number.isInteger(avatarScale) || avatarScale<50 || avatarScale>170)) ||
+      (textOrder!==undefined && textOrder!=='title-first' && textOrder!=='subtitle-first') ||
+      (verticalAlign!==undefined && verticalAlign!=='top' && verticalAlign!=='center' && verticalAlign!=='bottom')) return null;
   const bg=backgroundImage === undefined ? null : parseBannerBackground(backgroundImage);
   const photo=avatar === undefined ? null : parseBannerPhoto(avatar);
   const titleTypography=titleStyle === undefined ? null : parseBannerTypography(titleStyle);
@@ -72,6 +83,8 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
   const custom = layers === undefined ? null : parseArtworkLayers(layers);
   if (layers !== undefined && !custom) return null;
   return { format: format === 'png' ? 'png' : 'webp', width, height, layout, background, foreground, accent,
+    ...(accentOpacity===undefined ? {} : {accentOpacity}), ...(textGap===undefined ? {} : {textGap}),
+    ...(inset===undefined ? {} : {inset}), ...(avatarScale===undefined ? {} : {avatarScale}), ...(avatarGap===undefined ? {} : {avatarGap}), ...(textOrder===undefined ? {} : {textOrder}), ...(verticalAlign===undefined ? {} : {verticalAlign}),
     ...(gradientEnd === undefined ? {} : { gradientEnd }), ...(edge === undefined ? {} : { edge }),
     ...(gradientDirection === undefined ? {} : { gradientDirection }), ...(pattern === undefined ? {} : { pattern }),
     ...(patternColor === undefined ? {} : { patternColor }), ...(patternSpacing === undefined ? {} : { patternSpacing }),
@@ -79,6 +92,13 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
     ...(badge === undefined ? {} : { badge }), ...(placement === undefined ? {} : { placement }), ...(textSize === undefined ? {} : { textSize }),
     ...(custom ? { layers: custom } : {}), ...(bg ? {backgroundImage:bg}:{}), ...(photo ? {avatar:photo}:{}),
     ...(canvasRadius === undefined ? {} : {canvasRadius}), ...(titleTypography ? {titleStyle:titleTypography}:{}), ...(subtitleTypography ? {subtitleStyle:subtitleTypography}:{}), ...(title === undefined ? {} : { title }), ...(subtitle === undefined ? {} : { subtitle }) };
+}
+
+export function announcementPresetAvatarGeometry(card:AnnouncementArtworkSettings) {
+  const padding=Math.min(Math.floor(card.width/5),card.inset??Math.max(18,Math.floor(card.width/20)));
+  const defaultRadius=Math.min(card.height*(card.layout==='centered'?.15:.25),card.width*.12);
+  const radius=Math.max(1,Math.floor(Math.min(defaultRadius*(card.avatarScale??100)/100,card.width*.22,(card.width-padding*2)*.25)));
+  return {padding,radius};
 }
 
 export function announcementTextAlignment(card: AnnouncementArtworkSettings) {
@@ -155,3 +175,7 @@ function isHexColor(value: unknown): value is string {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 }
 
+
+function numericOption(value:unknown,max:number):value is number|undefined {
+  return value===undefined || (typeof value==='number' && Number.isInteger(value) && value>=0 && value<=max);
+}

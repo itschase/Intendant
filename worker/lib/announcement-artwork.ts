@@ -1,7 +1,7 @@
 import { photoDefaults, bannerTextDefaults, type BannerEvent } from '../../shared/announcement-design';
 import { paintBannerText, paintPhoto, radiusAlpha } from './announcement-design-render';
 import type { BannerRaster } from './announcement-png-input';
-import { announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
+import { announcementPresetAvatarGeometry, announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
 import { substituteArtworkVariables, type ArtworkVariables } from '../../shared/announcement-layers';
 import { encodeAnnouncementWebp } from './announcement-webp';
 
@@ -163,9 +163,10 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
           rectangle(x + left, y + dy, right - left, 1, color, alpha);
         }
       } else if (w >= 5 && h >= 7) {
-        if(layer.typography&&layer.typography.font!=='pixel'){
+        const typography=layer.typography??{...bannerTextDefaults,fontSize:Math.min(140,Math.max(6,Math.round(h*(layer.size??70)/100)))};
+        if(typography.font!=='pixel'){
           await paintBannerText(paint,layer.kind==='initials'?(input.initials??''):substituteArtworkVariables(layer.text??'',variables),
-            {x,y,w,h},color,layer.typography,layer.align??'center',alpha);
+            {x,y,w,h},color,typography,layer.align??'center',alpha);
           continue;
         }
         const value = layer.kind === 'initials' ? cardText(input.initials ?? '').slice(0, 2) :
@@ -179,27 +180,33 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
   } else {
     const hasBadge = layout !== 'text-only' && card.badge !== 'hidden';
     const side = hasBadge && (layout === 'left' || layout === 'right');
-    const padding = Math.max(18, Math.floor(width / 20));
-    const radius = Math.floor(Math.min(height * (side ? 0.25 : 0.15), width * 0.12));
-    const gap = Math.max(10, Math.floor(height / 16));
+    const {padding,radius}=announcementPresetAvatarGeometry(card);
+    const gap = card.avatarGap ?? Math.max(10, Math.floor(height / 16));
     const available = width - padding * 2 - (side ? radius * 2 + gap : 0);
     const scale = card.textSize === 'small' ? 0.75 : card.textSize === 'large' ? 1.3 : 1;
     const title = fitText(cardText(input.title), available, Math.max(3, Math.floor(height * scale / 36)), 2);
     const subtitle = fitText(cardText(input.subtitle ?? ''), available, Math.max(2, Math.floor(height * scale / 63)), 2);
-    const titleHeight=input.title?(card.titleStyle ? Math.min(Math.floor(height*.38),Math.max(card.titleStyle.fontSize,28)*1.25) : title.scale*7):0;
-    const subtitleHeight=input.subtitle?(card.subtitleStyle ? Math.min(Math.floor(height*.3),Math.max(card.subtitleStyle.fontSize,20)*1.25) : subtitle.scale*7):0;
-    const lineOffset = Math.floor(titleHeight + (titleHeight&&subtitleHeight?gap:0));
-    const textHeight = lineOffset + Math.floor(subtitleHeight);
+    const titleStyle=card.titleStyle??{...bannerTextDefaults,fontSize:Math.max(24,Math.floor(height*.12*scale))};
+    const subtitleStyle=card.subtitleStyle??{...bannerTextDefaults,fontSize:Math.max(16,Math.floor(height*.065*scale)),fontWeight:400};
+    const titleHeight=input.title?(titleStyle.font!=='pixel' ? Math.min(Math.floor(height*.45),Math.max(titleStyle.fontSize,24)*1.25) : title.scale*7):0;
+    const subtitleHeight=input.subtitle?(subtitleStyle.font!=='pixel' ? Math.min(Math.floor(height*.32),Math.max(subtitleStyle.fontSize,16)*1.25) : subtitle.scale*7):0;
+    const lineGap = titleHeight&&subtitleHeight ? card.textGap??Math.max(10,Math.floor(height/16)) : 0;
+    const textHeight = Math.floor(titleHeight+subtitleHeight+lineGap);
     const badgeOffset = hasBadge && layout === 'centered' ? radius * 2 + (textHeight ? gap : 0) : 0;
-    const startY = Math.floor((height - textHeight - badgeOffset) / 2) + badgeOffset;
+    const free = height - textHeight - badgeOffset;
+    const insetY = Math.max(0,Math.min(padding,Math.floor(free/2)));
+    const top = card.verticalAlign === 'top' ? insetY : card.verticalAlign === 'bottom' ? free-insetY : Math.floor(free/2);
+    const startY = top + badgeOffset;
+    const titleY = startY + (card.textOrder==='subtitle-first' ? Math.floor(subtitleHeight+lineGap) : 0);
+    const subtitleY = startY + (card.textOrder==='subtitle-first' ? 0 : Math.floor(titleHeight+lineGap));
     const left = side && layout === 'left' ? padding + radius * 2 + gap : padding;
     const alignment = announcementTextAlignment(card);
     const textX = (size: number) => left + (alignment === 'right' ? available - size :
       alignment === 'center' ? Math.floor((available - size) / 2) : 0);
-    if(card.titleStyle&&card.titleStyle.font!=='pixel')await paintBannerText(paint,input.title,{x:left,y:startY,w:available,h:Math.floor(titleHeight)},foreground,card.titleStyle,alignment);
-    else draw(title, textX(title.width), startY);
-    if(card.subtitleStyle&&card.subtitleStyle.font!=='pixel')await paintBannerText(paint,input.subtitle??'',{x:left,y:startY+lineOffset,w:available,h:Math.floor(subtitleHeight)},foreground,card.subtitleStyle,alignment);
-    else draw(subtitle, textX(subtitle.width), startY + lineOffset);
+    if(titleStyle.font!=='pixel')await paintBannerText(paint,input.title,{x:left,y:titleY,w:available,h:Math.floor(titleHeight)},foreground,titleStyle,alignment);
+    else draw(title, textX(title.width), titleY);
+    if(subtitleStyle.font!=='pixel')await paintBannerText(paint,input.subtitle??'',{x:left,y:subtitleY,w:available,h:Math.floor(subtitleHeight)},foreground,subtitleStyle,alignment);
+    else draw(subtitle, textX(subtitle.width), subtitleY);
     if (hasBadge) {
       const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
       const y = layout === 'centered' ? startY - (textHeight ? gap : 0) - radius : Math.floor(height / 2);
@@ -215,12 +222,14 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     }
 
   }
-  const edge = card.edge ?? 'bottom';
-  if (edge === 'bottom' || edge === 'frame') rectangle(0, height - 3, width, 3, accent);
-  if (edge === 'top' || edge === 'frame') rectangle(0, 0, width, 3, accent);
-  if (edge === 'frame') {
-    rectangle(0, 0, 3, height, accent);
-    rectangle(width - 3, 0, 3, height, accent);
+  const edge = card.edge ?? 'bottom', edgeAlpha = (card.accentOpacity??100)/100;
+  if (edgeAlpha>0) {
+    if (edge === 'bottom' || edge === 'frame') rectangle(0,height-3,width,3,accent,edgeAlpha);
+    if (edge === 'top' || edge === 'frame') rectangle(0,0,width,3,accent,edgeAlpha);
+    if (edge === 'frame') {
+      rectangle(0,3,3,height-6,accent,edgeAlpha);
+      rectangle(width-3,3,3,height-6,accent,edgeAlpha);
+    }
   }
 
 

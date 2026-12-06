@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { bannerTextDefaults, bannerVariableChoices, bannerMessageVariables, photoDefaults,
+import { bannerVariableChoices, bannerMessageVariables, photoDefaults,
   bannerFontGroups, photoAdjustments, photoAdjustmentBounds,
   type BannerFont, type BannerPhotoAdjustments, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
 import type { AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
@@ -8,8 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { bannerFontFamily } from '@/lib/banner-preview';
+import { StudioSelect } from '@/components/ui/studio-select';
 
-const select = 'min-h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm';
 const grid = 'grid gap-3 sm:grid-cols-2';
 const label = 'grid min-w-0 gap-1.5 text-sm font-medium';
 export function BannerNumber({name,value,min,max,onChange}:{name:string;value:number;min:number;max:number;onChange(n:number):void}){
@@ -21,9 +21,10 @@ function BannerColor({name,value,onChange}:{name:string;value:string;onChange(va
     <input type="color" className="size-6 rounded" value={value} onChange={e=>onChange(e.target.value)} /><span className="font-mono text-xs text-muted-foreground">{value.toUpperCase()}</span>
   </span></label>;
 }
-export function BannerVariablePicker({onInsert,message=false}:{onInsert(value:string):void;message?:boolean}) {
-  return <label className={label}>Insert a variable<select className={select} value="" onChange={e=>{if(e.target.value)onInsert('{'+e.target.value+'}')}}>
-    <option value="">Choose a variable</option>{(message?bannerMessageVariables:bannerVariableChoices).map(([key,name])=><option key={key} value={key}>{name} · {'{'+key+'}'}</option>)}</select></label>;
+export function BannerVariablePicker({onInsert,message=false,label='Insert a variable'}:{onInsert(value:string):void;message?:boolean;label?:string}) {
+  return <StudioSelect label={label} placeholder="Choose a variable" value="" onChange={next=>{if(next)onInsert('{'+next+'}');}}
+    options={(message?bannerMessageVariables:bannerVariableChoices).filter(([key])=>key!=='event.type')
+      .map(([value,label])=>({value,label:label+' ('+value+')'}))}/>;
 }
 const adjustmentLabels: Record<keyof BannerPhotoAdjustments,[string,string]> = {
   blur:['Blur','px'], darken:['Darken','%'], exposure:['Exposure','%'], contrast:['Contrast','%'], saturation:['Saturation','%'],
@@ -62,8 +63,8 @@ export function BannerPhotoEffects({value,patch,prefix}:{value:PhotoStyle;patch(
 
 export function BannerPhotoControls({value,patch,prefix}:{value:PhotoStyle;patch(p:Partial<PhotoStyle>):void;prefix:string}){
   return <div className={grid}>
-    <label className={label}>{prefix} fit<select className={select} value={value.fit} onChange={e=>patch({fit:e.target.value as PhotoStyle['fit']})}>
-      <option value="cover">Fill and crop</option><option value="contain">Fit entire image</option><option value="stretch">Stretch to frame</option></select></label>
+    <StudioSelect label={prefix+' fit'} value={value.fit} onChange={fit=>patch({fit:fit as PhotoStyle['fit']})}
+      options={{cover:'Fill and crop',contain:'Fit entire image',stretch:'Stretch to frame'}}/>
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!value.corners}
       onChange={e=>patch({corners:e.target.checked?undefined:[value.radius,value.radius,value.radius,value.radius]})}/> Link all corners</label>
     {value.corners&&['Top left','Top right','Bottom right','Bottom left'].map((name,i)=>
@@ -74,7 +75,7 @@ export function BannerPhotoControls({value,patch,prefix}:{value:PhotoStyle;patch
     <BannerNumber name={prefix+' opacity (%)'} min={0} max={100} value={value.opacity} onChange={opacity=>patch({opacity})}/>
     <BannerNumber name={prefix+' focal X (%)'} min={0} max={100} value={value.focalX} onChange={focalX=>patch({focalX})}/>
     <BannerNumber name={prefix+' focal Y (%)'} min={0} max={100} value={value.focalY} onChange={focalY=>patch({focalY})}/>
-    <BannerNumber name={prefix+' rotation (°)'} min={-180} max={180} value={value.rotation} onChange={rotation=>patch({rotation})}/>
+    <BannerNumber name={prefix+' rotation (degrees)'} min={-180} max={180} value={value.rotation} onChange={rotation=>patch({rotation})}/>
     <BannerNumber name={prefix+' border (px)'} min={0} max={32} value={value.borderWidth} onChange={borderWidth=>patch({borderWidth})}/>
     {value.borderWidth>0&&<BannerColor name={prefix+' border color'} value={value.borderColor} onChange={borderColor=>patch({borderColor})}/>}
   </div>;
@@ -101,10 +102,10 @@ export function BannerTypeControls({value,patch,prefix}:{value:BannerTypography;
       </Select>
     </div>
     <BannerNumber name={prefix+' font size (px)'} min={6} max={140} value={value.fontSize} onChange={fontSize=>patch({fontSize})}/>
-    <label className={label}>{prefix} weight<select className={select} value={value.fontWeight} onChange={e=>patch({fontWeight:Number(e.target.value)})}>
-      <option value={400}>Regular</option><option value={600}>Semibold</option><option value={700}>Bold</option><option value={900}>Heavy</option></select></label>
-    <label className={label}>{prefix} capitalization<select className={select} value={value.casing} onChange={e=>patch({casing:e.target.value as BannerTypography['casing']})}>
-      <option value="none">As typed</option><option value="uppercase">Uppercase</option><option value="lowercase">Lowercase</option></select></label>
+    <StudioSelect label={prefix+' weight'} value={String(value.fontWeight)} onChange={weight=>patch({fontWeight:Number(weight)})}
+      options={[...new Set([100,200,300,400,500,600,700,800,900,value.fontWeight])].sort((a,b)=>a-b).map(weight=>({value:String(weight),label:({100:'Thin',200:'Extra light',300:'Light',400:'Regular',500:'Medium',600:'Semibold',700:'Bold',800:'Extra bold',900:'Black'} as Record<number,string>)[weight]??'Custom '+weight}))}/>
+    <StudioSelect label={prefix+' capitalization'} value={value.casing} onChange={casing=>patch({casing:casing as BannerTypography['casing']})}
+      options={{none:'As typed',uppercase:'Uppercase',lowercase:'Lowercase'}}/>
     <BannerNumber name={prefix+' letter spacing (px)'} min={-4} max={30} value={value.tracking} onChange={tracking=>patch({tracking})}/>
     <BannerNumber name={prefix+' line height (%)'} min={70} max={220} value={value.leading} onChange={leading=>patch({leading})}/>
     <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={value.italic} onChange={e=>patch({italic:e.target.checked})}/>{prefix} italic</label>
@@ -177,12 +178,11 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
     <details open className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Background and frame</summary>
       <div className="mt-3 grid gap-3">
         <div className={grid}>
-          <label className={label}>Background image<select aria-label="Background image" className={select} value={bg?.assetId??''} onChange={e=>setSource(e.target.value)}>
-            <option value="">No background image</option>
-            {assets.filter(a=>a.sourceType==='uploaded'&&a.contentType==='image/png').map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
-            {added.filter(a=>!assets.some(x=>x.id===a.id)).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
-            {bg?.assetId && !assets.some(a=>a.id===bg.assetId) && !added.some(a=>a.id===bg.assetId) && <option value={bg.assetId}>Selected upload</option>}
-          </select></label>
+          <StudioSelect label="Background image" value={bg?.assetId??''} onChange={setSource} options={[
+            {value:'',label:'No background image'},...assets.filter(a=>a.sourceType==='uploaded'&&a.contentType==='image/png').map(a=>({value:a.id,label:a.name})),
+            ...added.filter(a=>!assets.some(x=>x.id===a.id)).map(a=>({value:a.id,label:a.name})),
+            ...(bg?.assetId&&!assets.some(a=>a.id===bg.assetId)&&!added.some(a=>a.id===bg.assetId)?[{value:bg.assetId,label:'Selected upload'}]:[]),
+          ]}/>
           <BannerNumber name="Banner corner radius (px)" min={0} max={300} value={value.canvasRadius??0} onChange={canvasRadius=>patch({canvasRadius})}/>
         </div>
         <input ref={file} type="file" aria-label="Upload a background image" accept="image/png,image/jpeg,image/webp,image/gif" hidden
@@ -192,7 +192,7 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
         </div>
         <div className="flex flex-wrap items-end gap-2">
           <label className={label+' min-w-[12rem] flex-1'}>Background image URL
-            <Input type="url" placeholder="https://…" value={url} onChange={e=>setUrl(e.target.value)}/>
+            <Input type="url" placeholder="https://example.com/image.png" value={url} onChange={e=>setUrl(e.target.value)}/>
           </label>
           <Button type="button" variant="outline" size="sm" disabled={waiting||!url.trim()} onClick={()=>void importLink()}>Import image</Button>
         </div>
@@ -208,24 +208,17 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
         </>}
       </div>
     </details>
-    {!value.layers&&<details className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Profile picture and typography</summary>
+    {!value.layers&&<details className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Profile picture</summary>
       <div className="mt-3 grid gap-4">
-        <label className={label}>Member picture<select className={select} value={value.avatar&&value.badge!=='hidden'?'avatar':value.badge==='hidden'?'hidden':'initials'}
-          onChange={e=>patch(e.target.value==='avatar'?{avatar:{...photoDefaults,radius:120},badge:'circle'}:
-            {avatar:undefined,badge:e.target.value==='hidden'?'hidden':'circle'})}>
-          <option value="avatar">Discord profile picture</option><option value="initials">Initials</option><option value="hidden">No member picture</option></select></label>
+        <StudioSelect label="Member picture" value={value.avatar&&value.badge!=='hidden'?'avatar':value.badge==='hidden'?'hidden':'initials'}
+          onChange={picture=>patch(picture==='avatar'?{avatar:{...photoDefaults,radius:120},badge:'circle'}:{avatar:undefined,badge:picture==='hidden'?'hidden':'circle'})}
+          options={{avatar:'Discord profile picture',initials:'Initials',hidden:'No member picture'}}/>
         {value.avatar&&<>
           <BannerPhotoControls prefix="Avatar" value={value.avatar} patch={next=>patch({avatar:{...value.avatar!,...next}})}/>
           <details className="rounded-md border border-border/70 p-3"><summary className="cursor-pointer text-sm font-medium">Avatar adjustments</summary><div className="mt-3">
             <BannerPhotoEffects prefix="Avatar" value={value.avatar} patch={next=>patch({avatar:{...value.avatar!,...next}})}/>
           </div></details>
         </>}
-        <details className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Title styling</summary><div className="mt-3">
-          <BannerTypeControls prefix="Title" value={value.titleStyle??bannerTextDefaults} patch={next=>patch({titleStyle:{...bannerTextDefaults,...value.titleStyle,...next}})}/>
-        </div></details>
-        <details className="rounded-md border p-3"><summary className="cursor-pointer text-sm font-medium">Subtitle styling</summary><div className="mt-3">
-          <BannerTypeControls prefix="Subtitle" value={value.subtitleStyle??{...bannerTextDefaults,fontSize:21}} patch={next=>patch({subtitleStyle:{...bannerTextDefaults,fontSize:21,...value.subtitleStyle,...next}})}/>
-        </div></details>
       </div>
     </details>}
   </div>;

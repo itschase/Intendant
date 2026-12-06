@@ -1,4 +1,4 @@
-import { BannerNumber, BannerPhotoControls, BannerPhotoEffects, BannerTypeControls, BannerVariablePicker } from './BannerDesignControls';
+import { BannerNumber, BannerPhotoControls, BannerPhotoEffects, BannerTypeControls } from './BannerDesignControls';
 import { bannerTextDefaults, photoDefaults } from '../../shared/announcement-design';
 import { useState } from 'react';
 import type { GuildMediaAsset } from '../../shared/types';
@@ -6,6 +6,8 @@ import { announcementLayerMax, announcementLayerPaintBudget, newArtworkLayer, st
   substituteArtworkVariables, type ArtworkLayer, type ArtworkVariables } from '../../shared/announcement-layers';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { StudioSelect } from '@/components/ui/studio-select';
+import { BannerTextField } from './BannerTextField';
 import { bannerPhotoPreviewStyle, bannerTypePreviewStyle } from '@/lib/banner-preview';
 
 const kinds: Record<ArtworkLayer['kind'], string> = { rectangle: 'Rectangle', ellipse: 'Ellipse', text: 'Text', initials: 'Member initials', avatar: 'Profile picture', image: 'Image', diamond:'Diamond', triangle:'Triangle' };
@@ -42,10 +44,8 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange, 
     </div>
     {layers && <>
       <p className="text-xs text-muted-foreground">Position and size use percentages of the canvas. Add shapes, text, or initials. Use Render preview to check the actual attachment.</p>
-      <div className="flex flex-wrap gap-2" aria-label="Add artwork layer">
-        {(Object.keys(kinds) as ArtworkLayer['kind'][]).map(kind => <Button key={kind} type="button" variant="outline" size="sm"
-          disabled={controlsDisabled} onClick={() => add(kind)}>Add {kinds[kind].toLowerCase()}</Button>)}
-      </div>
+      <StudioSelect label="Add artwork layer" value="" disabled={controlsDisabled} placeholder="Choose a layer type"
+        options={kinds} onChange={kind=>{if(Object.hasOwn(kinds,kind))add(kind as ArtworkLayer['kind']);}}/>
       {painted > announcementLayerPaintBudget && <p role="alert" className="text-xs text-destructive">
         Shapes cover too much of the canvas in total. Reduce their size or remove an overlapping shape before saving.
       </p>}
@@ -56,7 +56,7 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange, 
             <label className={controls} key={key}>{text}
               <Input type="number" min={key === 'x' || key === 'y' ? 0 : 1} step={1}
                 max={key === 'x' ? 100 - layer.width : key === 'y' ? 100 - layer.height : key === 'width' ? 100 - layer.x : 100 - layer.y}
-                aria-label={label + ' ' + text} value={layer[key]} onChange={e => {
+                aria-label={label + ' ' + text} value={layer[key]} disabled={layer.locked} onChange={e => {
                   const low = Number(e.target.min), high = Number(e.target.max), value = e.target.valueAsNumber;
                   if (Number.isFinite(value)) setLayer(index, { [key]: Math.max(low, Math.min(high, Math.round(value))) });
                 }} />
@@ -79,16 +79,10 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange, 
                       onChange={e => setLayer(index, { opacity: Number(e.target.value) })} />
                   </label>
                 </div>
-                {layer.kind === 'text' && <label className={controls}>Layer text
-                  <Input value={layer.text ?? ''} aria-label={label + ' text'} maxLength={600}
-                    onChange={e => setLayer(index, { text: e.target.value })} />
-                </label>}
-                {layer.kind==='text'&&<BannerVariablePicker onInsert={token=>setLayer(index,{text:(layer.text??'')+token})}/>}
-                {layer.kind==='image'&&<label className={controls}>Image layer source
-                  <select className="min-h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 text-sm" value={layer.assetId??''} onChange={e=>setLayer(index,{assetId:e.target.value})}>
-                    <option value="">Choose an uploaded image</option>{media.filter(a=>a.sourceType==='uploaded'&&a.contentType==='image/png')
-                      .map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select>
-                </label>}
+                {layer.kind==='text'&&<BannerTextField label={label+' text'} value={layer.text??''} limit={600} onChange={text=>setLayer(index,{text})}/>}
+                {layer.kind==='image'&&<StudioSelect label="Image layer source" value={layer.assetId??''}
+                  options={[{value:'',label:'Choose an uploaded image'},...media.filter(a=>a.sourceType==='uploaded'&&a.contentType==='image/png').map(a=>({value:a.id,label:a.name}))]}
+                  onChange={assetId=>setLayer(index,{assetId})}/>}
                 {(layer.kind==='avatar'||layer.kind==='image')&&<>
                   <BannerPhotoControls prefix={layer.kind==='image'?'Image layer':'Avatar layer'} value={layer.photo??{...photoDefaults,radius:layer.kind==='avatar'?100:0}} patch={next=>setLayer(index,{photo:{...photoDefaults,radius:layer.kind==='avatar'?100:0,...layer.photo,...next}})}/>
                   <details className="rounded-md border border-border/70 p-3">
@@ -98,22 +92,21 @@ export function AnnouncementLayerEditor({ layers, foreground, accent, onChange, 
                 </>}
                 {layer.kind==='rectangle'&&<BannerNumber name={label+' corner radius (px)'} min={0} max={600} value={layer.radius??0} onChange={radius=>setLayer(index,{radius})}/>}
                 {(layer.kind === 'text' || layer.kind === 'initials') && <div className="grid gap-2 sm:grid-cols-2">
-                  <label className={controls}>Horizontal alignment
-                    <select className="w-full rounded-md border bg-background px-2 py-1.5" value={layer.align ?? 'center'}
-                      onChange={e => setLayer(index, { align: e.target.value as ArtworkLayer['align'] })}>
-                      <option value="left">Left</option><option value="center">Center</option><option value="right">Right</option>
-                    </select>
-                  </label>
+                  <StudioSelect label={label+' text alignment'} value={layer.align??'center'} options={{left:'Left',center:'Center',right:'Right'}}
+                    onChange={align=>setLayer(index,{align:align as ArtworkLayer['align']})}/>
                   <div className="sm:col-span-2"><BannerTypeControls prefix={label} value={layer.typography??bannerTextDefaults}
                     patch={next=>setLayer(index,{typography:{...bannerTextDefaults,...layer.typography,...next}})}/></div>
                 </div>}
                 <div className="flex flex-wrap gap-2">
                   <Button type="button" size="sm" variant="outline" disabled={index === 0} onClick={() => move(index, -1)}>Move back</Button>
                   <Button type="button" size="sm" variant="outline" disabled={index >= layers.length - 1} onClick={() => move(index, 1)}>Move forward</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setLayer(index, {x:Math.floor((100-layer.width)/2),y:Math.floor((100-layer.height)/2)})}>Center layer</Button>
+                  <StudioSelect label={label+' align to canvas'} value="" disabled={layer.locked} options={{left:'Left edge',middleX:'Horizontal center',right:'Right edge',top:'Top edge',middleY:'Vertical center',bottom:'Bottom edge',center:'Center both axes'}}
+                    onChange={mode=>{const x=Math.floor((100-layer.width)/2),y=Math.floor((100-layer.height)/2);
+                      const alignments:Record<string,Partial<ArtworkLayer>>={left:{x:0},middleX:{x},right:{x:100-layer.width},top:{y:0},middleY:{y},bottom:{y:100-layer.height},center:{x,y}};
+                      if(alignments[mode])setLayer(index,alignments[mode]);}}/>
                   <Button type="button" size="sm" variant="outline" aria-pressed={Boolean(layer.locked)}
                     onClick={()=>setLayer(index,{locked:!layer.locked})}>{layer.locked?'Unlock position':'Lock position'}</Button>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setLayer(index, {
+                  <Button type="button" size="sm" variant="outline" disabled={layer.locked} onClick={() => setLayer(index, {
                     x: Math.min(100 - layer.width, Math.round(layer.x / 5) * 5),
                     y: Math.min(100 - layer.height, Math.round(layer.y / 5) * 5),
                   })}>Snap position</Button>

@@ -16,3 +16,5 @@
 - codex/announcement-artwork-layers adds custom positioning, layering and per-layer styles on top of codex/scheduled-statistics-channels.
 - codex/role-delivery-readback verifies current roles after uncertain join grants, without resending. codex/community-automation-release is the combined, non-deploying review branch.
 - codex/announcement-banner-studio is the per-event editor and personalized banner upgrade. It preserves existing rules and needs no new production migration.
+
+Announcements work reuses the single `announcements` branch. Once released from `main`, continue on that branch instead of creating a new branch per fix. Verify that older feature refs are fully merged and have no open pull requests before removing them.
