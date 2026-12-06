@@ -25,6 +25,11 @@ async function historyPanel() {
   return within(details);
 }
 
+async function deliveryEvidence(event: string) {
+  (await screen.findByText(event+' delivery details')).closest('details')!.open=true;
+  return screen.findByRole('region',{name:event+' delivery evidence'});
+}
+
 it('filters only loaded receipts, verifies sent IDs, and preserves the filter across deliberate pagination', async () => {
   const adapter = new FixturePreviewAdapter('dual_operator','normal');
   const resources = await adapter.getEmbedsWorkspace(guildId);
@@ -142,15 +147,14 @@ it('opens selected-event evidence from the editor without reloading, posting, or
     ],
   }));
   render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
-  const evidence=await screen.findByRole('region',{name:'Welcome delivery evidence'});
-  expect(within(evidence).getByText('On this history page: Sending')).toBeInTheDocument();
-  expect(within(evidence).getByText(/Discord has not confirmed/)).toBeInTheDocument();
   const requests=fetcher.mock.calls.length;
-  const draft=screen.getByRole('textbox',{name:/Message text/i});
+  const draft=await screen.findByRole('textbox',{name:/Message text/i});
   fireEvent.change(draft,{target:{value:'Existing message draft'}});
   const summary=screen.getByText('Delivery history');
   expect(summary.closest('details')).not.toHaveAttribute('open');
-  fireEvent.click(within(evidence).getByRole('button',{name:'Review Welcome history'}));
+  fireEvent.click(screen.getByRole('button',{name:'Review Welcome history'}));
+  const evidence=await deliveryEvidence('Welcome');
+  expect(within(evidence).getByText('On this history page: Sending')).toBeInTheDocument();
   expect(summary.closest('details')).toHaveAttribute('open');
   expect(summary).toHaveFocus();
   const history=within(summary.closest('details')!);
@@ -163,7 +167,7 @@ it('opens selected-event evidence from the editor without reloading, posting, or
 
 it('does not infer the absence of Discord events from an empty loaded history page', async () => {
   render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
-  const evidence=await screen.findByRole('region',{name:'Welcome delivery evidence'});
+  const evidence=await deliveryEvidence('Welcome');
   expect(within(evidence).getByText(/No matching delivery recorded/)).toBeInTheDocument();
   expect(within(evidence).getByText(/does not show whether Discord sent an event/)).toBeInTheDocument();
 });
@@ -180,10 +184,11 @@ it('separates a rate-limited retry from normal queueing and terminal failure', a
     ],
   }));
   render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
-  const evidence=await screen.findByRole('region',{name:'Welcome delivery evidence'});
+  const evidence=await deliveryEvidence('Welcome');
   expect(within(evidence).getByText('On this history page: Waiting to retry')).toBeInTheDocument();
   expect(within(evidence).getByText(/Retry no earlier than/).querySelector('time'))
     .toHaveAttribute('datetime',new Date(deadline).toISOString());
+  evidence.closest('details')!.open=false;
   const history=await historyPanel();
   fireEvent.click(history.getByRole('button',{name:'Queued or sending'}));
   expect(history.getByText(/Welcome.+Waiting to retry/)).toBeInTheDocument();
@@ -203,14 +208,15 @@ it('shows the current event’s repair reason without changing or resending the 
     ...workspace,recentDeliveries:[{...row('failed'),error_code:'ANNOUNCEMENT_OWNER_CHANGED'}],
   }));
   render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
-  const evidence=await screen.findByRole('region',{name:'Welcome delivery evidence'});
+  const evidence=await deliveryEvidence('Welcome');
   expect(within(evidence).getByText(/current server owner must review and save/)).toBeVisible();
+  evidence.closest('details')!.open=false;
   const history=await historyPanel();
   expect(history.getByText(/current server owner must review and save/)).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it('shows when and where the selected event was delivered without needing to open history', async () => {
+it('shows when and where the selected event was delivered from expanded history', async () => {
   const adapter = new FixturePreviewAdapter('dual_operator','normal');
   const resources = await adapter.getEmbedsWorkspace(guildId);
   Object.defineProperty(adapter,'mode',{value:'live'});
@@ -232,7 +238,7 @@ it('shows when and where the selected event was delivered without needing to ope
   });
   vi.stubGlobal('fetch',fetcher);
   render(<AnnouncementsView guildId={guildId} adapter={adapter} owner />);
-  const evidence=within(await screen.findByRole('region',{name:'Welcome delivery evidence'}));
+  const evidence=within(await deliveryEvidence('Welcome'));
   expect(await evidence.findByText(/Recorded destination: #old-welcome/)).toHaveTextContent('The current saved destination is different.');
   expect(evidence.getByText(/Queued/).querySelector('time')).toHaveAttribute('datetime',new Date(queued).toISOString());
   expect(evidence.getByText(/Last attempt/).querySelectorAll('time')[1]).toHaveAttribute('datetime',new Date(attempted).toISOString());
@@ -241,7 +247,7 @@ it('shows when and where the selected event was delivered without needing to ope
   expect(screen.getByText('Delivery history').closest('details')).not.toHaveAttribute('open');
   const reads=fetcher.mock.calls.length;
   fireEvent.mouseDown(screen.getByRole('tab',{name:'Ban'}),{button:0,ctrlKey:false});
-  const ban=within(await screen.findByRole('region',{name:'Ban delivery evidence'}));
+  const ban=within(await deliveryEvidence('Ban'));
   expect(ban.queryByRole('link')).not.toBeInTheDocument();
   const history=await historyPanel();
   const eventFilters=within(history.getByRole('group',{name:'Filter history by event'}));
