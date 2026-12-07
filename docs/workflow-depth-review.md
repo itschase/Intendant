@@ -12,7 +12,7 @@ Start with the [workflow parity checklist](workflow-parity-checklist.md), [opera
 | Community > Roles & Permissions | Compare a visible channel and manageable role with a restricted result. Unavailable evidence is not permission and the review does not mutate Discord. |
 | Messages > Announcements | In the offline Worker fixture, send the signed Goodbye/Welcome event sequence against distinct destinations. Verify the receipt for each and the duplicate no-op. Record live pilot delivery separately. |
 
-The browser fixture passed the full Campaign Briefs-to-Content Bundles handoff, including keeping edited text after cancelling a sidebar navigation. It also showed the review dialog at a 390 × 844 viewport without horizontal page overflow. In the Member Perks fixture, the preview hid the private link, confirmation closed the perk, and reopening preserved its 25-claim limit. No provider or Discord call was used to prove these workflows.
+The browser fixture passed the full Campaign Briefs-to-Content Bundles handoff, including keeping edited text after cancelling a sidebar navigation. It also showed the review dialog at a 390 × 844 viewport without horizontal page overflow. In the Member Perks fixture, the preview hid the private link, confirmation closed the perk, and reopening preserved its 25-claim limit. A two-link portable bundle preview named the destination in the browser; applying it added the bundle to that workspace without sending. No provider or Discord call was used to prove these workflows.
 
 ## Local feature commits
 
