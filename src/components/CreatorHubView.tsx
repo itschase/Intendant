@@ -217,7 +217,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Platform" placeholder="YouTube" value={section.platform} max={28} onChange={(platform) => updateSection(index, (current) => ({ ...current, platform }))} />
-            <Field label="Handle" placeholder="@creator" value={section.handle} max={60} onChange={(handle) => updateSection(index, (current) => ({ ...current, handle }))} />
+            <Field label="Handle" placeholder="@creator" value={section.handle} max={61} onChange={(handle) => updateSection(index, (current) => ({ ...current, handle }))} />
             <Field label="Profile link (optional)" value={section.profileUrl} max={500} onChange={(profileUrl) => updateSection(index, (current) => ({ ...current, profileUrl }))} />
             <Field label="Accent color" value={section.accent} max={7} onChange={(accent) => updateSection(index, (current) => ({ ...current, accent }))} />
           </div>

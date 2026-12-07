@@ -49,4 +49,16 @@ describe('creator hub Discord presentation', () => {
     fixture.sections[0].cards[0].url = 'https://example.com';
     expect(() => validateCreatorHub(fixture)).toThrow(/needs a handle/);
   });
+
+  it('can reload every normalized saved value without changing it', () => {
+    const fixture = hubFixture();
+    fixture.sections[0].handle = 'x'.repeat(60);
+    fixture.sections[0].cards[0].url = 'https://EXAMPLE.com';
+    const clean = validateCreatorHub(fixture);
+    expect(clean.sections[0].handle).toBe('@' + 'x'.repeat(60));
+    expect(clean.sections[0].cards[0].url).toBe('https://example.com/');
+    expect(validateCreatorHub(clean)).toEqual(clean);
+    fixture.sections[0].cards[0].url = 'https://example.com/' + '\u{1F680}'.repeat(100);
+    expect(() => validateCreatorHub(fixture)).toThrow(/HTTPS/);
+  });
 });
