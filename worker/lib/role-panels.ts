@@ -139,6 +139,7 @@ async function applyClick(env: Env, fetcher: FetchLike, click: PanelClick) {
     let added = 0, removed = 0;
     const operations = [...confirmed.map(role => ({ role, add: false })), ...plan.add.map(role => ({ role, add: true }))];
     for (const { role, add } of operations) {
+      if (Date.now() - now > 22_000) return `The request took too long. Added ${added}, removed ${removed}; no further roles changed.`;
       if (!matches(await readPanel(env.DB, guildId, panelId))) return `The panel changed. Added ${added}, removed ${removed}; no further roles changed.`;
       const reason = 'Intendant role panel ' + panelId + ' / ' + id;
       const response = await panelDiscordFetch(env, fetcher, memberPath + '/roles/' + role,

@@ -5,6 +5,8 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildRolePanelMessage, parseRolePanelSettings, planRolePanelSelection, type RolePanelSettings } from '../shared/role-panels';
 import type { FetchLike } from '../worker/lib/discord-api';
 import { handleDiscordInteraction } from '../worker/routes/interactions';
+import { handleRolePanels } from '../worker/routes/role-panels';
+import { sha256Hex } from '../worker/lib/crypto';
 import type { Env } from '../worker/types';
 
 const guild = '190000000000000001', channel = '190000000000000002', message = '190000000000000003';
@@ -17,6 +19,15 @@ const settings: RolePanelSettings = {
 };
 const timestampSnowflake = (ms: number) => (BigInt(ms - 1_420_070_400_000) << 22n).toString();
 const hex = (buffer: ArrayBuffer) => [...new Uint8Array(buffer)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+const adminHarness = vi.hoisted(() => ({ actor: '', hash: '', owner: true }));
+vi.mock('../worker/routes/auth', async importOriginal => ({
+  ...await importOriginal<typeof import('../worker/routes/auth')>(),
+  resolveAuthenticatedSession: async () => ({ session: { user_id: adminHarness.actor, csrf_token_hash: adminHarness.hash } }),
+}));
+vi.mock('../worker/routes/guilds', async importOriginal => ({
+  ...await importOriginal<typeof import('../worker/routes/guilds')>(),
+  authorizeGuildLive: async () => ({ ok: true, guild: { owner: adminHarness.owner, name: 'Fixture' } }),
+}));
 
 it('bounds component IDs, allows an empty dropdown choice, and rejects duplicates and invalid inputs', () => {
   const many = { ...settings, layout: 'select', mode: 'many' } as const;
@@ -122,4 +133,60 @@ it('authenticates the exact signed callback, rejects mismatched messages, and pr
   expect(responseText.at(-1)).toContain('not verified');
   expect(writes).toHaveLength(3);
   expect(memberRoles).toEqual([unrelated, second]);
+});
+
+it('requires owner and CSRF, posts once, updates the original, and disables even if Discord is unavailable', async () => {
+  const csrf = 'synthetic-csrf-token';
+  adminHarness.actor = owner;
+  adminHarness.hash = await sha256Hex(csrf);
+  const publishedMessage = '190000000000000034';
+  let unavailable = false;
+  let discordMessage: Record<string, unknown> | undefined;
+  const effects: string[] = [];
+  const collection = `/channels/${channel}/messages`;
+  const fetcher: FetchLike = vi.fn(async (url, init) => {
+    const path = new URL(String(url)).pathname.replace('/api/v10', '');
+    if (path === '/guilds/' + guild) return Response.json({ id: guild, owner_id: owner, roles: [
+      { id: guild, name: '@everyone', permissions: '0', position: 0 },
+      { id: main, name: 'Main', permissions: '0', position: 1 },
+      { id: second, name: 'Second', permissions: '0', position: 2 },
+      { id: botRole, name: 'Intendant', permissions: '8', position: 5 },
+    ] });
+    if (path.endsWith('/channels')) return Response.json([{ id: channel, type: 0, permission_overwrites: [] }]);
+    if (path.endsWith('/members/' + bot)) return Response.json({ user: { id: bot }, roles: [botRole] });
+    if (path.startsWith(collection)) {
+      if (unavailable) return new Response(null, { status: 503 });
+      if (init?.method === 'POST' || init?.method === 'PATCH') {
+        effects.push(init.method + ' ' + path);
+        discordMessage = { id: publishedMessage, author: { id: bot }, channel_id: channel, ...JSON.parse(String(init.body)) };
+      }
+      if (discordMessage) return Response.json(discordMessage);
+    }
+    return new Response(null, { status: 404 });
+  });
+  const run = (payload?: Record<string, unknown>, token = csrf) => handleRolePanels(new Request(
+    `https://example.test/api/guilds/${guild}/community/role-panels`, !payload ? undefined : {
+      method: 'POST', headers: { origin: 'https://example.test', 'x-csrf-token': token }, body: JSON.stringify(payload),
+    }), env, guild, fetcher);
+  const save = { action: 'save', settings };
+  adminHarness.owner = false;
+  expect((await run(save)).status).toBe(403);
+  adminHarness.owner = true;
+  expect((await run(save, 'wrong')).status).toBe(403);
+  expect((await run({ action: 'publish', settings })).status).toBe(409);
+  const draft = await (await run(save)).json() as { panel: { id: string; revision: string; messageId: null } };
+  expect(draft.panel.messageId).toBeNull();
+  expect(effects).toEqual([]);
+  const request = { action: 'publish', id: draft.panel.id, revision: draft.panel.revision, settings };
+  const posted = await (await run(request)).json() as { panel: { id: string; revision: string; enabled: boolean; messageId: string } };
+  expect(posted.panel).toMatchObject({ enabled: true, messageId: publishedMessage });
+  expect((await run(request)).status).toBe(409);
+  const edited = await (await run({ ...request, revision: posted.panel.revision, settings: { ...settings, title: 'New title' } }))
+    .json() as { panel: { id: string; revision: string; enabled: boolean; messageId: string } };
+  expect(edited.panel).toMatchObject({ enabled: true, messageId: publishedMessage });
+  expect(effects).toEqual(['POST ' + collection, 'PATCH ' + collection + '/' + publishedMessage]);
+  unavailable = true;
+  expect(await (await run({ action: 'disable', id: edited.panel.id, revision: edited.panel.revision })).json())
+    .toMatchObject({ panel: { enabled: false, messageId: publishedMessage }, controlsRemoved: false });
+  expect(await (await run()).json()).toMatchObject({ inventory: { channels: [{ id: channel }], roles: [{ id: main }, { id: second }] } });
 });
