@@ -228,3 +228,31 @@ it('reviews outgoing cards across profiles and jumps to the exact post editor wi
   expect(review.getByText('YouTube · @clean')).toBeVisible();
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('previews, applies, and undoes a checked batch without touching the saved Hub or network', async () => {
+  const first = { title: 'Batch fixture one', description: '', url: 'https://www.youtube.com/watch?v=batchtest01', buttonLabel: 'Watch' };
+  const second = { ...first, title: 'Batch fixture two', url: 'https://www.youtube.com/watch?v=batchtest02' };
+  const hub = { title: 'Batch editorial test', sections: [{
+    mode: 'automatic', platform: 'YouTube', handle: '@batchtest', profileUrl: 'https://www.youtube.com/@batchtest',
+    accent: '#5865F2', subtitle: '', cards: [first, second],
+  }] };
+  const fetcher = vi.fn(async () => Response.json({ hub, version: 1 }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  fireEvent.click(await screen.findByText('Curate posts'));
+  const summary = screen.getByText('Edit multiple posts');
+  fireEvent.click(summary);
+  const workbench = within(summary.closest('details')!);
+  fireEvent.click(workbench.getByRole('checkbox', { name: first.title }));
+  fireEvent.click(workbench.getByRole('checkbox', { name: second.title }));
+  fireEvent.click(workbench.getByRole('button', { name: 'Hide selected' }));
+  expect(workbench.getByText('2 posts will change in the draft')).toBeVisible();
+  expect(workbench.getByText('No posts shown')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  fireEvent.click(workbench.getByRole('button', { name: 'Apply to draft' }));
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  expect(screen.getAllByRole('checkbox', { name: 'Hide this post' }).every(input => (input as HTMLInputElement).checked)).toBe(true);
+  fireEvent.click(workbench.getByRole('button', { name: 'Undo batch' }));
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});

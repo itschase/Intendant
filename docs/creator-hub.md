@@ -6,6 +6,8 @@ Use the desktop or mobile Discord preview, save the Hub, then choose **Publish t
 
 Open **Review outgoing posts** to see which content cards the current preview includes across accounts, what changed since the last save, and why other posts aren't visible. Use **Needs review** to find repeated post links or an account where all available posts are hidden. **Edit** opens the corresponding editor. This is a local comparison, not verification of a live Discord message.
 
+Under an automatic profile's **Curate posts**, use **Edit multiple posts** to hide, show, unpin, or reset selected cards together. Compare the visible card order before applying to the draft. Undo the batch before making other edits to that profile, then save and update the linked Discord message separately when ready.
+
 Use **Copy to Embed Studio** instead when you want its channel picker, sender controls, or a reusable template. The copy is an unpublished Components V2 draft, independent of the hub; changing either does not change the other.
 
 See [Creator Hub refresh](creator-hub-refresh.md) for supported automatic sources, cadence, and pin behavior. Link-only accounts do not fetch posts. Saving uses a guild-scoped optimistic version and does not refresh a provider or send to Discord. Fixture editing stays in memory and cannot publish.

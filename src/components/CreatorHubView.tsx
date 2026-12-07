@@ -13,6 +13,7 @@ import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { EmbedPublicationRecord } from '../../shared/types';
 import { EmbedPreview } from '@/components/EmbedPreview';
 import { CreatorHubReview } from '@/components/CreatorHubReview';
+import { CreatorHubBatchEditor } from '@/components/CreatorHubBatchEditor';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -502,6 +503,7 @@ function CreatorEditorialControls({ section, busy, onSectionChange, onOverride }
     <div className="mt-3 space-y-3">
       <p className="text-sm text-muted-foreground">Pins stay above recent posts, even after they leave the feed. {pins.length}/{MAX_CREATOR_PINS} pinned.</p>
       {atLimit && <p className="text-sm text-muted-foreground">Post settings are full. Clear an existing customization to add another.</p>}
+      <CreatorHubBatchEditor key={section.profileUrl} section={section} busy={busy} onChange={onSectionChange} />
       {cards.map((card, i) => {
         const pinIndex = pins.findIndex(pin => pin.url === card.url);
         const change = section.cardOverrides?.find(entry => entry.url === card.url);
