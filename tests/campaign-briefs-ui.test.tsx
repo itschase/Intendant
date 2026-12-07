@@ -258,3 +258,45 @@ it('moves content with explicit controls, keeps the primary identity, and preser
   expect(within(screen.getByRole('group', { name: 'Link 1' })).getByLabelText('Content URL')).toHaveValue(fixture.bundle.links[1].url);
   expect(within(screen.getByRole('group', { name: 'Link 2' })).getByLabelText('Content URL')).toHaveValue(fixture.bundle.links[0].url);
 });
+
+it('groups the saved agenda by browser-local date, updates on focus, and preserves a dirty edit', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2028, 1, 29, 23, 55));
+  try {
+    const create = (id: string, title: string, launchDate: string, archived = false) =>
+      writeCampaignBrief(scope, { ...fixture, id, launchDate, archived, bundle: { ...fixture.bundle, title } }, null);
+    create('later', 'Second upcoming', '2028-03-06');
+    create('tomorrow', 'First upcoming', '2028-03-01');
+    create('past', 'Recent deadline', '2028-02-28');
+    create('today', 'Leap Day launch', '2028-02-29');
+    create('undated', 'Unscheduled launch', '');
+    create('archive', 'Old archive', '2028-02-27', true);
+    const before = localStorage.getItem(campaignBriefsKey(scope)!);
+    const network = vi.fn();
+    vi.stubGlobal('fetch', network);
+    render(<CampaignBriefsView {...scope} />);
+    expect(within(screen.getByRole('region', { name: /Overdue/ })).getByText('Recent deadline')).toBeInTheDocument();
+    const upcoming = within(screen.getByRole('region', { name: /Upcoming/ }));
+    expect(upcoming.getAllByRole('button').map(button => button.textContent)).toEqual([
+      expect.stringContaining('First upcoming'), expect.stringContaining('Second upcoming'),
+    ]);
+    expect(screen.getByRole('button', { name: /Leap Day launch/ }).querySelector('time')).toHaveAttribute('datetime', '2028-02-29');
+    expect(screen.queryByRole('button', { name: /Old archive/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Today' }));
+    expect(screen.queryByRole('button', { name: /First upcoming/ })).not.toBeInTheDocument();
+    vi.setSystemTime(new Date(2028, 2, 1, 0, 5));
+    fireEvent(window, new Event('focus'));
+    expect(screen.getByRole('button', { name: /First upcoming/ })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Leap Day launch/ })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Campaign title'), { target: { value: 'Unsaved idea' } });
+    fireEvent.click(screen.getByRole('button', { name: /First upcoming/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByLabelText('Campaign title')).toHaveValue('Unsaved idea');
+    fireEvent.click(screen.getByRole('button', { name: 'No target date' }));
+    expect(screen.getByRole('button', { name: /Unscheduled launch/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Archived' }));
+    expect(screen.getByRole('button', { name: /Old archive/ })).toBeInTheDocument();
+    expect(localStorage.getItem(campaignBriefsKey(scope)!)).toBe(before);
+    expect(network).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});

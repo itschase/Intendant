@@ -9,3 +9,5 @@ Once the links are valid, save and review the brief. **Prepare Content Bundle** 
 **Duplicate brief** opens an unsaved copy of a saved or archived brief. It keeps the layout, message and content links, but clears the target date, checklist and private notes. The original stays unchanged.
 
 Briefs are kept on this browser only (12 per account/server; active and archived count together). Other operators and devices do not see them, and clearing site data removes them. Archiving makes a brief read-only until restored; deleting an archived brief does not touch saved bundles or Discord receipts. A handoff expires after 30 minutes and stays in the same browser tab. No background runs, credential reuse, source fetching or scheduled publishing is added.
+
+**Saved briefs** groups active work by Overdue, Today, Upcoming and No target date, using the local day in your browser. Pick a date filter to focus the list or switch to Archived. Opening a saved brief still prompts before discarding unsaved edits. The target date does not schedule publication.
