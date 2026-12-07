@@ -52,18 +52,21 @@ export async function loadNetworkWorkspace(db: D1Database, guildId: string): Pro
 
 export async function applyNetworkChange(
   db: D1Database, guildId: string, actorGuildName: string, input: NetworkChange,
+  options?: { verifiedCommonOwner?: boolean },
 ): Promise<boolean> {
   let query: D1PreparedStatement;
   if (input.action === 'save') {
     query = db.prepare(`INSERT INTO server_networks(owner_guild_id, name) VALUES (?, ?)
       ON CONFLICT(owner_guild_id) DO UPDATE SET name = excluded.name`).bind(guildId, input.name);
-  } else if (input.action === 'invite') {
+  } else if (input.action === 'invite' || input.action === 'connect') {
+    if (input.action === 'connect' && !options?.verifiedCommonOwner) return false;
     query = db.prepare(`INSERT INTO server_network_peers(owner_guild_id, peer_guild_id, state)
-      SELECT ?1, ?2, 'pending' WHERE
+      SELECT ?1, ?2, ?4 WHERE
         EXISTS (SELECT 1 FROM server_networks WHERE owner_guild_id = ?1)
         AND (SELECT count(*) FROM server_network_peers WHERE owner_guild_id = ?1) < ?3
         AND (SELECT count(*) FROM server_network_peers WHERE peer_guild_id = ?2) < ?3
-      ON CONFLICT DO NOTHING`).bind(guildId, input.peerGuildId, maxPeers);
+        AND NOT EXISTS (SELECT 1 FROM server_network_peers WHERE owner_guild_id = ?2 AND peer_guild_id = ?1)
+      ON CONFLICT DO NOTHING`).bind(guildId, input.peerGuildId, maxPeers, input.action === 'connect' ? 'active' : 'pending');
   } else {
     const outbound = input.direction === 'outbound';
     const pair = outbound ? [guildId, input.otherGuildId] : [input.otherGuildId, guildId];

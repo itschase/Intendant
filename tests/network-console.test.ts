@@ -102,6 +102,53 @@ it('round trips a change through the owner route with same-origin CSRF and scope
   expect(read.headers.get('cache-control')).toBe('no-store');
   expect(await read.json()).toEqual({ ownedName: 'Unrelated network', links: [], directories: [] });
 });
+
+it('uses one fresh viewer lookup and verifies installed ownership before creating direct links', async () => {
+  const source = '170000000000000061';
+  const ownedPeer = '170000000000000062';
+  const managedPeer = '170000000000000063';
+  const stalePeer = '170000000000000064';
+  const lostBot = '170000000000000065';
+  const actor = '170000000000000066';
+  const differentOwner = '170000000000000067';
+  const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-token' } as Env;
+  const guild = (id: string, owner: boolean, permissions = '8') => ({ id, owner, permissions, name: 'Fixture ' + id, icon: null });
+  await applyNetworkChange(db, source, 'Source', { action: 'save', name: 'Same owner network' });
+  vi.mocked(authorizeGuildLive).mockClear();
+  vi.mocked(authorizeGuildLive).mockResolvedValue({
+    ok: true, reason: 'owner', guild: guild(source, true),
+    liveGuilds: [guild(source, true), guild(ownedPeer, true), guild(managedPeer, false), guild(stalePeer, true), guild(lostBot, true)],
+  });
+  const fetcher = vi.fn(async (input: RequestInfo | URL | string, init?: RequestInit) => {
+    const url = new URL(String(input));
+    expect(url.origin).toBe('https://discord.com');
+    expect(init?.method ?? 'GET').toBe('GET');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bot fixture-token');
+    const id = url.pathname.split('/').at(-1);
+    if (id === lostBot) return new Response(null, { status: 404 });
+    return Response.json({ id, owner_id: id === stalePeer || id === managedPeer ? differentOwner : actor });
+  });
+  const post = (action: 'connect' | 'invite', peerGuildId: string) => handleNetworkConsole(new Request('https://app.example/api/guilds/' + source + '/network', {
+    method: 'POST', headers: { Origin: 'https://app.example', 'x-csrf-token': 'fixture-csrf-token', 'x-fixture-actor': actor },
+    body: JSON.stringify({ action, peerGuildId, verifiedCommonOwner: true }),
+  }), env, source, fetcher as Parameters<typeof handleNetworkConsole>[3]);
+  expect((await post('connect', managedPeer)).status).toBe(403);
+  expect((await post('invite', unrelated)).status).toBe(403);
+  expect(fetcher).not.toHaveBeenCalled();
+  expect((await post('connect', stalePeer)).status).toBe(403);
+  expect((await post('connect', lostBot)).status).toBe(409);
+  expect((await loadNetworkWorkspace(db, source)).links).toHaveLength(0);
+  expect(await applyNetworkChange(db, source, 'Source', { action: 'connect', peerGuildId: ownedPeer })).toBe(false);
+  const active = await post('connect', ownedPeer);
+  expect(active.status).toBe(200);
+  expect(await active.json()).toMatchObject({ links: [{ peerGuildId: ownedPeer, state: 'active', ownDirectory: false, mutualDirectory: false }], directories: [] });
+  const pending = await post('invite', managedPeer);
+  expect(pending.status).toBe(200);
+  expect(await pending.json()).toMatchObject({ links: [{ state: 'active' }, { peerGuildId: managedPeer, state: 'pending', ownDirectory: false, mutualDirectory: false }] });
+  expect(vi.mocked(authorizeGuildLive)).toHaveBeenCalledTimes(6);
+  expect(vi.mocked(authorizeGuildLive)).toHaveBeenLastCalledWith(expect.anything(), env, source, fetcher, { includeLiveGuilds: true });
+});
+
 it('syncs roles only after rechecking both consenting owners and the exact member, and never removes roles', async () => {
   const source = '170000000000000011';
   const target = '170000000000000012';

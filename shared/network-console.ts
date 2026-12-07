@@ -17,6 +17,6 @@ export interface NetworkWorkspace {
 
 export type NetworkChange =
   | { action: 'save'; name: string }
-  | { action: 'invite'; peerGuildId: string }
+  | { action: 'invite' | 'connect'; peerGuildId: string }
   | { action: 'accept' | 'pause' | 'resume' | 'disconnect'; otherGuildId: string; direction: 'outbound' | 'inbound' }
   | { action: 'directory'; otherGuildId: string; direction: 'outbound' | 'inbound'; enabled: boolean };
