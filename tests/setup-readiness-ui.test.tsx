@@ -114,3 +114,85 @@ describe('Setup goals', () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 });
+
+describe('Setup next step', () => {
+  const next = () => within(screen.getByRole('region', { name: 'Next setup step' }));
+
+  it('focuses the verified invite as the next action without opening it', () => {
+    const onInviteOpened = vi.fn();
+    render(<SetupView {...props} onInviteOpened={onInviteOpened} detail={{ ...base,
+      botAccess: { ...base.botAccess, installationStatus: 'not_installed', hasAdministratorGrant: null },
+      installSupport: { ...base.installSupport, canGenerateInvite: true, adminInviteUrl: 'https://discord.com/oauth2/authorize?client_id=999' },
+    }} />);
+    const invite = screen.getByRole('link', { name: 'Add to Discord' });
+    expect(next().getByText('Install Intendant')).toBeVisible();
+    fireEvent.click(next().getByRole('button', { name: 'See install options' }));
+    expect(invite).toHaveFocus();
+    expect(onInviteOpened).not.toHaveBeenCalled();
+  });
+
+  it('prioritizes unverified authority over cached installation and avoids invite handoffs', () => {
+    render(<SetupView {...props} detail={{ ...base,
+      userAuthority: { ...base.userAuthority, authorized: false, reason: 'unavailable' },
+      botAccess: { ...base.botAccess, installationStatus: 'not_installed', hasAdministratorGrant: null },
+    }} />);
+    expect(next().getByText('Confirm your server access')).toBeVisible();
+    expect(next().queryByRole('button', { name: 'See install options' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Add to Discord' })).not.toBeInTheDocument();
+    fireEvent.click(next().getByRole('button', { name: 'Review account access' }));
+    expect(screen.getByText(/account can manage this server/i)).toHaveFocus();
+  });
+
+  it('withholds the previous successful permissions during and after a failed recheck until new evidence arrives', () => {
+    const check = vi.fn();
+    const view = render(<SetupView {...props} onRefreshDiagnostics={check} detail={base} />);
+    fireEvent.click(next().getByRole('button', { name: 'Review role hierarchy' }));
+    expect(screen.getByText(/intendant role at the top/i)).toHaveFocus();
+    fireEvent.click(next().getByRole('button', { name: 'Run a check' }));
+    expect(check).toHaveBeenCalledOnce();
+    view.rerender(<SetupView {...props} onRefreshDiagnostics={check} detail={base} isRefreshing />);
+    expect(next().getByText('Checking Discord')).toBeVisible();
+    expect(next().getByRole('button', { name: 'Checking...' })).toBeDisabled();
+    expect(step(/administrator verified/i).getByText('Unknown')).toBeVisible();
+    view.rerender(<SetupView {...props} onRefreshDiagnostics={check} detail={base} actionError="Could not run check." />);
+    expect(next().getByText('Current bot access is not verified')).toBeVisible();
+    expect(step(/administrator verified/i).getByText('Unknown')).toBeVisible();
+    expect(screen.getByText('No current permission results are available.')).toBeVisible();
+    const checkedAt = '2026-12-07T20:30:00Z';
+    const detail = { ...base, botAccess: { ...base.botAccess, checkedAt, lastSuccessfulCheckAt: checkedAt,
+      roleHierarchy: { ...base.botAccess.roleHierarchy!, rolesAboveBot: 0 } } };
+    view.rerender(<SetupView {...props} onRefreshDiagnostics={check} detail={detail} />);
+    expect(next().getByText('Continue a setup goal')).toBeVisible();
+    expect(next().getByText(/Channel access and delivery are checked in their own workspaces/)).toBeVisible();
+    fireEvent.click(next().getByRole('button', { name: 'Go to setup goals' }));
+    expect(screen.getByRole('heading', { name: 'What are you setting up?' })).toHaveFocus();
+    expect(check).toHaveBeenCalledOnce();
+  });
+
+  it('keeps fixture verification disabled', () => {
+    render(<SetupView {...props} detail={base} isFixture />);
+    expect(next().getByRole('button', { name: 'Run a check (demo only)' })).toBeDisabled();
+  });
+});
+
+it('opens the prioritized action from this guild’s direct Setup route in the fixture app', async () => {
+  const { FixtureAppRoot } = await import('@/fixture/FixtureAppRoot');
+  const initial = window.location.pathname + window.location.search + window.location.hash;
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+    matches: false, media: query, onchange: null,
+    addListener: vi.fn(), removeListener: vi.fn(), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  })));
+  window.history.replaceState({}, '', '/app/servers/' + base.guild.id + '/setup');
+  const view = render(<FixtureAppRoot />);
+  try {
+    const region = within(await screen.findByRole('region', { name: 'Next setup step' }, { timeout: 6000 }));
+    expect(region.getByRole('button', { name: 'Run a check (demo only)' })).toBeDisabled();
+    fireEvent.click(region.getByRole('button', { name: 'Review role hierarchy' }));
+    expect(screen.getByText(/intendant role at the top/i)).toHaveFocus();
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, '', initial);
+  }
+});

@@ -4,7 +4,6 @@ import {
   IconExternalLink as ExternalLink,
   IconRefresh as RefreshCw,
   IconShieldExclamation as ShieldAlert,
-  IconAlertTriangle as TriangleAlert,
 } from '@tabler/icons-react';
 import type {
   GuildDetail,
@@ -108,6 +107,8 @@ export function SetupView({
   const [inviteOpenedGuildId, setInviteOpenedGuildId] = useState<string | null>(
     null,
   );
+  const [requestedFrom, setRequestedFrom] = useState<{ scope: string; checkedAt: string | null } | null>(null);
+  const checkScope = JSON.stringify([detail.guild.id, accountId, isFixture]);
   const safeAdminInviteUrl =
     detail.installSupport.canGenerateInvite &&
     isSafeDiscordAuthorizeUrl(detail.installSupport.adminInviteUrl)
@@ -119,7 +120,11 @@ export function SetupView({
 
   const isUnavailable = detail.botAccess.installationStatus === 'unavailable';
   const lastSuccessfulCheck = detail.botAccess.lastSuccessfulCheckAt;
-  const isCheckStale = isUnavailable ||
+  // A failed manual check can leave detail unchanged. Do not show the old
+  // success as current until the adapter produces a new check result.
+  const awaitingNewSnapshot = requestedFrom?.scope === checkScope &&
+    requestedFrom.checkedAt === detail.botAccess.checkedAt && !refreshFeedback;
+  const isCheckStale = isRefreshing || awaitingNewSnapshot || isUnavailable ||
     detail.botAccess.installationStatus === 'unknown' ||
     (detail.botAccess.installationStatus === 'installed' && lastSuccessfulCheck === null) ||
     (lastSuccessfulCheck !== null && lastSuccessfulCheck !== detail.botAccess.checkedAt);
@@ -138,60 +143,70 @@ export function SetupView({
   const hasAuthority = !authorityUnavailable && detail.userAuthority.authorized;
   const cannotEnableDiagnostics = !detail.module.enabled && !isPermissionsHealthy;
 
+  function requestCheck() {
+    setRequestedFrom({ scope: checkScope, checkedAt: detail.botAccess.checkedAt });
+    onRefreshDiagnostics();
+  }
+
+  function jumpTo(id: string) {
+    const target = document.getElementById(id);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'center' });
+  }
+
+  const recovery = !hasAuthority ? {
+    title: 'Confirm your server access',
+    detail: authorityUnavailable ? 'Discord did not verify your access. Refresh your server list before relying on this check.'
+      : 'Ask the server owner for Administrator or Manage Server, then refresh your server list.',
+    target: 'setup-step-authority', action: 'Review account access',
+  } : isRefreshing ? {
+    title: 'Checking Discord',
+    detail: 'Wait for the new check. The last verified time above is a previous result.',
+  } : isCheckStale ? {
+    title: isUnavailable ? 'Latest Discord check was unavailable' : 'Current bot access is not verified',
+    detail: botCheckNextStep,
+  } : isNotInstalled ? {
+    title: awaitingInstallRecheck ? 'Confirm the installation' : 'Install Intendant',
+    detail: awaitingInstallRecheck ? 'Opening the invite does not confirm that the bot was installed.'
+      : safeAdminInviteUrl ? 'Use the Discord invite, then come back to check the installation.'
+        : 'An invite is not available here. Review the install options before trying again.',
+    target: safeAdminInviteUrl && !isFixture ? 'setup-install-action' : 'setup-step-install', action: awaitingInstallRecheck ? 'Review installation' : 'See install options',
+  } : isMissingPermissions ? {
+    title: 'Restore Administrator',
+    detail: 'Discord confirmed the bot is installed, but it does not have Administrator.',
+    target: safeAdminInviteUrl && !isFixture ? 'setup-install-action' : 'setup-step-admin', action: 'Review Administrator access',
+  } : !isPermissionsHealthy ? {
+    title: 'Administrator is not verified',
+    detail: 'Run another check before treating the bot grant as current.',
+  } : (rolesAboveBot ?? 0) > 0 ? {
+    title: 'Review role order',
+    detail: 'Intendant cannot manage roles at or above its highest role. Other setup goals can continue.',
+    target: 'setup-step-hierarchy', action: 'Review role hierarchy',
+  } : {
+    title: 'Continue a setup goal',
+    detail: 'Installation and Administrator are confirmed. Channel access and delivery are checked in their own workspaces.',
+    target: 'setup-goals-heading', action: 'Go to setup goals',
+  };
+
+  const recoveryTarget = recovery.target;
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0 space-y-1.5">
-          <h1 className="text-[28px] sm:text-[30px] leading-[1.2] font-semibold text-foreground">
-            Setup
-          </h1>
-          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-            Readiness checklist and bot permissions for{' '}
-            <span className="font-medium text-foreground">{detail.guild.name}</span>.
-          </p>
-          <p className="text-sm font-normal text-muted-foreground">
-            Last verified bot check:{' '}
-            <span className="tabular-nums text-foreground">
-              {lastSuccessfulCheck
-                ? formatLocalTime(lastSuccessfulCheck, isFixture)
-                : 'None recorded yet'}
-            </span>
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {refreshFeedback ? (
-            <span
-              role="status"
-              aria-live="polite"
-              className="text-sm text-muted-foreground"
-            >
-              {refreshFeedback}
-            </span>
-          ) : null}
-
-          {isFixture ? (
-            <Button
-              size="sm"
-              disabled
-              title="Live Discord checks are disabled in fixture preview"
-            >
-              Run a check (demo only)
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              onClick={onRefreshDiagnostics}
-              disabled={isRefreshing || isToggling}
-            >
-              <RefreshCw
-                className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span>{isRefreshing ? 'Checking...' : 'Run a check'}</span>
-            </Button>
-          )}
-        </div>
+      <div className="min-w-0 space-y-1.5">
+        <h1 className="text-[28px] sm:text-[30px] leading-[1.2] font-semibold text-foreground">
+          Setup
+        </h1>
+        <p className="text-sm font-normal leading-relaxed text-muted-foreground">
+          Readiness checklist and bot permissions for{' '}
+          <span className="font-medium text-foreground">{detail.guild.name}</span>.
+        </p>
+        <p className="text-sm font-normal text-muted-foreground">
+          Last verified bot check:{' '}
+          <span className="tabular-nums text-foreground">
+            {lastSuccessfulCheck
+              ? formatLocalTime(lastSuccessfulCheck, isFixture)
+              : 'None recorded yet'}
+          </span>
+        </p>
       </div>
 
       {actionError ? (
@@ -201,25 +216,33 @@ export function SetupView({
         </Alert>
       ) : null}
 
-      {isCheckStale ? (
-        <Alert className="bg-card">
-          <TriangleAlert className="size-4" aria-hidden="true" />
-          <AlertTitle className="text-[17px] leading-[1.35] font-semibold">
-            {isUnavailable
-              ? 'Latest Discord check was unavailable'
-              : 'Current bot access is not verified'}
-          </AlertTitle>
-          <AlertDescription className="mt-1 space-y-1 text-sm font-normal leading-relaxed text-muted-foreground">
-            <p>Installation, Administrator, and role position are not confirmed by the latest check.</p>
-            <p className="text-[13px] tabular-nums">
-              {lastSuccessfulCheck
-                ? `The last verified check was ${formatLocalTime(lastSuccessfulCheck, isFixture)}.`
-                : 'No successful check has been recorded for this server yet.'}
-            </p>
-            <p>{botCheckNextStep}</p>
-          </AlertDescription>
-        </Alert>
-      ) : null}
+      <section aria-labelledby="setup-next-heading" className="rounded-lg border border-border bg-card p-4 sm:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <h2 id="setup-next-heading" className="text-balance text-[17px] font-semibold">Next setup step</h2>
+            <div className="space-y-1" aria-live="polite">
+              <p className="text-sm font-medium">{recovery.title}</p>
+              <p className="text-pretty text-sm text-muted-foreground">{recovery.detail}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {recoveryTarget && <Button size="sm" variant="outline" type="button" onClick={() => jumpTo(recoveryTarget)}>
+              {recovery.action}
+            </Button>}
+            {isFixture ? (
+              <Button size="sm" disabled title="Live Discord checks are disabled in fixture preview">
+                Run a check (demo only)
+              </Button>
+            ) : (
+              <Button size="sm" type="button" onClick={requestCheck} disabled={isRefreshing || isToggling}>
+                <RefreshCw className={'size-3.5 ' + (isRefreshing ? 'motion-safe:animate-spin' : '')} aria-hidden="true" />
+                {isRefreshing ? 'Checking...' : 'Run a check'}
+              </Button>
+            )}
+          </div>
+        </div>
+        {refreshFeedback && !isRefreshing ? <p role="status" className="mt-2 text-sm text-muted-foreground">{refreshFeedback}</p> : null}
+      </section>
 
       <SetupGoalChecklist
         key={[isFixture, accountId, detail.guild.id, hasAuthority, detail.userAuthority.reason].join(':')}
@@ -253,7 +276,7 @@ export function SetupView({
           <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium text-foreground">
+                <span id="setup-step-authority" tabIndex={-1} className="rounded-sm text-sm font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                   1. Account can manage this server
                 </span>
                 <StatusBadge
@@ -286,7 +309,7 @@ export function SetupView({
             <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-sm font-medium text-foreground">
+                  <span id="setup-step-install" tabIndex={-1} className="rounded-sm text-sm font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                     2. Intendant bot installed
                   </span>
                   <StatusBadge
@@ -338,6 +361,7 @@ export function SetupView({
                   {safeAdminInviteUrl ? (
                     <Button asChild size="sm">
                       <a
+                        id="setup-install-action"
                         href={safeAdminInviteUrl}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -361,7 +385,7 @@ export function SetupView({
                       variant={awaitingInstallRecheck ? 'default' : 'outline'}
                       size="sm"
                       disabled={isRefreshing || isToggling}
-                      onClick={onRefreshDiagnostics}
+                      onClick={requestCheck}
                     >
                       <RefreshCw
                         className={`size-3.5 ${isRefreshing ? 'animate-spin' : ''}`}
@@ -394,7 +418,7 @@ export function SetupView({
           <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium text-foreground">
+                <span id="setup-step-admin" tabIndex={-1} className="rounded-sm text-sm font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                   3. Administrator verified
                 </span>
                 <StatusBadge
@@ -437,7 +461,7 @@ export function SetupView({
           <li className="flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm font-medium text-foreground">4. Intendant role at the top</span>
+                <span id="setup-step-hierarchy" tabIndex={-1} className="rounded-sm text-sm font-medium text-foreground focus-visible:ring-2 focus-visible:ring-ring">4. Intendant role at the top</span>
                 <StatusBadge
                   tone={rolesAboveBot === 0 ? 'success' : rolesAboveBot ? 'warning' : 'unknown'}
                   label={rolesAboveBot === 0 ? 'Verified' : rolesAboveBot ? 'Needs attention' : 'Unknown'}
@@ -694,7 +718,7 @@ function SetupGoalChecklist({
 
   return (
     <section aria-labelledby="setup-goals-heading" className="space-y-3 rounded-lg border border-border bg-card p-4 sm:p-5">
-      <h2 id="setup-goals-heading" className="text-[17px] font-semibold text-balance">What are you setting up?</h2>
+      <h2 id="setup-goals-heading" tabIndex={-1} className="rounded-sm text-[17px] font-semibold text-balance focus-visible:ring-2 focus-visible:ring-ring">What are you setting up?</h2>
       <div role="group" aria-label="Setup goals" className="flex flex-wrap gap-2">
         {setupGoals.map(item => (
           <Button key={item.key} type="button" size="sm" variant={item.key === goal.key ? 'secondary' : 'outline'}
