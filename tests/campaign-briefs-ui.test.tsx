@@ -316,7 +316,7 @@ it('browses months independently from the agenda and downloads only saved dated 
     const network = vi.fn();
     vi.stubGlobal('fetch', network);
     render(<CampaignBriefsView {...scope} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Month', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Month' }));
     expect(screen.getByRole('heading', { name: 'February 2028' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Spring release/ })).not.toBeInTheDocument();
     const download = screen.getByRole('link', { name: 'Download month (.ics)' });
