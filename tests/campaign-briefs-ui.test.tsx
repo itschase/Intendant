@@ -103,6 +103,9 @@ it('stages exactly the reviewed bundle and preserves receiving edits until the o
   fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Do not replace' } });
   expect(take).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'New bundle' }));
+  expect(take).toBeDisabled();
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard changes' }));
+  expect(take).toBeEnabled();
   fireEvent.click(take);
   expect(screen.getByLabelText('Title')).toHaveValue(fixture.bundle.title);
   expect(screen.getByLabelText('Description')).toHaveValue(fixture.bundle.description);

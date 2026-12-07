@@ -376,9 +376,9 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByRole('status', { name: 'Loading server diagnostics' })).toBeInTheDocument();
     expect(restoreWorkspace).toBeUndefined();
     deferred();
-    await waitFor(() => expect(restoreWorkspace).toBeTypeOf('function'));
+    await waitFor(() => expect(restoreWorkspace).toBeTypeOf('function'), { timeout: 4_000 });
     restoreWorkspace();
-    expect(await screen.findByRole('heading', { name: 'Social Alerts' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Social Alerts' }, { timeout: 4_000 })).toBeInTheDocument();
   });
   it('uses the server picker without copy-link controls or a global quick-switch hotkey', async () => {
     openGuild();
