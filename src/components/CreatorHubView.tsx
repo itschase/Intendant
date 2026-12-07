@@ -38,6 +38,8 @@ function OrderActions({ label, index, count, disabled, onMove, onRemove }: {
 }
 
 
+import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
+
 export function CreatorHubView(props: { guildId: string; csrfToken: string | null; isFixture?: boolean }) {
   return <CreatorHubWorkspace key={`${props.guildId}:${!!props.isFixture}`} {...props} />;
 }
@@ -58,6 +60,8 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   const [refresh, setRefresh] = useState<CreatorHubRefreshState | null>(fixture?.refresh ?? null);
   const [channelId, setChannelId] = useState('');
   const [showPublish, setShowPublish] = useState(false);
+  const [destinations, setDestinations] = useState<DiscordChannelChoice[]>([]);
+  const [destinationState, setDestinationState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const base = `/api/guilds/${encodeURIComponent(guildId)}`;
 
@@ -79,6 +83,19 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [base, isFixture, loadAttempt]);
+
+  useEffect(() => {
+    if (!showPublish || isFixture) return;
+    const controller = new AbortController();
+    fetch(base + '/discord-destinations', { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error('Discord channels unavailable');
+      const data = await response.json() as { destinations: Array<DiscordChannelChoice & { botCanEmbed: boolean }> };
+      if (controller.signal.aborted) return;
+      setDestinations(data.destinations.filter(channel => channel.botCanEmbed));
+      setDestinationState('ready');
+    }).catch(() => { if (!controller.signal.aborted) setDestinationState('failed'); });
+    return () => controller.abort();
+  }, [base, isFixture, showPublish]);
 
   const preview = useMemo(() => {
     if (!hub?.sections.length) return null;
@@ -150,7 +167,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
 
   async function publish() {
     const destination = channelId.trim();
-    if (!hub || !canPublish || busy || !/^\d{17,20}$/.test(destination)) return;
+    if (!hub || !canPublish || busy || destinationState !== 'ready' || !destinations.some(channel => channel.id === destination)) return;
     setBusy(true);
     setError('');
     setStatus('');
@@ -316,13 +333,17 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
           <Button disabled={!dirty || (!csrfToken && !isFixture)} onClick={() => void mutate(false)}>Save</Button>
           <Button variant="secondary" disabled={isFixture || dirty || !preview?.valid || !!copiedTemplateId || !csrfToken} onClick={() => void mutate(true)}>Copy to Embed Studio</Button>
           {copiedTemplateId && <Button variant="link" asChild><a href={buildDashboardPath({ guildId, tab: 'embeds', templateId: copiedTemplateId })}>Open Embed Studio</a></Button>}
-          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => setShowPublish((open) => !open)}>Publish to Discord</Button>}
+          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>Publish to Discord</Button>}
         </div>
         {showPublish && <div className="space-y-3 rounded-lg border bg-card p-4">
           <p className="text-sm text-muted-foreground">{canPublish ? hub.sections.some(section => section.mode === 'automatic') ? 'The linked Discord message updates in place on future checks.' : 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>
-          <Field label="Discord text channel ID" value={channelId} max={20} onChange={(next) => { setChannelId(next); setReceiptUrl(null); }} />
+          <DiscordChannelPicker label="Discord channel" choices={destinations} value={channelId}
+            placeholder={destinationState === 'loading' ? 'Loading channels' : destinationState === 'failed' ? 'Channels unavailable' : destinations.length ? 'Choose a channel' : 'No writable channels'}
+            unavailableLabel="Previously selected channel (unavailable)"
+            onChange={(next) => { setChannelId(next); setReceiptUrl(null); }} />
+          {destinationState === 'failed' && <p role="status" className="text-sm text-muted-foreground">Could not verify channels. Reopen publishing to try again.</p>}
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={!canPublish || !/^\d{17,20}$/.test(channelId.trim()) || !!receiptUrl} onClick={() => void publish()}>Send new message</Button>
+            <Button disabled={!canPublish || destinationState !== 'ready' || !destinations.some(channel => channel.id === channelId) || !!receiptUrl} onClick={() => void publish()}>Send new message</Button>
             {receiptUrl && <Button variant="link" asChild><a href={receiptUrl} target="_blank" rel="noreferrer">Open Discord message</a></Button>}
           </div>
         </div>}

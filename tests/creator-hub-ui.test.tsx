@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CreatorHubView } from '../src/components/CreatorHubView';
 
@@ -38,6 +38,7 @@ it('sends only an explicitly published saved Discord preview and shows its recei
   };
   const fetcher = vi.fn()
     .mockResolvedValueOnce(Response.json({ hub, version: 1 }))
+    .mockResolvedValueOnce(Response.json({ destinations: [{ id: channelId, name: "creator-updates", botCanEmbed: true }, { id: "223456789012345689", name: "unusable", botCanEmbed: false }] }))
     .mockResolvedValueOnce(Response.json({ publication: { discordMessageId: messageId }, deduplicated: false }));
   vi.stubGlobal('fetch', fetcher);
   render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
@@ -45,15 +46,22 @@ it('sends only an explicitly published saved Discord preview and shows its recei
   fireEvent.click(screen.getByRole('button', { name: 'Publish to Discord' }));
   const send = screen.getByRole('button', { name: 'Send new message' });
   expect(send).toBeDisabled();
-  fireEvent.change(screen.getByRole('textbox', { name: 'Discord text channel ID' }), { target: { value: channelId } });
+  const picker = screen.getByRole('combobox', { name: 'Discord channel' });
+  await waitFor(() => expect(picker).not.toBeDisabled());
+  fireEvent.click(picker);
+  const search = await screen.findByRole('combobox', { name: 'Search channels' });
+  expect(screen.queryByRole('option', { name: '#unusable' })).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: '#creator' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
   expect(send).toBeEnabled();
   fireEvent.change(title, { target: { value: 'Unsaved change' } });
   expect(send).toBeDisabled();
   fireEvent.change(title, { target: { value: hub.title } });
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher).toHaveBeenCalledTimes(2);
   fireEvent.click(send);
   expect(await screen.findByRole('link', { name: 'Open Discord message' })).toHaveAttribute('href', `https://discord.com/channels/${guildId}/${channelId}/${messageId}`);
-  const [path, request] = fetcher.mock.calls[1];
+  expect(fetcher.mock.calls[1][0]).toBe(`/api/guilds/${guildId}/discord-destinations`);
+  const [path, request] = fetcher.mock.calls[2];
   expect(path).toBe(`/api/guilds/${guildId}/embeds/publish`);
   expect(request).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': 'fixture-csrf' } });
   expect(JSON.parse(request.body)).toMatchObject({
