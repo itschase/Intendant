@@ -56,7 +56,7 @@ const setupGoals = [
     next: 'Choose another installed server you manage. If you do not own it, its owner must approve the connection.' },
   { key: 'roles', title: 'Role Panels', tab: 'role-panels', action: 'Open Role Panels', ownerOnly: true,
     next: 'Choose the roles members can claim. Intendant needs Manage Roles, and those roles must be below its highest role.' },
-] as const satisfies readonly { key: string; title: string; tab: NavTab; action: string; ownerOnly: boolean; next: string }[];
+] as const satisfies readonly { key: SetupGoalKey; title: string; tab: NavTab; action: string; ownerOnly: boolean; next: string }[];
 
 function permissionTone(status: PermissionCheckStatus): {
   tone: StatusTone;
