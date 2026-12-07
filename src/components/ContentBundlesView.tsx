@@ -1,4 +1,5 @@
 import { clearCreatorBundle, readCreatorBundle } from '@/lib/creator-bundle-handoff';
+import { clearCampaignBundle, readCampaignBundle } from '@/lib/campaign-briefs';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useState } from 'react';
 import {
@@ -14,7 +15,7 @@ import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Textarea } from './ui/textarea';
 
-type Props = { guildId: string; csrfToken: string | null; isFixture: boolean };
+type Props = { guildId: string; accountId?: string; csrfToken: string | null; isFixture: boolean };
 type Edit = ContentBundleDraft & Partial<Pick<ContentBundle, 'id' | 'version'>>;
 const blankLink = () => ({ id: crypto.randomUUID(), platform: 'youtube' as const, label: '', url: '' });
 const blankBundle = (): Edit => {
@@ -28,10 +29,12 @@ type Destination = Pick<DestinationChannelOption, 'id' | 'name'>;
 type DeliveryResult = { ok?: boolean; error?: string; publication?: Pick<EmbedPublicationRecord, 'status' | 'discordMessageUrl'> };
 
 export function ContentBundlesView(props: Props) {
-  return <ContentBundlesWorkspace key={props.guildId} {...props} />;
+  return <ContentBundlesWorkspace key={props.guildId + ':' + (props.accountId ?? '') + ':' + props.isFixture} {...props} />;
 }
 
-function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
+function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: Props) {
+  const campaignScope = { guildId, accountId, isFixture };
+  const [incomingCampaign, setIncomingCampaign] = useState(() => readCampaignBundle(campaignScope));
   const endpoint = '/api/guilds/' + encodeURIComponent(guildId) + '/content-bundles';
   const [bundles, setBundles] = useState<ContentBundle[]>([]);
   const [edit, setEdit] = useState<Edit>(blankBundle);
@@ -86,6 +89,24 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
     setEdit(next);
     setError('');
     setStatus('');
+  }
+
+  const hasDraft = !!(edit.id || edit.title || edit.description || edit.links.some(link => link.url || link.label));
+  function dismissCampaign() {
+    clearCampaignBundle(campaignScope);
+    setIncomingCampaign(null);
+  }
+  function acceptCampaign() {
+    if (!incomingCampaign || hasDraft || busy || !ready || attempt?.uncertain) return;
+    const pending = readCampaignBundle(campaignScope);
+    if (!pending || JSON.stringify(pending) !== JSON.stringify(incomingCampaign)) {
+      setIncomingCampaign(pending);
+      setError('The pending campaign draft changed. Review it before using it.');
+      return;
+    }
+    start(pending);
+    dismissCampaign();
+    setStatus('Campaign copied into a new bundle. Review and save it before sending.');
   }
 
   function acceptCreatorPost() {
@@ -207,6 +228,15 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
   };
 
   return <section className="space-y-5">
+    {incomingCampaign && <aside className="space-y-2 rounded-lg border bg-card p-4" aria-label="Incoming campaign brief">
+      <h2 className="font-semibold">Start a bundle from this campaign</h2>
+      <p className="break-words text-sm">{incomingCampaign.title} · {incomingCampaign.links.length} links</p>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={acceptCampaign} disabled={hasDraft || busy || !ready || !!attempt?.uncertain}>Use campaign draft</Button>
+        <Button variant="ghost" onClick={dismissCampaign}>Dismiss campaign</Button>
+      </div>
+      {hasDraft && <p className="text-xs text-muted-foreground">Start a blank bundle to use this campaign without replacing your current edits.</p>}
+    </aside>}
     {incomingPost && <aside className="space-y-2 rounded-lg border bg-card p-4" aria-label="Incoming creator post">
       <h2 className="font-semibold">Start a bundle from this post</h2>
       <p className="text-sm">{incomingPost.title}</p>
