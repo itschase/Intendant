@@ -3,9 +3,10 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DeliveryDesk } from '../src/components/DeliveryDesk';
+import { DELIVERY_CHECK_TIMEOUT_MS } from '../src/lib/delivery-check-snapshot';
 
 const guildId = '100000000000000001';
-afterEach(() => { cleanup(); window.localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); window.localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 it('does not load on mount, and separates configuration and uncertain attempts from actual receipts', async () => {
   const id = 'pub_11111111-1111-4111-8111-111111111111';
@@ -101,7 +102,7 @@ it('triages only the loaded attempts, requires verification before resending, an
   expect(fetcher).toHaveBeenCalledOnce();
 });
 
-it('resets local review marks on an explicit refresh and does not keep them across server changes', async () => {
+it('keeps this visit’s temporary observation across refresh but not across servers', async () => {
   const otherGuild = '100000000000000002';
   const fetcher = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
     .mockResolvedValueOnce(Response.json(snapshotFor(guildId)))
@@ -115,8 +116,8 @@ it('resets local review marks on an explicit refresh and does not keep them acro
   expect(triage().getByRole('button', { name: 'Notes on this check 1' })).toBeVisible();
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh checklist' }));
-  expect(await screen.findByRole('button', { name: 'Notes on this check 0' })).toBeVisible();
-  noteFirst();
+  expect(await screen.findByText('No Studio changes in the recent window since the previous check.')).toBeVisible();
+  expect(triage().getByRole('button', { name: 'Notes on this check 1' })).toBeVisible();
   rerender(<DeliveryDesk guildId={otherGuild} fixture={false} />);
   expect(screen.queryByRole('region', { name: 'Studio delivery review' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(2);
@@ -201,4 +202,76 @@ it('retains notes outside the recent window but does not apply a previous observ
   fireEvent.click(triage().getByRole('button', { name: 'Remove note' }));
   expect(triage().queryByText('Older investigations (1)')).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('preserves investigation filters on refresh and distinguishes changed, newly observed, and older records', async () => {
+  const next = snapshotFor(guildId);
+  next.studio.publications[0].status = 'sent';
+  const older = next.studio.publications.pop()!;
+  next.studio.publications.push({ ...older, id: 'pub_11111111-1111-4111-8111-111111111116',
+    channelName: 'new-to-window', status: 'failed', discordMessageId: null });
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json(snapshotFor(guildId)))
+    .mockResolvedValueOnce(Response.json(next));
+  vi.stubGlobal('fetch', fetcher);
+  render(<DeliveryDesk guildId={guildId} fixture={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' }));
+  await screen.findByRole('region', { name: 'Studio delivery review' });
+  expect(screen.queryByText(/Studio changes since/)).not.toBeInTheDocument();
+  fireEvent.click(triage().getByRole('button', { name: 'Verify first 2' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh checklist' }));
+  expect(triage().getByText('#uncertain')).toBeVisible();
+  fireEvent.click(await screen.findByText('Studio changes since the previous check (3)'));
+  const changes = within(screen.getByRole('list', { name: 'Changes in recent Studio records' }));
+  expect(changes.getByText('Unconfirmed → Recorded as sent')).toBeVisible();
+  expect(changes.getByText('New to this check: Failed')).toBeVisible();
+  expect(changes.getByText('Outside the recent window')).toBeVisible();
+  expect(changes.getAllByRole('link', { name: 'Inspect Studio record' })[2]).toHaveAttribute('href',
+    '/app/servers/' + guildId + '/embeds?studio=sent#studio-record=' + older.id);
+  expect(screen.getByText(/does not mean Discord deleted it/)).toBeVisible();
+  expect(triage().getByRole('button', { name: 'Verify first 1' })).toHaveAttribute('aria-pressed', 'true');
+  expect(triage().queryByText('#uncertain')).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('clears private results on lost access but labels the previous same-server result during transient failure', async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json(snapshotFor(guildId)))
+    .mockResolvedValueOnce(new Response(null, { status: 503 }))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<DeliveryDesk guildId={guildId} fixture={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' }));
+  await screen.findByRole('region', { name: 'Studio delivery review' });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh checklist' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not refresh. Showing the previous check.');
+  expect(screen.getByText(/Last checked/)).toBeVisible();
+  expect(triage().getByText('#uncertain')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh checklist' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Server access could not be verified.');
+  expect(screen.queryByRole('region', { name: 'Studio delivery review' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Last checked/)).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('times out an unresponsive check, allows another explicit check, and ignores the late response', async () => {
+  vi.useFakeTimers();
+  let resume!: (response: Response) => void;
+  const late = snapshotFor(guildId);
+  late.studio.publications[0].channelName = 'late-attempt';
+  const fetcher = vi.fn<(url: string, options: RequestInit) => Promise<Response>>()
+    .mockImplementationOnce(() => new Promise(resolve => { resume = resolve; }))
+    .mockResolvedValueOnce(Response.json(snapshotFor(guildId)));
+  vi.stubGlobal('fetch', fetcher);
+  render(<DeliveryDesk guildId={guildId} fixture={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' }));
+  expect(screen.getByRole('button', { name: 'Loading delivery checks.' })).toBeDisabled();
+  act(() => { vi.advanceTimersByTime(DELIVERY_CHECK_TIMEOUT_MS); });
+  expect(fetcher.mock.calls[0][1].signal?.aborted).toBe(true);
+  expect(screen.getByRole('alert')).toHaveTextContent('Delivery check timed out. Try again.');
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' })); });
+  expect(triage().getByText('#uncertain')).toBeVisible();
+  await act(async () => { resume(Response.json(late)); });
+  expect(triage().queryByText('#late-attempt')).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });

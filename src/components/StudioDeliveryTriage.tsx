@@ -115,7 +115,7 @@ export function StudioDeliveryTriage({ guildId, accountId, records, sentPath }: 
         </Button>)}
       </div>
       <p role="status" ref={resultStatus} tabIndex={-1} className="text-pretty text-xs text-muted-foreground">
-        Showing {visible.length} of {records.length} recent attempts. {review.storageAvailable ? 'Notes stay in this browser.' : 'Notes during this check only.'}
+        Showing {visible.length} of {records.length} recent attempts. {review.storageAvailable ? 'Notes stay in this browser.' : 'Notes during this visit only.'}
       </p>
       {visible.length ? <ul className="grid gap-2 lg:grid-cols-2" aria-label="Recent Studio outcomes">
         {visible.map(({ record, key, outcome: result, evidence, note, stale }) => {
