@@ -1,5 +1,6 @@
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import { alertProviderForProfile, clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
 import { buildDashboardPath } from '@/lib/routing';
 import { AdapterError } from '@/lib/data-adapter';
 import { useEffect, useRef, useState } from 'react';
@@ -216,11 +217,13 @@ function SocialAlertsBody({
   onSendUpload,
   onCheckRuleNow,
 }: SocialAlertsViewProps & { workspace: SocialWorkspaceResponse }) {
-  const [createOpen, setCreateOpen] = useState(false);
+  const [sourceDraft] = useState(() => readCreatorSourceDraft(workspace.guild.id, 'social'));
+  const [createOpen, setCreateOpen] = useState(Boolean(sourceDraft));
+  useEffect(() => { clearCreatorSourceDraft(workspace.guild.id, 'social', sourceDraft); }, [workspace.guild.id, sourceDraft]);
   const [guide, setGuide] = useState<SocialProviderId | null>(null);
   const [uploadsRule, setUploadsRule] = useState<SocialAlertRuleRecord | null>(null);
   const providers = [...workspace.capabilities].sort((a, b) => Number(b.ready) - Number(a.ready));
-  const initialProvider = providers.find((item) => item.ready)?.provider ?? ('youtube' as const);
+  const initialProvider = (sourceDraft && alertProviderForProfile(sourceDraft.url)) ?? providers.find((item) => item.ready)?.provider ?? ('youtube' as const);
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<SocialAlertRuleRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
@@ -231,7 +234,7 @@ function SocialAlertsBody({
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
 
   const [provider, setProvider] = useState<SocialProviderId>(initialProvider);
-  const [sourceInput, setSourceInput] = useState('');
+  const [sourceInput, setSourceInput] = useState(sourceDraft?.url ?? '');
   const [ruleName, setRuleName] = useState('');
   const [channelId, setChannelId] = useState('');
   const [message, setMessage] = useState<SocialAlertMessage>(() => socialMessagePreset(initialProvider));

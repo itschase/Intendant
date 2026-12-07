@@ -1,4 +1,5 @@
 import { queueCreatorBundle } from '@/lib/creator-bundle-handoff';
+import { clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useState } from 'react';
@@ -57,7 +58,9 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   const [status, setStatus] = useState('');
   const [copiedTemplateId, setCopiedTemplateId] = useState<string | null>(null);
   const [previewWidth, setPreviewWidth] = useState<'desktop' | 'mobile'>('desktop');
-  const [sourceUrl, setSourceUrl] = useState('');
+  const [sourceDraft] = useState(() => readCreatorSourceDraft(guildId, 'creator-hub'));
+  const [sourceUrl, setSourceUrl] = useState(sourceDraft?.url ?? '');
+  useEffect(() => { clearCreatorSourceDraft(guildId, 'creator-hub', sourceDraft); }, [guildId, sourceDraft]);
   const [refresh, setRefresh] = useState<CreatorHubRefreshState | null>(fixture?.refresh ?? null);
   const [channelId, setChannelId] = useState('');
   const [showPublish, setShowPublish] = useState(false);

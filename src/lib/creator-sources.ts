@@ -1,0 +1,95 @@
+import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
+import type { CreatorHub } from '../../shared/creator-hub';
+import type { SocialProviderId, SocialWorkspaceResponse } from '../../shared/types';
+
+type Surface = 'creator-hub' | 'social';
+
+const sourceDraftTtlMs = 10 * 60 * 1_000;
+const makeKey = (guildId: string, surface: Surface) => 'intendant.source-draft.' + guildId + '.' + surface;
+const isGuildId = (guildId: string) => /^\d{17,20}$/.test(guildId);
+
+export function alertProviderForProfile(profile: string): SocialProviderId | null {
+  const provider = parseCreatorFeedSource(profile)?.platform;
+  return provider === 'YouTube' ? 'youtube' : provider === 'Twitch' ? 'twitch' : provider === 'Kick' ? 'kick' : null;
+}
+
+function verifiedDraftUrl(surface: Surface, url: unknown): string | null {
+  const profile = parseCreatorFeedSource(url);
+  return profile && (surface === 'creator-hub' || alertProviderForProfile(profile.url)) ? profile.url : null;
+}
+
+export interface CreatorSourceDraft {
+  url: string;
+  expiresAt: number;
+}
+
+export function saveCreatorSourceDraft(guildId: string, surface: Surface, rawUrl: string): boolean {
+  const url = verifiedDraftUrl(surface, rawUrl);
+  if (!isGuildId(guildId) || !url) return false;
+  try {
+    window.sessionStorage.setItem(makeKey(guildId, surface), JSON.stringify({ url, expiresAt: Date.now() + sourceDraftTtlMs }));
+    return true;
+  } catch { return false; }
+}
+
+export function readCreatorSourceDraft(guildId: string, surface: Surface): CreatorSourceDraft | null {
+  if (!isGuildId(guildId)) return null;
+  try {
+    const row = JSON.parse(window.sessionStorage.getItem(makeKey(guildId, surface)) ?? 'null');
+    const url = verifiedDraftUrl(surface, row?.url);
+    const expiresAt = row?.expiresAt;
+    const now = Date.now();
+    return url && typeof expiresAt === 'number' && expiresAt > now && expiresAt <= now + sourceDraftTtlMs
+      ? { url, expiresAt } : null;
+  } catch { return null; }
+}
+
+export function clearCreatorSourceDraft(guildId: string, surface: Surface, draft: CreatorSourceDraft | null): void {
+  if (!draft || !isGuildId(guildId)) return;
+  try {
+    const current = readCreatorSourceDraft(guildId, surface);
+    if (current?.url === draft.url && current.expiresAt === draft.expiresAt) window.sessionStorage.removeItem(makeKey(guildId, surface));
+  } catch { /* The unsaved form still opens if storage is unavailable after reading. */ }
+}
+
+const platformLabels: Record<SocialProviderId, string> = {
+  twitch: 'Twitch', youtube: 'YouTube', rss: 'RSS', kick: 'Kick', github: 'GitHub', bluesky: 'Bluesky',
+};
+
+export interface CreatorSourceEntry {
+  key: string;
+  platform: string;
+  name: string;
+  address: string;
+  profileUrl: string | null;
+  hubMode: 'feed' | 'profile link' | 'curated' | null;
+  alerts: Array<{ id: string; name: string; enabled: boolean; channelName: string }>;
+}
+
+/** One row per exact canonical profile. Unproven provider aliases and manual titles never merge. */
+export function collectCreatorSources(hub: CreatorHub | null, social: SocialWorkspaceResponse | null): CreatorSourceEntry[] {
+  const entries = new Map<string, CreatorSourceEntry>();
+  hub?.sections.forEach((section, index) => {
+    const profile = parseCreatorFeedSource(section.profileUrl);
+    const key = profile?.url ?? 'hub:' + index;
+    if (entries.has(key)) return;
+    entries.set(key, { key, platform: profile?.platform ?? section.platform, name: section.titleOverride || section.displayName || section.handle,
+      address: profile?.url ?? section.profileUrl, profileUrl: profile?.url ?? null,
+      hubMode: section.mode === 'automatic' ? 'feed' : section.mode === 'links' ? 'profile link' : 'curated', alerts: [] });
+  });
+
+  social?.rules.forEach(rule => {
+    const source = rule.source;
+    const profile = parseCreatorFeedSource(source.canonicalUrl);
+    const knownProfile = profile && alertProviderForProfile(profile.url) === rule.provider ? profile : null;
+    const key = knownProfile?.url ?? 'alert:' + rule.provider + ':' + (source.id || rule.sourceId);
+    const row = entries.get(key) ?? {
+      key, platform: platformLabels[rule.provider], name: source.displayName || source.handle || rule.name,
+      address: knownProfile?.url ?? source.canonicalUrl ?? source.handle, profileUrl: knownProfile?.url ?? null,
+      hubMode: null, alerts: [],
+    };
+    row.alerts.push({ id: rule.id, name: rule.name, enabled: rule.enabled, channelName: rule.channelName });
+    entries.set(key, row);
+  });
+  return [...entries.values()].sort((a, b) => a.platform.localeCompare(b.platform) || a.name.localeCompare(b.name));
+}
