@@ -4,8 +4,8 @@ import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
-  createCreatorHubDraft, creatorSectionHeading, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
-  MAX_CREATOR_SECTIONS, moveCreatorItem, validateCreatorHub,
+  createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
+  MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, moveCreatorItem, validateCreatorHub,
   visibleCreatorCards, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
@@ -129,7 +129,11 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
       const previous = section.cardOverrides?.find(entry => entry.url === url);
       const updated = { ...previous, ...patch, url };
       const rest = section.cardOverrides?.filter(entry => entry.url !== url) ?? [];
-      return { ...section, cardOverrides: updated.title || updated.imageUrl || updated.hidden ? [...rest, updated].slice(-MAX_CREATOR_OVERRIDES) : rest };
+      if (!previous && rest.length >= MAX_CREATOR_OVERRIDES) return section;
+      const keep = updated.title || updated.description || updated.imageUrl || updated.hidden;
+      return { ...section, cardOverrides: !keep ? rest : previous
+        ? section.cardOverrides?.map(entry => entry.url === url ? updated : entry)
+        : [...rest, updated] };
     });
   }
 
@@ -399,23 +403,9 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
           <Field label="Account caption (optional)" value={section.subtitle} max={120} onChange={(subtitle) => updateSection(index, (current) => ({ ...current, subtitle }))} />
           {section.mode === 'automatic' ? <div className="space-y-2">
             <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New uploads replace older ones automatically.</p>
-            {!!section.cards.length && <details className="rounded-md border px-3 py-2">
-              <summary className="cursor-pointer text-sm font-medium">Customize recent posts</summary>
-              <div className="mt-3 space-y-3">
-                {section.cards.map((card, c) => {
-                  const change = section.cardOverrides?.find(entry => entry.url === card.url);
-                  return <fieldset key={card.url} className="grid gap-2 rounded-md border p-3">
-                    <legend className="line-clamp-1 px-1 text-sm font-medium">{card.title}</legend>
-                    <Field label={'Post ' + (c + 1) + ' title override'} placeholder={card.title} value={change?.title ?? ''} max={80}
-                      onChange={title => overrideCard(index, card.url, { title })} />
-                    <Field label={'Post ' + (c + 1) + ' thumbnail URL override'} value={change?.imageUrl ?? ''} max={500}
-                      onChange={imageUrl => overrideCard(index, card.url, { imageUrl })} />
-                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={change?.hidden ?? false}
-                      onChange={event => overrideCard(index, card.url, { hidden: event.target.checked })} /> Hide this post</label>
-                  </fieldset>;
-                })}
-              </div>
-            </details>}
+            <CreatorEditorialControls section={section} busy={busy}
+              onSectionChange={change => updateSection(index, change)}
+              onOverride={(url, patch) => overrideCard(index, url, patch)} />
           </div> : !section.mode && <div className="space-y-2">
             {section.cards.map((card, cardIndex) => <div key={cardIndex} className="space-y-3 rounded-md border bg-background p-3">
               <div className="flex flex-wrap items-center justify-between">
@@ -465,4 +455,80 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
 
 function getError(reason: unknown) {
   return reason instanceof Error ? reason.message : 'Creator Hub could not be loaded.';
+}
+
+function CreatorEditorialControls({ section, busy, onSectionChange, onOverride }: {
+  section: CreatorSection; busy: boolean;
+  onSectionChange: (change: (current: CreatorSection) => CreatorSection) => void;
+  onOverride: (url: string, patch: Partial<Omit<CreatorCardOverride, 'url'>>) => void;
+}) {
+  const pins = section.pinnedCards ?? [];
+  const cards = creatorEditorialCards(section);
+  const editableUrls = new Set(cards.map(card => card.url));
+  const retired = section.cardOverrides?.filter(entry => !editableUrls.has(entry.url)) ?? [];
+  const atLimit = (section.cardOverrides?.length ?? 0) >= MAX_CREATOR_OVERRIDES;
+  if (!cards.length && !retired.length) return null;
+  return <details className="rounded-md border px-3 py-2">
+    <summary className="cursor-pointer text-sm font-medium">Curate posts</summary>
+    <div className="mt-3 space-y-3">
+      <p className="text-sm text-muted-foreground">Pins stay above recent posts, even after they leave the feed. {pins.length}/{MAX_CREATOR_PINS} pinned.</p>
+      {atLimit && <p className="text-sm text-muted-foreground">Post settings are full. Clear an existing customization to add another.</p>}
+      {cards.map((card, i) => {
+        const pinIndex = pins.findIndex(pin => pin.url === card.url);
+        const change = section.cardOverrides?.find(entry => entry.url === card.url);
+        const fromFeed = section.cards.some(post => post.url === card.url);
+        const movePin = (direction: -1 | 1) => onSectionChange(current =>
+          ({ ...current, pinnedCards: moveCreatorItem(current.pinnedCards ?? [], pinIndex, direction) }));
+        return <fieldset key={card.url} className="min-w-0 space-y-3 rounded-md border p-3" disabled={busy}>
+          <legend className="max-w-full truncate px-1 text-sm font-medium">{card.title}</legend>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex-1 text-sm text-muted-foreground">
+              {pinIndex >= 0 ? (fromFeed ? 'Pinned' : 'Pinned · no longer in recent feed') : 'Recent'}
+            </span>
+            <Button size="sm" variant="outline" aria-label={(pinIndex >= 0 ? 'Unpin ' : 'Pin ') + card.title}
+              disabled={pinIndex < 0 && pins.length >= MAX_CREATOR_PINS}
+              onClick={() => onSectionChange(current => {
+                const currentPins = current.pinnedCards ?? [];
+                if (currentPins.some(pin => pin.url === card.url)) {
+                  return { ...current, pinnedCards: currentPins.filter(pin => pin.url !== card.url) };
+                }
+                const fetched = current.cards.find(post => post.url === card.url);
+                return fetched && currentPins.length < MAX_CREATOR_PINS
+                  ? { ...current, pinnedCards: [...currentPins, fetched] } : current;
+              })}>{pinIndex >= 0 ? 'Unpin' : 'Pin'}</Button>
+            {pinIndex >= 0 && pins.length > 1 && <>
+              <Button size="sm" variant="ghost" aria-label={'Move pinned ' + card.title + ' up'}
+                disabled={pinIndex === 0} onClick={() => movePin(-1)}>Up</Button>
+              <Button size="sm" variant="ghost" aria-label={'Move pinned ' + card.title + ' down'}
+                disabled={pinIndex === pins.length - 1} onClick={() => movePin(1)}>Down</Button>
+            </>}
+          </div>
+          <fieldset className="grid min-w-0 gap-2" disabled={atLimit && !change} aria-label="Display settings">
+            <Field label={'Post ' + (i + 1) + ' title override'} placeholder={card.title} value={change?.title ?? ''} max={80}
+              onChange={title => onOverride(card.url, { title })} />
+            <Field label={'Post ' + (i + 1) + ' caption'} value={change?.description ?? ''} max={140}
+              onChange={description => onOverride(card.url, { description })} />
+            <Field label={'Post ' + (i + 1) + ' thumbnail URL override'} value={change?.imageUrl ?? ''} max={500}
+              onChange={imageUrl => onOverride(card.url, { imageUrl })} />
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex flex-1 items-center gap-2 text-sm"><input type="checkbox" checked={change?.hidden ?? false}
+                onChange={event => onOverride(card.url, { hidden: event.target.checked })} /> Hide this post</label>
+              {change && <Button size="sm" variant="ghost"
+                onClick={() => onOverride(card.url, { title: '', description: '', imageUrl: '', hidden: false })}>Reset display</Button>}
+            </div>
+          </fieldset>
+        </fieldset>;
+      })}
+      {!!retired.length && <details className="rounded-md border px-3 py-2">
+        <summary className="cursor-pointer text-sm font-medium">Past post settings ({retired.length})</summary>
+        <ul className="mt-2 space-y-2">
+          {retired.map(entry => <li key={entry.url} className="flex flex-wrap items-center gap-2">
+            <a href={entry.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-all text-sm underline">{entry.title || entry.url}</a>
+            <Button size="sm" variant="ghost" disabled={busy}
+              onClick={() => onOverride(entry.url, { title: '', description: '', imageUrl: '', hidden: false })}>Clear settings</Button>
+          </li>)}
+        </ul>
+      </details>}
+    </div>
+  </details>;
 }

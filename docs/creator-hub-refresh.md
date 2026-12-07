@@ -4,6 +4,12 @@ The Creator Hub checks opted-in automatic sources at 06:25 UTC when due. Operato
 
 After explicitly publishing a saved hub, its exact bot message receipt is bound to that hub. Routine refreshes update that message in place, with mentions disabled. Use Update Discord message to apply new saved layout settings to the verified post. A deleted message or a mismatched receipt is not edited or silently replaced. An incomplete provider check preserves that source's existing cards. The daily worker cannot create a message or update an unverified receipt.
 
+## Curate automatic cards
+
+Open **Curate posts** on an automatic profile. Pin up to two posts and reorder them above recent posts, leaving room for a recent item when one is available. Pinned posts retain their exact post URL and a saved card if they leave the feed. Unpin an older post to remove it from the Hub. Titles, captions, thumbnails and visibility are separate display settings; reset them without rewriting provider data. Past post settings stay attached to the exact link until cleared. The preview and published message both show at most three cards per account.
+
+Editing doesn't call the provider or publish. Save the Hub, then use **Update Discord message** for changes to an already linked publication. Existing automatic checks keep the curation in the Hub and do not add extra fetches. A pin is an editorial choice, not proof the platform still hosts that media.
+
 ## Resource bounds
 
 One Cloudflare cron per day, one indexed due-row lookup if nothing is enabled, and up to four due hubs and 24 outbound requests per invocation. No always-on process, new Durable Object, live provider connection, or per-guild timer. Charges are limited to that scheduled Worker invocation and indexed queries/updates on candidates; the provider's transient errors are not immediately retried. Previously verified provider metadata is cached for up to seven days to keep routine feeds cheap. Oldest due work is selected first. If more than four hubs are due, or remote requests exhaust the cap, untreated hubs can carry over to the next run. At larger scale shard the work into explicit quota-budgeted batches; do not increase scan frequency without measuring available account capacity.

@@ -3,6 +3,7 @@ import type { ComponentsV2Block, EmbedMessageDraft } from './types';
 
 export const MAX_CREATOR_SECTIONS = 4;
 export const MAX_CREATOR_CARDS = 3;
+export const MAX_CREATOR_PINS = MAX_CREATOR_CARDS - 1;
 export interface CreatorCard {
   title: string;
   description: string;
@@ -10,10 +11,11 @@ export interface CreatorCard {
   buttonLabel: string;
   imageUrl?: string;
 }
-export interface CreatorCardOverride { url: string; title?: string; imageUrl?: string; hidden?: boolean }
+export interface CreatorCardOverride { url: string; title?: string; description?: string; imageUrl?: string; hidden?: boolean }
 export const MAX_CREATOR_OVERRIDES = 12;
 export interface CreatorSection {
   cardOverrides?: CreatorCardOverride[];
+  pinnedCards?: CreatorCard[];
   mode?: 'automatic' | 'links';
   displayName?: string;
   avatarUrl?: string;
@@ -115,15 +117,35 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
     const titleOverride = line(section.titleOverride ?? '', 80, label + ' custom title', false);
     const contentHeading = line(section.contentHeading ?? '', 60, label + ' content heading', false);
     const layout = section.layout === 'rows' || section.layout === 'compact' ? section.layout : undefined;
+    const pins = mode === 'automatic' ? section.pinnedCards : undefined;
+    if (pins !== undefined && (!Array.isArray(pins) || pins.length > MAX_CREATOR_PINS)) {
+      throw new Error(`${label} can pin at most ${MAX_CREATOR_PINS} posts.`);
+    }
+    const validatePost = (raw: unknown, cardLabel: string): CreatorCard => {
+      const card = record(raw);
+      return {
+        title: line(card.title, 80, `${cardLabel} title`),
+        description: line(card.description, 140, `${cardLabel} caption`, false),
+        url: safeLink(card.url, `${cardLabel} link`),
+        buttonLabel: line(card.buttonLabel, 24, `${cardLabel} button label`),
+        ...(card.imageUrl ? { imageUrl: safeLink(card.imageUrl, cardLabel + ' image') } : {}),
+      };
+    };
+    const pinnedCards = (pins ?? []).map((card, i) => validatePost(card, `${label}, pinned post ${i + 1}`));
+    if (new Set(pinnedCards.map(card => card.url)).size !== pinnedCards.length) {
+      throw new Error(`${label} cannot pin the same post twice.`);
+    }
     const overrides = mode === 'automatic' && Array.isArray(section.cardOverrides)
       ? section.cardOverrides.slice(-MAX_CREATOR_OVERRIDES).map((value): CreatorCardOverride => {
           const entry = record(value);
           const title = line(entry.title ?? '', 80, label + ' post title override', false);
+          const description = line(entry.description ?? '', 140, label + ' post caption override', false);
           const imageUrl = safeLink(entry.imageUrl ?? '', label + ' post thumbnail override', false);
-          return { url: safeLink(entry.url, label + ' override post link'), ...(title && { title }), ...(imageUrl && { imageUrl }), ...(entry.hidden === true && { hidden: true }) };
+          return { url: safeLink(entry.url, label + ' override post link'), ...(title && { title }), ...(description && { description }), ...(imageUrl && { imageUrl }), ...(entry.hidden === true && { hidden: true }) };
         }) : [];
     return {
       ...(overrides.length && { cardOverrides: overrides }),
+      ...(pinnedCards.length && { pinnedCards }),
       ...(sectionCoverUrl && { coverUrl: sectionCoverUrl }),
       ...(titleOverride && { titleOverride }),
       ...(contentHeading && { contentHeading }),
@@ -136,17 +158,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
       profileUrl,
       accent,
       subtitle: line(section.subtitle, 120, `${label} subtitle`, false),
-      cards: section.cards.map((rawCard, cardIndex): CreatorCard => {
-        const card = record(rawCard);
-        const cardLabel = `${label}, post ${cardIndex + 1}`;
-        return {
-          title: line(card.title, 80, `${cardLabel} title`),
-          description: line(card.description, 140, `${cardLabel} caption`, false),
-          url: safeLink(card.url, `${cardLabel} link`),
-          buttonLabel: line(card.buttonLabel, 24, `${cardLabel} button label`),
-          ...(card.imageUrl ? { imageUrl: safeLink(card.imageUrl, cardLabel + ' image') } : {}),
-        };
-      }),
+      cards: section.cards.map((card, i) => validatePost(card, `${label}, post ${i + 1}`)),
     };
   });
   return { title, ...(coverUrl && { coverUrl }), sections };
@@ -165,14 +177,26 @@ export function creatorSectionHeading(section: CreatorSection): string {
   }
 }
 
+/** An exact post URL is the identity within its source section. Pins are snapshots,
+ * not provider posts: once they rotate out, their saved copy stays until unpinned. */
+export function creatorEditorialCards(section: CreatorSection): CreatorCard[] {
+  if (section.mode !== 'automatic') return section.cards;
+  const fetched = new Map(section.cards.map(card => [card.url, card]));
+  const ordered = new Map<string, CreatorCard>();
+  for (const pin of section.pinnedCards ?? []) ordered.set(pin.url, fetched.get(pin.url) ?? pin);
+  for (const card of section.cards) if (!ordered.has(card.url)) ordered.set(card.url, card);
+  return [...ordered.values()];
+}
+
 export function visibleCreatorCards(section: CreatorSection): CreatorCard[] {
-  if (section.mode !== 'automatic' || !section.cardOverrides?.length) return section.cards;
-  const overrides = new Map(section.cardOverrides.map(entry => [entry.url, entry]));
-  return section.cards.flatMap(card => {
+  if (section.mode !== 'automatic') return section.cards;
+  const overrides = new Map(section.cardOverrides?.map(entry => [entry.url, entry]));
+  return creatorEditorialCards(section).flatMap(card => {
     const entry = overrides.get(card.url);
     if (entry?.hidden) return [];
-    return [{ ...card, ...(entry?.title && { title: entry.title }), ...(entry?.imageUrl && { imageUrl: entry.imageUrl }) }];
-  });
+    return [{ ...card, ...(entry?.title && { title: entry.title }), ...(entry?.description && { description: entry.description }),
+      ...(entry?.imageUrl && { imageUrl: entry.imageUrl }) }];
+  }).slice(0, MAX_CREATOR_CARDS);
 }
 
 const postLink = (card: CreatorCard) =>

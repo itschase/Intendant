@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { createCreatorHubDraft, validateCreatorHub, type CreatorHub } from '../shared/creator-hub';
+import { createCreatorHubDraft, validateCreatorHub, visibleCreatorCards, type CreatorHub } from '../shared/creator-hub';
 import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 import type { FetchLike } from '../worker/lib/discord-api';
 import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../worker/lib/creator-hub-refresh';
@@ -140,4 +140,33 @@ it('uses the saved cadence and rate-limits one-server manual checks without resc
   expect(provider).toHaveBeenCalledTimes(checksBeforeDaily);
   expect(await readCreatorHubRefresh(db, separate)).toMatchObject({ cadenceDays: 3, nextCheckAt: new Date(now + 3 * day).toISOString() });
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('refreshes the automatic cards beneath a saved pin and edits only the bound publication', async () => {
+  const now = scheduled + 14 * day;
+  const current = validateCreatorHub({ ...draft, sections: [{
+    ...draft.sections[0], pinnedCards: [post],
+    cardOverrides: [{ url: post.url, title: 'Featured archive', description: 'Saved caption' }],
+  }] });
+  await db.prepare('UPDATE creator_hubs SET hub_json = ?, version = version + 1 WHERE guild_id = ?').bind(JSON.stringify(current), paused).run();
+  await makeReceipt('editorial-hub', paused, current);
+  expect(await bindCreatorHubPublication(db, paused, 'editorial-hub', actor, now - 1)).toBe(true);
+  await setCreatorHubRefresh(db, paused, true, now - 1);
+  const fresh = { title: 'Newest upload', url: 'https://www.youtube.com/watch?v=abcd7654321' };
+  provider.mockResolvedValueOnce({ status: 'ok', profile: { platform: 'YouTube', label: 'Example Creator' }, posts: [fresh] });
+  const patcher = vi.fn<FetchLike>(async (_url, options) => {
+    expect(options?.method).toBe('PATCH');
+    const payload = String(options?.body);
+    expect(payload).toContain('Featured archive');
+    expect(payload).toContain('Saved caption');
+    expect(payload.indexOf(post.url)).toBeLessThan(payload.indexOf(fresh.url));
+    return Response.json({ id: message, channel_id: channel });
+  });
+  expect(await runCreatorHubRefresh({ DB: db, DISCORD_BOT_TOKEN: 'fixture-discord' }, patcher, now, now, paused))
+    .toMatchObject({ edited: 1, failed: 0 });
+  const stored = await db.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(paused).first<string>('hub_json');
+  const section = validateCreatorHub(JSON.parse(stored!)).sections[0];
+  expect(section.cards.map(card => card.url)).toEqual([fresh.url]);
+  expect(visibleCreatorCards(section).map(card => card.title)).toEqual(['Featured archive', 'Newest upload']);
+  expect(patcher).toHaveBeenCalledTimes(1);
 });

@@ -106,3 +106,49 @@ it('pastes independent cover URLs and pairs a post thumbnail with its destinatio
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByText('Fixture saved locally.')).toBeVisible();
 });
+
+it('pins real feed rows, orders them, and keeps a rotated-out post editable after refresh', async () => {
+  const pinned = { title: 'Launch video', description: '', url: 'https://www.youtube.com/watch?v=launch12345', buttonLabel: 'Watch', imageUrl: 'https://cdn.example.com/launch.webp' };
+  const second = { ...pinned, title: 'Teaser', url: 'https://www.youtube.com/watch?v=teaser12345' };
+  const third = { ...pinned, title: 'Trailer', url: 'https://www.youtube.com/watch?v=trailer1234' };
+  const hub = { title: 'Editorial fixture', sections: [{
+    mode: 'automatic', platform: 'YouTube', handle: '@creator', profileUrl: 'https://www.youtube.com/@creator',
+    accent: '#5865F2', subtitle: '', cards: [pinned, second, third],
+  }] };
+  let saved = hub;
+  const refresh = { enabled: true, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null, status: 'updated', publicationId: null };
+  const fetcher = vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      saved = JSON.parse(String(init.body)).hub;
+      return Response.json({ hub: saved, version: 2, refresh });
+    }
+    if (init?.method === 'POST') return Response.json({
+      hub: { ...saved, sections: [{ ...saved.sections[0], cards: [third] }] },
+      version: 3, refresh,
+    });
+    return Response.json({ hub, version: 1, refresh });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  fireEvent.click(await screen.findByText('Curate posts'));
+  fireEvent.click(screen.getByRole('button', { name: 'Pin Launch video' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Pin Teaser' }));
+  expect(screen.getByRole('button', { name: 'Pin Trailer' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Move pinned Teaser up' }));
+  fireEvent.change(screen.getByLabelText('Post 2 caption'), { target: { value: 'Watch before the premiere' } });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
+  expect(saved.sections[0]).toMatchObject({
+    pinnedCards: [second, pinned], cards: [pinned, second, third],
+    cardOverrides: [{ url: pinned.url, description: 'Watch before the premiere' }],
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh now' }));
+  await screen.findByText('Source check finished.');
+  expect(screen.getAllByText('Pinned · no longer in recent feed')).toHaveLength(2);
+  expect(screen.getByLabelText('Post 2 caption')).toHaveValue('Watch before the premiere');
+  fireEvent.click(screen.getByRole('button', { name: 'Unpin Launch video' }));
+  expect(screen.queryByRole('button', { name: 'Unpin Launch video' })).not.toBeInTheDocument();
+  expect(screen.getByText('Past post settings (1)')).toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});

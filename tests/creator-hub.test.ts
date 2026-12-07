@@ -122,3 +122,20 @@ it('keeps editorial titles and hidden posts separate from replaceable automatic 
   expect(JSON.stringify(createCreatorHubDraft({ ...saved, sections: [refreshed] }))).toContain('custom.webp');
   expect(refreshed.cards).toHaveLength(3);
 });
+
+it('keeps the pinned display order, accepts overrides, and leaves room for a fresh eligible item without duplicate links', () => {
+  const [fresh, alsoFresh, lastFresh] = hubFixture().sections[0].cards;
+  const aged = { ...fresh, title: 'Aged out', url: 'https://example.com/older' };
+  const duplicate = { ...alsoFresh, title: 'Original snapshot' };
+  const section = { ...hubFixture().sections[0], profileUrl: 'https://www.youtube.com/@creator', mode: 'automatic' as const,
+    pinnedCards: [duplicate, aged], cards: [fresh, alsoFresh, lastFresh],
+    cardOverrides: [{ url: aged.url, description: 'Editorial caption' }, { url: fresh.url, hidden: true }],
+  };
+  const actual = validateCreatorHub({ title: 'Desk', sections: [section] });
+  expect(visibleCreatorCards(actual.sections[0])).toEqual([alsoFresh, { ...aged, description: 'Editorial caption' }, lastFresh]);
+  const rendered = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: createCreatorHubDraft(actual) });
+  expect(rendered.valid).toBe(true);
+  expect(JSON.stringify(rendered.discordPayload)).toContain('Editorial caption');
+  expect(() => validateCreatorHub({ title: 'Desk', sections: [{ ...section, pinnedCards: [aged, aged] }] })).toThrow('same post twice');
+  expect(() => validateCreatorHub({ title: 'Desk', sections: [{ ...section, pinnedCards: [aged, fresh, alsoFresh] }] })).toThrow('at most 2');
+});
