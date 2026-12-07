@@ -11,6 +11,8 @@ Start with the [workflow parity checklist](workflow-parity-checklist.md), [opera
 | Community > Roles & Permissions | Compare a visible channel and manageable role with a restricted result. Unavailable evidence is not permission and the review does not mutate Discord. |
 | Messages > Announcements | In the offline Worker fixture, send the signed Goodbye/Welcome event sequence against distinct destinations. Verify the receipt for each and the duplicate no-op. Record live pilot delivery separately. |
 
+The browser fixture passed the full Campaign Briefs-to-Content Bundles handoff, including keeping edited text after cancelling a sidebar navigation. It also showed the review dialog at a 390 × 844 viewport without horizontal page overflow. No provider or Discord call was used to prove that workflow.
+
 ## Ideas worth building next
 
 | Bet | First usable slice | Stop or release gate |
@@ -23,3 +25,7 @@ Start with the [workflow parity checklist](workflow-parity-checklist.md), [opera
 | **Resource guard by workflow** | Run before/after operation-count fixtures for preview, retry and recent receipt search, with clear ceilings for rows, provider calls and outbound writes. | No new polling just to publish usage. Use Cloudflare's [query cost guidance](https://developers.cloudflare.com/d1/observability/find-expensive-queries/) and [indexed-read examples](https://developers.cloudflare.com/d1/best-practices/use-indexes/) for release checks. |
 
 Evaluate new work by the number of operator steps it removes, not by the number of new pages. Check keyboard and narrow layouts, explicit destination choice, stale access, and meaningful recoveries before promoting a feature. Use the [project skills index](project-skills.md) for UI, access, database and release checks; add a new dependency only when the existing component or adapter cannot cover the need.
+
+### Provider research boundary
+
+TikTok's [Display API setup](https://developers.tiktok.com/docs/en/display-api-get-started) requires an approved app and user-authorized profile and video scopes. Keep an unconnected TikTok URL usable as a link; do not label it an automatic feed. The first automated proof should use one consenting test creator, a bounded set of recent videos, and a separate disconnect and token-expired test. Do not add app-wide live polling for this pilot.
