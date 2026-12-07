@@ -107,7 +107,7 @@ export async function bindCreatorHubPublication(db: D1Database, guildId: string,
   return result.meta.changes === 1;
 }
 
-const oneLine = (input: string, max: number): string => input.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, max);
+const oneLine = (input: string, max: number): string => input.replace(/\p{Cc}+/gu, ' ').trim().slice(0, max);
 
 interface FeedCacheEntry { sourceUrl: string; profile: VerifiedYouTubeFeedProfile; resolvedAt: number }
 
