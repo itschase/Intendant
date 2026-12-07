@@ -1,3 +1,4 @@
+import { handleDeliveryDiagnostics } from './routes/delivery-diagnostics';
 import { scheduledTasksCron } from './lib/studio-schedule-delivery';
 import { handleCreatorTeams } from './routes/creator-teams';
 import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
@@ -472,6 +473,9 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       }
 
       // --- Social Alerts ---
+      const deliveryDiagnosticsMatch = /^\/api\/guilds\/([^/]+)\/delivery-diagnostics$/.exec(pathname);
+      if (deliveryDiagnosticsMatch) return handleDeliveryDiagnostics(request, env, deliveryDiagnosticsMatch[1], fetcher);
+
       const socialWorkspaceMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social$/);
       if (socialWorkspaceMatch && request.method === 'GET') {
         return handleGetSocialWorkspace(request, env, socialWorkspaceMatch[1], fetcher);

@@ -15,7 +15,7 @@ import type {
   IssueSeverity,
 } from '../../shared/types';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
-import { AnnouncementDeliveryIssues } from '@/components/AnnouncementDeliveryIssues';
+import { DeliveryDesk } from '@/components/DeliveryDesk';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -245,8 +245,7 @@ export default function IssuesView({
         </div>
       </header>
 
-      {detail.userAuthority.reason === 'owner' &&
-        <AnnouncementDeliveryIssues key={detail.guild.id} guildId={detail.guild.id} fixture={isFixture} />}
+      <DeliveryDesk key={detail.guild.id} guildId={detail.guild.id} fixture={isFixture} />
 
       {actionError && (
         <Alert variant="destructive">

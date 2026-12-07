@@ -1,3 +1,4 @@
+import { readAnnouncementDeliveryStatus } from '../lib/announcement-delivery-status';
 import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent } from '../../shared/announcement-design';
 import { activeAnnouncementDraft, announcementComposerIssue, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, parseAnnouncementHistoryCursor } from '../../shared/announcement-history';
@@ -9,7 +10,7 @@ import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import { resolveWorkerAppOrigin } from '../lib/publisher';
 import { explicitlyHidesChannelFromEveryone } from '../lib/roles';
-import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild, parseManagedAnnouncementScope } from '../lib/announcement-scope';
+import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild } from '../lib/announcement-scope';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
@@ -31,16 +32,6 @@ SELECT rule_id, channel_id, queued_at, discord_message_id FROM recent
 WHERE status = 'sent' AND discord_message_id = ?
 ORDER BY queued_at DESC, rule_id, event_key
 LIMIT 1`;
-
-function readAnnouncementDeliveryStatus(env: Env, guildId: string, intakeEnabled: boolean) {
-  const scope = parseManagedAnnouncementScope(env);
-  const receiverConfigured = hasExternalAnnouncementReceiver(env);
-  const dispatchBlockReason = env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' || !receiverConfigured ? 'disabled'
-    : !scope.configured || !scope.valid ? 'invalid_scope'
-    : !scope.guildIds.has(guildId) ? 'outside_managed_guild' : null;
-  return { intakeEnabled, receiverConfigured, receiverMode: receiverConfigured ? 'external' : 'none',
-    dispatchEnabled: dispatchBlockReason === null, dispatchBlockReason };
-}
 
 async function activateExternalAnnouncementIntake(env: Env, guildId: string) {
   if (
