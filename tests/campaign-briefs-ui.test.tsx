@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CampaignBriefsView } from '../src/components/CampaignBriefsView';
+import { buildCampaignCalendar } from '../src/lib/campaign-calendar';
 import { ContentBundlesView } from '../src/components/ContentBundlesView';
 import {
   campaignBriefsKey, deleteArchivedCampaignBrief, parseCampaignBrief, queueCampaignBundle, readCampaignBriefs, readCampaignBundle, writeCampaignBrief,
@@ -299,4 +300,55 @@ it('groups the saved agenda by browser-local date, updates on focus, and preserv
     expect(localStorage.getItem(campaignBriefsKey(scope)!)).toBe(before);
     expect(network).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
+});
+
+it('browses months independently from the agenda and downloads only saved dated briefs in that month', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(2028, 1, 29, 13));
+  try {
+    const add = (id: string, launchDate: string, title: string, archived = false) =>
+      writeCampaignBrief(scope, { ...fixture, id, launchDate, archived, bundle: { ...fixture.bundle, title } }, null);
+    add('leap', '2028-02-29', 'Leap, release; edition');
+    add('spring', '2028-03-01', 'Spring release');
+    add('undated', '', 'Undated release');
+    add('archived', '2028-02-22', 'Archived release', true);
+    const before = localStorage.getItem(campaignBriefsKey(scope)!);
+    const network = vi.fn();
+    vi.stubGlobal('fetch', network);
+    render(<CampaignBriefsView {...scope} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Month', exact: true }));
+    expect(screen.getByRole('heading', { name: 'February 2028' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Spring release/ })).not.toBeInTheDocument();
+    const download = screen.getByRole('link', { name: 'Download month (.ics)' });
+    expect(download).toHaveAttribute('download', 'intendant-campaigns-2028-02.ics');
+    const payload = decodeURIComponent(download.getAttribute('href')!.split(',')[1]);
+    expect(payload).toContain('DTSTART;VALUE=DATE:20280229\r\n');
+    expect(payload).toContain('SUMMARY:Leap\\, release\\; edition\r\n');
+    for (const omitted of ['Spring release', 'Undated release', 'Archived release', fixture.notes, fixture.bundle.description, 'youtu.be', scope.guildId, scope.accountId]) {
+      expect(payload).not.toContain(omitted);
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    expect(screen.getByRole('heading', { name: 'March 2028' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Campaign title'), { target: { value: 'Unsaved title' } });
+    fireEvent.click(screen.getByRole('button', { name: /Spring release/ }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByLabelText('Campaign title')).toHaveValue('Unsaved title');
+    fireEvent.click(screen.getByRole('button', { name: 'This month' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Previous month' }));
+    expect(screen.getByText('No active briefs have a target date this month.')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Download month (.ics)' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Agenda' }));
+    expect(screen.getByRole('button', { name: /Undated release/ })).toBeInTheDocument();
+    expect(localStorage.getItem(campaignBriefsKey(scope)!)).toBe(before);
+    expect(network).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});
+
+it('folds calendar lines on UTF-8 byte boundaries and escapes event-text injection', () => {
+  const title = String.fromCodePoint(0x1f980).repeat(35) + '\r\nEND:VEVENT\uD800';
+  const calendar = buildCampaignCalendar([{ ...fixture, bundle: { ...fixture.bundle, title } }], new Date('2028-03-01T04:05:06.700Z'));
+  expect(calendar).toContain('DTSTAMP:20280301T040506Z');
+  expect(calendar.match(/^END:VEVENT\r$/gm)).toHaveLength(1);
+  expect(calendar.replace(/\r\n /g, '')).toContain('SUMMARY:' + title.slice(0, 70) + '\\nEND:VEVENT' + String.fromCharCode(0xfffd));
+  expect(calendar.split('\r\n').every(line => new TextEncoder().encode(line).length <= 75)).toBe(true);
 });

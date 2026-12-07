@@ -13,6 +13,7 @@ import {
   type CampaignBrief, type CampaignCheck, type CampaignFormat,
 } from '@/lib/campaign-briefs';
 import { agendaSections, formatCampaignDate, groupCampaignAgenda, localCampaignDay, type AgendaSection } from '@/lib/campaign-agenda';
+import { buildCampaignCalendar, campaignDateExportables, moveCampaignMonth } from '@/lib/campaign-calendar';
 import { readCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { buildDashboardPath } from '@/lib/routing';
 import { CONTENT_BUNDLE_PLATFORM_LABELS, parseContentBundleDraft, type ContentBundleLink, type ContentBundlePlatform } from '../../shared/content-bundles';
@@ -33,6 +34,7 @@ const plannedLinks: Record<CampaignFormat, [string, string]> = {
   event: ['Event details', 'Recap or recording'],
   custom: ['', ''],
 };
+const monthFormatter = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const emptyLink = (): ContentBundleLink => ({ id: crypto.randomUUID(), platform: 'other', label: '', url: '' });
 const newBrief = (): CampaignBrief => {
   const links = [emptyLink(), emptyLink()];
@@ -52,6 +54,8 @@ function BriefsWorkspace(scope: Props) {
   const [showArchived, setShowArchived] = useState(false);
   const [filter, setFilter] = useState<AgendaSection | 'all'>('all');
   const [today, setToday] = useState(() => localCampaignDay(new Date()));
+  const [showMonth, setShowMonth] = useState(false);
+  const [month, setMonth] = useState(() => today.slice(0, 7));
   const [saved, setSaved] = useState<CampaignBrief | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
@@ -224,6 +228,10 @@ function BriefsWorkspace(scope: Props) {
   const sections = Object.keys(agendaSections) as AgendaSection[];
   const agenda = groupCampaignAgenda(briefs ?? [], today);
   const archived = briefs?.filter(brief => brief.archived) ?? [];
+  const monthEntries = showMonth && !showArchived ? campaignDateExportables(briefs ?? []).filter(brief => brief.launchDate.startsWith(month + '-')) : [];
+  const entriesByDay = new Map<string, CampaignBrief[]>();
+  for (const brief of monthEntries) entriesByDay.set(brief.launchDate, [...(entriesByDay.get(brief.launchDate) ?? []), brief]);
+  const monthLabel = monthFormatter.format(new Date(month + '-01T00:00:00Z'));
   const visibleSections = sections.filter(key => (filter === 'all' || filter === key) && agenda[key].length);
   const renderBrief = (brief: CampaignBrief) => <li key={brief.id}>
     <Button type="button" variant={brief.id === edit.id ? 'secondary' : 'ghost'} aria-pressed={brief.id === edit.id}
@@ -258,7 +266,13 @@ function BriefsWorkspace(scope: Props) {
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
-          {!showArchived && <div role="group" aria-label="Target date filter" className="flex flex-wrap gap-1">
+          {!showArchived && <div role="group" aria-label="Brief view" className="flex flex-wrap gap-1">
+            <Button type="button" size="sm" variant={showMonth ? 'ghost' : 'secondary'} aria-pressed={!showMonth}
+              onClick={() => setShowMonth(false)}>Agenda</Button>
+            <Button type="button" size="sm" variant={showMonth ? 'secondary' : 'ghost'} aria-pressed={showMonth}
+              onClick={() => setShowMonth(true)}>Month</Button>
+          </div>}
+          {!showArchived && !showMonth && <div role="group" aria-label="Target date filter" className="flex flex-wrap gap-1">
             <Button type="button" size="sm" variant={filter === 'all' ? 'secondary' : 'ghost'} aria-pressed={filter === 'all'}
               onClick={() => setFilter('all')}>All dates</Button>
             {sections.map(key => <Button key={key} type="button" size="sm" variant={filter === key ? 'secondary' : 'ghost'}
@@ -266,6 +280,29 @@ function BriefsWorkspace(scope: Props) {
           </div>}
           {showArchived ? (
             archived.length ? <ul className="space-y-1">{archived.map(renderBrief)}</ul> : <p className="text-sm text-muted-foreground">No archived briefs.</p>
+          ) : showMonth ? (
+            <section aria-labelledby={agendaHeading + '-month'} className="space-y-3">
+              <h2 id={agendaHeading + '-month'} className="text-sm font-medium" aria-live="polite">{monthLabel}</h2>
+              <div role="group" aria-label="Browse months" className="flex flex-wrap gap-1">
+                <Button type="button" size="sm" variant="outline" aria-label="Previous month"
+                  disabled={month <= '2000-01'} onClick={() => setMonth(moveCampaignMonth(month, -1))}>Previous</Button>
+                <Button type="button" size="sm" variant="outline"
+                  disabled={month === today.slice(0, 7)} onClick={() => setMonth(today.slice(0, 7))}>This month</Button>
+                <Button type="button" size="sm" variant="outline" aria-label="Next month"
+                  disabled={month >= '2099-12'} onClick={() => setMonth(moveCampaignMonth(month, 1))}>Next</Button>
+              </div>
+              {entriesByDay.size > 0 ? [...entriesByDay.entries()].map(([day, entries]) =>
+                <div key={day} className="space-y-1 border-t pt-2">
+                  <h3 className="px-2 text-xs font-medium text-muted-foreground"><time dateTime={day}>{formatCampaignDate(day)}</time></h3>
+                  <ul className="space-y-1">{entries.map(renderBrief)}</ul>
+                </div>) : <p className="text-sm text-muted-foreground">No active briefs have a target date this month.</p>}
+              {monthEntries.length > 0 && <Button type="button" variant="outline" size="sm" asChild>
+                <a download={'intendant-campaigns-' + month + '.ics'}
+                  href={'data:text/calendar;charset=utf-8,' + encodeURIComponent(buildCampaignCalendar(monthEntries, new Date()))}>
+                  Download month (.ics)
+                </a>
+              </Button>}
+            </section>
           ) : (
             visibleSections.length ? visibleSections.map(key => <section key={key} aria-labelledby={agendaHeading + key} className="space-y-1">
               <h2 id={agendaHeading + key} className="flex justify-between gap-2 px-2 text-xs font-medium text-muted-foreground">
