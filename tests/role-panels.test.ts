@@ -1,4 +1,5 @@
 import { readdir, readFile } from 'node:fs/promises';
+import { URL as NodeURL } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { buildRolePanelMessage, parseRolePanelSettings, planRolePanelSelection, type RolePanelSettings } from '../shared/role-panels';
@@ -39,13 +40,13 @@ beforeAll(async () => {
   pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
   mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'role-panels' } });
   db = await mf.getD1Database('DB') as unknown as D1Database;
-  const dir = new URL('../migrations/', import.meta.url);
+  const dir = new NodeURL('../migrations/', import.meta.url);
   for (const name of (await readdir(dir)).filter(name => /^\d+.*\.sql$/.test(name)).sort()) {
-    const sql = await readFile(new URL(name, dir), 'utf8');
+    const sql = await readFile(new NodeURL(name, dir), 'utf8');
     for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter(s => s.trim())) await db.prepare(statement).run();
   }
   env = { DB: db, DISCORD_BOT_TOKEN: 'bot-fixture-token', DISCORD_CLIENT_ID: bot,
-    DISCORD_PUBLIC_KEY: hex(await crypto.subtle.exportKey('raw', pair.publicKey)) };
+    DISCORD_PUBLIC_KEY: hex(await crypto.subtle.exportKey('raw', pair.publicKey) as ArrayBuffer) };
   await db.prepare('INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)').bind(guild, 'Fixture', 'x', 'x').run();
   await db.prepare(`INSERT INTO self_serve_role_panels(guild_id,id,channel_id,message_id,revision,settings_json,enabled)
     VALUES(?,?,?,?,?,?,1)`).bind(guild, panelId, channel, message, revision, JSON.stringify(settings)).run();
