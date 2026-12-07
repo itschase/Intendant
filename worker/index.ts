@@ -1,3 +1,5 @@
+import { handleContentBundleCollection, handleDeleteContentBundle } from './routes/content-bundles';
+import { handleNetworkRoleSync } from './routes/network-role-sync';
 import { handleCreatorHub } from './routes/creator-hub';
 import { handleNetworkConsole } from './routes/network-console';
 import { handleRolePanels } from './routes/role-panels';
@@ -153,6 +155,13 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (rolePanels) return handleRolePanels(request, env, rolePanels[1], fetcher);
       const brandKits = /^\/api\/guilds\/([^/]+)\/brand-kits$/.exec(pathname);
       if (brandKits) return handleBrandKits(request, env, brandKits[1], fetcher);
+
+      const bundleCollection = /^\/api\/guilds\/([^/]+)\/content-bundles$/.exec(pathname);
+      if (bundleCollection) return handleContentBundleCollection(request, env, bundleCollection[1], fetcher);
+      const bundleItem = /^\/api\/guilds\/([^/]+)\/content-bundles\/([^/]+)$/.exec(pathname);
+      if (bundleItem && request.method === 'DELETE') return handleDeleteContentBundle(request, env, bundleItem[1], bundleItem[2], fetcher);
+      const roleSync = /^\/api\/guilds\/([^/]+)\/network\/role-sync$/.exec(pathname);
+      if (roleSync) return handleNetworkRoleSync(request, env, roleSync[1], fetcher);
 
       const announcements = /^\/api\/guilds\/([^/]+)\/announcements$/.exec(pathname);
       if (announcements && ['GET', 'POST', 'PATCH'].includes(request.method)) {

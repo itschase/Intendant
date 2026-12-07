@@ -69,7 +69,10 @@ const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: strin
     { id: 'announcements', label: 'Announcements', icon: Speakerphone },
     { id: 'social', label: 'Social Alerts', icon: Broadcast },
   ] },
-  { label: 'Creators', items: [{ id: 'creator-hub', label: 'Creator Hub', icon: Broadcast }] },
+  { label: 'Creators', items: [
+    { id: 'creator-hub', label: 'Creator Hub', icon: Broadcast },
+    { id: 'content-bundles', label: 'Content Bundles', icon: MessageCode },
+  ] },
   { label: 'Community', items: [
     { id: 'roles', label: 'Roles & Permissions', icon: Shield },
     { id: 'role-panels', label: 'Role Panels', icon: Shield },

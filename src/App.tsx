@@ -101,6 +101,7 @@ const SECTION_LABELS: Record<NavTab, string> = {
   'networks': 'Networks',
   'role-panels': 'Role Panels',
   'brand-kits': 'Brand Kits',
+  'content-bundles': 'Content Bundles',
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
@@ -150,6 +151,7 @@ const SetupView = lazyDashboardRoute('Setup', async () =>
 const CreatorHubView = lazyDashboardRoute('Creator Hub', async () => (await import('@/components/CreatorHubView')).CreatorHubView);
 const NetworkConsoleView = lazyDashboardRoute('Networks', async () => (await import('@/components/NetworkConsoleView')).default);
 const RolePanelsView = lazyDashboardRoute('Role Panels', async () => (await import('@/components/RolePanelsView')).RolePanelsView);
+const ContentBundlesView = lazyDashboardRoute('Content Bundles', async () => (await import('@/components/ContentBundlesView')).ContentBundlesView);
 const BrandKitsView = lazyDashboardRoute('Brand Kits', async () => (await import('@/components/BrandKitsView')).BrandKitsView);
 const IssuesView = lazy(() => import('@/components/IssuesView'));
 const EmbedStudioView = lazy(() => import('@/components/EmbedStudioView').then(module => ({ default: module.EmbedStudioView })));
@@ -1807,6 +1809,9 @@ export default function App({
       return <RolePanelsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
     }
 
+    if (activeTab === 'content-bundles') {
+      return <ContentBundlesView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+    }
     if (activeTab === 'brand-kits') {
       return <BrandKitsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
     }

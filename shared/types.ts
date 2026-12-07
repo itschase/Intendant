@@ -51,7 +51,8 @@ export type NavTab =
   | 'creator-hub'
   | 'networks'
   | 'role-panels'
-  | 'brand-kits';
+  | 'brand-kits'
+  | 'content-bundles';
 
 export interface PermissionDiagnosticItem {
   key: string;
