@@ -6,12 +6,29 @@ Start with the [workflow parity checklist](workflow-parity-checklist.md), [opera
 | --- | --- |
 | Creators > Campaign Briefs | Save a dated two-link brief. Try to leave with an unsaved title, keep editing, save, reload, and use the saved brief. Review and queue its bundle, then adopt it in an empty Content Bundles editor. Nothing sends. |
 | Creators > Creator Hub | Pin a current post, adjust caption and order, then rotate the fixture feed. The pin stays first and the renderer shows at most three cards. |
-| Operations > Blueprints | Review a destination before saving. A portable Hub keeps the visible curated cards, not the active automatic connection, destinations, or permissions. |
+| Community > Member Perks | Preview a member claim card without its private reward link; confirm close, find it in Archive, and reopen with the original count and limit. |
+| Operations > Blueprints | Review a destination before saving. A portable Hub keeps the visible curated cards, not the active automatic connection, destinations, or permissions. For a Content Bundle, verify the exact links and primary link in the destination, then save separately without publishing. |
 | Messages > Embed Studio > Sent | Search the loaded list; show a missing old receipt distinctly from a failed lookup. Load a single historical Studio receipt by ID, and verify the same lookup link in Diagnostics. |
 | Community > Roles & Permissions | Compare a visible channel and manageable role with a restricted result. Unavailable evidence is not permission and the review does not mutate Discord. |
 | Messages > Announcements | In the offline Worker fixture, send the signed Goodbye/Welcome event sequence against distinct destinations. Verify the receipt for each and the duplicate no-op. Record live pilot delivery separately. |
 
-The browser fixture passed the full Campaign Briefs-to-Content Bundles handoff, including keeping edited text after cancelling a sidebar navigation. It also showed the review dialog at a 390 × 844 viewport without horizontal page overflow. No provider or Discord call was used to prove that workflow.
+The browser fixture passed the full Campaign Briefs-to-Content Bundles handoff, including keeping edited text after cancelling a sidebar navigation. It also showed the review dialog at a 390 × 844 viewport without horizontal page overflow. In the Member Perks fixture, the preview hid the private link, confirmation closed the perk, and reopening preserved its 25-claim limit. No provider or Discord call was used to prove these workflows.
+
+## Local feature commits
+
+| Lane | Branch | Tip |
+| --- | --- | --- |
+| Campaign Briefs | `feature/intendant-campaign-briefs` | `b3dc8dd` |
+| Delivery receipt search | `feature/intendant-delivery-search` | `c7c4233` |
+| Blueprint destination review | `feature/intendant-blueprint-review` | `4ac9a41` |
+| Creator Hub editorial controls | `feature/intendant-hub-editorial` | `fb4875d` |
+| Permission Review | `feature/intendant-permissions-review` | `1de564a` |
+| Destination lookup | `feature/intendant-destination-lookup` | `23270e0` |
+| Portable Content Bundles | `feature/intendant-portable-bundle` | `d3eb63a` |
+| Member Perks lifecycle | `feature/intendant-perks-lifecycle` | `e120792` |
+| Announcement delivery proof | `feature/intendant-announcement-release-proof` | `4e4cc1f` |
+
+Portable Content Bundles intentionally stacks on review checkpoint `76ce70b`. Other lanes start from `f440113`. Review the final integration branch for navigation wiring and cross-lane fixes.
 
 ## Ideas worth building next
 
