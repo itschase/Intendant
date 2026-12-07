@@ -4,7 +4,8 @@ import { CONTENT_BUNDLE_PLATFORM_LABELS, type ContentBundle, type ContentBundleD
 import type { CreatorHub } from '../../shared/creator-hub';
 import { BLUEPRINT_LIMIT, makeBrandBlueprint, makeBundleBlueprint, makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub,
   type PortableBlueprint } from '../../shared/portable-blueprints';
-import { applyBlueprint, loadBlueprintHub, loadBlueprintBundles, makeBlueprintPreview, type BlueprintReview } from '@/lib/blueprint-workspace';
+import { applyBlueprint, loadBlueprintHub, loadBlueprintBundles, makeBlueprintPreview } from '@/lib/blueprint-workspace';
+import { buildBlueprintReviewPlan, formatBlueprintReviewPlan, type BlueprintChange, type BlueprintReview } from '@/lib/blueprint-review-plan';
 import { loadBrandWorkspace } from '@/lib/brand-kits-workspace';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -29,7 +30,7 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
   const [kitId, setKitId] = useState('');
   const [blueprint, setBlueprint] = useState<PortableBlueprint>();
   const [input, setInput] = useState('');
-  const [preview, setPreview] = useState<BlueprintReview & { blueprint: PortableBlueprint }>();
+  const [preview, setPreview] = useState<BlueprintReview & { blueprint: PortableBlueprint; reviewedAt: string }>();
   const [exportError, setExportError] = useState('');
   const [importError, setImportError] = useState('');
   const [importResult, setImportResult] = useState('');
@@ -76,7 +77,7 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
     try {
       const candidate = parsePortableBlueprint(input);
       const result = await makeBlueprintPreview(guildId, isFixture, candidate);
-      setPreview({ blueprint: candidate, ...result });
+      setPreview({ blueprint: candidate, reviewedAt: new Date().toISOString(), ...result });
     } catch (error) { setImportError(errorMessage(error)); }
     finally { setBusy(false); }
   }
@@ -157,25 +158,14 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
             : <ul className="text-sm text-muted-foreground">{prepareBlueprintHub(preview.blueprint.data).sections.map((section, i) =>
             <li key={i}>{section.platform} · {section.handle} · {section.cards.length} posts</li>)}</ul>}
           <p role="status" className="text-sm text-muted-foreground">{preview.detail}</p>
-          <table className="w-full table-fixed text-left text-sm">
-            <caption className="sr-only">Destination changes</caption>
-            <thead className="text-xs text-muted-foreground"><tr>
-              <th scope="col" className="w-1/3 pb-1 font-medium">Setting</th>
-              <th scope="col" className="w-1/3 px-1 pb-1 font-medium">Current</th>
-              <th scope="col" className="w-1/3 px-1 pb-1 font-medium">After import</th>
-            </tr></thead>
-            <tbody>{preview.changes.map(change => <tr key={change.label} className="border-t border-border align-top">
-              <th scope="row" className="break-words py-1.5 pr-1 font-medium">{change.label}</th>
-              <td className="break-words p-1.5 text-muted-foreground">{change.now}</td>
-              <td className="break-words p-1.5">{change.after}</td>
-            </tr>)}</tbody>
-          </table>
+          <BlueprintChangeTable caption="Destination changes" changes={preview.changes} />
           <div className="space-y-1 text-sm">
             <p className="font-medium">Not copied</p>
             <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
               {preview.excluded.map(item => <li key={item}>{item}</li>)}
             </ul>
           </div>
+          <BlueprintReviewDetails preview={preview} destination={destination} />
           {preview.canApply && <Button type="button" disabled={busy} onClick={() => void apply()}>Apply to {destination}</Button>}
         </section>}
         {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
@@ -193,4 +183,49 @@ function BundleLinkReview({ bundle }: { bundle: ContentBundleDraft }) {
       <p className="break-all text-xs">{link.url}</p>
     </li>)}
   </ul>;
+}
+
+function BlueprintChangeTable({ caption, changes }: { caption: string; changes: BlueprintChange[] }) {
+  return <table className="w-full table-fixed text-left text-sm">
+    <caption className="sr-only">{caption}</caption>
+    <thead className="text-xs text-muted-foreground"><tr>
+      <th scope="col" className="w-1/3 pb-1 font-medium">Setting</th>
+      <th scope="col" className="w-1/3 px-1 pb-1 font-medium">Current</th>
+      <th scope="col" className="w-1/3 px-1 pb-1 font-medium">After import</th>
+    </tr></thead>
+    <tbody>{changes.map(change => <tr key={change.label} className="border-t border-border align-top">
+      <th scope="row" className="break-words py-1.5 pr-1 font-medium">{change.label}</th>
+      <td className="break-words p-1.5 text-muted-foreground">{change.now}</td>
+      <td className="break-words p-1.5">{change.after}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
+function BlueprintReviewDetails({
+  preview, destination,
+}: { preview: BlueprintReview & { blueprint: PortableBlueprint; reviewedAt: string }; destination: string }) {
+  const [notes, setNotes] = useState('');
+  const plan = buildBlueprintReviewPlan(preview, destination, preview.reviewedAt);
+  const report = formatBlueprintReviewPlan(plan, notes);
+  return <details className="rounded-md border border-border">
+    <summary className="cursor-pointer rounded-md px-3 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+      Review checklist and details
+    </summary>
+    <div className="space-y-3 px-3 pb-3">
+      {plan.fields.length > 0 && <BlueprintChangeTable caption="Fields in the new copy" changes={plan.fields} />}
+      <ul aria-label="Review checklist" className="list-disc space-y-1 pl-4 text-sm text-muted-foreground">
+        {plan.checklist.map(item => <li key={item}>{item}</li>)}
+      </ul>
+      <div className="space-y-1">
+        <Label htmlFor="blueprint-review-notes">Notes for reviewers (optional)</Label>
+        <Textarea id="blueprint-review-notes" aria-describedby="blueprint-note-help" rows={2} maxLength={600} value={notes}
+          onChange={event => setNotes(event.target.value)} />
+        <p id="blueprint-note-help" className="text-xs text-muted-foreground">Only included in the downloaded review. Leave out private details.</p>
+      </div>
+      <Button asChild variant="outline" size="sm">
+        <a download={'intendant-' + preview.blueprint.kind + '-review.txt'}
+          href={'data:text/plain;charset=utf-8,' + encodeURIComponent(report)}>Download review</a>
+      </Button>
+    </div>
+  </details>;
 }

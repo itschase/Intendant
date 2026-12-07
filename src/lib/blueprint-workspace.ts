@@ -4,6 +4,7 @@ import { makeBrandBlueprint, makeBundleBlueprint, prepareBlueprintHub, type Port
 import { loadBrandWorkspace, writeBrandAction } from './brand-kits-workspace';
 import { parseError } from './guild-read-retry';
 import { fixtureHubs, sampleHub } from './creator-hub-fixture';
+import type { BlueprintReview } from './blueprint-review-plan';
 import { readFixtureContentBundles, writeFixtureContentBundles } from './content-bundles-fixture';
 
 const hubPath = (guild: string) => '/api/guilds/' + encodeURIComponent(guild) + '/creator-hub';
@@ -24,11 +25,6 @@ export async function loadBlueprintBundles(guild: string, fixture: boolean): Pro
   const { bundles } = await response.json() as { bundles: ContentBundle[] };
   return bundles;
 }
-
-export type BlueprintChange = { label: string; now: string; after: string };
-export type BlueprintReview = {
-  canApply: boolean; detail: string; changes: BlueprintChange[]; excluded: string[];
-};
 
 function tally(count: number, noun: string) {
   return count.toString() + ' ' + noun + (count === 1 ? '' : 's');

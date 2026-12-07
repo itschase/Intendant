@@ -71,7 +71,7 @@ it('shows exact destination changes and blocks a stale preview on server switch'
   preview(source);
   expect(await screen.findByRole('heading', { name: 'Review for First Server' })).toBeInTheDocument();
   expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('No saved Hub');
-  expect(screen.getByRole('table')).toHaveTextContent('Source Creator');
+  expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('Source Creator');
   expect(screen.getByText('Discord channel assignments, messages, roles, and permissions')).toBeInTheDocument();
   rerender(<BlueprintsView guildId="second" guildName="Second Server" isFixture />);
   expect(screen.queryByRole('table')).toBeNull();
@@ -90,7 +90,7 @@ it('imports automatic Creator Hub profiles as links with visible card overrides 
   render(<BlueprintsView guildId="dest" guildName="Destination" csrfToken="fixture-csrf" />);
   preview(blueprint);
   expect(await screen.findByText(/Automatic refresh stays off/)).toBeInTheDocument();
-  expect(screen.getByRole('table')).toHaveTextContent('2 posts');
+  expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('2 posts');
   expect(fetcher).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Apply to Destination' }));
   expect(await screen.findByText('Creator Hub draft saved.')).toBeInTheDocument();
@@ -128,7 +128,7 @@ it('reviews a Content Bundle for a named destination, saves once, and opens it i
   preview(portableBundle);
   expect(await screen.findByText('Save a new Content Bundle. Nothing is posted to Discord.')).toBeInTheDocument();
   expect(screen.getByRole('list', { name: 'Bundle links' })).toHaveTextContent('TikTok: Clip (primary)');
-  expect(screen.getByRole('table')).toHaveTextContent('1 bundle');
+  expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('1 bundle');
   fireEvent.click(screen.getByRole('button', { name: 'Apply to Creator Community' }));
   expect(await screen.findByText('New Content Bundle saved.')).toBeInTheDocument();
   preview(portableBundle);
@@ -185,4 +185,58 @@ it('exports a saved Content Bundle from the existing Blueprints source selector'
   expect(screen.getByRole('link', { name: 'Download JSON' })).toHaveAttribute('download', 'intendant-content-bundle-v1.json');
   expect(fetcher.mock.calls).toHaveLength(1);
   expect(fetcher.mock.calls[0][0]).toBe('/api/guilds/source/content-bundles');
+});
+function readReviewDownload() {
+  const download = screen.getByRole('link', { name: 'Download review' });
+  const href = download.getAttribute('href') ?? '';
+  expect(href.startsWith('data:text/plain;charset=utf-8,')).toBe(true);
+  return decodeURIComponent(href.slice(href.indexOf(',') + 1));
+}
+
+it('downloads only the reviewed changes, checklist and optional notes without saving or exposing raw links', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ bundles: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="196725871564118823" guildName="Destination" csrfToken="fixture-csrf" />);
+  preview(portableBundle);
+  expect(await screen.findByText('Save a new Content Bundle. Nothing is posted to Discord.')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Review checklist and details'));
+  const fieldTable = screen.getByRole('table', { name: 'Fields in the new copy' });
+  expect(fieldTable).toHaveTextContent('Primary link');
+  expect(fieldTable).toHaveTextContent('TikTok: Clip');
+  expect(fieldTable).toHaveTextContent('Description');
+  expect(fieldTable).toHaveTextContent('Not created');
+  expect(screen.getByRole('list', { name: 'Review checklist' })).toHaveTextContent(/choose a channel before sending/);
+  fireEvent.change(screen.getByLabelText('Notes for reviewers (optional)'), { target: {
+    value: 'Have Cam review at https://example.com/private-notes for <#196725871564118823>.',
+  } });
+  expect(screen.getByRole('link', { name: 'Download review' })).toHaveAttribute('download', 'intendant-content-bundle-review.txt');
+  const report = readReviewDownload();
+  expect(report).toContain('Destination: Destination');
+  expect(report).toContain('Previewed: ');
+  expect(report).toContain('This file is not permission to import');
+  expect(report).toContain('Source bundle version and send history');
+  expect(report).toContain('After import: TikTok: Clip');
+  expect(report).toContain('Have Cam review at [link omitted] for [ID omitted].');
+  expect(report).not.toMatch(/fixture-csrf|https:|196725871564118823|intendant-blueprint/);
+  expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher.mock.calls[0][1].method).toBeUndefined();
+  fireEvent.change(screen.getByLabelText('Or paste JSON'), { target: { value: '' } });
+  expect(screen.queryByRole('link', { name: 'Download review' })).toBeNull();
+});
+
+it('exports a blocked plan as unchanged with a recovery checklist', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ canEdit: false, kits: [], placements: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="dest" guildName="Destination" />);
+  preview(brand);
+  expect(await screen.findByText('Only the server owner can create a Brand Kit.')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Review checklist and details'));
+  expect(screen.queryByRole('table', { name: 'Fields in the new copy' })).toBeNull();
+  const report = readReviewDownload();
+  expect(report).toContain('Status: Blocked');
+  expect(report).toContain('Only the server owner can create a Brand Kit.');
+  expect(report).toContain('After import: 0 kits');
+  expect(report).not.toContain('Assign the new kit');
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  expect(fetcher.mock.calls).toHaveLength(1);
 });
