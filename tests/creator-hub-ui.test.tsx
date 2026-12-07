@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CreatorHubView } from '../src/components/CreatorHubView';
 
@@ -97,7 +97,7 @@ it('pastes independent cover URLs and pairs a post thumbnail with its destinatio
   fireEvent.change(screen.getByLabelText('Content heading'), { target: { value: 'Featured uploads' } });
   fireEvent.change(screen.getAllByLabelText('Post thumbnail URL')[0], { target: { value: 'https://cdn.example.com/thumbnail.png' } });
   fireEvent.click(screen.getByText('Open content cards'));
-  const card = screen.getByRole('link', { name: 'Latest video' });
+  const card = within(screen.getByRole('region', { name: 'YouTube Recent uploads' })).getByRole('link', { name: 'Latest video' });
   expect(card).toHaveAttribute('href', 'https://example.com/post/1');
   expect(card.querySelector('img')).toHaveAttribute('alt', '');
   expect(card.querySelector('img')).toHaveAttribute('src', 'https://cdn.example.com/thumbnail.png');
