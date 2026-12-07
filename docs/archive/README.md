@@ -4,6 +4,8 @@ For the current state, start with [status](../status.md). These records preserve
 
 ## Release records
 
+- [Google AI Studio build and feature audit](releases/google-ai-build-audit-20261207.md)
+
 - [Operator release waves](releases/operator-release-waves.md)
 - [Community release checkpoint](releases/community-release-checkpoint.md) and [customization audit](releases/community-customization-audit.md) and [initial community release gates](releases/community-release-gates.md)
 - [Integration review](releases/integration-check-20261206.md), [Studio access](releases/integration-check-studio-access.md), and [artwork review](releases/integration-review-and-artwork.md)

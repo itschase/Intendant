@@ -664,9 +664,9 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
 
   it('delivers delayed Goodbye and ban-suppressed wakes via signed announcement_wake without cron or Discord churn', async () => {
     const active = { ...env, COMMUNITY_INGEST_ROOT: intakeRoot };
-    const signedWake = async (at: number, targetGuild = guild, rootSecret = intakeRoot, dispatcher = fetcher) => {
+    const signedWake = async (at: number, targetGuild = guild, rootSecret = intakeRoot, dispatcher = fetcher, observedAt = at) => {
       const key = await deriveCommunityGuildKey(rootSecret, targetGuild);
-      const signed = await signCommunityEvent({ version: 1, type: 'announcement_wake', guildId: targetGuild, observedAt: at }, key, at);
+      const signed = await signCommunityEvent({ version: 1, type: 'announcement_wake', guildId: targetGuild, observedAt }, key, at);
       const pending: Promise<unknown>[] = [];
       const response = await handleCommunityIngest(new Request('https://fixture.example/api/internal/community/events', {
         method: 'POST', ...signed,
@@ -685,6 +685,10 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       return fetcher(input, init);
     };
     expect(await signedWake(start, guild, intakeRoot, countingFetcher)).toEqual({ status: 204, scheduled: 0 });
+    expect(discordCalls).toBe(0);
+    // A fresh valid signature must not make an old wake eligible.
+    expect(await signedWake(start, guild, intakeRoot, countingFetcher, start - 86_400_000))
+      .toEqual({ status: 400, scheduled: 0 });
     expect(discordCalls).toBe(0);
 
     // Ordinary leave waits out the 30s departure correlation hold, then fires on signed announcement_wake.

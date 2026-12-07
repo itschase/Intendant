@@ -2,6 +2,12 @@
 
 Start with the [announcement delivery runbook](announcement-delivery.md) for current production status and activation. The managed-receiver examples below are historical and do not authorize another Cloudflare listener.
 
+### External announcement wake pilot
+
+Only an already-keyed guild in the companion’s explicit `INTENDANT_ANNOUNCEMENT_WAKE_GUILDS` list can emit delayed or resume wakes. This setting defaults to empty. It does not enable production announcements. The Worker still requires a fresh signed request, matching guild, enabled intake, configured external receiver, allowed dispatcher scope, and due work. Departures preserve their own 30-second correlation deadlines; the host batches by due slot, serializes sends and limits repeat resume triggers.
+
+The wake is best-effort, not durable retry or proof of a post. A restart or lost request can leave due work pending. Test the actual external receiver and recovery path before activation; do not restore the retired Cloudflare listener or reintroduce routine cron.
+
 ### Reaction Roles pilot gate
 
 The host may opt in a comma-separated subset of already keyed guilds via INTENDANT_REACTION_ROLE_GUILDS. This enables GUILD_MESSAGE_REACTIONS without requesting Message Content; the Worker separately needs COMMUNITY_REACTION_ROLES_ENABLED=true and guild intake opt-in. Sign and persist the normal reaction grant before checkpointing only for a configured guild. Do not store unconfigured reactions. Single removals and both bulk removal variants cancel pending grants without guessing individual actors or taking roles away. Before applying a grant the Worker rechecks the member, bot-authored message, live reaction, current rule and role safety. A definite 429 returns the item to the queue after the shared backoff; an ambiguous mutation is not replayed. Confirm custom/Unicode paths and the exact-member reaction cursor in an approved live test before enabling delivery.

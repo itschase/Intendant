@@ -14,6 +14,9 @@ it('validates explicitly scoped keys without network access', () => {
   };
   expect(readCommunityHostConfig(env).keys.get('100000000000000001')?.byteLength).toBe(32);
   expect(readCommunityHostConfig(env).intents).toBe(7);
+  expect(readCommunityHostConfig(env).announcementGuilds.size).toBe(0);
+  expect([...readCommunityHostConfig({ ...env, INTENDANT_ANNOUNCEMENT_WAKE_GUILDS: '100000000000000001' }).announcementGuilds]).toEqual(['100000000000000001']);
+  expect(() => readCommunityHostConfig({ ...env, INTENDANT_ANNOUNCEMENT_WAKE_GUILDS: '100000000000000002' })).toThrow(/scoped intake keys/);
   expect(readCommunityHostConfig({ ...env, INTENDANT_MESSAGE_STATS_GUILDS: '100000000000000001',
     INTENDANT_VOICE_STATS_GUILDS: '100000000000000001' }).intents).toBe(7 | (1 << 9) | (1 << 7));
   expect(readCommunityHostConfig({ ...env, INTENDANT_REACTION_ROLE_GUILDS: '100000000000000001' }).intents).toBe(7 | (1 << 10));
@@ -109,4 +112,37 @@ it('schedules 30s coalesced wakes for member_leave, fires resume wakes, and clea
   controller.abort();
   await vi.advanceTimersByTimeAsync(35_000);
   expect(wakes).toHaveLength(3);
+});
+
+it('keeps later departures pending independently across and within guilds', async () => {
+  vi.useFakeTimers();
+  const base = 1_800_000_000_000;
+  vi.setSystemTime(base);
+  const a = '100000000000000001', b = '100000000000000002', excluded = '100000000000000003';
+  const wakes: Array<[string, number]> = [];
+  const controller = new AbortController();
+  const coordinator = createHostAnnouncementCoordinator([a, b], async item => {
+    wakes.push([item.guildId, item.observedAt - base]);
+  }, controller.signal, () => Date.now());
+  const leave = (guildId: string, sequence: number) => coordinator.observeEvent({
+    version: 1, kind: 'member_leave', guildId, subjectId: '200000000000000001',
+    observedAt: Date.now(), sessionId: 'fixture-session', sequence, member: null,
+  });
+  leave(a, 1);
+  await vi.advanceTimersByTimeAsync(10_000);
+  leave(b, 2);
+  leave(excluded, 3);
+  await vi.advanceTimersByTimeAsync(5_000);
+  leave(a, 4);
+  await vi.advanceTimersByTimeAsync(15_100);
+  expect(wakes).toEqual([[a, 30_100]]);
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(wakes).toEqual([[a, 30_100], [b, 40_100]]);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(wakes).toEqual([[a, 30_100], [b, 40_100], [a, 45_100]]);
+  coordinator.wakeAfterResume();
+  coordinator.wakeAfterResume();
+  await coordinator.drainWakes();
+  expect(wakes.slice(3).map(([id]) => id)).toEqual([a, b]);
+  controller.abort();
 });
