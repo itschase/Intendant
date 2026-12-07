@@ -191,3 +191,40 @@ it('shows factual mixed feed health and checks again only by explicit action', a
   expect(await screen.findByText('Some feeds did not refresh. Their saved posts were kept.')).toBeVisible();
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it('reviews outgoing cards across profiles and jumps to the exact post editor without another request', async () => {
+  const duplicated = { title: 'Shared release', description: '', url: 'https://www.youtube.com/watch?v=editorial01', buttonLabel: 'Watch' };
+  const unique = { ...duplicated, title: 'Unique release', url: 'https://www.youtube.com/watch?v=editorial02' };
+  const account = { mode: 'automatic', platform: 'YouTube', accent: '#5865F2', subtitle: '' };
+  const hub = { title: 'Review workspace', sections: [
+    { ...account, profileUrl: 'https://www.youtube.com/@reviewFirst', handle: '@reviewFirst', cards: [duplicated, unique] },
+    { ...account, profileUrl: 'https://www.youtube.com/@reviewSecond', handle: '@reviewSecond', cards: [duplicated] },
+    { ...account, profileUrl: 'https://www.youtube.com/@clean', handle: '@clean', cards: [] },
+  ] };
+  const fetcher = vi.fn(async () => Response.json({ hub, version: 1, refresh: null }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  const summary = await screen.findByText('Review outgoing posts · 2 to check');
+  const review = within(summary.closest('details')!);
+  fireEvent.click(summary);
+  expect(review.getAllByText('Repeated post link')).toHaveLength(2);
+  expect(review.getByRole('heading', { name: 'YouTube · @clean' })).toBeVisible();
+  fireEvent.click(review.getByRole('button', { name: 'Needs review' }));
+  expect(review.queryByRole('heading', { name: 'YouTube · @clean' })).not.toBeInTheDocument();
+  fireEvent.click(review.getAllByRole('button', { name: 'Edit post Shared release' })[0]);
+  const first = within(screen.getByRole('group', { name: 'Account 1 settings' }));
+  expect(first.getByText('Curate posts').closest('details')).toHaveAttribute('open');
+  const cardEditor = first.getByRole('group', { name: 'Shared release' });
+  expect(cardEditor).toHaveFocus();
+  fireEvent.change(within(cardEditor).getByLabelText('Post 1 title override'), { target: { value: 'Edited release' } });
+  expect(review.getByRole('link', { name: 'Edited release' })).toBeVisible();
+  expect(review.getByText('Edited · Repeated post link')).toBeVisible();
+  fireEvent.click(within(cardEditor).getByRole('checkbox', { name: 'Hide this post' }));
+  expect(review.getByText('No repeated links or fully hidden accounts to review.')).toBeVisible();
+  fireEvent.click(review.getByRole('button', { name: 'Needs review' }));
+  expect(review.getByText('1 post shown · 1 hidden · 1 no longer shown since save')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove account 3' }));
+  expect(review.getByRole('heading', { name: 'Removed since save' })).toBeVisible();
+  expect(review.getByText('YouTube · @clean')).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
