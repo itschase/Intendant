@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { NetworkChange, NetworkWorkspace } from '../../shared/network-console';
+import type { GuildSummary } from '../../shared/types';
+import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
@@ -7,9 +9,17 @@ import { Skeleton } from './ui/skeleton';
 import { Switch } from './ui/switch';
 import NetworkRoleSync from './NetworkRoleSync';
 
-type Props = { guildId: string; csrfToken: string | null; fixture?: boolean };
+type ManagedServer = Pick<GuildSummary, 'id' | 'name' | 'authorityReason' | 'installationStatus'>;
+type Change = NetworkChange | { action: 'connect'; peerGuildId: string };
+type Props = {
+  guildId: string;
+  csrfToken: string | null;
+  fixture?: boolean;
+  managedGuilds: readonly ManagedServer[];
+  onOpenPeer?: (guildId: string) => void;
+};
 
-function NetworkConsole({ guildId, csrfToken, fixture }: Props) {
+function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer }: Props) {
   const endpoint = `/api/guilds/${encodeURIComponent(guildId)}/network`;
   const [workspace, setWorkspace] = useState<NetworkWorkspace | null>(() => fixture ? {
     ownedName: 'Community network',
@@ -41,7 +51,7 @@ function NetworkConsole({ guildId, csrfToken, fixture }: Props) {
     return () => request.abort();
   }, [endpoint, fixture, retry]);
 
-  async function apply(input: NetworkChange) {
+  async function apply(input: Change) {
     if (fixture || working || !csrfToken) return;
     setWorking(true);
     setError('');
@@ -54,7 +64,7 @@ function NetworkConsole({ guildId, csrfToken, fixture }: Props) {
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not update your network.');
       setWorkspace(result);
-      if (input.action === 'invite') setTarget('');
+      if (input.action === 'invite' || input.action === 'connect') setTarget('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update your network.');
     } finally {
@@ -62,11 +72,20 @@ function NetworkConsole({ guildId, csrfToken, fixture }: Props) {
     }
   }
 
-  const form = (event: FormEvent<HTMLFormElement>, change: NetworkChange) => {
+  const form = (event: FormEvent<HTMLFormElement>, change: Change) => {
     event.preventDefault();
     void apply(change);
   };
   const blocked = fixture || working || !csrfToken;
+  const names = new Map(managedGuilds.map(server => [server.id, server]));
+  const ownsSource = names.get(guildId)?.authorityReason === 'owner';
+  const alreadyLinked = new Set(workspace?.links.map(link => link.ownerGuildId === guildId ? link.peerGuildId : link.ownerGuildId));
+  const otherManaged = managedGuilds.filter(server => server.id !== guildId && ['owner', 'administrator', 'manage_guild'].includes(server.authorityReason));
+  const candidates = otherManaged.filter(server => server.installationStatus === 'installed' && !alreadyLinked.has(server.id))
+    .sort((a,b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+  const choices = candidates.map(server => ({ id: server.id, name: server.name, detail: server.authorityReason === 'owner' ? 'Owner' : 'Owner approval required' }));
+  const selected = candidates.find(server => server.id === target);
+  const direct = ownsSource && selected?.authorityReason === 'owner';
   const activeLinks = workspace?.links.filter((link) => link.state === 'active') ?? [];
   return <div className="space-y-6" aria-busy={working || (!fixture && !workspace && !error)}>
     <header><h1 className="text-2xl font-semibold tracking-tight">Server Network</h1>
@@ -87,12 +106,21 @@ function NetworkConsole({ guildId, csrfToken, fixture }: Props) {
             <Button type="submit" disabled={blocked || !name.trim() || workspace.ownedName === name.trim()}>{workspace.ownedName ? 'Save name' : 'Create network'}</Button>
           </div>
         </form>
-        {workspace.ownedName && <form className="space-y-2" onSubmit={(event) => form(event, { action: 'invite', peerGuildId: target.trim() })}>
-          <Label htmlFor="network-peer">Peer server ID</Label>
-          <div className="flex flex-wrap items-center gap-2">
-            <Input id="network-peer" className="w-full max-w-xs" inputMode="numeric" autoComplete="off" maxLength={20} required pattern="[0-9]{17,20}" value={target} onChange={(event) => setTarget(event.target.value)} />
-            <Button type="submit" variant="outline" disabled={blocked || !target.trim() || target === guildId}>Request connection</Button>
-          </div>
+        {workspace.ownedName && <form className="space-y-2" onSubmit={event => {
+          event.preventDefault();
+          if (selected) void apply({ action: direct ? 'connect' : 'invite', peerGuildId: selected.id });
+        }}>
+          <DiscordChannelPicker kind="server" label="Server to connect" className="max-w-md"
+            choices={choices} value={selected?.id ?? ''} onChange={setTarget} disabled={working} />
+          {selected && <p className="text-sm text-muted-foreground">{direct
+            ? 'You own both servers. Connect them now without switching servers.'
+            : 'This sends a request for the other server owner to approve.'}</p>}
+          {!choices.length && <p className="text-sm text-muted-foreground">{!otherManaged.length
+            ? 'No other servers you manage are available.'
+            : otherManaged.some(server => server.installationStatus !== 'installed' && !alreadyLinked.has(server.id))
+              ? 'Intendant must be installed and verified on another server before you can connect it.'
+              : 'Your other installed servers already have a connection or a pending request.'}</p>}
+          <Button type="submit" variant="outline" disabled={blocked || !selected}>{direct ? 'Connect servers' : 'Request connection'}</Button>
         </form>}
       </section>
       <section className="space-y-3">
@@ -106,7 +134,8 @@ function NetworkConsole({ guildId, csrfToken, fixture }: Props) {
           const id = `directory-${direction}-${otherGuildId}`;
           return <article key={id} className="space-y-3 rounded-xl border p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <div><h3 className="font-medium">{outbound ? 'Peer server' : link.networkName}</h3><p className="text-sm text-muted-foreground">Server {otherGuildId}</p></div>
+              <div><h3 className="font-medium">{names.get(otherGuildId)?.name ?? (outbound ? 'Peer server' : link.networkName)}</h3>
+                {!names.has(otherGuildId) && <p className="text-sm text-muted-foreground">Server {otherGuildId}</p>}</div>
               <p className="text-sm text-muted-foreground">{link.state === 'pending' ? (outbound ? 'Awaiting peer approval' : 'Incoming request') : link.state === 'active' ? 'Connected' : 'Paused'}</p>
             </div>
             {link.state === 'active' && <div className="flex flex-wrap items-center gap-2">
@@ -115,7 +144,9 @@ function NetworkConsole({ guildId, csrfToken, fixture }: Props) {
               <span className="text-xs text-muted-foreground">{link.mutualDirectory ? 'Visible to opted-in peers' : link.ownDirectory ? 'Awaiting other owner' : 'Private'}</span>
             </div>}
             <div className="flex flex-wrap gap-2">
-              {link.state === 'pending' && !outbound && <Button disabled={blocked} onClick={() => void apply({ ...details, action: 'accept' })}>Accept</Button>}
+              {link.state === 'pending' && !outbound && <Button disabled={blocked} onClick={() => void apply({ ...details, action: 'accept' })}>Approve connection</Button>}
+              {link.state === 'pending' && outbound && names.get(otherGuildId)?.authorityReason === 'owner' && onOpenPeer &&
+                <Button variant="outline" onClick={() => onOpenPeer(otherGuildId)}>Open peer network to approve</Button>}
               {link.state === 'active' && <Button variant="outline" disabled={blocked} onClick={() => void apply({ ...details, action: 'pause' })}>Pause</Button>}
               {link.state === 'paused' && outbound && <Button variant="outline" disabled={blocked} onClick={() => void apply({ ...details, action: 'resume' })}>Request resumption</Button>}
               <Button variant="outline" disabled={blocked} onClick={() => void apply({ ...details, action: 'disconnect' })}>

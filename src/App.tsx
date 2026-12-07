@@ -1813,7 +1813,8 @@ export default function App({
     }
 
     if (activeTab === 'networks') {
-      return <NetworkConsoleView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+      return <NetworkConsoleView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture}
+        managedGuilds={guilds} onOpenPeer={guildId => requestStudioNavigation({ kind: 'guild', guildId })} />;
     }
 
     if (activeTab === 'role-panels') {
