@@ -73,6 +73,7 @@ export function MultiServerPublishView({ guilds, isFixture, onLoadDestinations, 
   const [completed, setCompleted] = useState<TargetResult[][]>([]);
   const [running, setRunning] = useState(false);
   const reviewTrigger = useRef<HTMLButtonElement>(null);
+  const messageField = useRef<HTMLTextAreaElement>(null);
   const active = useRef(true);
   const runningRef = useRef(false);
   const loadingRef = useRef(new Set<string>());
@@ -173,7 +174,7 @@ export function MultiServerPublishView({ guilds, isFixture, onLoadDestinations, 
         <CardHeader><CardTitle>Message</CardTitle></CardHeader>
         <CardContent className="space-y-2">
           <Label htmlFor="multi-server-message">Discord message</Label>
-          <Textarea id="multi-server-message" rows={5} value={message} maxLength={DISCORD_LIMITS.CONTENT_MAX}
+          <Textarea ref={messageField} id="multi-server-message" rows={5} value={message} maxLength={DISCORD_LIMITS.CONTENT_MAX}
             disabled={running} onChange={event => setMessage(event.target.value)} />
           <p className="text-xs text-muted-foreground">{/\{\{\s*[a-zA-Z0-9_.]+\s*\}\}/.test(message)
             ? 'Remove template variables before publishing to multiple servers.' : 'Mentions won’t send notifications.'}</p>
@@ -226,10 +227,14 @@ export function MultiServerPublishView({ guilds, isFixture, onLoadDestinations, 
       </Card>}
       <AlertDialog open={review !== null} onOpenChange={open => { if (!open && !runningRef.current) setReview(null); }}>
         <AlertDialogContent className="max-h-[90dvh] overflow-y-auto" onEscapeKeyDown={event => { if (runningRef.current) event.preventDefault(); }}
-          onCloseAutoFocus={event => { event.preventDefault(); reviewTrigger.current?.focus(); }}>
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            if (reviewTrigger.current && !reviewTrigger.current.disabled) reviewTrigger.current.focus();
+            else messageField.current?.focus();
+          }}>
           <AlertDialogHeader>
             <AlertDialogTitle>Publish to {review?.results.length ?? 0} servers?</AlertDialogTitle>
-            <AlertDialogDescription>{isFixture ? 'No live Discord sends.' : 'Intendant will send to each destination once. Failed or uncertain sends are not retried.'}</AlertDialogDescription>
+            <AlertDialogDescription>{isFixture ? 'No live Discord sends.' : 'Keep this page open until results appear. Intendant attempts each destination once and does not retry failed or uncertain sends.'}</AlertDialogDescription>
           </AlertDialogHeader>
           {review && <>
             <div className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-3 text-sm">{review.message}</div>

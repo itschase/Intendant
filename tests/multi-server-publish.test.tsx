@@ -93,3 +93,18 @@ it('blocks destinations returned for the wrong guild and cancels a valid review 
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   expect(publish).not.toHaveBeenCalled();
 });
+
+
+it('does not begin another destination after the publishing view closes', async () => {
+  let finish!: (result: Result) => void;
+  const publish = vi.fn((): Promise<Result> => new Promise(resolve => { finish = resolve; }));
+  const { unmount } = render(<MultiServerPublishView guilds={guilds} isFixture onLoadDestinations={async guildId => workspace(guildId)} onPublish={publish} />);
+  await selectTargets();
+  fireEvent.change(screen.getByLabelText('Discord message'), { target: { value: 'Stop after closing the view' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review destinations' }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Publish messages' }));
+  expect(publish).toHaveBeenCalledTimes(1);
+  unmount();
+  await act(async () => finish({ ok: true, publication: publication(guilds[0].id, channels[0]) }));
+  expect(publish).toHaveBeenCalledTimes(1);
+});
