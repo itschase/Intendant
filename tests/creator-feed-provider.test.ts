@@ -140,7 +140,7 @@ describe('Twitch and Kick Creator Hub sources', () => {
       posts: [{ title: 'Live archive', url: 'https://www.twitch.tv/videos/123456', imageUrl: 'https://static-cdn.jtvnw.net/video-640x360.jpg', publishedAt: '2026-12-02T14:00:00.000Z' }],
     });
     expect(fetcher.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual(['/oauth2/token', '/helix/users', '/helix/videos']);
-    expect(fetcher.mock.calls.every(([, opts]) => opts?.redirect === 'error')).toBe(true);
+    expect(fetcher.mock.calls.every(([, opts]) => opts?.redirect === 'manual')).toBe(true);
     expect(fetcher.mock.calls[0][1]?.body).toBeInstanceOf(URLSearchParams);
     expect(JSON.stringify(result)).not.toContain('fixture-token');
   });

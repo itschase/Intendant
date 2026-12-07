@@ -51,7 +51,7 @@ async function reactionRead(env: Env, fetcher: FetchLike, channel: string, messa
   if (!isConfiguredValue(env.DISCORD_BOT_TOKEN) || !isValidSnowflake(channel) || !isValidSnowflake(message)) return null;
   try {
     const result = await fetcher('https://discord.com/api/v10/channels/' + channel + '/messages/' + message + suffix, {
-      headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, redirect: 'error', signal: AbortSignal.timeout(4000),
+      headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, redirect: 'manual', signal: AbortSignal.timeout(4000),
     });
     return result.ok ? await result.json() as unknown : null;
   } catch { return null; }

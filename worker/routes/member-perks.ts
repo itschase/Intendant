@@ -11,7 +11,7 @@ async function perkRoleOptions(env: Env, guildId: string, fetcher: FetchLike): P
   if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return null;
   try {
     const response = await fetcher(`https://discord.com/api/v10/guilds/${guildId}/roles`, {
-      headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, redirect: 'error', signal: AbortSignal.timeout(3500),
+      headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, redirect: 'manual', signal: AbortSignal.timeout(3500),
     });
     if (!response.ok) return null;
     const roles: unknown = await response.json();

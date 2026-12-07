@@ -65,7 +65,9 @@ type InstallationProof =
 async function checkNetworkInstallation(env: Env, guildId: string, fetcher: FetchLike): Promise<InstallationProof> {
   if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return { kind: 'unavailable' };
   const headers = { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN };
-  const noRedirect: FetchLike = (url, options) => fetcher(url, { ...options, redirect: 'error' });
+  // Older Workers compatibility dates reject the error mode before sending.
+  // Manual never follows a redirect; the non-OK response fails verification below.
+  const noRedirect: FetchLike = (url, options) => fetcher(url, { ...options, redirect: 'manual' });
   try {
     const response = await fetchDiscordReadWithRetry('https://discord.com/api/v10/guilds/' + guildId, headers, noRedirect, 3500);
     if (!response.ok) {

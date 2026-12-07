@@ -57,7 +57,7 @@ async function roleChoices(env: Env, guildId: string, ownerId: string, fetcher: 
   try {
     const response = await fetcher('https://discord.com/api/v10/guilds/' + guildId, {
       headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN },
-      redirect: 'error', signal: AbortSignal.timeout(4000),
+      redirect: 'manual', signal: AbortSignal.timeout(4000),
     });
     if (!response.ok) return null;
     const guild = await response.json() as DiscordGuild;
@@ -106,7 +106,7 @@ async function sync(env: Env, guildId: string, userId: string, input: Extract<Ne
   try {
     const [sourceGuild, source, target, targetMember] = await Promise.all([
       fetcher('https://discord.com/api/v10/guilds/' + row.source_guild_id, {
-        headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, signal: AbortSignal.timeout(4000), redirect: 'error',
+        headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, signal: AbortSignal.timeout(4000), redirect: 'manual',
       }).then((response) => response.ok ? (response.json() as Promise<DiscordGuild>) : null).catch(() => null),
       fetchDiscordGuildMemberById(env, row.source_guild_id, input.memberId, fetcher),
       fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher),
@@ -134,7 +134,7 @@ async function sync(env: Env, guildId: string, userId: string, input: Extract<Ne
 
     outcome = 'uncertain';
     const response = await fetcher(`https://discord.com/api/v10/guilds/${guildId}/members/${input.memberId}/roles/${row.target_role_id}`, {
-      method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(4000),
+      method: 'PUT', redirect: 'manual', signal: AbortSignal.timeout(4000),
       headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN, 'X-Audit-Log-Reason': 'Intendant Network Role Sync' },
     });
     if (response.status === 204) outcome = 'applied';
