@@ -2840,6 +2840,76 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     });
   });
 
+
+  it('sends standalone Studio drafts with immutable receipts and no saved templates', async () => {
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const alice = await signInUser('code-user-a');
+    const bob = await signInUser('code-user-b');
+    const channelId = ALDER_ID.slice(0, 15) + '901';
+    const url = 'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + '/embeds/publish';
+    const post = (data: unknown, actor = alice, csrfToken = actor.csrfToken) => handler.fetch(new Request(url, {
+      method: 'POST',
+      headers: { Cookie: actor.sessionCookie, Origin: new URL(url).origin,
+        'X-CSRF-Token': csrfToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }), env);
+    const classic = {
+      draft: { content: 'Hello {{server.name}}', embeds: [], componentsV2: [], linkButtons: [], attachments: [] },
+      messageMode: 'classic', channelId, senderMode: 'bot', idempotencyKey: 'compose-test',
+      isTest: true, allowedRoleIds: ['111111111111111111'],
+    };
+    expect((await post(null)).status).toBe(400);
+    expect((await post(classic, bob)).status).toBe(403);
+    expect((await post(classic, alice, 'invalid-csrf')).status).toBe(403);
+    expect((await post({ ...classic, idempotencyKey: undefined })).status).toBe(400);
+    expect((await post({ ...classic, templateId: 'fake' })).status).toBe(400);
+    expect((await post({ ...classic, threadId: 'invalid-thread' })).status).toBe(400);
+    const foreignChannel = BIRCH_ID.slice(0, 15) + '901';
+    expect((await post({ ...classic, channelId: foreignChannel })).status).toBe(403);
+    const broadMentions = await post({ ...classic, allowedRoleIds: [ALDER_ID] });
+    expect(broadMentions.status).toBe(400);
+    expect(await broadMentions.json()).toMatchObject({ code: 'UNSAFE_MENTIONS_BLOCKED' });
+    const malformed = await post({ ...classic, draft: { ...classic.draft, embeds: [null] } });
+    expect(malformed.status).toBe(400);
+    expect(channelMessagePostCount).toBe(0);
+
+    const sent = await post(classic);
+    expect(sent.status).toBe(200);
+    const { publication } = await sent.json() as { publication: { id: string } };
+    expect(publication).toMatchObject({
+      templateId: expect.stringMatching(/^compose_/), isTest: true, channelId,
+      revisionVersion: 0, status: 'sent', discordMessageUrl: expect.stringContaining('/' + channelId + '/'),
+    });
+    expect(lastPostedChannelMessageBody).toMatchObject({
+      content: expect.stringMatching(/^Hello Alder/), allowed_mentions: { parse: [], roles: [] },
+    });
+    const replay = await post({ ...classic, draft: { ...classic.draft, content: 'Changed locally' } });
+    expect(await replay.json()).toMatchObject({ ok: true, deduplicated: true, publication: { id: publication.id } });
+    expect(channelMessagePostCount).toBe(1);
+
+    expect(await db.prepare('SELECT COUNT(*) AS total FROM embed_templates').first()).toEqual({ total: 0 });
+    expect(await db.prepare('SELECT COUNT(*) AS total FROM embed_template_revisions').first()).toEqual({ total: 0 });
+    expect(await db.prepare('SELECT payload_snapshot_json FROM embed_publications WHERE id = ?')
+      .bind(publication.id).first('payload_snapshot_json')).toContain('Hello Alder');
+
+    channelMessageStatusOverride = 500;
+    const v2 = {
+      ...classic, idempotencyKey: 'compose-v2', isTest: false, messageMode: 'components_v2',
+      draft: { ...classic.draft, content: '', componentsV2: [{ id: 'v2', type: 'text_display', content: 'Component message' }] },
+    };
+    const uncertain = await post(v2);
+    expect(uncertain.status).toBe(502);
+    expect(await uncertain.json()).toMatchObject({ publication: { status: 'ambiguous', messageMode: 'components_v2' } });
+    expect(lastPostedChannelMessageBody).toMatchObject({
+      flags: 32768, components: [{ type: 10, content: 'Component message' }],
+    });
+    channelMessageStatusOverride = null;
+    const blocked = await post({ ...v2, reconcileAction: 'retry_after_reconcile' });
+    expect(blocked.status).toBe(409);
+    expect(await blocked.json()).toMatchObject({ code: 'DELIVERY_RECONCILIATION_REQUIRED' });
+    expect(channelMessagePostCount).toBe(2);
+  });
+
   it('supports Embed Studio CRUD, portable exports, managed & verified webhooks without token leaks, Classic/V2 edit protection, and botProfile verification', async () => {
     const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
     const alice = await signInUser('code-user-a');
