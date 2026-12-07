@@ -228,8 +228,8 @@ function BriefsWorkspace(scope: Props) {
       </Card>
     </div>}
     <Dialog open={preview} onOpenChange={setPreview}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Review campaign draft</DialogTitle>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        <DialogHeader className="pr-8"><DialogTitle>Review campaign draft</DialogTitle>
           <DialogDescription>Only the title, message copy and content links go to Content Bundles.</DialogDescription>
         </DialogHeader>
         {parsed && <div className="min-w-0 space-y-2">
