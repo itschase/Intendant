@@ -1,6 +1,7 @@
 import { buildDashboardPath } from '@/lib/routing';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { RolePanelRehearsal } from './RolePanelRehearsal';
+import { RolePanelPublicationReview } from './RolePanelPublicationReview';
 import { useEffect, useState } from 'react';
 import { parseRolePanelSettings, type RolePanel, type RolePanelSettings } from '../../shared/role-panels';
 import type { AutoRoleOption } from './AutoRolesCard';
@@ -217,12 +218,12 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
           <div className="flex flex-wrap gap-2">
             {!selected?.messageId && <Button variant={selected ? 'outline' : 'default'} disabled={!canSave}
               onClick={() => void persist('save')}>Save draft</Button>}
-            {selected && <Button disabled={!canSave || !inventory?.canReadAuditLog} onClick={() => void persist('publish')}>
-              {selected.messageId ? selected.enabled ? 'Update message' : 'Enable panel' : 'Post to Discord'}</Button>}
+            <RolePanelPublicationReview draft={draft} inventory={inventory} saved={!!selected}
+              message={selected?.messageId ? selected.enabled ? 'update' : 'enable' : 'new'}
+              editable={editable} busy={busy} fixture={fixture} onPublish={() => void persist('publish')} />
             {selected?.enabled && <Button variant="outline" disabled={busy || !editable}
               onClick={() => void persist('disable')}>Disable panel</Button>}
           </div>
-          {inventory && !inventory.canReadAuditLog && <p className="text-sm text-muted-foreground">Intendant needs View Audit Log to publish a role panel.</p>}
         </CardContent>
       </Card>
     </div>}

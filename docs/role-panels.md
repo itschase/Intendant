@@ -12,6 +12,10 @@ The server owner can save a draft, pick a Discord text or announcement channel, 
 
 In **Message preview**, try the draft’s buttons or dropdown before posting. Use **Set example member** to test the required role and whether each role is absent, held with a verified grant from this panel, or held without a verified panel grant. The preview describes roles the selection would add, remove or preserve, or why it would be blocked. The draft can be rehearsed without a channel. It uses the current role inventory and example holdings only; the actual interaction still rechecks the current member, channel, hierarchy and Discord audit log. The rehearsal makes no Discord or storage changes.
 
+## Review before publishing
+
+Use **Review publication** to check the exact draft and target channel before posting, updating, or enabling a panel. The review separates missing settings or permissions from unavailable Discord verification and points back to the setting to change. It does not refresh access, post a message, or grant roles. The Worker rechecks Discord interaction setup and current access on confirmation; for an update it also verifies the existing message.
+
 ## Safety and limits
 
 - Only ordinary non-managed roles are offered. Intendant rechecks role hierarchy, permissions, panel revision, message, guild, member, and prerequisite immediately before handling selections. It uses individual role operations, not a full member role overwrite.
