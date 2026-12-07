@@ -779,7 +779,11 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       await Promise.all(pending);
       return response;
     }, clock);
-    const coordinator = createHostAnnouncementCoordinator([guild], signedTransport, controller.signal, clock);
+    const requestedWakeTimes: number[] = [];
+    const coordinator = createHostAnnouncementCoordinator([guild], (wake, signal) => {
+      requestedWakeTimes.push(wake.observedAt);
+      return signedTransport(wake, signal);
+    }, controller.signal, clock);
     const signedHostMemberEvent = async (event: CommunityEvent) => {
       await signedTransport(event, controller.signal);
       coordinator.observeEvent(event);
@@ -805,11 +809,15 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       vi.setSystemTime(start);
       coordinator.observeEvent(leave); // same accepted-event callback as the host
       vi.advanceTimersByTime(departureCorrelationMs - 1);
+      // Flush the coordinator's own queue before checking for a too-early wake.
+      await Promise.resolve();
+      expect(requestedWakeTimes).toEqual([]);
       expect(inbound).toHaveLength(1);
       vi.advanceTimersByTime(101);
       at = Date.now();
       vi.useRealTimers();
       await coordinator.drainWakes();
+      expect(requestedWakeTimes).toEqual([start + departureCorrelationMs + 100]);
 
       expect(inbound).toEqual([
         { status: 204, scheduled: 0, at: start },
