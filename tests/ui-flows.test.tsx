@@ -1472,7 +1472,7 @@ describe('Intendant UI flows and state isolation', () => {
     const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Embed Studio$/i }));
     expect(await screen.findByRole('heading', { name: 'Embed Studio' })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole('button', { name: 'Templates', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Templates$/ }));
     expect(await screen.findByText('Server Announcement')).toBeInTheDocument();
     expect(screen.getByText('Weekly Ops Briefing (Components V2)')).toBeInTheDocument();
 
