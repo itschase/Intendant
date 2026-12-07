@@ -5,8 +5,8 @@ const correlationMarginMs = 100;
 
 // D1 owns the deadlines; this only wakes the scoped dispatcher soon after
 // each deadline. Coalesce near-simultaneous departures into one timer slot.
-export function createDepartureWakeScheduler(dispatch: () => void, signal?: AbortSignal) {
-  const deadlines = new Set<number>();
+export function createDepartureWakeScheduler(dispatch: (guildIds: ReadonlySet<string>) => void, signal?: AbortSignal) {
+  const deadlines = new Map<number, Set<string>>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let armedFor: number | undefined;
 
@@ -20,17 +20,19 @@ export function createDepartureWakeScheduler(dispatch: () => void, signal?: Abor
 
   function arm() {
     if (signal?.aborted || deadlines.size === 0) return;
-    const earliest = Math.min(...deadlines);
+    const earliest = Math.min(...deadlines.keys());
     if (armedFor === earliest) return;
     if (timer !== undefined) clearTimeout(timer);
     armedFor = earliest;
     timer = setTimeout(() => {
       const now = Date.now();
-      let ready = false;
-      for (const deadline of deadlines) {
+      const ready = new Set<string>();
+      let due = false;
+      for (const [deadline, guildIds] of deadlines) {
         if (deadline <= now) {
           deadlines.delete(deadline);
-          ready = true;
+          due = true;
+          for (const guildId of guildIds) ready.add(guildId);
         }
       }
       timer = undefined;
@@ -40,18 +42,21 @@ export function createDepartureWakeScheduler(dispatch: () => void, signal?: Abor
         return;
       }
       arm();
-      if (ready) dispatch();
+      if (due) dispatch(ready);
     }, Math.max(0, earliest - Date.now()));
   }
 
-  return (observedAt: number) => {
+  return (observedAt: number, guildId?: string) => {
     if (signal?.aborted) return;
     const now = Date.now();
     // The gateway stamps events locally. Ignore a non-finite or future stamp
     // for wake timing; it is not a reason to keep an unbounded timer window.
     const stamp = Number.isFinite(observedAt) ? Math.min(observedAt, now) : now;
     const due = Math.max(now, stamp + departureCorrelationMs) + correlationMarginMs;
-    deadlines.add(Math.ceil(due / wakeBucketMs) * wakeBucketMs);
+    const bucket = Math.ceil(due / wakeBucketMs) * wakeBucketMs;
+    const guildIds = deadlines.get(bucket) ?? new Set<string>();
+    if (guildId) guildIds.add(guildId);
+    deadlines.set(bucket, guildIds);
     arm();
   };
 }

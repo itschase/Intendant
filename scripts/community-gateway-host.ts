@@ -41,41 +41,48 @@ export function createHostAnnouncementCoordinator(
   signal: AbortSignal,
   now = Date.now,
 ) {
-  const scopedGuilds = [...guildIds];
+  const scopedGuilds = new Set(guildIds);
   const pendingGuilds = new Set<string>();
-  const inflight = new Set<Promise<void>>();
+  let inflight: Promise<void> | undefined;
+  let nextResumeWakeAt = 0;
+
+  function flush() {
+    if (signal.aborted || inflight || !pendingGuilds.size) return;
+    inflight = Promise.resolve().then(async () => {
+      while (!signal.aborted && pendingGuilds.size) {
+        const guildId = pendingGuilds.values().next().value!;
+        pendingGuilds.delete(guildId);
+        try {
+          await deliverWake({ version: 1, type: 'announcement_wake', guildId, observedAt: now() }, signal);
+        } catch {
+          // A wake is best-effort. The persisted event remains the source of truth.
+          if (!signal.aborted) console.error(JSON.stringify({ kind: 'announcement_wake_failed', guildId }));
+        }
+      }
+    }).finally(() => { inflight = undefined; flush(); });
+  }
 
   const triggerWakes = (targets: Iterable<string>) => {
     if (signal.aborted) return;
-    for (const guildId of targets) pendingGuilds.add(guildId);
-    for (const guildId of pendingGuilds) {
-      pendingGuilds.delete(guildId);
-      const task = deliverWake({ version: 1, type: 'announcement_wake', guildId, observedAt: now() }, signal)
-        .catch(() => {})
-        .finally(() => { inflight.delete(task); });
-      inflight.add(task);
-    }
+    for (const guildId of targets) if (scopedGuilds.has(guildId)) pendingGuilds.add(guildId);
+    flush();
   };
-
-  const departureGuilds = new Set<string>();
-  const scheduleDeparture = createDepartureWakeScheduler(() => {
-    const ready = [...departureGuilds];
-    departureGuilds.clear();
-    triggerWakes(ready);
-  }, signal);
+  const scheduleDeparture = createDepartureWakeScheduler(triggerWakes, signal);
 
   return {
     observeEvent(event: CommunityEvent) {
-      if (event.kind === 'member_leave' && !signal.aborted) {
-        departureGuilds.add(event.guildId);
-        scheduleDeparture(event.observedAt);
+      if (event.kind === 'member_leave' && !signal.aborted && scopedGuilds.has(event.guildId)) {
+        scheduleDeparture(event.observedAt, event.guildId);
       }
     },
     wakeAfterResume() {
+      const at = now();
+      if (signal.aborted || at < nextResumeWakeAt) return;
+      nextResumeWakeAt = at + 30_000;
       triggerWakes(scopedGuilds);
     },
     async drainWakes() {
-      await Promise.allSettled([...inflight]);
+      while (inflight) await inflight;
     },
   };
 }
@@ -95,9 +102,11 @@ export function readCommunityHostConfig(env: HostsEnv) {
   }
   const messageStats = statsScope(env.INTENDANT_MESSAGE_STATS_GUILDS ?? '');
   const voiceStats = statsScope(env.INTENDANT_VOICE_STATS_GUILDS ?? '');
+  const announcementGuilds = new Set((env.INTENDANT_ANNOUNCEMENT_WAKE_GUILDS ?? '').split(/[,\s]+/).filter(Boolean));
+  if ([...announcementGuilds].some(id => !keys.has(id))) throw new Error('Announcement wake guilds must also have scoped intake keys.');
   const reactionGuilds = new Set((env.INTENDANT_REACTION_ROLE_GUILDS ?? '').split(/[,\s]+/).filter(Boolean));
   if ([...reactionGuilds].some(id => !keys.has(id))) throw new Error('Reaction Role guilds must also have scoped intake keys.');
-  return { endpoint: url.href, storage: resolve(storage), keys, messageStats, voiceStats, reactionGuilds,
+  return { endpoint: url.href, storage: resolve(storage), keys, messageStats, voiceStats, reactionGuilds, announcementGuilds,
     intents: baseIntents | (messageStats.size ? guildMessagesIntent : 0) | (voiceStats.size ? guildVoiceStatesIntent : 0) |
       (reactionGuilds.size ? guildReactionsIntent : 0) };
 }
@@ -174,7 +183,7 @@ async function main() {
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
   const state = await openSingleHostState(config.storage, config.intents);
   const deliver = createCommunityIntakeDelivery(config.endpoint, config.keys);
-  const announcements = createHostAnnouncementCoordinator(config.keys.keys(), deliver, controller.signal);
+  const announcements = createHostAnnouncementCoordinator(config.announcementGuilds, deliver, controller.signal);
   const activity = [
     ...(config.messageStats.size ? [createGatewayMessageMinutes(config.messageStats)] : []),
     ...(config.voiceStats.size ? [createGatewayVoiceMinutes(config.voiceStats)] : []),

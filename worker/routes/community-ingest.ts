@@ -128,7 +128,7 @@ export async function handleCommunityIngest(
   }
   if (event && typeof event === 'object' && 'type' in event && event.type === 'announcement_wake') {
     if (!isAnnouncementWakeEnvelope(event) || event.guildId !== guild ||
-        event.observedAt > now + clockWindow || event.observedAt <= now - retention) {
+        Math.abs(event.observedAt - now) > clockWindow) {
       return new Response(null, { status: 400 });
     }
     if (

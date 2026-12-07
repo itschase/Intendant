@@ -195,11 +195,21 @@ export default function App({
 
   const [session, setSession] = useState<SessionResponse | null>(null);
   const statsClient = useMemo(
-    () => adapter.getStatsClient?.() ?? createCommunityStatsClient(() => session?.csrfToken ?? null),
+    () => {
+      if (adapter.mode === 'live') return createCommunityStatsClient(() => session?.csrfToken ?? null);
+      const client = adapter.getStatsClient?.();
+      if (!client) throw new Error('Fixture adapter must supply the statistics client.');
+      return client;
+    },
     [adapter, session?.csrfToken],
   );
   const moderationClient = useMemo(
-    () => adapter.getModerationClient?.() ?? createModerationClient(() => session?.csrfToken ?? null),
+    () => {
+      if (adapter.mode === 'live') return createModerationClient(() => session?.csrfToken ?? null);
+      const client = adapter.getModerationClient?.();
+      if (!client) throw new Error('Fixture adapter must supply the moderation client.');
+      return client;
+    },
     [adapter, session?.csrfToken],
   );
   const [serverLookupError, setServerLookupError] = useState<string | null>(null);

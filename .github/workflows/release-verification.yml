@@ -26,6 +26,9 @@ jobs:
         run: node --test scripts/check-cloudflare-quota.test.mjs scripts/check-dashboard-budget.test.mjs
       - name: Lint application and Worker
         run: npm run lint -- --max-warnings=0
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
+      - name: Test application and Worker
+        run: npm test
+      - name: Typecheck and build the deployable Worker and dashboard
+        run: npm run build
+      - name: Build the external Gateway companion without starting it
+        run: npm run build:community-gateway
