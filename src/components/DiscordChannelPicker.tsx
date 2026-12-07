@@ -30,6 +30,12 @@ export function DiscordChannelPicker({ id, label, hideLabel, className, choices,
   const [cursor, setCursor] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
+  const [container, setContainer] = useState<HTMLElement>();
+  function changeOpen(next: boolean) {
+    if (next) setContainer(button.current?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? undefined);
+    else { setQuery(''); setCursor(0); }
+    setOpen(next);
+  }
   const current = choices.find(choice => choice.id === value);
   const filter = query.trim().replace(/^#/, '').toLowerCase();
   const visible = choices.filter(choice => choice.name.toLowerCase().includes(filter));
@@ -38,7 +44,7 @@ export function DiscordChannelPicker({ id, label, hideLabel, className, choices,
   function choose(choice: DiscordChannelChoice | undefined) {
     if (!choice || choice.disabled || disabled) return;
     onChange(choice.id);
-    setOpen(false);
+    changeOpen(false);
   }
 
   function move(event: KeyboardEvent) {
@@ -52,11 +58,11 @@ export function DiscordChannelPicker({ id, label, hideLabel, className, choices,
 
   return <div className={cn('min-w-0 space-y-1.5', className)}>
     {!hideLabel && <Label htmlFor={trigger}>{label}</Label>}
-    <Popover open={open && !disabled} onOpenChange={(next) => { setOpen(next); if (!next) { setQuery(''); setCursor(0); } }}>
+    <Popover open={open && !disabled} onOpenChange={changeOpen}>
       <PopoverTrigger asChild>
         <Button ref={button} type="button" id={trigger} aria-label={label} role="combobox" aria-expanded={open && !disabled} aria-haspopup="dialog" variant="outline"
           disabled={disabled || !choices.length} className="w-full min-w-0 justify-between font-normal"
-          onKeyDown={(event) => { if (['ArrowDown', 'Enter', ' '].includes(event.key)) { event.preventDefault(); setOpen(true); } }}>
+          onKeyDown={(event) => { if (['ArrowDown', 'Enter', ' '].includes(event.key)) { event.preventDefault(); changeOpen(true); } }}>
           <span className="flex min-w-0 items-center gap-1.5 truncate">
             {current && <IconHash size={14} aria-hidden="true" />}
             <span className="truncate">{current ? current.name + (current.detail ? ' (' + current.detail + ')' : '') : (value ? unavailableLabel : undefined) ?? placeholder ?? 'Choose a channel'}</span>
@@ -64,7 +70,7 @@ export function DiscordChannelPicker({ id, label, hideLabel, className, choices,
           <IconChevronDown size={14} aria-hidden="true" className="shrink-0 opacity-60" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent container={button.current?.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? undefined} aria-label={label} align="start" className="w-(--radix-popover-trigger-width) min-w-48 gap-2 rounded-xl p-2"
+      <PopoverContent container={container} aria-label={label} align="start" className="w-(--radix-popover-trigger-width) min-w-48 gap-2 rounded-xl p-2"
         onOpenAutoFocus={(event) => { if (search.current) { event.preventDefault(); search.current.focus(); } }}>
         <Input ref={search} type="search" value={query} placeholder="Search channels" aria-label="Search channels"
           aria-controls={listId} aria-activedescendant={activeIndex < 0 ? undefined : listId + '-' + activeIndex}
