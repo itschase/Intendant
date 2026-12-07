@@ -19,4 +19,8 @@ Welcome, Boost, and Ban are event-driven when enabled and eligible; they should 
 2. Verify the Worker is allowed to dispatch for that server and each enabled event has its intended destination. Ban destinations must stay private. Prove recovery of delayed Goodbye and distinguish definite rate limits from uncertain sends. Do not add back the outbound Cloudflare Gateway or the retired minute trigger.
 3. When expressly approved for a live pilot, test an actual join, leave, boost and ban in the approved guild. Record the elapsed time and one Discord receipt for each eligible event; verify a ban does not also produce an ordinary Goodbye. Confirm no cross-server posts. If anything fails, stop the pilot and diagnose the specific step before expanding.
 
+### Offline release check
+
+Run `npm test -- tests/member-announcement-delivery.test.ts tests/community-gateway-host.test.ts --hookTimeout=45000`. The signed-host fixture sends Goodbye and Welcome to **different** configured destinations, using the real intake signing adapter and departure scheduler with local D1 and mocked Discord. It confirms no Discord calls during the Goodbye hold, the exact message IDs returned by mocked Discord, and no duplicate post from a repeated wake or join event. This does not connect a Gateway, test a deployed configuration, or activate announcements.
+
 Use the [event intake contract](community-events.md), [Gateway implementation notes](community-gateway-readiness.md), and [Cloudflare usage gate](cloudflare-usage-release-gate.md). For editing settings and artwork, see [Announcements and Banner Studio](announcement-banner-studio.md).
