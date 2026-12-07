@@ -2906,9 +2906,10 @@ function EmbedStudioBody({
                 <CardTitle className="text-[17px] font-semibold">
                   Schedule publication
                 </CardTitle>
-                <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>
+                {activeTemplate && <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>}
               </CardHeader>
               <CardContent className="space-y-3">
+                {activeTemplate && <>
                 <div className="space-y-1.5">
                   <Label htmlFor="schedule-revision-select">Scheduled revision</Label>
                   <Select value={scheduleRevisionChoice} onValueChange={onScheduleRevisionChange} disabled={!availableScheduleRevisions.length || mutating}>
@@ -2983,6 +2984,7 @@ function EmbedStudioBody({
                   <CalendarTime className="size-3.5" aria-hidden="true" />
                   <span>Review schedule</span>
                 </Button>
+                </>}
 
                 {workspace.scheduledJobs.length > 0 ? (
                   <div className="space-y-2 pt-2">

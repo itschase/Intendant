@@ -138,3 +138,23 @@ it('applies the pinned brand to an unsent fixture message without publishing or 
     localStorage.removeItem(storageKey);
   }
 });
+
+it('sends only the active Components V2 format and suppresses role pings in test sends', async () => {
+  const { publish } = await open();
+  fireEvent.change(content(), { target: { value: 'Convert this message' } });
+  await pick('Discord message mode', 'Components V2');
+  await pick('Channel', '#general');
+  const role = screen.getAllByRole('checkbox', { name: /^@/ })[0];
+  expect(role).toBeDefined();
+  fireEvent.click(role);
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send test' })));
+  expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    channelId, senderMode: 'bot', messageMode: 'components_v2', isTest: true, allowedRoleIds: [],
+    draft: expect.objectContaining({
+      content: '', embeds: [], linkButtons: [],
+      componentsV2: [expect.objectContaining({ type: 'text_display', content: 'Convert this message' })],
+    }),
+  }));
+  expect(screen.getByText('Fixture send recorded.')).toBeInTheDocument();
+});
+
