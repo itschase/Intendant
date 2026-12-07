@@ -2,7 +2,7 @@ import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
-  createCreatorHubDraft, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
+  createCreatorHubDraft, creatorSectionHeading, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
   MAX_CREATOR_SECTIONS, moveCreatorItem, validateCreatorHub,
   type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
@@ -97,14 +97,15 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
     return () => controller.abort();
   }, [base, isFixture, showPublish]);
 
-  const preview = useMemo(() => {
-    if (!hub?.sections.length) return null;
-    try {
-      return validateAndRenderEmbedDraft({
-        messageMode: 'components_v2', draft: createCreatorHubDraft(validateCreatorHub(hub)), variables: {}, mediaAssets: [],
-      });
-    } catch { return null; }
+  const cleanHub = useMemo(() => {
+    try { return hub && validateCreatorHub(hub); } catch { return null; }
   }, [hub]);
+  const preview = useMemo(() => {
+    if (!cleanHub?.sections.length) return null;
+    return validateAndRenderEmbedDraft({
+      messageMode: 'components_v2', draft: createCreatorHubDraft(cleanHub), variables: {}, mediaAssets: [],
+    });
+  }, [cleanHub]);
 
   function draftChange(update: (current: CreatorHub) => CreatorHub) {
     setStatus('');
@@ -267,14 +268,33 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
     {hub && <div className="grid items-start gap-5 xl:grid-cols-2">
       <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
         <h2 className="text-base font-semibold">Discord preview</h2>
+        {cleanHub?.sections.some(section => section.cards.some(card => card.imageUrl)) &&
+          <details className="rounded-md border px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium">Open content cards</summary>
+            <div className="mt-3 space-y-4">
+              {cleanHub.sections.filter(section => section.cards.some(card => card.imageUrl)).map((section, index) =>
+                <section key={index} aria-label={section.platform + ' ' + creatorSectionHeading(section)} className="space-y-2">
+                  <h3 className="text-sm font-semibold">{section.platform} {'\u00b7'} {creatorSectionHeading(section)}</h3>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {section.cards.map((card, cardIndex) => <a key={cardIndex} href={card.url} target="_blank" rel="noreferrer" className="overflow-hidden rounded-md border bg-muted/40 hover:bg-muted">
+                      {card.imageUrl && <img src={card.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer"
+                        onError={event => { event.currentTarget.hidden = true; }} className="aspect-video w-full object-cover" />}
+                      <span className="block p-2 text-sm font-medium">{card.title}</span>
+                    </a>)}
+                  </div>
+                </section>)}
+            </div>
+          </details>}
         {preview ? <EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
           onPreviewWidthChange={setPreviewWidth} /> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
       </div>
       <fieldset disabled={busy} className="order-2 min-w-0 space-y-4 xl:order-1">
         <legend className="sr-only">Creator Hub settings</legend>
         <Field label="Hub title" value={hub.title} onChange={(title) => draftChange((current) => ({ ...current, title }))} max={80} />
+        <Field label="Hub cover image URL" placeholder="https://..." value={hub.coverUrl ?? ''} max={500}
+          onChange={(coverUrl) => draftChange((current) => ({ ...current, coverUrl }))} />
         <BrandKitApplyButton guildId={guildId} surface="creator-hub" target="main" isFixture={isFixture} disabled={busy || !hub.sections.length}
-          onApply={(style) => draftChange((current) => ({ ...current, sections: current.sections.map(section => ({ ...section, accent: style.colors.accent })) }))} />
+          onApply={(style) => draftChange((current) => ({ ...current, coverUrl: style.assets.cover ?? current.coverUrl, sections: current.sections.map(section => ({ ...section, accent: style.colors.accent })) }))} />
         <div className="space-y-3 rounded-lg border bg-card p-4">
           <h2 className="text-base font-semibold">Add a social profile</h2>
           <Field label="Social profile URL" value={sourceUrl} placeholder="https://www.youtube.com/@creator" max={500} onChange={setSourceUrl} />
@@ -309,6 +329,21 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
             <Field label="Profile link (optional)" value={section.profileUrl} max={500} onChange={(profileUrl) => updateSection(index, (current) => ({ ...current, profileUrl }))} />
           </div>}
           <Field label="Accent color" value={section.accent} max={7} onChange={(accent) => updateSection(index, (current) => ({ ...current, accent }))} />
+          <details className="rounded-md border px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium">Customize {section.platform || 'account'}</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Field label="Account cover image URL" placeholder="https://..." value={section.coverUrl ?? ''} max={500} onChange={(coverUrl) => updateSection(index, current => ({ ...current, coverUrl }))} />
+              <Field label="Display title override" value={section.titleOverride ?? ''} max={80} onChange={(titleOverride) => updateSection(index, current => ({ ...current, titleOverride }))} />
+              <Field label="Content heading" value={section.contentHeading ?? ''} placeholder={creatorSectionHeading(section)} max={60} onChange={(contentHeading) => updateSection(index, current => ({ ...current, contentHeading }))} />
+              <label className="grid gap-1.5 text-sm font-medium">Post layout
+                <select value={section.layout ?? 'rows'} onChange={event => { const layout = event.target.value === 'compact' ? 'compact' : 'rows'; updateSection(index, current => ({ ...current, layout })); }}
+                  className="h-9 rounded-md border border-input bg-background px-3 text-sm">
+                  <option value="rows">Inline cards when they fit</option>
+                  <option value="compact">Compact gallery</option>
+                </select>
+              </label>
+            </div>
+          </details>
           <Field label="Account caption (optional)" value={section.subtitle} max={120} onChange={(subtitle) => updateSection(index, (current) => ({ ...current, subtitle }))} />
           {section.mode === 'automatic' ? <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New uploads replace older ones automatically.</p> : !section.mode && <div className="space-y-2">
             {section.cards.map((card, cardIndex) => <div key={cardIndex} className="space-y-3 rounded-md border bg-background p-3">
@@ -321,6 +356,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Post title" value={card.title} max={80} onChange={(title) => updateCard(index, cardIndex, { title })} />
                 <Field label="Post link" value={card.url} max={500} onChange={(url) => updateCard(index, cardIndex, { url })} />
+                <Field label="Post thumbnail URL" value={card.imageUrl ?? ''} max={500} onChange={(imageUrl) => updateCard(index, cardIndex, { imageUrl })} />
                 <Field label="Post caption (optional)" value={card.description} max={140} onChange={(description) => updateCard(index, cardIndex, { description })} />
                 <Field label="Link button label" value={card.buttonLabel} max={24} onChange={(buttonLabel) => updateCard(index, cardIndex, { buttonLabel })} />
               </div>

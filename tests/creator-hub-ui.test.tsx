@@ -86,3 +86,23 @@ it('starts with a URL and saves an automatic profile without manual post entry',
   expect(screen.getByRole('heading', { name: 'Daily updates on' })).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('pastes independent cover URLs and pairs a post thumbnail with its destination without visible alt text', async () => {
+  const fixtureGuild = '523456789012345678';
+  render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Hub cover image URL' }), { target: { value: 'https://cdn.example.com/hub.png' } });
+  const customize = screen.getByText('Customize YouTube');
+  fireEvent.click(customize);
+  fireEvent.change(screen.getByLabelText('Account cover image URL'), { target: { value: 'https://cdn.example.com/account.png' } });
+  fireEvent.change(screen.getByLabelText('Content heading'), { target: { value: 'Featured uploads' } });
+  fireEvent.change(screen.getAllByLabelText('Post thumbnail URL')[0], { target: { value: 'https://cdn.example.com/thumbnail.png' } });
+  fireEvent.click(screen.getByText('Open content cards'));
+  const card = screen.getByRole('link', { name: 'Latest video' });
+  expect(card).toHaveAttribute('href', 'https://example.com/post/1');
+  expect(card.querySelector('img')).toHaveAttribute('alt', '');
+  expect(card.querySelector('img')).toHaveAttribute('src', 'https://cdn.example.com/thumbnail.png');
+  expect(document.querySelector('img[src="https://cdn.example.com/hub.png"]')).not.toBeNull();
+  expect(document.querySelector('img[src="https://cdn.example.com/account.png"]')).not.toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Fixture saved locally.')).toBeVisible();
+});

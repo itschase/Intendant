@@ -50,9 +50,36 @@ describe('creator hub Discord presentation', () => {
     expect(preview.errors).toEqual([]);
     expect(draft.componentsV2).toHaveLength(4);
     expect(draft.componentsV2[0]).toMatchObject({ blocks: [
+      { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('Recent uploads')] },
+      { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('YouTube post 1')] },
+      { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('YouTube post 2')] },
       { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('YouTube post 3')] },
-      { type: 'media_gallery', items: [{}, {}, {}] }, { type: 'action_row', buttons: [{ label: 'Profile' }] },
     ] });
+  });
+
+  it('preserves independent covers and never emits media descriptions even as it packs four full accounts', () => {
+    const hub = hubFixture();
+    hub.coverUrl = 'https://cdn.example.com/main.jpg';
+    hub.sections = hub.sections.map((section, i) => ({
+      ...section, coverUrl: 'https://cdn.example.com/cover-' + i + '.jpg', titleOverride: 'Account ' + i,
+      contentHeading: 'Featured', avatarUrl: 'https://cdn.example.com/avatar.jpg',
+      cards: section.cards.map(card => ({ ...card, imageUrl: 'https://cdn.example.com/post.jpg' })),
+    }));
+    const clean = validateCreatorHub(hub);
+    expect(clean).toMatchObject({ coverUrl: hub.coverUrl, sections: hub.sections.map(section => ({
+      coverUrl: section.coverUrl, titleOverride: section.titleOverride, contentHeading: section.contentHeading,
+    })) });
+    expect(validateCreatorHub(clean)).toEqual(clean);
+    const draft = createCreatorHubDraft(clean);
+    expect(draft.componentsV2[0]).toMatchObject({ id: 'hub-cover', items: [{ url: hub.coverUrl }] });
+    expect(draft.componentsV2.map(block => block.type)).toEqual(['media_gallery', 'container', 'container', 'container', 'container']);
+    const preview = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+    expect(preview.errors).toEqual([]);
+    const payload = JSON.stringify(preview.discordPayload);
+    expect(payload).toContain('Featured');
+    expect(payload).toContain('https://cdn.example.com/cover-3.jpg');
+    expect(payload).not.toContain('"description":');
+    expect(() => validateCreatorHub({ ...hub, coverUrl: 'http://example.org/a.png' })).toThrow(/HTTPS/);
   });
 
   it('rejects impossible counts, unsafe links, and empty handles before storage', () => {

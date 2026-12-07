@@ -14,6 +14,10 @@ export interface CreatorSection {
   mode?: 'automatic' | 'links';
   displayName?: string;
   avatarUrl?: string;
+  coverUrl?: string;
+  titleOverride?: string;
+  contentHeading?: string;
+  layout?: 'rows' | 'compact';
   platform: string;
   handle: string;
   profileUrl: string;
@@ -23,6 +27,7 @@ export interface CreatorSection {
 }
 export interface CreatorHub {
   title: string;
+  coverUrl?: string;
   sections: CreatorSection[];
 }
 export interface CreatorHubRefreshState {
@@ -81,6 +86,7 @@ function safeLink(value: unknown, label: string, required = true): string {
 export function validateCreatorHub(raw: unknown): CreatorHub {
   const hub = record(raw);
   const title = line(hub.title, 80, 'Hub title');
+  const coverUrl = safeLink(hub.coverUrl ?? '', 'Hub cover image', false);
   if (!Array.isArray(hub.sections) || hub.sections.length > MAX_CREATOR_SECTIONS) {
     throw new Error(`Add at most ${MAX_CREATOR_SECTIONS} social accounts.`);
   }
@@ -100,7 +106,15 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
     if (mode && (!source || (mode === 'automatic' && !source.automatic))) throw new Error(label + ' needs a supported profile URL.');
     const displayName = section.displayName === undefined ? '' : line(section.displayName, 80, label + ' display name', false);
     const avatarUrl = section.avatarUrl === undefined ? '' : safeLink(section.avatarUrl, label + ' avatar', false);
+    const sectionCoverUrl = safeLink(section.coverUrl ?? '', label + ' cover image', false);
+    const titleOverride = line(section.titleOverride ?? '', 80, label + ' custom title', false);
+    const contentHeading = line(section.contentHeading ?? '', 60, label + ' content heading', false);
+    const layout = section.layout === 'rows' || section.layout === 'compact' ? section.layout : undefined;
     return {
+      ...(sectionCoverUrl && { coverUrl: sectionCoverUrl }),
+      ...(titleOverride && { titleOverride }),
+      ...(contentHeading && { contentHeading }),
+      ...(layout && { layout }),
       ...(mode && { mode }),
       ...(displayName && { displayName }),
       ...(avatarUrl && { avatarUrl }),
@@ -122,46 +136,86 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
       }),
     };
   });
-  return { title, sections };
+  return { title, ...(coverUrl && { coverUrl }), sections };
 }
 
 const literal = (text: string) => text.replace(/[\\*_~`|<>]/g, '\\$&').replace(/\{\{/g, '\uFF5B\uFF5B');
 
-/** Render the saved snapshot without doing any provider lookup. */
+export function creatorSectionHeading(section: CreatorSection): string {
+  if (section.contentHeading) return section.contentHeading;
+  switch (section.platform.toLowerCase()) {
+    case 'youtube': return 'Recent uploads';
+    case 'twitch': return 'Recent broadcasts';
+    case 'kick': return 'Recent streams';
+    case 'tiktok': return 'Recent videos';
+    default: return 'Recent posts';
+  }
+}
+
+const postLink = (card: CreatorCard) =>
+  '[' + literal(card.title).replaceAll('[', '\\[').replaceAll(']', '\\]') + '](<' + card.url + '>)';
+
+const gallery = (id: string, urls: string[]): ComponentsV2Block =>
+  ({ id, type: 'media_gallery', items: urls.map((url, index) => ({ id: id + '-image-' + index, url })) });
+
+/** Render the saved snapshot without looking up any provider. Under the Discord component budget,
+ * dense hubs use paired numbered links and an ordered gallery rather than dropping any media. */
 export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
-  return {
-    content: '',
-    attachments: [],
-    embeds: [],
-    linkButtons: [],
-    componentsV2: [
-      ...hub.sections.map((section, i): ComponentsV2Block => {
-        const id = `hub-${i}`;
-        const isAutomatic = section.mode === 'automatic';
-        const images = isAutomatic ? section.cards.filter(card => !!card.imageUrl) : [];
-        const buttons = (!isAutomatic ? section.cards : []).map((card, c) => ({ id: `${id}-link-${c}`, label: `${c + 1}. ${card.buttonLabel}`, url: card.url }));
-        if (section.profileUrl) buttons.unshift({ id: `${id}-profile`, label: 'Profile', url: section.profileUrl });
-        const sectionTitle = `${i === 0 ? `# ${literal(hub.title)}\n` : ''}## ${literal(section.platform)} \u00b7 ${literal(section.handle)}${section.displayName && section.displayName !== section.handle ? `\n${literal(section.displayName)}` : ''}${section.subtitle ? `\n${literal(section.subtitle)}` : ''}`;
-        const recentLinks = isAutomatic ? section.cards.map(card =>
-          '[' + literal(card.title).replaceAll('[', '\\[').replaceAll(']', '\\]') + '](<' + card.url + '>)').join('\n') : '';
-        const headingText = recentLinks ? sectionTitle + '\n\n' + recentLinks : sectionTitle;
-        return {
-          id,
-          type: 'container',
-          accentColorHex: section.accent,
-          blocks: [
-            isAutomatic && section.avatarUrl
-              ? { id: id + '-heading', type: 'section', texts: [headingText], accessory: { type: 'thumbnail', url: section.avatarUrl } }
-              : { id: id + '-heading', type: 'text_display', content: headingText },
-            ...(!isAutomatic ? section.cards : []).map((card, c): ComponentsV2Block => ({
-              id: `${id}-post-${c}`, type: 'text_display',
-              content: `**${c + 1}. ${literal(card.title)}**${card.description ? `\n${literal(card.description)}` : ''}`,
-            })),
-            ...(images.length ? [{ id: id + '-media', type: 'media_gallery' as const, items: images.map((card, c) => ({ id: id + '-image-' + c, url: card.imageUrl!, description: card.title })) }] : []),
-            ...(buttons.length > 0 ? [{ id: `${id}-buttons`, type: 'action_row' as const, buttons }] : []),
-          ],
-        };
-      }),
-    ],
+  const useLegacy = !hub.coverUrl && hub.sections.every(section =>
+    !section.mode && !section.coverUrl && !section.titleOverride && !section.contentHeading && !section.layout &&
+    section.cards.every(card => !card.imageUrl));
+  const top: ComponentsV2Block[] = hub.coverUrl ? [gallery('hub-cover', [hub.coverUrl])] : [];
+  const compactCost = (section: CreatorSection) => {
+    const images = section.cards.filter(card => card.imageUrl).length;
+    return 2 + (section.coverUrl ? 2 : 0) + (images ? 1 + images : 0);
   };
+  let room = 40 - (hub.coverUrl ? 2 : 0) - hub.sections.reduce((total, section) => total + compactCost(section), 0);
+  const sections = hub.sections.map((section, i): ComponentsV2Block => {
+    const id = 'hub-' + i;
+    const prefix = i === 0 ? '# ' + literal(hub.title) + '\n' : '';
+    const identity = literal(section.platform) + ' \u00b7 ' + literal(section.handle);
+    const name = section.titleOverride || section.displayName;
+    const heading = prefix + '## ' + (section.titleOverride ? literal(section.titleOverride) + '\n' + identity : identity) +
+      (name && !section.titleOverride && name !== section.handle ? '\n' + literal(name) : '') +
+      (section.subtitle ? '\n' + literal(section.subtitle) : '');
+    const base = { id, type: 'container' as const, accentColorHex: section.accent };
+    if (useLegacy) {
+      const buttons = section.cards.map((card, c) => ({ id: id + '-link-' + c, label: (c + 1) + '. ' + card.buttonLabel, url: card.url }));
+      if (section.profileUrl) buttons.unshift({ id: id + '-profile', label: 'Profile', url: section.profileUrl });
+      return { ...base, blocks: [
+        { id: id + '-heading', type: 'text_display', content: heading },
+        ...section.cards.map((card, c): ComponentsV2Block => ({
+          id: id + '-post-' + c, type: 'text_display',
+          content: '**' + (c + 1) + '. ' + literal(card.title) + '**' + (card.description ? '\n' + literal(card.description) : ''),
+        })),
+        ...(buttons.length ? [{ id: id + '-buttons', type: 'action_row' as const, buttons }] : []),
+      ] };
+    }
+    const links = section.cards.map((card, index) => (index + 1) + '. ' + postLink(card) +
+      (card.description ? '\n' + literal(card.description) : ''));
+    const images = section.cards.flatMap(card => card.imageUrl ? [card.imageUrl] : []);
+    const rowCost = section.cards.reduce((count, card) => count + (card.imageUrl ? 3 : 1), 0);
+    const rowExtra = rowCost - (images.length ? 1 + images.length : 0);
+    const rows = section.layout !== 'compact' && section.cards.length > 0 && room >= rowExtra;
+    if (rows) room -= rowExtra;
+    const avatar = !!section.avatarUrl && room >= 2;
+    if (avatar) room -= 2;
+    const header = heading + (section.profileUrl ? '\n[Profile](<' + section.profileUrl + '>)' : '') +
+      (links.length ? '\n\n### ' + literal(creatorSectionHeading(section)) : '') +
+      (!rows && links.length ? '\n' + links.join('\n') : '');
+    const blocks: ComponentsV2Block[] = [
+      ...(section.coverUrl ? [gallery(id + '-cover', [section.coverUrl])] : []),
+      avatar ? { id: id + '-heading', type: 'section', texts: [header], accessory: { type: 'thumbnail', url: section.avatarUrl! } }
+        : { id: id + '-heading', type: 'text_display', content: header },
+    ];
+    if (rows) section.cards.forEach((card, index) => {
+      const postId = id + '-post-' + index;
+      blocks.push(card.imageUrl
+        ? { id: postId, type: 'section', texts: [links[index]], accessory: { type: 'thumbnail', url: card.imageUrl } }
+        : { id: postId, type: 'text_display', content: links[index] });
+    });
+    else if (images.length) blocks.push(gallery(id + '-media', images));
+    return { ...base, blocks };
+  });
+  return { content: '', attachments: [], embeds: [], linkButtons: [], componentsV2: [...top, ...sections] };
 }
