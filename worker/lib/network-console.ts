@@ -47,7 +47,7 @@ export async function loadNetworkWorkspace(db: D1Database, guildId: string): Pro
     group.members.push({ guildId: row.peer_guild_id, label: row.directory_label });
     groups.set(row.owner_guild_id, group);
   }
-  return { ownedName: (network.results[0]?.name as string | undefined) ?? null, links, directories: [...groups.values()] };
+  return { ownedName: (network.results[0] as { name?: string } | undefined)?.name ?? null, links, directories: [...groups.values()] };
 }
 
 export async function applyNetworkChange(

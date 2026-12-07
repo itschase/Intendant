@@ -50,7 +50,7 @@ async function readNetworkChange(request: Request, guildId: string): Promise<Net
       bytes.set(value, length);
       length += value.length;
     }
-    return parseNetworkChange(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length))), guildId) ?? invalid();
+    return parseNetworkChange(JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes.subarray(0, length))), guildId) ?? invalid();
   } catch {
     return invalid();
   } finally {

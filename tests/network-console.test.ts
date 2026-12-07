@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { URL } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { applyNetworkChange, loadNetworkWorkspace } from '../worker/lib/network-console';
@@ -65,7 +66,7 @@ it('keeps private defaults, limits changes to each side, and hides peers after c
 it('blocks a live administrator from reading owner settings and blocks foreign origins before authorization', async () => {
   const env = { DB: db } as Env;
   const url = `https://app.example/api/guilds/${owner}/network`;
-  vi.mocked(authorizeGuildLive).mockResolvedValue({ ok: true, guild: { id: owner, name: 'Administered guild', owner: false, permissions: '8', icon: null, features: [] }, reason: 'administrator' });
+  vi.mocked(authorizeGuildLive).mockResolvedValue({ ok: true, guild: { id: owner, name: 'Administered guild', owner: false, permissions: '8', icon: null }, reason: 'administrator' });
   const blocked = await handleNetworkConsole(new Request(url), env, owner);
   expect(blocked.status).toBe(403);
   expect(await blocked.json()).toMatchObject({ code: 'OWNER_REQUIRED' });
@@ -85,7 +86,7 @@ it('rejects self-invites, malformed IDs, unsupported capabilities, and non-boole
 it('round trips a change through the owner route with same-origin CSRF and scopes the returned state', async () => {
   const env = { DB: db } as Env;
   const url = `https://app.example/api/guilds/${unrelated}/network`;
-  vi.mocked(authorizeGuildLive).mockResolvedValue({ ok: true, guild: { id: unrelated, name: 'Unrelated guild', owner: true, permissions: '8', icon: null, features: [] }, reason: 'owner' });
+  vi.mocked(authorizeGuildLive).mockResolvedValue({ ok: true, guild: { id: unrelated, name: 'Unrelated guild', owner: true, permissions: '8', icon: null }, reason: 'owner' });
   const post = (token: string) => handleNetworkConsole(new Request(url, {
     method: 'POST', headers: { Origin: 'https://app.example', 'x-csrf-token': token },
     body: JSON.stringify({ action: 'save', name: 'Unrelated network' }),
