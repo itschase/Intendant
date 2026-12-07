@@ -1,0 +1,17 @@
+# Role Panels
+
+The server owner can save a draft, pick a Discord text or announcement channel, then publish an Intendant message with buttons or a dropdown. Panels support one choice or multiple choices, custom labels, and an optional required role. An existing panel is updated in place. Disable removes its controls when Discord is reachable and invalidates the revision immediately. Disabling does not change member roles. Existing Reaction Roles settings are separate.
+
+## Setup
+
+- Apply D1 migration `0025_role_panels.sql`. It is additive; previous Worker versions do not use these tables.
+- Configure the Discord applications interaction endpoint to the Worker's `/interactions` and configure its public key. No Gateway, alarm, cron, or Durable Object is required.
+- Give Intendant Send Messages and Embed Links in the destination, and Manage Roles and View Audit Log in the server. Keep its highest role above the roles in the panel and participating members. For existing message edits it must also be able to read its own posted message.
+
+## Safety and limits
+
+- Only ordinary non-managed roles are offered. Intendant rechecks role hierarchy, permissions, panel revision, message, guild, member, and prerequisite immediately before handling selections. It uses individual role operations, not a full member role overwrite.
+- Intendant never claims a role the member already had at grant time. Before removing a role, it verifies that the newest relevant Discord audit entry is the panel's own grant from the current membership. A missing audit entry, a later external grant, or insufficient permission preserves the role. Discord stores audit entries for 45 days; a busy server can push older grants out of the latest 100 role updates sooner. Ask a moderator to switch any role whose provenance cannot be verified. A moderator editing roles concurrently is outside the guarantees of Discord's separate read and write APIs.
+- Up to 25 panels per guild, five buttons or ten dropdown options per panel. Discord rate limits and uncertain responses stop the selection with a private result. There is no automatic re-send or retry. A timed-out initial post may leave inert controls; inspect the target channel before manually retrying.
+
+Discord references: [interaction responses](https://docs.discord.com/developers/interactions/receiving-and-responding), [audit log](https://docs.discord.com/developers/resources/audit-log).
