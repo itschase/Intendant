@@ -1,5 +1,5 @@
-import { visibleCreatorCards, type CreatorHub, type CreatorHubResponse } from '../../shared/creator-hub';
-import { makeBrandBlueprint, type PortableBlueprint } from '../../shared/portable-blueprints';
+import type { CreatorHub, CreatorHubResponse } from '../../shared/creator-hub';
+import { makeBrandBlueprint, prepareBlueprintHub, type PortableBlueprint } from '../../shared/portable-blueprints';
 import { loadBrandWorkspace, writeBrandAction } from './brand-kits-workspace';
 import { parseError } from './guild-read-retry';
 import { fixtureHubs, sampleHub } from './creator-hub-fixture';
@@ -20,18 +20,6 @@ export type BlueprintReview = {
 
 function tally(count: number, noun: string) {
   return count.toString() + ' ' + noun + (count === 1 ? '' : 's');
-}
-
-export function prepareBlueprintHub(hub: CreatorHub): CreatorHub {
-  // The normal Hub save enables refresh on automatic sources. Portable imports
-  // must not activate that work in a different server.
-  return { ...hub, sections: hub.sections.map(section => {
-    if (section.mode !== 'automatic') return section;
-    const saved = { ...section, mode: 'links' as const, cards: visibleCreatorCards(section) };
-    delete saved.cardOverrides;
-    delete saved.pinnedCards;
-    return saved;
-  }) };
 }
 
 export async function makeBlueprintPreview(guild: string, fixture: boolean, blueprint: PortableBlueprint): Promise<BlueprintReview> {

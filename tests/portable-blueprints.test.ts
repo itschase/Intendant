@@ -1,6 +1,5 @@
-import { prepareBlueprintHub } from '../src/lib/blueprint-workspace';
 import { expect, it } from 'vitest';
-import { makeBrandBlueprint, makeCreatorBlueprint, parsePortableBlueprint } from '../shared/portable-blueprints';
+import { makeBrandBlueprint, makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub } from '../shared/portable-blueprints';
 import type { BrandKitRevision } from '../shared/brand-kits';
 import type { CreatorHub } from '../shared/creator-hub';
 

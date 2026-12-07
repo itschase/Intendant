@@ -1,5 +1,5 @@
 import { brandAssets, parseBrandKit, type BrandKitInput } from './brand-kits';
-import { validateCreatorHub, type CreatorHub } from './creator-hub';
+import { validateCreatorHub, visibleCreatorCards, type CreatorHub } from './creator-hub';
 
 export const BLUEPRINT_LIMIT = 24 * 1024;
 export type PortableBlueprint =
@@ -61,6 +61,18 @@ function portableHub(raw: unknown): CreatorHub {
       ...(card.imageUrl && { imageUrl: portableLink(card.imageUrl) }),
     })),
   })) };
+}
+
+export function prepareBlueprintHub(hub: CreatorHub): CreatorHub {
+  // The normal Hub save enables refresh on automatic sources. Portable imports
+  // must not activate that work in a different server.
+  return { ...hub, sections: hub.sections.map(section => {
+    if (section.mode !== 'automatic') return section;
+    const saved = { ...section, mode: 'links' as const, cards: visibleCreatorCards(section) };
+    delete saved.cardOverrides;
+    delete saved.pinnedCards;
+    return saved;
+  }) };
 }
 
 export function makeBrandBlueprint({ name, colors, cta, layout, assets }: BrandKitInput): PortableBlueprint {
