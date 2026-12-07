@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceFinder } from '../src/components/WorkspaceFinder';
+import App from '../src/App';
+import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 import { FIXTURE_GUILDS } from '../src/fixture/fixture-data';
 import type { NavTab } from '../shared/types';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); });
 const labels = { overview: 'Overview', announcements: 'Announcements', embeds: 'Embed Studio', issues: 'Diagnostics' } as Record<NavTab, string>;
 function open(guildId: string | null = FIXTURE_GUILDS[0].id) {
   const tab = vi.fn();
@@ -45,4 +47,22 @@ it('opens by keyboard, never captures the shortcut inside an editor and can swit
   fireEvent.keyDown(input, { key: 'Enter' });
   expect(guild).toHaveBeenCalledWith(target.id, trigger);
   expect(tab).not.toHaveBeenCalled();
+});
+
+it('keeps an unsaved Studio draft when the operator cancels a jump in the dashboard', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: () => {}, removeEventListener: () => {} }));
+  window.history.replaceState({}, '', '/app/servers/' + FIXTURE_GUILDS[0].id + '/embeds');
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  render(<App adapter={adapter} />);
+  const editor = await screen.findByRole('textbox', { name: 'Message content above embeds' });
+  fireEvent.change(editor, { target: { value: 'Do not lose this draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+  const finder = screen.getByRole('combobox', { name: 'Search workspaces and servers' });
+  fireEvent.change(finder, { target: { value: 'creator sources' } });
+  fireEvent.keyDown(finder, { key: 'Enter' });
+  const guard = await screen.findByRole('alertdialog', { name: 'Leave Embed Studio?' });
+  expect(within(guard).getByText(/Creator Sources discards one unsaved draft/)).toBeVisible();
+  fireEvent.click(within(guard).getByRole('button', { name: 'Keep editing' }));
+  expect(editor).toHaveValue('Do not lose this draft');
+  expect(window.location.pathname).toContain('/embeds');
 });
