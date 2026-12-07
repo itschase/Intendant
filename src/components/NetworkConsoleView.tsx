@@ -8,6 +8,7 @@ import { Label } from './ui/label';
 import { Skeleton } from './ui/skeleton';
 import { Switch } from './ui/switch';
 import NetworkRoleSync from './NetworkRoleSync';
+import { NetworkRoleHistoryView } from './NetworkRoleHistoryView';
 
 type ManagedServer = Pick<GuildSummary, 'id' | 'name' | 'authorityReason' | 'installationStatus'>;
 type Change = NetworkChange | { action: 'connect'; peerGuildId: string };
@@ -159,6 +160,7 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
       {!fixture && activeLinks.length > 0 && <NetworkRoleSync guildId={guildId} csrfToken={csrfToken}
         serverNames={Object.fromEntries(managedGuilds.map(server => [server.id, server.name]))}
         key={activeLinks.map((link) => link.ownerGuildId + ':' + link.peerGuildId).join(',')} links={activeLinks} />}
+      {ownsSource && <NetworkRoleHistoryView guildId={guildId} fixture={Boolean(fixture)} />}
       {workspace.directories.length > 0 && <section className="space-y-3">
         <h2 className="font-semibold">Network directories</h2>
         {workspace.directories.map((directory) => <article key={directory.ownerGuildId} className="rounded-xl border p-4">

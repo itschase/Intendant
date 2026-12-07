@@ -75,3 +75,34 @@ it('makes the install requirement clear and does not fetch or mutate in fixture 
   expect(screen.getByText('Intendant must be installed and verified on another server before you can connect it.')).toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('loads recent role checks only on demand, filters locally, and drops prior results on authority failure', async () => {
+  let deny = false;
+  const checkedAt = Date.now();
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    expect(init?.method ?? 'GET').toBe('GET');
+    if (!url.includes('?view=recent-checks')) return Response.json(workspace);
+    expect(url).toBe('/api/guilds/' + source + '/network/role-sync?view=recent-checks');
+    return deny ? Response.json({}, { status: 403 }) : Response.json({ checkedAt, checks: [
+      { startedAt: checkedAt, status: 'uncertain' },
+      { startedAt: checkedAt - 1000, status: 'applied' },
+    ] });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  Element.prototype.scrollIntoView ??= () => {};
+  render(<NetworkConsoleView guildId={source} managedGuilds={guilds} csrfToken="fixture" />);
+  const ledger = within(await screen.findByRole('region', { name: 'Recent role checks' }));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(ledger.getByRole('button', { name: 'Load recent checks' }));
+  expect(await ledger.findByText('Check the member in Discord before trying again.')).toBeVisible();
+  expect(ledger.getByText('The target role was added or already present.')).toBeVisible();
+  fireEvent.keyDown(ledger.getByRole('combobox', { name: 'Filter role checks' }), { key: 'ArrowDown' });
+  fireEvent.keyDown(await screen.findByRole('option', { name: 'Unconfirmed' }), { key: 'Enter' });
+  expect(ledger.queryByText('The target role was added or already present.')).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  deny = true;
+  fireEvent.click(ledger.getByRole('button', { name: 'Refresh checks' }));
+  expect(await ledger.findByRole('alert')).toHaveTextContent('current destination server owner');
+  expect(ledger.queryByRole('list')).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});

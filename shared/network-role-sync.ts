@@ -12,4 +12,11 @@ export type NetworkRoleChange =
   | { action: 'approve' | 'remove'; mappingId: string }
   | { action: 'sync'; mappingId: string; memberId: string };
 
+export const networkRoleHistoryLimit = 20;
+export const networkRoleHistoryWindowMs = 24 * 60 * 60 * 1000;
+
+export type NetworkRoleHistoryStatus = 'pending' | 'applied' | 'rejected' | 'uncertain';
+export type NetworkRoleHistoryReceipt = { startedAt: number; status: NetworkRoleHistoryStatus };
+export type NetworkRoleHistory = { checks: NetworkRoleHistoryReceipt[]; checkedAt: number };
+
 export type NetworkRoleSyncResult = 'already_has_role' | 'applied' | 'rejected' | 'uncertain' | 'limited';

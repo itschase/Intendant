@@ -1,4 +1,4 @@
-import type { NetworkRoleChange, NetworkRoleMapping, NetworkRoleSyncResult } from '../../shared/network-role-sync';
+import { networkRoleHistoryLimit, networkRoleHistoryWindowMs, type NetworkRoleChange, type NetworkRoleHistory, type NetworkRoleHistoryStatus, type NetworkRoleMapping, type NetworkRoleSyncResult } from '../../shared/network-role-sync';
 import { evaluateCommunityRoleChange } from '../lib/community-role-policy';
 import { fetchDiscordGuildLiveContext, fetchDiscordGuildMemberById, type FetchLike } from '../lib/discord-api';
 import { errorResponse, isConfiguredValue, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
@@ -38,6 +38,17 @@ async function list(db: D1Database, guildId: string) {
   return jsonResponse({ mappings });
 }
 
+
+async function recentRoleChecks(db: D1Database, guildId: string, now: number): Promise<Response> {
+  // Read only this destination's bounded recent window. Member and mapping IDs are never selected.
+  const rows = await db.prepare(`SELECT started_ms, status FROM network_role_sync_attempts INDEXED BY idx_network_role_target_budget
+    WHERE target_guild_id=? AND started_ms BETWEEN ? AND ? ORDER BY started_ms DESC LIMIT ?`)
+    .bind(guildId, now - networkRoleHistoryWindowMs, now, networkRoleHistoryLimit)
+    .all<{ started_ms: number; status: NetworkRoleHistoryStatus }>();
+  return jsonResponse({ checkedAt: now, checks: rows.results.map(row => ({
+    startedAt: row.started_ms, status: row.status,
+  })) } satisfies NetworkRoleHistory);
+}
 
 type RoleChoice = { id: string; name: string };
 
@@ -137,7 +148,7 @@ async function sync(env: Env, guildId: string, userId: string, input: Extract<Ne
     // The hourly budget is target-scoped and pruned on demand, never with a scheduled job.
     await env.DB.prepare(`DELETE FROM network_role_sync_attempts WHERE id IN (
       SELECT id FROM network_role_sync_attempts WHERE target_guild_id = ? AND started_ms < ?
-      LIMIT 20)`).bind(guildId, now - 86400000).run();
+      LIMIT 20)`).bind(guildId, now - networkRoleHistoryWindowMs).run();
   }
 }
 
@@ -153,7 +164,9 @@ export async function handleNetworkRoleSync(request: Request, env: Env, guildId:
   if (!authority.ok) return authority.response;
   if (authority.reason !== 'owner') return errorResponse(403, 'Only the server owner can manage role sync.', 'OWNER_REQUIRED');
   if (request.method === 'GET') {
-    if (new URL(request.url).searchParams.get('view') === 'roles') return connectionRoleChoices(request, env, guildId, auth.session.user_id, fetcher);
+    const view = new URL(request.url).searchParams.get('view');
+    if (view === 'roles') return connectionRoleChoices(request, env, guildId, auth.session.user_id, fetcher);
+    if (view === 'recent-checks') return recentRoleChecks(env.DB, guildId, Date.now());
     return list(env.DB, guildId);
   }
   const input = parse(await request.json().catch(() => null));
