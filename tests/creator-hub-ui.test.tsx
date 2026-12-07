@@ -256,3 +256,68 @@ it('previews, applies, and undoes a checked batch without touching the saved Hub
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('previews a replacement in the same slot and only saves on separate confirmation', async () => {
+  const card = { title: 'Old pinned upload', description: '', url: 'https://www.youtube.com/watch?v=oldprofile1', buttonLabel: 'Watch' };
+  const old = { mode: 'automatic', platform: 'YouTube', profileUrl: 'https://www.youtube.com/@old', handle: '@old',
+    accent: '#123456', layout: 'compact', subtitle: 'Old creator', titleOverride: 'Old title',
+    coverUrl: 'https://example.com/old-cover', cards: [card], pinnedCards: [card], cardOverrides: [{ url: card.url, title: 'Old custom title' }] };
+  const another = { ...old, profileUrl: 'https://www.youtube.com/@other', handle: '@other', cards: [] };
+  const incoming = { mode: 'links', platform: 'Instagram', handle: '@new', profileUrl: 'https://www.instagram.com/new/',
+    subtitle: '', accent: '#5865F2', cards: [] };
+  const original = { title: 'Replacement fixture', sections: [old, another] };
+  const fetcher = vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      expect(JSON.parse(String(init.body))).toEqual({ action: 'resolve', url: incoming.profileUrl });
+      return Response.json({ section: incoming });
+    }
+    if (init?.method === 'PUT') return Response.json({ hub: JSON.parse(String(init.body)).hub, version: 2 });
+    return Response.json({ hub: original, version: 1 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  const first = within(await screen.findByRole('group', { name: 'Account 1 settings' }));
+  fireEvent.click(first.getByText('Change source'));
+  const url = first.getByRole('textbox', { name: 'Replacement profile URL' });
+  fireEvent.change(url, { target: { value: 'https://youtube.com/@other/shorts' } });
+  expect(first.getByRole('button', { name: 'Preview replacement' })).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.change(url, { target: { value: 'https://instagram.com/new' } });
+  fireEvent.click(first.getByRole('button', { name: 'Preview replacement' }));
+  expect(await first.findByText('Profile link only. No automatic posts.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(first.getByRole('link', { name: old.profileUrl })).toBeVisible();
+  fireEvent.click(first.getByRole('button', { name: 'Use in draft' }));
+  expect(first.getByRole('link', { name: incoming.profileUrl })).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
+  const saved = JSON.parse(String(fetcher.mock.calls[2][1]?.body)).hub;
+  expect(saved.sections[0]).toEqual({ ...incoming, accent: old.accent, layout: old.layout });
+  expect(saved.sections[1].profileUrl).toBe(another.profileUrl);
+});
+
+it('rechecks a link-only profile and leaves the draft untouched if automatic posts are still unavailable', async () => {
+  const section = { mode: 'links', platform: 'Twitch', handle: '@creator',
+    profileUrl: 'https://www.twitch.tv/creator', accent: '#5865F2', subtitle: '', cards: [] };
+  const hub = { title: 'Reconnect fixture', sections: [section] };
+  let connected = false;
+  const fetcher = vi.fn(async (_path: string, init?: RequestInit) => init?.method === 'POST'
+    ? Response.json({ section: { ...section, mode: connected ? 'automatic' : 'links',
+      cards: connected ? [{ title: 'Recovered stream', description: '', url: 'https://www.twitch.tv/videos/123', buttonLabel: 'Watch' }] : [] } })
+    : Response.json({ hub, version: 1 }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  fireEvent.click(await screen.findByText('Change source'));
+  fireEvent.click(screen.getByRole('button', { name: 'Check for automatic posts' }));
+  expect(await screen.findByText('This profile is still available as a link only. Nothing changed.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  connected = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Check for automatic posts' }));
+  expect(await screen.findByText('Recovered stream')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Use in draft' }));
+  expect(screen.getByText('@creator · Automatic feed')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});

@@ -2,7 +2,7 @@ import { queueCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
   MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, moveCreatorItem, validateCreatorHub,
@@ -13,6 +13,7 @@ import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { EmbedPublicationRecord } from '../../shared/types';
 import { EmbedPreview } from '@/components/EmbedPreview';
 import { CreatorHubReview } from '@/components/CreatorHubReview';
+import { CreatorHubSourceEditor } from '@/components/CreatorHubSourceEditor';
 import { CreatorHubBatchEditor } from '@/components/CreatorHubBatchEditor';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -61,6 +62,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   const [copiedTemplateId, setCopiedTemplateId] = useState<string | null>(null);
   const [previewWidth, setPreviewWidth] = useState<'desktop' | 'mobile'>('desktop');
   const sectionIdPrefix = useId();
+  const profileCheckActive = useRef(false);
   const [sourceDraft] = useState(() => readCreatorSourceDraft(guildId, 'creator-hub'));
   const [sourceUrl, setSourceUrl] = useState(sourceDraft?.url ?? '');
   useEffect(() => { clearCreatorSourceDraft(guildId, 'creator-hub', sourceDraft); }, [guildId, sourceDraft]);
@@ -173,6 +175,18 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
     return response.json() as Promise<T>;
   }
 
+  async function resolveProfile(url: string): Promise<CreatorSection> {
+    const parsed = parseCreatorFeedSource(url);
+    if (!parsed) throw new Error('Enter a supported social profile URL.');
+    if (isFixture) return { ...emptyCreatorSection(), platform: parsed.platform, handle: parsed.handle, profileUrl: parsed.url,
+      mode: parsed.automatic ? 'automatic' : 'links', cards: parsed.automatic ? sampleHub.hub.sections[0].cards : [] };
+    if (!csrfToken) throw new Error('Sign in to check this profile.');
+    if (profileCheckActive.current) throw new Error('Wait for the other profile check to finish.');
+    profileCheckActive.current = true;
+    try { return (await hubAction<{ section: CreatorSection }>({ action: 'resolve', url: parsed.url })).section; }
+    finally { profileCheckActive.current = false; }
+  }
+
   async function addProfile() {
     if (!hub || busy || hub.sections.length >= MAX_CREATOR_SECTIONS) return;
     const parsed = parseCreatorFeedSource(sourceUrl.trim());
@@ -183,9 +197,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
     setBusy(true);
     setError('');
     try {
-      const result = isFixture ? { section: { ...emptyCreatorSection(), platform: parsed.platform, handle: parsed.handle, profileUrl: parsed.url,
-        mode: parsed.automatic ? 'automatic' as const : 'links' as const, cards: parsed.automatic ? sampleHub.hub.sections[0].cards : [] } }
-        : await hubAction<{ section: CreatorSection }>({ action: 'resolve', url: parsed.url });
+      const result = { section: await resolveProfile(parsed.url) };
       draftChange((current) => ({ ...current, sections: [...current.sections, result.section] }));
       setSourceUrl('');
       setStatus(result.section.mode === 'automatic' ? 'Latest posts loaded. Save to keep this profile up to date.' : parsed.platform === 'Twitch' ? 'Twitch profile added as a link. Connect Twitch to import broadcasts.' : 'Profile added as a link. Automatic posts are not connected for this platform.');
@@ -406,6 +418,18 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
           {section.mode ? <div className="space-y-1">
             <p className="text-sm font-medium">{section.displayName || section.handle} {'\u00b7'} {section.mode === 'automatic' ? 'Automatic feed' : 'Profile link'}</p>
             <a className="break-all text-sm text-muted-foreground underline" href={section.profileUrl} target="_blank" rel="noreferrer">{section.profileUrl}</a>
+            <CreatorHubSourceEditor key={section.profileUrl + ':' + section.mode} section={section} disabled={busy || (!csrfToken && !isFixture)}
+              otherProfiles={new Set(hub.sections.filter((_, i) => index !== i)
+                .map(account => parseCreatorFeedSource(account.profileUrl)?.url).filter((url): url is string => !!url))}
+              resolveProfile={resolveProfile}
+              onApply={(previous, replacement) => {
+                const allowed = (current: CreatorHub) => current.sections[index] === previous &&
+                  !current.sections.some((account, i) => index !== i && parseCreatorFeedSource(account.profileUrl)?.url === replacement.profileUrl);
+                if (!allowed(hub)) return false;
+                draftChange(current => allowed(current)
+                  ? { ...current, sections: current.sections.map((account, i) => i === index ? replacement : account) } : current);
+                return true;
+              }} />
           </div> : <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Platform" placeholder="YouTube" value={section.platform} max={28} onChange={(platform) => updateSection(index, (current) => ({ ...current, platform }))} />
             <Field label="Handle" placeholder="@creator" value={section.handle} max={61} onChange={(handle) => updateSection(index, (current) => ({ ...current, handle }))} />

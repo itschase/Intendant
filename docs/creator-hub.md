@@ -8,6 +8,8 @@ Open **Review outgoing posts** to see which content cards the current preview in
 
 Under an automatic profile's **Curate posts**, use **Edit multiple posts** to hide, show, unpin, or reset selected cards together. Compare the visible card order before applying to the draft. Undo the batch before making other edits to that profile, then save and update the linked Discord message separately when ready.
 
+Use **Change source** on a configured account to preview a new profile before replacing the old one. A replacement keeps the slot, color and layout, but never carries the old account's posts, pins or profile-specific branding into a different source. You can also recheck a supported link-only profile for automatic posts. Failed checks leave the Hub unchanged. Applying the result changes only the draft until explicitly saved.
+
 Use **Copy to Embed Studio** instead when you want its channel picker, sender controls, or a reusable template. The copy is an unpublished Components V2 draft, independent of the hub; changing either does not change the other.
 
 See [Creator Hub refresh](creator-hub-refresh.md) for supported automatic sources, cadence, and pin behavior. Link-only accounts do not fetch posts. Saving uses a guild-scoped optimistic version and does not refresh a provider or send to Discord. Fixture editing stays in memory and cannot publish.
