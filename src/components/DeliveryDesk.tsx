@@ -1,3 +1,4 @@
+import { STUDIO_RECORD_ID } from '../../shared/studio-receipts';
 import { useEffect, useRef, useState } from 'react';
 import { announcementDeliveryLabel, type AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
 import type { DeliveryDiagnosticPublication, DeliveryDiagnosticsResponse } from '../../shared/delivery-diagnostics';
@@ -130,6 +131,8 @@ export function DeliveryDesk({ guildId, fixture }: { guildId: string; fixture: b
               {outcome.next && <p className="text-xs text-muted-foreground">{outcome.next}</p>}
               {destination && (record.status === 'sent' || record.status === 'edited') && <a className="text-xs underline underline-offset-4" target="_blank" rel="noreferrer"
                 href={'https://discord.com/channels/' + guildId + '/' + destination + '/' + record.discordMessageId}>Open Discord receipt</a>}
+              {STUDIO_RECORD_ID.test(record.id) && <a className="block text-xs underline underline-offset-4"
+                href={to('embeds', 'sent') + '#studio-record=' + record.id}>Find this record in Studio</a>}
             </li>;
           })}
         </ul> : <p className="text-xs text-muted-foreground">No Studio attempts in the recent activity checked.</p>}

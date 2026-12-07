@@ -8,13 +8,14 @@ const guildId = '100000000000000001';
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it('does not load on mount, and separates configuration and uncertain attempts from actual receipts', async () => {
-  const publication = { channelName: 'updates', channelId: '200000000000000001', threadId: '400000000000000001',
+  const id = 'pub_11111111-1111-4111-8111-111111111111';
+  const publication = { id, channelName: 'updates', channelId: '200000000000000001', threadId: '400000000000000001',
     discordMessageId: '300000000000000001', isTest: true, createdAt: '2026-12-01T00:00:00.000Z' };
   const fetcher = vi.fn().mockResolvedValue(Response.json({
     guildId, announcements: { intakeEnabled: false, dispatchEnabled: false, receiverConfigured: false },
     providers: [{ label: 'Twitch', state: 'connection-unverified' }],
     studio: { scheduleConfigured: false, publications: [
-      { ...publication, status: 'ambiguous' }, { ...publication, status: 'sent' },
+      { ...publication, status: 'ambiguous' }, { ...publication, id: 'invalid', status: 'sent' },
     ] },
   }));
   vi.stubGlobal('fetch', fetcher);
@@ -26,6 +27,7 @@ it('does not load on mount, and separates configuration and uncertain attempts f
   expect(screen.getByText('Scheduled delivery is inactive. Saved schedules do not send.', { exact: false })).toBeVisible();
   expect(screen.getByRole('link', { name: 'Open Discord receipt' })).toHaveAttribute('href', 'https://discord.com/channels/' + guildId + '/400000000000000001/300000000000000001');
   expect(screen.getByRole('link', { name: 'Open Studio Sent' })).toHaveAttribute('href', '/app/servers/' + guildId + '/embeds?studio=sent');
+  expect(screen.getByRole('link', { name: 'Find this record in Studio' })).toHaveAttribute('href', '/app/servers/' + guildId + '/embeds?studio=sent#studio-record=' + id);
   expect(fetcher).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls[0][1].method).toBe('GET');
 });

@@ -45,6 +45,7 @@ import {
   handleDeleteEmbedPublication,
   handleDuplicateEmbedTemplate,
   handleEditEmbedPublication,
+  handleGetEmbedPublication,
   handleExportEmbedTemplate,
   handleGetEmbedsWorkspace,
   handleManageScheduledPublication,
@@ -404,6 +405,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       }
 
       const embedPubEditDeleteMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/publications\/([^/]+)$/);
+      if (embedPubEditDeleteMatch && request.method === 'GET') {
+        // Studio IDs are URL-safe ASCII; validate the raw segment before any reads.
+        return handleGetEmbedPublication(request, env, embedPubEditDeleteMatch[1], embedPubEditDeleteMatch[2], fetcher);
+      }
       if (embedPubEditDeleteMatch && request.method === 'PATCH') {
         return handleEditEmbedPublication(request, env, embedPubEditDeleteMatch[1], decodeURIComponent(embedPubEditDeleteMatch[2]), fetcher);
       }

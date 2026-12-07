@@ -19,10 +19,10 @@ export async function handleDeliveryDiagnostics(request: Request, env: Env, guil
   // The materialized, indexed latest slice limits work before checking provenance.
   // Do not load templates, draft bodies, webhook records or publication snapshots.
   const [publishing, intake] = await Promise.all([
-    env.DB.prepare("WITH recent AS MATERIALIZED (SELECT status, channel_name AS channelName, channel_id AS channelId, thread_id AS threadId, " +
+    env.DB.prepare("WITH recent AS MATERIALIZED (SELECT id, status, channel_name AS channelName, channel_id AS channelId, thread_id AS threadId, " +
       "discord_message_id AS discordMessageId, is_test AS isTest, created_at AS createdAt, template_id, actor_user_id " +
       "FROM embed_publications INDEXED BY idx_embed_pub_guild WHERE guild_id = ? ORDER BY created_at DESC LIMIT 12) " +
-      "SELECT status, channelName, channelId, threadId, discordMessageId, isTest, createdAt FROM recent " +
+      "SELECT id, status, channelName, channelId, threadId, discordMessageId, isTest, createdAt FROM recent " +
       "WHERE template_id NOT GLOB 'alert_tpl_*' AND actor_user_id <> 'system_social' ORDER BY createdAt DESC LIMIT 5")
       .bind(guildId).all<Omit<DeliveryDiagnosticPublication, 'isTest'> & { isTest: number }>(),
     access.reason === 'owner' && access.guild.owner

@@ -38,7 +38,7 @@ async function open(isFixture=false, longHistory=false) {
   const reconcile=vi.fn(async()=>{});
   const edit=vi.fn(async()=>({ok:true}));
   const del=vi.fn(async()=>{});
-  const fetcher=vi.fn(async()=>{throw new Error('History must use existing records.');});
+  const fetcher=vi.fn<typeof fetch>(async()=>{throw new Error('Recent history must use existing records.');});
   vi.stubGlobal('fetch',fetcher);
   render(<EmbedStudioView workspace={workspace} selectedTemplateId={template.id} onSelectTemplate={()=>{}}
     error={null} loading={false} mutating={false} searchQuery="" showArchived={false} previewWidth="mobile" isFixture={isFixture} botHasAdministrator={true}
@@ -114,4 +114,57 @@ it('labels fixture receipt filters as samples',async()=>{
   expect(history.getByText('Simulated sent')).toBeInTheDocument();
   expect(history.getByRole('status')).toHaveTextContent('Showing 1 of 1 matches in 5 loaded records.');
   expect(history.queryByRole('link')).not.toBeInTheDocument();
+});
+it('searches loaded records by channel, thread and message metadata without a request', async () => {
+  const { history, fetcher } = await open(false, true);
+  const search = history.getByLabelText('Search loaded records');
+  fireEvent.change(search, { target: { value: '  #MAIN thread-one  ' } });
+  expect(history.getByRole('status')).toHaveTextContent('Showing 1 of 1 matches');
+  expect(history.getByText('#main / thread-one')).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: 'older Recorded' } });
+  expect(history.getByText('#older live')).toBeInTheDocument();
+  fireEvent.click(history.getByRole('button', { name: 'Test sends' }));
+  expect(history.getByText('No loaded publications match these filters.')).toBeInTheDocument();
+  fireEvent.click(history.getByRole('button', { name: 'Clear filters' }));
+  expect(search).toHaveValue('');
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('opens an exact Diagnostics link as a prefill, loads only on submit, and displays the older receipt read-only', async () => {
+  const id = 'pub_11111111-1111-4111-8111-111111111111';
+  window.history.replaceState(null, '', '/?studio=sent#studio-record=' + id);
+  try {
+    const { history, fetcher, edit, del, reconcile } = await open();
+    const field = history.getByLabelText('Studio record ID');
+    expect(field).toHaveValue(id);
+    expect(fetcher).not.toHaveBeenCalled();
+    fetcher.mockImplementationOnce(async () => new Response(JSON.stringify({ record: {
+      id, guildId, status: 'sent', isTest: false, channelId, threadId, threadName: 'historic-thread',
+      channelName: 'historic', discordMessageId: receiptId, createdAt: stamp, errorCode: null,
+    } })));
+    fireEvent.click(history.getByRole('button', { name: 'Find record' }));
+    expect(fetcher).toHaveBeenCalledWith('/api/guilds/' + guildId + '/embeds/publications/' + id,
+      expect.objectContaining({ method: 'GET' }));
+    const receipt = within(await history.findByRole('region', { name: 'Matched Studio record' }));
+    expect(receipt.getByText('#historic / historic-thread')).toBeInTheDocument();
+    expect(receipt.getByRole('link', { name: 'Open Discord message' })).toHaveAttribute('href',
+      'https://discord.com/channels/' + guildId + '/' + threadId + '/' + receiptId);
+    expect(receipt.queryByRole('button')).not.toBeInTheDocument();
+    for (const action of [edit, del, reconcile]) expect(action).not.toHaveBeenCalled();
+  } finally {
+    window.history.replaceState(null, '', '/');
+  }
+});
+
+it('does not look up malformed or fixture-only IDs over the network and shows an explicit missing result', async () => {
+  const { history, fetcher } = await open(true);
+  fireEvent.click(history.getByText('Find by Studio record ID'));
+  const field = history.getByLabelText('Studio record ID');
+  fireEvent.change(field, { target: { value: 'not-a-record' } });
+  fireEvent.click(history.getByRole('button', { name: 'Find record' }));
+  expect(history.getByRole('alert')).toHaveTextContent('beginning with pub_');
+  fireEvent.change(field, { target: { value: 'pub_11111111-1111-4111-8111-111111111111' } });
+  fireEvent.click(history.getByRole('button', { name: 'Find record' }));
+  expect(history.getByRole('alert')).toHaveTextContent('No matching record in this fixture.');
+  expect(fetcher).not.toHaveBeenCalled();
 });

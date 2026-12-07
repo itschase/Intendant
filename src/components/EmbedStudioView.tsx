@@ -1,3 +1,4 @@
+import { STUDIO_RECORD_ID, type StudioReceiptRecord } from '../../shared/studio-receipts';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { applyBrandToStudioDraft, hasBrandableStudioDraft } from '../../shared/studio-draft-brand';
@@ -245,9 +246,10 @@ const publicationOutcomeFilters = [
 type PublicationHistoryView = {
   kind: typeof publicationKindFilters[number]['value'];
   outcome: typeof publicationOutcomeFilters[number]['value'];
+  search: string;
   limit: number;
 };
-const defaultPublicationHistory: PublicationHistoryView = { kind: 'all', outcome: 'all', limit: PUBLICATION_BATCH_SIZE };
+const defaultPublicationHistory: PublicationHistoryView = { kind: 'all', outcome: 'all', search: '', limit: PUBLICATION_BATCH_SIZE };
 
 const publicationStatusLabel: Record<EmbedPublicationRecord['status'], string> = {
   pending: 'Awaiting confirmation',
@@ -260,7 +262,7 @@ const publicationStatusLabel: Record<EmbedPublicationRecord['status'], string> =
   blocked_permissions: 'Permission blocked',
 };
 
-function describePublication(pub: EmbedPublicationRecord, guildId: string, isFixture: boolean) {
+function describePublication(pub: StudioReceiptRecord, guildId: string, isFixture: boolean) {
   const confirmedStatus = pub.status === 'sent' || pub.status === 'edited';
   const targetId = pub.threadId ?? pub.channelId;
   const validId = (value: string | null) => typeof value === 'string' && /^\d{17,20}$/.test(value);
@@ -278,6 +280,97 @@ function describePublication(pub: EmbedPublicationRecord, guildId: string, isFix
     messageUrl: !isFixture && hasReceipt ? `${destinationUrl}/${pub.discordMessageId}` : null,
     reviewUrl: !isFixture && (pub.status === 'ambiguous' || missingReceipt) ? destinationUrl : null,
   };
+}
+
+function StudioRecordLookup({ guildId, fixture, loaded }: {
+  guildId: string; fixture: boolean; loaded: readonly EmbedPublicationRecord[];
+}) {
+  const [initialId] = useState(() => {
+    const prefix = '#studio-record=';
+    const hash = window.location.hash;
+    const id = hash.startsWith(prefix) ? hash.slice(prefix.length) : '';
+    return STUDIO_RECORD_ID.test(id) ? id : '';
+  });
+  const [input, setInput] = useState(initialId);
+  const [record, setRecord] = useState<StudioReceiptRecord | null>(null);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState('');
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function lookup() {
+    if (active.current) return;
+    const id = input.trim().toLowerCase();
+    setRecord(null);
+    setNotice('');
+    if (!STUDIO_RECORD_ID.test(id)) {
+      setNotice('Paste a Studio record ID beginning with pub_.');
+      return;
+    }
+    const local = loaded.find(item => item.guildId === guildId && item.id === id);
+    if (local) {
+      setRecord(local);
+      return;
+    }
+    if (fixture) {
+      setNotice('No matching record in this fixture.');
+      return;
+    }
+    const controller = new AbortController();
+    active.current = controller;
+    setPending(true);
+    try {
+      const response = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/embeds/publications/' + encodeURIComponent(id), {
+        method: 'GET', credentials: 'same-origin', signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (response.status === 404) {
+        setNotice('No matching Studio record in this server.');
+        return;
+      }
+      if (response.status === 401 || response.status === 403) {
+        setNotice('Server access could not be verified. Sign in or check your Discord permissions.');
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const data = await response.json() as { record?: StudioReceiptRecord };
+      if (!data.record || data.record.guildId !== guildId || data.record.id !== id) throw new Error();
+      if (!controller.signal.aborted) setRecord(data.record);
+    } catch {
+      if (!controller.signal.aborted) setNotice('The Studio record could not be loaded. Try again.');
+    } finally {
+      if (active.current === controller) active.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
+  // Recent rows can change in-place after explicit Studio edits or deletion.
+  const currentRecord = record && (loaded.find(item => item.guildId === guildId && item.id === record.id) ?? record);
+  const evidence = currentRecord && describePublication(currentRecord, guildId, fixture);
+  return <details open={Boolean(initialId) || undefined} className="space-y-2 rounded-md border border-border px-3 py-2">
+    <summary className="cursor-pointer text-sm font-medium">Find by Studio record ID</summary>
+    <form className="space-y-1.5" onSubmit={event => { event.preventDefault(); void lookup(); }}>
+      <Label htmlFor="studio-record-id">Studio record ID</Label>
+      <div className="flex flex-wrap gap-2">
+        <Input id="studio-record-id" className="min-w-0 flex-1" value={input} maxLength={64} disabled={pending}
+          placeholder="pub_..." onChange={event => { setInput(event.target.value); setRecord(null); setNotice(''); }} />
+        <Button type="submit" size="sm" variant="outline" disabled={pending || !input.trim()}>{pending ? 'Looking up...' : 'Find record'}</Button>
+      </div>
+    </form>
+    {notice && <p role="alert" className="text-xs text-muted-foreground">{notice}</p>}
+    {currentRecord && evidence && <div role="region" aria-label="Matched Studio record" className="space-y-2 py-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusBadge tone={evidence.tone} label={evidence.label} />
+        <span className="break-all text-sm">#{currentRecord.channelName}{currentRecord.threadId ? ' / ' + (currentRecord.threadName || 'Thread') : ''}</span>
+        <Badge variant="outline">{currentRecord.isTest ? 'Test send' : 'Live publish'}</Badge>
+        <time dateTime={currentRecord.createdAt} className="text-xs text-muted-foreground">{formatLocalTime(currentRecord.createdAt)}</time>
+      </div>
+      <code className="block select-text break-all text-xs text-muted-foreground">{currentRecord.id}</code>
+      {currentRecord.errorCode && <p className="break-all text-xs text-muted-foreground">Code: {currentRecord.errorCode}</p>}
+      {evidence.messageUrl && <a href={evidence.messageUrl} target="_blank" rel="noreferrer" className="text-xs underline underline-offset-4">Open Discord message</a>}
+      {evidence.reviewUrl && <p className="text-xs text-muted-foreground"><a href={evidence.reviewUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4">Check the Discord destination</a> before another send.</p>}
+    </div>}
+  </details>;
 }
 
 function pubStatusTone(status: EmbedPublicationRecord['status']): StatusTone {
@@ -1547,7 +1640,18 @@ function EmbedStudioBody({
     ? sendDiagnostics[sendFeedback.code] : confirmationUnclear;
   const allHistoryKinds = useRef<HTMLButtonElement>(null);
   const historyCount = useRef<HTMLParagraphElement>(null);
+  const searchWords = publicationHistory.search.toLowerCase().split(/\s+/).map(word => word.replace(/^#/, '')).filter(Boolean);
   const matchingPublications = section !== 'sent' ? [] : workspace.publications
+    .filter(pub => {
+      if (pub.guildId !== workspace.guild.id) return false;
+      if (!searchWords.length) return true;
+      const template = workspace.templates.find(item => item.id === pub.templateId);
+      const text = [
+        pub.channelName, pub.threadName, pub.senderNameSnapshot, template?.name, pub.renderedSummary,
+        pub.id, pub.channelId, pub.threadId, pub.discordMessageId, pub.errorCode,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return searchWords.every(word => text.includes(word));
+    })
     .filter(pub => publicationHistory.kind === 'all' || pub.isTest === (publicationHistory.kind === 'test'))
     .map(pub => ({ pub, evidence: describePublication(pub, workspace.guild.id, isFixture) }))
     .filter(({ evidence }) => publicationHistory.outcome === 'all' ||
@@ -3144,12 +3248,23 @@ function EmbedStudioBody({
                 <CardDescription>{isFixture ? 'Fixture records only. These entries are not live Discord receipts.' : 'Recent test and live attempts from this server.'}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
+                <StudioRecordLookup key={workspace.guild.id} guildId={workspace.guild.id} fixture={isFixture} loaded={workspace.publications} />
                 {workspace.publications.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     No publication attempts are loaded.
                   </p>
                 ) : (
                   <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="studio-history-search">Search loaded records</Label>
+                      <Input id="studio-history-search" type="search" maxLength={120}
+                        placeholder="Channel, thread, template, message, or ID"
+                        value={publicationHistory.search}
+                        onChange={event => {
+                          const search = event.target.value;
+                          setPublicationHistory(prev => ({ ...prev, search, limit: PUBLICATION_BATCH_SIZE }));
+                        }} />
+                    </div>
                     <div role="group" aria-label="Filter publications by send type" className="flex flex-wrap gap-1.5">
                       {publicationKindFilters.map(({ value, label }) => <Button key={value} ref={value === 'all' ? allHistoryKinds : undefined}
                         type="button" size="sm" variant={publicationHistory.kind === value ? 'secondary' : 'outline'} aria-pressed={publicationHistory.kind === value}
@@ -3197,6 +3312,10 @@ function EmbedStudioBody({
                       </div>
 
                       <p className="text-xs text-muted-foreground">{pub.renderedSummary}</p>
+                      {STUDIO_RECORD_ID.test(pub.id) && <details className="text-xs text-muted-foreground">
+                        <summary className="cursor-pointer">Studio record ID</summary>
+                        <code className="select-text break-all">{pub.id}</code>
+                      </details>}
 
                       {pub.errorMessage ? (
                         <p className="text-xs text-[var(--status-danger-fg)]">

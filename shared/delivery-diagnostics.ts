@@ -2,6 +2,7 @@ import type { AnnouncementDeliveryStatus } from './announcement-readiness';
 import type { EmbedPublicationStatus } from './types';
 
 export interface DeliveryDiagnosticPublication {
+  id: string;
   status: EmbedPublicationStatus;
   channelName: string;
   channelId: string;

@@ -1,3 +1,4 @@
+import { STUDIO_RECORD_ID, type StudioReceiptRecord } from '../../shared/studio-receipts';
 import { isStudioScheduleDeliveryEnabled } from '../lib/studio-schedule-delivery';
 import {
   detectDisallowedDiscordGeneratedFields,
@@ -803,6 +804,30 @@ export async function handlePublishEmbedToDiscord(
     publication: outcome.publication,
     publications,
   });
+}
+
+export async function handleGetEmbedPublication(
+  request: Request, env: Env, guildId: string, publicationId: string, fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (request.method !== 'GET') return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
+  if (!isValidSnowflake(guildId) || !STUDIO_RECORD_ID.test(publicationId)) {
+    return errorResponse(400, 'Invalid server or Studio record ID.', 'INVALID_PUBLICATION_ID');
+  }
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  const access = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!access.ok) return access.response;
+  if (access.guild.id !== guildId) return errorResponse(403, 'Server access could not be verified.', 'GUILD_ACCESS_DENIED');
+
+  const row = await env.DB.prepare(
+    `SELECT id, guild_id AS guildId, status, is_test AS isTest, channel_id AS channelId,
+            channel_name AS channelName, thread_id AS threadId, thread_name AS threadName,
+            discord_message_id AS discordMessageId, created_at AS createdAt, error_code AS errorCode
+       FROM embed_publications WHERE id = ? AND guild_id = ?
+       AND template_id NOT GLOB 'alert_tpl_*' AND actor_user_id <> 'system_social' LIMIT 1`,
+  ).bind(publicationId, guildId).first<Omit<StudioReceiptRecord, 'isTest'> & { isTest: number }>();
+  if (!row) return errorResponse(404, 'Studio record not found in this server.', 'PUBLICATION_NOT_FOUND');
+  return jsonResponse({ record: { ...row, isTest: row.isTest === 1 } });
 }
 
 export async function handleEditEmbedPublication(
