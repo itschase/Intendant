@@ -1,0 +1,25 @@
+# Intendant: next product bets and local review
+
+Start with the [workflow parity checklist](workflow-parity-checklist.md), [operating desk roadmap](operating-desk-roadmap.md) and [branch workflow](branch-workflow.md). The local review branch is `review/intendant-workflow-depth`, stacked on `review/intendant-product-expansion` (`f440113`). It is not a production release. Run `npm run dev -- --host 127.0.0.1 --port 4176 --strictPort` from the review checkout for a synthetic browser walkthrough.
+
+| Workflow | What to prove |
+| --- | --- |
+| Creators > Campaign Briefs | Save a dated two-link brief. Try to leave with an unsaved title, keep editing, save, reload, and use the saved brief. Review and queue its bundle, then adopt it in an empty Content Bundles editor. Nothing sends. |
+| Creators > Creator Hub | Pin a current post, adjust caption and order, then rotate the fixture feed. The pin stays first and the renderer shows at most three cards. |
+| Operations > Blueprints | Review a destination before saving. A portable Hub keeps the visible curated cards, not the active automatic connection, destinations, or permissions. |
+| Messages > Embed Studio > Sent | Search the loaded list; show a missing old receipt distinctly from a failed lookup. Load a single historical Studio receipt by ID, and verify the same lookup link in Diagnostics. |
+| Community > Roles & Permissions | Compare a visible channel and manageable role with a restricted result. Unavailable evidence is not permission and the review does not mutate Discord. |
+| Messages > Announcements | In the offline Worker fixture, send the signed Goodbye/Welcome event sequence against distinct destinations. Verify the receipt for each and the duplicate no-op. Record live pilot delivery separately. |
+
+## Ideas worth building next
+
+| Bet | First usable slice | Stop or release gate |
+| --- | --- | --- |
+| **Edit a live rollout safely** | Show a diff of one reusable revision against each tracked message, control which targets adopt it, and preserve receipts across edits. | No writes until explicit approval; never recreate a missing message automatically. Pilot against fixture Discord first. |
+| **Campaign launch packet** | In the existing campaign workspace, collect the creator links, message draft, brand revision, destination plan and selected member interests in a portable brief. | Export content only; never carry roles, permissions, signed links, delivery credentials, or private planning notes. |
+| **Creator source health** | One page for last good fetch, reason a provider stalled, and the exact reconnect/disconnect affordance. A manual check only touches the selected source. | No coverage claim until provider authorization and a successful authorized fetch are verified. A link-only profile remains link-only. |
+| **Member onboarding rehearsal** | Preview role panels, channel links and Welcome content as a selected example member, including a screened or already-enrolled scenario. | Fixture only by default. The preview must never grant a role or cause a notification. |
+| **Network change ledger** | Review what was proposed, approved, applied or skipped for a linked server and show a safe follow-up. Start from existing receipts and consent records. | No cross-server reads without proven access to both sides. No permission edits in the ledger. |
+| **Resource guard by workflow** | Run before/after operation-count fixtures for preview, retry and recent receipt search, with clear ceilings for rows, provider calls and outbound writes. | No new polling just to publish usage. Use Cloudflare's [query cost guidance](https://developers.cloudflare.com/d1/observability/find-expensive-queries/) and [indexed-read examples](https://developers.cloudflare.com/d1/best-practices/use-indexes/) for release checks. |
+
+Evaluate new work by the number of operator steps it removes, not by the number of new pages. Check keyboard and narrow layouts, explicit destination choice, stale access, and meaningful recoveries before promoting a feature. Use the [project skills index](project-skills.md) for UI, access, database and release checks; add a new dependency only when the existing component or adapter cannot cover the need.
