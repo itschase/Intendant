@@ -27,6 +27,10 @@ function isHistory(value: unknown): value is NetworkRoleHistory {
 }
 
 export function NetworkRoleHistoryView({ guildId, fixture }: { guildId: string; fixture: boolean }) {
+  return <GuildRoleHistory key={guildId + ':' + fixture} guildId={guildId} fixture={fixture} />;
+}
+
+function GuildRoleHistory({ guildId, fixture }: { guildId: string; fixture: boolean }) {
   const title = useId();
   const [filter, setFilter] = useState<Filter>('all');
   const [state, setState] = useState<Load>({ busy: false });
@@ -38,44 +42,55 @@ export function NetworkRoleHistoryView({ guildId, fixture }: { guildId: string; 
     if (fixture || inFlight.current) return;
     const request = new AbortController();
     inFlight.current = request;
-    setState({ busy: true });
+    setState(current => ({ busy: true, history: current.history }));
     try {
       const response = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/network/role-sync?view=recent-checks',
         { method: 'GET', credentials: 'same-origin', signal: request.signal });
-      const value: unknown = await response.json().catch(() => null);
       if (request.signal.aborted) return;
-      if (response.status === 403) {
-        setState({ busy: false, error: 'Only the current destination server owner can review these checks.' });
-      } else if (!response.ok || !isHistory(value)) {
-        setState({ busy: false, error: 'Could not load recent role checks.' });
-      } else {
-        setState({ busy: false, history: value });
+      if (response.redirected || [401, 403, 404, 410].includes(response.status)) {
+        setFilter('all');
+        setState({ busy: false, error: response.redirected || response.status === 401
+          ? 'Sign in again to review role checks.'
+          : 'Only the current destination server owner can review these checks.' });
+        return;
       }
+      const value: unknown = response.ok ? await response.json().catch(() => null) : null;
+      if (request.signal.aborted) return;
+      if (isHistory(value)) setState({ busy: false, history: value });
+      else failRefresh();
     } catch {
-      if (!request.signal.aborted) setState({ busy: false, error: 'Could not load recent role checks.' });
+      if (!request.signal.aborted) failRefresh();
     } finally {
       if (inFlight.current === request) inFlight.current = null;
     }
   }
 
+  function failRefresh() {
+    setState(current => ({
+      busy: false,
+      history: current.history,
+      error: current.history ? 'Refresh failed. Showing the last loaded checks.' : 'Could not load recent role checks.',
+    }));
+  }
+
   const history = state.history;
   const visible = history?.checks.filter(row => filter === 'all' || row.status === filter) ?? [];
-  return <section className="space-y-3 rounded-xl border p-4 sm:p-5" aria-labelledby={title} aria-busy={state.busy}>
+  return <section className="space-y-3 rounded-xl border p-4 sm:p-5" aria-labelledby={title} aria-busy={state.busy && !history}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
-        <h2 id={title} className="font-semibold">Recent role checks</h2>
-        <p className="text-sm text-muted-foreground">Up to {networkRoleHistoryLimit} recorded role checks for this server in the last 24 hours.</p>
+        <h2 id={title} className="text-balance font-semibold">Recent role checks</h2>
+        <p className="text-pretty text-sm text-muted-foreground">Up to {networkRoleHistoryLimit} recorded role checks for this server in the last 24 hours.</p>
       </div>
       {fixture ? <p className="text-xs text-muted-foreground">Not loaded in preview.</p> :
         <Button type="button" variant="outline" size="sm" disabled={state.busy} onClick={() => void load()}>
-          {state.busy ? 'Loading checks…' : history ? 'Refresh checks' : state.error ? 'Retry checks' : 'Load recent checks'}
+          {state.busy ? (history ? 'Refreshing checks' : 'Loading checks') : state.error ? 'Retry checks' : history ? 'Refresh checks' : 'Load recent checks'}
         </Button>}
     </div>
-    {state.busy && <Skeleton className="h-20 w-full" />}
+    {state.busy && !history && <Skeleton className="h-20 w-full" />}
     {state.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
     {history && <>
       <div className="flex flex-wrap items-end justify-between gap-2">
-        <p className="text-xs text-muted-foreground">Checked <time dateTime={new Date(history.checkedAt).toISOString()}>
+        <p className="text-xs tabular-nums text-muted-foreground">Last loaded <time dateTime={new Date(history.checkedAt).toISOString()}>
           {formatLocalTime(new Date(history.checkedAt).toISOString())}</time></p>
         {history.checks.length > 0 && <StudioSelect label="Filter role checks" value={filter} className="w-full sm:w-48"
           options={[{ value: 'all', label: 'All outcomes' }, ...Object.entries(result).map(([value, entry]) => ({ value, label: entry.label }))]}
@@ -90,7 +105,7 @@ export function NetworkRoleHistoryView({ guildId, fixture }: { guildId: string; 
               <StatusBadge tone={status.tone} label={status.label} />
             </div>
             <div className="min-w-0">
-              <time className="text-xs text-muted-foreground" dateTime={date}>{formatLocalTime(date)}</time>
+              <time className="text-xs tabular-nums text-muted-foreground" dateTime={date}>{formatLocalTime(date)}</time>
               <p className="text-sm">{status.note}</p>
             </div>
           </li>;
