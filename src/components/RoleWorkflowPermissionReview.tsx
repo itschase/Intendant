@@ -130,4 +130,3 @@ export function RoleWorkflowPermissionReview({ data, historical, onRefresh, refr
     </section>
   </details>;
 }
-
