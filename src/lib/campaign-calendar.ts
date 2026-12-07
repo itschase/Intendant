@@ -9,6 +9,7 @@ export function moveCampaignMonth(month: string, step: number): string {
   return date.toISOString().slice(0, 7);
 }
 
+// eslint-disable-next-line no-control-regex -- iCalendar text cannot carry raw control characters.
 const escapeText = (value: string) => value.replaceAll('\\', '\\\\').replace(/\r\n|[\r\n\u0000-\u001f\u007f]/g, '\\n')
   .replaceAll(';', '\\;').replaceAll(',', '\\,');
 
