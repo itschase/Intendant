@@ -44,9 +44,18 @@ function portableBrand(raw: unknown): BrandKitInput {
 function portableHub(raw: unknown): CreatorHub {
   const hub = validateCreatorHub(raw);
   if (!hub.sections.length) throw new Error('The Creator Hub has no social accounts.');
-  return { ...hub, sections: hub.sections.map(section => ({
+  return { ...hub, ...(hub.coverUrl && { coverUrl: portableLink(hub.coverUrl) }), sections: hub.sections.map(section => ({
     ...section, profileUrl: section.profileUrl ? portableLink(section.profileUrl) : '',
-    cards: section.cards.map(card => ({ ...card, url: portableLink(card.url) })),
+    ...(section.avatarUrl && { avatarUrl: portableLink(section.avatarUrl) }),
+    ...(section.coverUrl && { coverUrl: portableLink(section.coverUrl) }),
+    ...(section.cardOverrides && { cardOverrides: section.cardOverrides.map(override => ({
+      ...override, url: portableLink(override.url),
+      ...(override.imageUrl && { imageUrl: portableLink(override.imageUrl) }),
+    })) }),
+    cards: section.cards.map(card => ({
+      ...card, url: portableLink(card.url),
+      ...(card.imageUrl && { imageUrl: portableLink(card.imageUrl) }),
+    })),
   })) };
 }
 

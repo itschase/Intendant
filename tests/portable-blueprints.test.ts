@@ -30,3 +30,21 @@ it('rejects ambiguous, private, oversize and secret-bearing documents before pre
     expect(() => makeBrandBlueprint({ ...kit, assets: { logo } })).toThrow();
   }
 });
+
+it('checks portable Creator Hub image and override URLs before preview', () => {
+  const [section] = hub.sections;
+  const signed = 'https://images.example.com/example.webp?signature=remove';
+  const invalidImages: CreatorHub[] = [
+    { ...hub, coverUrl: signed },
+    { ...hub, sections: [{ ...section, coverUrl: signed }] },
+    { ...hub, sections: [{ ...section, avatarUrl: signed }] },
+    { ...hub, sections: [{ ...section, cards: [{ ...section.cards[0], imageUrl: signed }] }] },
+    { ...hub, sections: [{ ...section, mode: 'automatic', profileUrl: 'https://www.youtube.com/@test',
+      cardOverrides: [{ url: section.cards[0].url, imageUrl: signed }] }] },
+  ];
+  for (const candidate of invalidImages) {
+    expect(() => makeCreatorBlueprint(candidate)).toThrow(/public links/);
+  }
+  const blueprint = makeCreatorBlueprint({ ...hub, coverUrl: 'https://images.example.com/cover.webp?utm_source=social' });
+  expect(blueprint.data).toMatchObject({ coverUrl: 'https://images.example.com/cover.webp' });
+});
