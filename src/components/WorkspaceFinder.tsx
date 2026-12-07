@@ -74,18 +74,6 @@ export function WorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTa
     setSelected(0);
   }
   useEffect(() => {
-    function shortcut(event: globalThis.KeyboardEvent) {
-      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey ||
-          (!event.metaKey && !event.ctrlKey) || event.key.toLowerCase() !== 'k' || !trigger.current?.isConnected) return;
-      const field = event.target;
-      if (field instanceof HTMLElement && (field.closest('input,textarea,select,[contenteditable=true],[role=dialog],[role=alertdialog]'))) return;
-      event.preventDefault();
-      openChange(true);
-    }
-    window.addEventListener('keydown', shortcut);
-    return () => window.removeEventListener('keydown', shortcut);
-  }, []);
-  useEffect(() => {
     if (open && focused >= 0) results.current?.children[focused]?.scrollIntoView?.({ block: 'nearest' });
   }, [focused, open]);
 
@@ -108,7 +96,7 @@ export function WorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTa
 
   return <Dialog open={open} onOpenChange={openChange}>
     <DialogTrigger asChild>
-      <Button ref={trigger} type="button" variant="ghost" size="icon" aria-label="Find workspace or server" aria-keyshortcuts="Control+K Meta+K">
+      <Button ref={trigger} type="button" variant="ghost" size="icon" aria-label="Find workspace or server">
         <IconSearch className="size-4" aria-hidden="true" />
       </Button>
     </DialogTrigger>

@@ -32,7 +32,7 @@ it('finds task aliases, selects through the existing navigation guard and expose
   expect(tab).toHaveBeenCalledWith('announcements', trigger);
   expect(guild).not.toHaveBeenCalled();
 });
-it('opens by keyboard, never captures the shortcut inside an editor and can switch a known server', async () => {
+it('does not install a global shortcut and switches a known server from its search button', async () => {
   const { tab, guild, trigger } = open(null);
   const outside = document.createElement('textarea');
   document.body.appendChild(outside);
@@ -40,6 +40,8 @@ it('opens by keyboard, never captures the shortcut inside an editor and can swit
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   outside.remove();
   await act(async () => { fireEvent.keyDown(window, { key: 'k', ctrlKey: true }); });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  fireEvent.click(trigger);
   const input = screen.getByRole('combobox');
   expect(screen.queryByRole('option', { name: /overview/i })).not.toBeInTheDocument();
   const target = FIXTURE_GUILDS[1];

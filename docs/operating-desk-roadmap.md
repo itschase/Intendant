@@ -6,7 +6,7 @@ Use the [product audit](product-direction.md) and [workflow acceptance checklist
 
 | Track | Why it belongs | Evidence to require |
 | --- | --- | --- |
-| Workspace Finder | Find "welcome", "message templates", a network, or another server by its ordinary name. | Keyboard and pointer; same navigation and unsaved-draft guard as the sidebar; no searches leave the browser. |
+| Workspace Finder | Find "welcome", "message templates", a network, or another server by its ordinary name. | Keyboard and pointer from the Find button, without a global shortcut; same navigation and unsaved-draft guard as the sidebar; no searches leave the browser. |
 | Source Library | See which creator profiles are already in Hub or Alerts; prepare a draft in the other workspace. | Guild isolation, distinguish saved links from connected providers, no write or publish when navigating. |
 | Rollout Plans | Save a multi-server target plan instead of rebuilding the same list every week. | Recheck access and target channels on restore; never restore a send token, automatically send, or retry an unknown outcome. |
 | Delivery Desk | See the difference between blocked configuration, unverified readiness, and an actual receipt. | Authorized narrow summary, no active tests or retries just by opening it, actionable recovery links. |
