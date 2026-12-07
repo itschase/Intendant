@@ -157,4 +157,3 @@ it('sends only the active Components V2 format and suppresses role pings in test
   }));
   expect(screen.getByText('Fixture send recorded.')).toBeInTheDocument();
 });
-
