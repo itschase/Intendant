@@ -43,7 +43,7 @@ it('keeps the latest observation read-only during a bot-side outage and preserve
     ...current, installationStatus: 'unavailable', rateLimited: true, roles: [],
     statusMessage: 'Discord bot role lookup is rate limited.',
   });
-  const editor = within(automation()).getByRole('combobox', { name: 'Participation role' });
+  const editor = await within(automation()).findByRole('combobox', { name: 'Participation role' });
   state = 'outage';
   reloadRoles();
   await screen.findByText('Discord bot role lookup is rate limited.');
