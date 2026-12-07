@@ -1,4 +1,4 @@
-import type { MemberPerk, MemberPerkPreview } from '../../shared/member-perks';
+import { memberPerkStatus, type MemberPerk, type MemberPerkPreview } from '../../shared/member-perks';
 
 export type PerkClaimRow = {
   id: string; title: string; description: string; claim_cap: number; claim_count: number;
@@ -20,7 +20,7 @@ export function readPerkForMember(db: D1Database, guildId: string, perkId: strin
 
 export function previewMemberPerk(row: PerkClaimRow, eligible: boolean): MemberPerkPreview {
   return { title: row.title, description: row.description, eligible, claimed: row.receipt !== null,
-    status: row.closed_at !== null ? 'closed' : row.claim_count >= row.claim_cap ? 'full' : 'open' };
+    status: memberPerkStatus({ closedAt: row.closed_at, claimCount: row.claim_count, claimCap: row.claim_cap }) };
 }
 
 export async function makeMemberPerkClaim(db: D1Database, guildId: string, perkId: string, memberId: string, now: number) {

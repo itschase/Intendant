@@ -33,9 +33,29 @@ export async function handleMemberPerks(request: Request, env: Env, guildId: str
   if (!access.ok) return access.response;
   if (!access.guild.owner) return errorResponse(403, 'Only the server owner can manage member perks.', 'OWNER_REQUIRED');
   if (request.method === 'GET') {
+    const query = new URL(request.url).searchParams;
+    if (query.get('scope') === 'archived') {
+      const after = query.get('after');
+      const match = after?.match(/^(\d{1,15}):([a-f0-9]{32})$/);
+      const createdAt = match ? Number(match[1]) : null;
+      if (after !== null && (!match || createdAt === null || !Number.isSafeInteger(createdAt))) {
+        return errorResponse(400, 'Invalid archive page.', 'INVALID_PERK_CURSOR');
+      }
+      // Both equality and sort match the existing tenant/state/created index.
+      const statement = env.DB.prepare(`SELECT id,title,description,required_role_id,claim_cap,claim_count,created_at,closed_at
+        FROM member_perks INDEXED BY member_perks_by_guild_created WHERE guild_id=? AND (closed_at IS NOT NULL)=1
+        ${match ? 'AND (created_at,id)<(?,?)' : ''} ORDER BY created_at DESC,id DESC LIMIT ?`);
+      const result = await (match ? statement.bind(guildId, createdAt, match[2], memberPerkLimit + 1)
+        : statement.bind(guildId, memberPerkLimit + 1)).all<Omit<PerkClaimRow, 'receipt'>>();
+      const perks = result.results.slice(0, memberPerkLimit).map(memberPerkFromRow);
+      const last = perks.at(-1);
+      return jsonResponse({ perks, nextCursor: last && result.results.length > memberPerkLimit ? last.createdAt + ':' + last.id : null });
+    }
+    const activeOnly = query.get('scope') === 'active';
     const [rows, roles] = await Promise.all([
       env.DB.prepare(`SELECT id,title,description,required_role_id,claim_cap,claim_count,created_at,closed_at
-        FROM member_perks WHERE guild_id=? ORDER BY (closed_at IS NOT NULL),created_at DESC,id DESC LIMIT ?`)
+        FROM member_perks WHERE guild_id=? ${activeOnly ? 'AND (closed_at IS NOT NULL)=0' : ''}
+        ORDER BY (closed_at IS NOT NULL),created_at DESC,id DESC LIMIT ?`)
         .bind(guildId, memberPerkLimit).all<Omit<PerkClaimRow, 'receipt'>>(),
       perkRoleOptions(env, guildId, fetcher),
     ]);
@@ -44,7 +64,7 @@ export async function handleMemberPerks(request: Request, env: Env, guildId: str
   if (Number(request.headers.get('content-length')) > 8192) return errorResponse(413, 'Request is too large.', 'PAYLOAD_TOO_LARGE');
   const raw = await request.text();
   if (raw.length > 8192) return errorResponse(413, 'Request is too large.', 'PAYLOAD_TOO_LARGE');
-  let body: { action?: unknown; id?: unknown; settings?: unknown } | null;
+  let body: { action?: unknown; id?: unknown; closedAt?: unknown; settings?: unknown } | null;
   try { body = JSON.parse(raw); } catch { body = null; }
   const now = Date.now();
   if (body?.action === 'close' && memberPerkId(body.id)) {
@@ -53,6 +73,23 @@ export async function handleMemberPerks(request: Request, env: Env, guildId: str
       .bind(now, guildId, body.id).first<Omit<PerkClaimRow, 'receipt'>>();
     if (!row) return errorResponse(404, 'Perk not found.', 'PERK_NOT_FOUND');
     return jsonResponse({ perk: memberPerkFromRow(row) });
+  }
+  if (body?.action === 'restore' && memberPerkId(body.id)) {
+    if (typeof body.closedAt !== 'number' || !Number.isSafeInteger(body.closedAt) || body.closedAt <= 0) {
+      return errorResponse(400, 'Refresh the archive before reopening this perk.', 'INVALID_PERK_VERSION');
+    }
+    const row = await env.DB.prepare(`UPDATE member_perks SET closed_at=NULL
+      WHERE guild_id=? AND id=? AND closed_at=?
+        AND (SELECT COUNT(*) FROM member_perks WHERE guild_id=? AND closed_at IS NULL) < ?
+      RETURNING id,title,description,required_role_id,claim_cap,claim_count,created_at,closed_at`)
+      .bind(guildId, body.id, body.closedAt, guildId, memberPerkLimit).first<Omit<PerkClaimRow, 'receipt'>>();
+    if (row) return jsonResponse({ perk: memberPerkFromRow(row) });
+    const existing = await env.DB.prepare('SELECT closed_at FROM member_perks WHERE guild_id=? AND id=?')
+      .bind(guildId, body.id).first<{ closed_at: number | null }>();
+    if (!existing) return errorResponse(404, 'Perk not found.', 'PERK_NOT_FOUND');
+    if (existing.closed_at === null) return errorResponse(409, 'This perk was already reopened. Refresh the list.', 'PERK_ALREADY_ACTIVE');
+    if (existing.closed_at !== body.closedAt) return errorResponse(409, 'This archive entry changed. Refresh before reopening.', 'PERK_ARCHIVE_CHANGED');
+    return errorResponse(409, 'This server already has 30 active perks. Close one before reopening another.', 'PERK_LIMIT');
   }
   const settings = body?.action === 'create' ? parseMemberPerkSettings(body.settings) : null;
   if (!settings) return errorResponse(400, 'Enter a title, a valid HTTPS reward link, and a claim limit.', 'INVALID_PERK');

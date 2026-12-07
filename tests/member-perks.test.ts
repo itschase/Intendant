@@ -102,6 +102,68 @@ it('gates private links, enforces capacity atomically, and makes claim retries i
   const retries = await Promise.all([claim(winner, 'POST'), claim(winner, 'POST')]);
   expect(retries.every(res => res.ok)).toBe(true);
   expect(await env.DB.prepare('SELECT claim_count FROM member_perks WHERE guild_id=? AND id=?').bind(guild, id).first('claim_count')).toBe(1);
-  expect((await manage(owner, { action: 'close', id })).status).toBe(200);
+  const closedResponse = await manage(owner, { action: 'close', id });
+  expect(closedResponse.status).toBe(200);
+  const closed = (await closedResponse.json() as { perk: { closedAt: number } }).perk;
   expect((await claim(winner, 'POST')).status).toBe(409);
+
+  const beforeArchive = requests.length;
+  const archivedResponse = await handleMemberPerks(new Request(endpoint + '?scope=archived', { headers: headers(owner) }), env, guild, fetcher);
+  expect(archivedResponse.status).toBe(200);
+  const archived = await archivedResponse.json();
+  expect(archived).toMatchObject({ perks: [{ id, claimCount: 1, claimCap: 1, closedAt: closed.closedAt }], nextCursor: null });
+  expect(JSON.stringify(archived)).not.toContain('tiny-test-only');
+  expect(requests).toHaveLength(beforeArchive); // No extra Discord role/member lookup
+
+  expect((await manage(member, { action: 'restore', id, closedAt: closed.closedAt })).status).toBe(403);
+  expect((await manage(owner, { action: 'restore', id, closedAt: closed.closedAt }, 'wrong')).status).toBe(403);
+  expect((await manage(owner, { action: 'restore', id, closedAt: closed.closedAt - 1 })).status).toBe(409);
+  const cross = await handleMemberPerks(new Request(endpoint.replace(guild, otherGuild), {
+    method: 'POST', headers: headers(owner), body: JSON.stringify({ action: 'restore', id, closedAt: closed.closedAt }),
+  }), env, otherGuild, fetcher);
+  expect(cross.status).toBe(404);
+
+  const restored = await manage(owner, { action: 'restore', id, closedAt: closed.closedAt });
+  expect(restored.status).toBe(200);
+  expect(await restored.json()).toEqual({ perk: {
+    id, title: settings.title, description: settings.description, claimCount: 1, claimCap: 1, requiredRoleId: roleId,
+    closedAt: null, createdAt: expect.any(Number),
+  } });
+  const otherMember = winner === member ? member2 : member;
+  expect((await claim(otherMember, 'POST')).status).toBe(409);
+  const receipt = await claim(winner, 'POST');
+  expect(await receipt.json()).toEqual({ rewardUrl: reward });
+  expect(await env.DB.prepare('SELECT claim_count FROM member_perks WHERE guild_id=? AND id=?').bind(guild, id).first('claim_count')).toBe(1);
+});
+
+it('paginates archived perks, only scoped to the guild, and refuses reopening at the active quota', async () => {
+  const fetcher: FetchLike = vi.fn(async () => Response.json([]));
+  const archiveGuild = '190000000000000003';
+  const url = 'https://fixture.example/api/guilds/' + archiveGuild + '/community/member-perks';
+  const headers = { 'x-fixture-user': owner, 'x-csrf-token': csrf, origin: 'https://fixture.example' };
+  const manage = (query: string, payload?: Record<string, unknown>) => handleMemberPerks(new Request(url + query, {
+    headers, ...(payload ? { method: 'POST', body: JSON.stringify(payload) } : {}),
+  }), env, archiveGuild, fetcher);
+  const active = await manage('', { action: 'create', settings: {
+    title: 'Active seed', description: '', rewardUrl: reward, requiredRoleId: null, claimCap: 1,
+  } });
+  expect(active.status).toBe(201);
+  await env.DB.batch(Array.from({ length: 31 }, (_, index) =>
+    env.DB.prepare(`INSERT INTO member_perks(guild_id,id,title,description,reward_url,claim_cap,created_at,closed_at)
+      VALUES(?,?,?,'',?,1,100,1000)`).bind(archiveGuild, (index + 1).toString(16).padStart(32, 'b'), 'Archived ' + index, reward)));
+  await env.DB.batch(Array.from({ length: 29 }, (_, index) =>
+    env.DB.prepare(`INSERT INTO member_perks(guild_id,id,title,description,reward_url,claim_cap,created_at)
+      VALUES(?,?,?,'',?,1,100)`).bind(archiveGuild, (index + 1).toString(16).padStart(32, 'c'), 'Active ' + index, reward)));
+  expect((await manage('?scope=archived&after=invalid')).status).toBe(400);
+  const p1 = await (await manage('?scope=archived')).json() as { perks: { id: string; title: string }[]; nextCursor: string };
+  expect(p1.perks).toHaveLength(30);
+  expect(p1.nextCursor).toBeTruthy();
+  const p2 = await (await manage('?scope=archived&after=' + encodeURIComponent(p1.nextCursor))).json() as { perks: { id: string }[]; nextCursor: string | null };
+  expect(p2.perks).toHaveLength(1);
+  expect(p1.perks.some(perk => perk.id === p2.perks[0].id)).toBe(false);
+  expect(p2.nextCursor).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+  const response = await manage('', { action: 'restore', id: p2.perks[0].id, closedAt: 1000 });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ code: 'PERK_LIMIT' });
 });
