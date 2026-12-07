@@ -2,6 +2,7 @@ import {
   IconActivity as Activity,
   IconBell as Bell,
   IconBroadcast as Broadcast,
+  IconClipboardList as ClipboardList,
   IconChartBar as ChartBar,
   IconGavel as Gavel,
   IconHash as Hash,
@@ -74,6 +75,7 @@ const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: strin
     { id: 'creator-teams', label: 'Creator Teams', icon: Users },
     { id: 'creator-hub', label: 'Creator Hub', icon: Broadcast },
     { id: 'content-bundles', label: 'Content Bundles', icon: MessageCode },
+    { id: 'campaign-briefs', label: 'Campaign Briefs', icon: ClipboardList },
   ] },
   { label: 'Community', items: [
     { id: 'roles', label: 'Roles & Permissions', icon: Shield },

@@ -58,6 +58,7 @@ export type NavTab =
   | 'multi-server-publish'
   | 'creator-teams'
   | 'creator-sources'
+  | 'campaign-briefs'
   | 'fan-subscriptions';
 
 export interface PermissionDiagnosticItem {

@@ -31,6 +31,7 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'multi-server-publish',
   'creator-teams',
   'creator-sources',
+  'campaign-briefs',
   'fan-subscriptions',
 ] as const;
 

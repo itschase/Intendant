@@ -1580,4 +1580,21 @@ describe('Intendant UI flows and state isolation', () => {
     expect(screen.queryByRole('button', { name: /Share/i })).toBeNull();
     expect(screen.queryByText(/⌘K/)).toBeNull();
   });
+
+  it('opens Campaign Briefs from the creator sidebar and a direct guild link', async () => {
+    openGuild();
+    const view = render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', { name: 'Campaign Briefs' }));
+    expect(await screen.findByRole('heading', { name: 'Campaign Briefs' })).toBeInTheDocument();
+    const url = '/app/servers/100000000000000001/campaign-briefs';
+    expect(window.location.pathname).toBe(url);
+    view.unmount();
+    window.history.replaceState({}, '', url);
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Campaign Briefs' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe(url);
+  });
+
 });

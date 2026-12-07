@@ -16,6 +16,7 @@ const keywords: Partial<Record<NavTab, string>> = {
   issues: 'errors recovery permissions readiness failures health diagnostics delivery desk',
   social: 'twitch youtube livestream notifications creator channels',
   'creator-hub': 'creator profile cover banner refresh fetch recent video uploads',
+  'campaign-briefs': 'plan launch campaign editorial brief release promotion content calendar',
   'creator-sources': 'source library organizer profiles channels integrations connections twitch youtube',
   'fan-subscriptions': 'fans creator opt-ins subscription notification roles',
   'creator-teams': 'contributors staff approve review creative',

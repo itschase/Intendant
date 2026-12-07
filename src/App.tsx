@@ -108,6 +108,7 @@ const SECTION_LABELS: Record<NavTab, string> = {
   'multi-server-publish': 'Multi-Server Publishing',
   'creator-teams': 'Creator Teams',
   'creator-sources': 'Creator Sources',
+  'campaign-briefs': 'Campaign Briefs',
   'fan-subscriptions': 'Fan Subscriptions',
   activity: 'Activity',
   notifications: 'Notifications',
@@ -159,6 +160,7 @@ const CreatorHubView = lazyDashboardRoute('Creator Hub', async () => (await impo
 const NetworkConsoleView = lazyDashboardRoute('Networks', async () => (await import('@/components/NetworkConsoleView')).default);
 const RolePanelsView = lazyDashboardRoute('Role Panels', async () => (await import('@/components/RolePanelsView')).RolePanelsView);
 const ContentBundlesView = lazyDashboardRoute('Content Bundles', async () => (await import('@/components/ContentBundlesView')).ContentBundlesView);
+const CampaignBriefsView = lazyDashboardRoute('Campaign Briefs', async () => (await import('@/components/CampaignBriefsView')).CampaignBriefsView);
 const CreatorSourcesView = lazyDashboardRoute('Creator Sources', async () => (await import('@/components/CreatorSourcesView')).CreatorSourcesView);
 const FanSubscriptionsView = lazyDashboardRoute('Fan Subscriptions', async () => (await import('@/components/RolePanelsView')).FanSubscriptionsView);
 const CreatorTeamsView = lazyDashboardRoute('Creator Teams', async () => (await import('@/components/CreatorTeamsView')).CreatorTeamsView);
@@ -1810,6 +1812,10 @@ export default function App({
       );
     }
 
+    if (activeTab === 'campaign-briefs') {
+      return <CampaignBriefsView key={`${session?.user?.id}:${selectedGuildId}`} guildId={selectedGuildId} accountId={session?.user?.id} isFixture={isFixture} />;
+    }
+
     if (activeTab === 'creator-sources') {
       return <CreatorSourcesView key={selectedGuildId} guildId={selectedGuildId} isFixture={isFixture} adapter={adapter} />;
     }
@@ -1833,7 +1839,7 @@ export default function App({
     }
 
     if (activeTab === 'content-bundles') {
-      return <ContentBundlesView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+      return <ContentBundlesView key={`${session?.user?.id}:${selectedGuildId}`} guildId={selectedGuildId} accountId={session?.user?.id} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
     }
     if (activeTab === 'member-perks') {
       return <MemberPerksView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
