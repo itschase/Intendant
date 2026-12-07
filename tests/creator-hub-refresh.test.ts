@@ -1,4 +1,6 @@
 import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createCreatorHubDraft, validateCreatorHub, type CreatorHub } from '../shared/creator-hub';
@@ -27,7 +29,7 @@ beforeAll(async () => {
   db = await runtime.getD1Database('DB') as unknown as D1Database;
   await db.prepare('CREATE TABLE guilds (id TEXT PRIMARY KEY)').run();
   for (const file of ['0023_creator_hubs.sql', '0004_embed_studio_social_alerts.sql', '0031_creator_hub_refresh.sql']) {
-    const text = await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8');
+    const text = await readFile(resolve(dirname(fileURLToPath(import.meta.url)), '../migrations', file), 'utf8');
     for (const stmt of text.replace(/^--.*$/gm, '').split(';').filter(s => s.trim())) {
       if (file.startsWith('0004') && !stmt.includes('CREATE TABLE IF NOT EXISTS embed_publications')) continue;
       await db.prepare(stmt).run();

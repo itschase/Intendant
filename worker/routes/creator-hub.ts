@@ -67,6 +67,12 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
       return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [resolved] }).sections[0] });
     }
     if (input?.action === 'set-refresh' && typeof input.enabled === 'boolean') {
+      if (input.enabled) {
+        const saved = await env.DB.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(guildId).first<{ hub_json: string }>();
+        if (!saved || !validateCreatorHub(JSON.parse(saved.hub_json)).sections.some(section => section.mode === 'automatic')) {
+          return errorResponse(400, 'Save at least one automatic profile before turning on daily updates.', 'CREATOR_SOURCE_REQUIRED');
+        }
+      }
       const refresh = await setCreatorHubRefresh(env.DB, guildId, input.enabled);
       return refresh ? jsonResponse({ refresh }) : errorResponse(409, 'A refresh is already running. Try again shortly.', 'CREATOR_REFRESH_BUSY');
     }
