@@ -47,7 +47,15 @@ export type NavTab =
   | 'announcements'
   | 'stats'
   | 'statistics-channels'
-  | 'social';
+  | 'social'
+  | 'creator-hub'
+  | 'networks'
+  | 'role-panels'
+  | 'brand-kits'
+  | 'content-bundles'
+  | 'blueprints'
+  | 'member-perks'
+  | 'multi-server-publish';
 
 export interface PermissionDiagnosticItem {
   key: string;
@@ -994,3 +1002,21 @@ export interface SocialWorkspaceResponse {
   roles: GuildMemberRoleBadge[];
 }
 
+
+export type StudioPublishInput = (
+  | { templateId: string; revisionId?: string | null; draft?: never; messageMode?: never }
+  | { draft: EmbedMessageDraft; messageMode: EmbedMessageMode; templateId?: never; revisionId?: never }
+) & {
+  channelId: string;
+  threadId?: string | null;
+  senderMode: PublishSenderMode;
+  webhookId?: string | null;
+  senderProfileId?: string | null;
+  senderNameOverride?: string | null;
+  senderAvatarOverride?: string | null;
+  allowedRoleIds?: string[];
+  variables?: TemplateSampleVariables;
+  isTest?: boolean;
+  idempotencyKey?: string | null;
+  reconcileAction?: 'retry_after_reconcile' | null;
+};

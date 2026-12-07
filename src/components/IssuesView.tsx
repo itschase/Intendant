@@ -129,6 +129,7 @@ export default function IssuesView({
   onOpenSetup,
   onOpenActivity,
 }: IssuesViewProps) {
+  const [area, setArea] = useState<'all' | 'installation' | 'permissions' | 'settings'>('all');
   const [localQ, setLocalQ] = useState('');
   const [localStatus, setLocalStatus] = useState<IssueStatusFilter>('all');
   const [localSeverity, setLocalSeverity] = useState<IssueSeverityFilter>('all');
@@ -166,6 +167,9 @@ export default function IssuesView({
   const filteredIssues = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return issuesList.filter((issue) => {
+      const checkArea = issue.ruleKey === 'bot-not-installed' ? 'installation'
+        : issue.ruleKey === 'diagnostics-disabled' ? 'settings' : 'permissions';
+      if (area !== 'all' && checkArea !== area) return false;
       if (statusFilter !== 'all' && issue.status !== statusFilter) return false;
       if (severityFilter !== 'all' && issue.severity !== severityFilter) return false;
       if (!q) return true;
@@ -176,7 +180,7 @@ export default function IssuesView({
         (issue.affectedTarget ?? '').toLowerCase().includes(q)
       );
     });
-  }, [issuesList, searchQuery, statusFilter, severityFilter]);
+  }, [issuesList, searchQuery, statusFilter, severityFilter, area]);
 
   const selectedIssue = useMemo(
     () => (selectedIssueId ? issuesList.find((i) => i.id === selectedIssueId) ?? null : null),
@@ -198,7 +202,7 @@ export default function IssuesView({
   }, [detail.auditEvents, selectedIssue]);
 
   const hasFilters =
-    statusFilter !== 'all' || severityFilter !== 'all' || searchQuery.trim() !== '';
+    area !== 'all' || statusFilter !== 'all' || severityFilter !== 'all' || searchQuery.trim() !== '';
 
   const canMutateLifecycle = Boolean(detail.issues && detail.issues.length > 0);
 
@@ -207,10 +211,10 @@ export default function IssuesView({
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <h1 className="text-[28px] sm:text-[30px] leading-[1.2] font-semibold text-foreground">
-            Issues
+            Diagnostics
           </h1>
           <p className="break-words text-sm text-muted-foreground">
-            Persistent setup, access, and permission findings for {detail.guild.name}.
+            Server checks and delivery problems for {detail.guild.name}.
           </p>
           <p className="text-sm text-muted-foreground" role="status">
             {isRefreshing ? (
@@ -254,6 +258,14 @@ export default function IssuesView({
       {issuesList.length > 0 && (
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex flex-wrap items-center gap-2">
+            <div role="group" aria-label="Filter by check area" className="flex flex-wrap gap-1.5">
+              {(['all', 'installation', 'permissions', 'settings'] as const).map((key) => (
+                <Button key={key} type="button" size="sm" variant={key === area ? 'secondary' : 'ghost'}
+                  aria-pressed={key === area} onClick={() => setArea(key)}>
+                  {key === 'all' ? 'All checks' : key[0].toUpperCase() + key.slice(1)}
+                </Button>
+              ))}
+            </div>
             <div role="group" aria-label="Filter issues by lifecycle status" className="flex flex-wrap gap-1.5">
               {(
                 [
@@ -336,6 +348,7 @@ export default function IssuesView({
                 variant="outline"
                 size="sm"
                 onClick={() => {
+                  setArea('all');
                   setStatus('all');
                   setSeverity('all');
                   setSearch('');

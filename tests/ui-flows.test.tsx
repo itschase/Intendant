@@ -492,10 +492,16 @@ describe('Intendant UI flows and state isolation', () => {
     openGuild();
     render(<FixtureAppRoot />);
     await screen.findByRole('heading', { name: 'Alder Community' });
-    fireEvent.click(screen.getByRole('button', { name: 'Server issues (1)' }));
-    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Server diagnostics (1)' }));
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
     expect(screen.getByText('Suggested fix')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
+    const checkArea = screen.getByRole('group', { name: 'Filter by check area' });
+    fireEvent.click(within(checkArea).getByRole('button', { name: 'Installation' }));
+    expect(screen.queryByRole('heading', { name: /Move Intendant to the top/i })).not.toBeInTheDocument();
+    fireEvent.click(within(checkArea).getByRole('button', { name: 'Permissions' }));
+    expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
+    fireEvent.click(within(checkArea).getByRole('button', { name: 'All checks' }));
 
     fireEvent.click(screen.getByLabelText('Server'));
     fireEvent.click(await screen.findByRole('option', { name: /Birch Workshop/i }));
@@ -1388,7 +1394,7 @@ describe('Intendant UI flows and state isolation', () => {
       '/app/servers/200000000000000002/issues?severity=error',
     );
     render(<FixtureAppRoot />);
-    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
     expect(screen.getAllByText(/Birch Workshop/).length).toBeGreaterThan(0);
     expect(window.location.pathname).toBe('/app/servers/200000000000000002/issues');
 
@@ -1400,7 +1406,7 @@ describe('Intendant UI flows and state isolation', () => {
 
     window.history.replaceState({}, '', '/app/servers/200000000000000002/issues');
     fireEvent(window, new PopStateEvent('popstate'));
-    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
 
     // 3. Unknown route shows NotFoundRouteState and recovers cleanly
     window.history.replaceState({}, '', '/app/servers/nonexistent/route');
@@ -1417,8 +1423,8 @@ describe('Intendant UI flows and state isolation', () => {
 
     // Issues acknowledge & reopen
     const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
-    fireEvent.click(within(sidebar).getByRole('button', { name: /^Issues$/i }));
-    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Diagnostics$/i }));
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Acknowledge$/i }));
     expect(await screen.findByRole('button', { name: /^Reopen$/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Reopen$/i }));
@@ -1466,6 +1472,7 @@ describe('Intendant UI flows and state isolation', () => {
     const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Embed Studio$/i }));
     expect(await screen.findByRole('heading', { name: 'Embed Studio' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /^Templates$/ }));
     expect(await screen.findByText('Server Announcement')).toBeInTheDocument();
     expect(screen.getByText('Weekly Ops Briefing (Components V2)')).toBeInTheDocument();
 

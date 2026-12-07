@@ -4,10 +4,15 @@ import './index.css';
 import App from './App';
 import { LiveWorkerAdapter } from './lib/live-adapter';
 
-const liveAdapter = new LiveWorkerAdapter();
+const claimRoute = /^\/perks\/(\d{17,20})\/([a-f0-9]{32})$/.exec(window.location.pathname);
+const root = createRoot(document.getElementById('root')!);
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App adapter={liveAdapter} />
-  </StrictMode>,
-);
+if (claimRoute) {
+  const [, guildId, perkId] = claimRoute;
+  root.render(<main className="p-6" role="status">Opening perk…</main>);
+  void import('./components/MemberPerkClaimPage').then(({ MemberPerkClaimPage }) =>
+    root.render(<StrictMode><MemberPerkClaimPage guildId={guildId} perkId={perkId} /></StrictMode>),
+  () => root.render(<main className="p-6" role="alert">Could not open this perk. Reload to try again.</main>));
+} else {
+  root.render(<StrictMode><App adapter={new LiveWorkerAdapter()} /></StrictMode>);
+}

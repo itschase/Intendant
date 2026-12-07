@@ -1,3 +1,5 @@
+import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
+import { applyBrandToStudioDraft, hasBrandableStudioDraft } from '../../shared/studio-draft-brand';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type SetStateAction } from 'react';
 import {
@@ -82,7 +84,18 @@ import { Textarea } from '@/components/ui/textarea';
 import { formatLocalTime } from '@/lib/audit-format';
 import { resolveLocalScheduleTime, validateScheduleInstant } from '../../shared/schedule-time';
 
+export type EmbedStudioSection = 'compose' | 'templates' | 'scheduled' | 'sent';
+
+const studioSections: { id: EmbedStudioSection; label: string }[] = [
+  { id: 'compose', label: 'Compose' },
+  { id: 'templates', label: 'Templates' },
+  { id: 'scheduled', label: 'Scheduled' },
+  { id: 'sent', label: 'Sent' },
+];
+
 interface EmbedStudioViewProps {
+  section?: EmbedStudioSection;
+  onSectionChange?: (section: EmbedStudioSection) => void;
   workspace: EmbedsWorkspaceResponse | null;
   onUnsavedDraftsChange?: (guildId: string, count: number) => void;
   loading: boolean;
@@ -132,9 +145,10 @@ interface EmbedStudioViewProps {
   ) => Promise<void>;
   onDuplicateTemplate: (templateId: string) => Promise<void>;
   onExportTemplate: (templateId: string) => Promise<Record<string, unknown> | null>;
-  onPublishToDiscord: (input: {
-    templateId: string;
-    revisionId?: string | null;
+  onPublishToDiscord: (input: (
+    | { templateId: string; revisionId?: string | null; draft?: never; messageMode?: never }
+    | { draft: EmbedMessageDraft; messageMode: EmbedMessageMode; templateId?: never; revisionId?: never }
+  ) & {
     channelId: string;
     threadId?: string | null;
     senderMode: PublishSenderMode;
@@ -145,7 +159,8 @@ interface EmbedStudioViewProps {
     allowedRoleIds?: string[];
     variables?: TemplateSampleVariables;
     isTest?: boolean;
-  }) => Promise<{ ok: boolean; error?: string; code?: string }>;
+    idempotencyKey?: string;
+  }) => Promise<{ ok: boolean; error?: string; code?: string; publicationStatus?: EmbedPublicationRecord['status'] }>;
   onEditPublication: (publicationId: string, revisionId?: string) => Promise<{ ok: boolean; error?: string }>;
   onDeletePublication: (publicationId: string) => Promise<void>;
   onReconcilePublication: (publicationId: string) => Promise<void>;
@@ -183,7 +198,7 @@ type LiveSendReview = {
   input: Parameters<EmbedStudioViewProps['onPublishToDiscord']>[0];
   destination: string;
   template: string;
-  version: number;
+  version: number | null;
   sender: string;
   effectiveAvatar: string | undefined;
   allowedMentions: string[];
@@ -383,7 +398,7 @@ const sendDiagnostics: Record<string, SendDiagnostic> = {
     next: 'Re-verify the webhook for the selected channel before sending.',
   },
 };
-type SendFeedback = { isTest: boolean; target: string; version: number; code?: string; error?: string };
+type SendFeedback = { isTest: boolean; target: string; version: number | null; code?: string; error?: string };
 
 type StudioUnsavedDraft = { id: string; scope: string; version: string; name: string };
 
@@ -399,12 +414,54 @@ function savedStudioEditor(template: EmbedTemplateRecord): StudioEditorDraft {
   };
 }
 
+async function directAttemptStorageKey(scope: string, fixture: boolean): Promise<string | null> {
+  try {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
+    const digest = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+    return 'intendant:studio:send:' + (fixture ? 'fixture:' : 'live:') + digest;
+  } catch {
+    return null;
+  }
+}
+
+function readDirectAttempt(storageKey: string | null): string | null {
+  if (!storageKey) return null;
+  try {
+    const key = sessionStorage.getItem(storageKey);
+    return key && /^[a-f0-9-]{36}$/.test(key) ? key : null;
+  } catch { return null; }
+}
+
+function storeDirectAttempt(storageKey: string | null, key: string | null) {
+  if (!storageKey) return;
+  try {
+    if (key) sessionStorage.setItem(storageKey, key);
+    else sessionStorage.removeItem(storageKey);
+  } catch { /* In-memory recovery still works if storage is disabled. */ }
+}
+
 export function EmbedStudioView(props: EmbedStudioViewProps) {
   // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
   const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
   const [publicationHistory, setPublicationHistory] = useState(defaultPublicationHistory);
   const [scheduleRevisions, setScheduleRevisions] = useState<Record<string, string>>({});
   const { workspace, loading, error, onRefresh } = props;
+  const [localSection, setLocalSection] = useState<EmbedStudioSection>(() => props.selectedTemplateId ? 'templates' : 'compose');
+  const section = props.section ?? localSection;
+  function changeSection(next: EmbedStudioSection) {
+    if (next === section) return;
+    if (props.onSectionChange) props.onSectionChange(next);
+    else setLocalSection(next);
+  }
+  const [directSendKeys, setDirectSendKeys] = useState<ReadonlyMap<string, string>>(() => new Map());
+  function rememberDirectSend(scope: string, key: string | null) {
+    setDirectSendKeys(current => {
+      const next = new Map(current);
+      if (key === null) next.delete(scope);
+      else next.set(scope, key);
+      return next;
+    });
+  }
   const [discardDraft, setDiscardDraft] = useState<StudioUnsavedDraft | null>(null);
   const discardDraftTrigger = useRef<HTMLButtonElement>(null);
   const draftTrayHeading = useRef<HTMLDivElement>(null);
@@ -418,9 +475,14 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       JSON.stringify(local.draft) === JSON.stringify(savedStudioEditor(template))) return [];
     return [{ id: template.id, scope, version: local.version, name: local.draft.name.trim() || template.name }];
   }), [localDrafts, workspaceGuildId, workspaceTemplates]);
-  const hasUnsavedDrafts = unsavedDrafts.length > 0;
+  const localCompose = localDrafts['compose:' + workspaceGuildId]?.draft;
+  const composeDirty = Boolean(localCompose && (
+    localCompose.draftPayload.content.trim() || localCompose.draftPayload.embeds.length ||
+    localCompose.draftPayload.componentsV2.length || localCompose.draftPayload.linkButtons.length ||
+    localCompose.draftPayload.attachments.length
+  ));
   const reportUnsaved = props.onUnsavedDraftsChange;
-  const unsavedCount = unsavedDrafts.length;
+  const unsavedCount = unsavedDrafts.length + Number(composeDirty);
   useEffect(() => {
     if (workspaceGuildId && reportUnsaved) reportUnsaved(workspaceGuildId,unsavedCount);
   }, [reportUnsaved, workspaceGuildId, unsavedCount]);
@@ -429,14 +491,14 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   }, [reportUnsaved, workspaceGuildId]);
   const matchedDiscard = unsavedDrafts.find(item => item.scope === discardDraft?.scope && item.version === discardDraft?.version);
   useEffect(() => {
-    if (!hasUnsavedDrafts) return;
+    if (!unsavedCount) return;
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = true; // Legacy browser fallback; the browser controls the prompt.
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [hasUnsavedDrafts]);
+  }, [unsavedCount]);
 
   function discardLocalDraft() {
     if (!matchedDiscard) return;
@@ -490,20 +552,18 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     );
   });
 
-  const activeTemplate =
-    (props.selectedTemplateId
-      ? workspace.templates.find((t) => t.id === props.selectedTemplateId)
-      : null) ??
-    filteredTemplates[0] ??
-    workspace.templates[0] ??
-    null;
+  const scheduleTemplates = workspace.templates.filter(template => !template.archivedAt);
+  const selectedTemplate = workspace.templates.find(template => template.id === props.selectedTemplateId);
+  const activeTemplate = section === 'compose' ? null : section === 'scheduled'
+    ? scheduleTemplates.find(template => template.id === selectedTemplate?.id) ?? scheduleTemplates[0] ?? null
+    : selectedTemplate ?? filteredTemplates[0] ?? null;
 
-  const scope = `${workspace.guild.id}:${activeTemplate?.id ?? 'none'}`;
+  const scope = section === 'compose' ? 'compose:' + workspace.guild.id : `${workspace.guild.id}:${activeTemplate?.id ?? 'none'}`;
   const version = activeTemplate?.updatedAt ?? '';
   const savedEditor: StudioEditorDraft = activeTemplate ? savedStudioEditor(activeTemplate) : {
     name:'', description:'', category:'custom', messageMode:'classic',
-    draftPayload: { content:'', embeds:[makeBlankClassicEmbed()], linkButtons:[], attachments:[], componentsV2:[] },
-    sampleVars: { 'server.name':workspace.guild.name, 'server.id':workspace.guild.id, 'timestamp.iso':new Date().toISOString() },
+    draftPayload: { content:'', embeds:[], linkButtons:[], attachments:[], componentsV2:[] },
+    sampleVars: { 'server.name':workspace.guild.name, 'server.id':workspace.guild.id },
     changeNote:'',
   };
   const local = localDrafts[scope];
@@ -516,7 +576,25 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     });
   }
 
-  return <>
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="space-y-1">
+        <h1 className="text-[28px] leading-[1.2] font-semibold text-foreground sm:text-[32px]">Embed Studio</h1>
+        {props.isFixture && <p className="text-sm text-muted-foreground">Fixture mode. No Discord messages are sent.</p>}
+      </div>
+      <Button variant="outline" size="sm" onClick={onRefresh}>
+        <RefreshCw className="size-3.5" aria-hidden="true" />
+        Refresh
+      </Button>
+    </div>
+    <nav aria-label="Embed Studio sections" className="flex flex-wrap gap-1 border-b border-border pb-2">
+        {studioSections.map(({ id, label }) => (
+          <Button key={id} type="button" size="sm" variant={section === id ? 'secondary' : 'ghost'}
+            aria-current={section === id ? 'page' : undefined} onClick={() => changeSection(id)}>
+            {label}
+          </Button>
+        ))}
+    </nav>
     <EmbedStudioBody
       key={`${scope}:${version}`}
       unsavedDrafts={unsavedDrafts}
@@ -531,8 +609,12 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       setPublicationHistory={setPublicationHistory}
       scheduleRevisionChoice={scheduleRevisions[scope] ?? 'latest'}
       onScheduleRevisionChange={(choice) => setScheduleRevisions(prev => ({ ...prev, [scope]: choice }))}
-      hasLocalEdits={unsavedDrafts.some(item => item.scope === scope)}
+      hasLocalEdits={section === 'compose' ? composeDirty : unsavedDrafts.some(item => item.scope === scope)}
       {...props}
+      section={section}
+      onSectionChange={changeSection}
+      directSendKeys={directSendKeys}
+      rememberDirectSend={rememberDirectSend}
       workspace={workspace}
       filteredTemplates={filteredTemplates}
       activeTemplate={activeTemplate}
@@ -555,13 +637,17 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  </>;
+  </div>;
 }
 
 function EmbedStudioBody({
   workspace,
   filteredTemplates,
   activeTemplate,
+  section,
+  onSectionChange,
+  directSendKeys,
+  rememberDirectSend,
   unsavedDrafts,
   draftTrayHeading,
   onDiscardDraft,
@@ -586,7 +672,6 @@ function EmbedStudioBody({
   onSearchChange,
   onShowArchivedChange,
   onPreviewWidthChange,
-  onRefresh,
   onCreateTemplate,
   onUpdateTemplate,
   onPublishRevision,
@@ -607,6 +692,10 @@ function EmbedStudioBody({
   workspace: EmbedsWorkspaceResponse;
   filteredTemplates: EmbedTemplateRecord[];
   activeTemplate: EmbedTemplateRecord | null;
+  section: EmbedStudioSection;
+  onSectionChange: (section: EmbedStudioSection) => void;
+  directSendKeys: ReadonlyMap<string, string>;
+  rememberDirectSend: (scope: string, key: string | null) => void;
   unsavedDrafts: StudioUnsavedDraft[];
   draftTrayHeading: React.RefObject<HTMLDivElement | null>;
   onDiscardDraft: (draft: StudioUnsavedDraft, trigger: HTMLButtonElement) => void;
@@ -621,6 +710,10 @@ function EmbedStudioBody({
   onScheduleRevisionChange: (choice: string) => void;
   hasLocalEdits: boolean;
 }) {
+  const composing = section === 'compose';
+  const scheduling = section === 'scheduled';
+  const editingTemplate = section === 'templates' && activeTemplate !== null;
+  const showDestination = composing || editingTemplate || (scheduling && activeTemplate !== null);
   const { name, description, category, messageMode, draftPayload, sampleVars, changeNote } = editor;
   const templateNameField = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -659,7 +752,7 @@ function EmbedStudioBody({
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
   const threads = workspace.availableChannels.filter((c) => c.isThread);
   const [selectedChannelId, setSelectedChannelId] = useState(
-    primaryChannels[0]?.id ?? workspace.availableChannels[0]?.id ?? '',
+    composing ? '' : primaryChannels[0]?.id ?? workspace.availableChannels[0]?.id ?? '',
   );
   const [selectedThreadId, setSelectedThreadId] = useState<string>('none');
   const [senderMode, setSenderMode] = useState<PublishSenderMode>('bot');
@@ -673,6 +766,8 @@ function EmbedStudioBody({
   const [selectedRevisionId, setSelectedRevisionId] = useState<string>('draft');
   const [localError, setLocalError] = useState<string | null>(null);
   const [sendFeedback, setSendFeedback] = useState<SendFeedback | null>(null);
+  const [sendSuccess, setSendSuccess] = useState<{ message: string; next: 'templates' | 'sent' } | null>(null);
+  const [sendingTest, setSendingTest] = useState(false);
 
   // Schedule controls
   const [schedRecurrence, setSchedRecurrence] = useState<'once' | 'daily' | 'weekly'>('once');
@@ -770,7 +865,7 @@ function EmbedStudioBody({
     : { ...draftPayload, componentsV2: [] }, [draftPayload, messageMode]);
   const publishedSelection = activeTemplate?.revisions.find((revision) =>
     revision.id === (selectedRevisionId === 'draft' ? activeTemplate.publishedRevisionId : selectedRevisionId));
-  const sendValidation = publishedSelection ? validateAndRenderEmbedDraft({
+  const publishedValidation = publishedSelection ? validateAndRenderEmbedDraft({
     messageMode: publishedSelection.messageMode,
     draft: publishedSelection.payload,
     variables: { ...publishedSelection.sampleVars, ...sampleVars },
@@ -790,6 +885,8 @@ function EmbedStudioBody({
       }),
     [messageMode, activePayload, sampleVars, senderMode, workspace.mediaAssets],
   );
+
+  const sendValidation = composing ? previewValidation : publishedValidation;
 
   const previewRevision = activeTemplate?.revisions.find(revision =>
     revision.id === previewRevisionId && revision.templateId === activeTemplate.id && revision.guildId === workspace.guild.id,
@@ -815,7 +912,7 @@ function EmbedStudioBody({
   const selectedThread = threads.find(thread => thread.id === selectedThreadId);
   const scheduleThreadId = selectedThreadId === 'none' ? null : selectedThreadId;
   const scheduleDestinationIssue = workspace.channelsStatus !== 'available' || !selectedChannelObj || selectedChannelObj.isThread
-    ? 'Choose a loaded channel in Publish to Discord or refresh Studio.'
+    ? 'Choose a loaded channel under Destination or refresh Studio.'
     : scheduleThreadId && (!selectedThread || selectedThread.parentId !== selectedChannelObj.id)
       ? 'Choose an active thread under the selected channel, or post directly to the channel.'
       : senderMode !== 'bot' && (!selectedWebhook || selectedWebhook.status !== 'active' ||
@@ -922,10 +1019,14 @@ function EmbedStudioBody({
         destinationIssues.push('Intendant cannot post to this thread. Check Send Messages in Threads or post directly to the channel.');
       }
       if (sendValidation?.valid && sendValidation.rendered.embeds.length > 0 && target && !target.botCanEmbed) {
-        destinationIssues.push('The selected revision contains embeds. Check Embed Links for this destination or choose another one.');
+        destinationIssues.push(composing
+          ? 'This message contains embeds. Check Embed Links for this destination or choose another one.'
+          : 'The selected revision contains embeds. Check Embed Links for this destination or choose another one.');
       }
       if (sendValidation?.valid && sendValidation.rendered.attachments.length > 0 && target && !target.botCanAttach) {
-        destinationIssues.push('The selected revision contains attachments. Check Attach Files for this destination or choose another one.');
+        destinationIssues.push(composing
+          ? 'This message contains attachments. Check Attach Files for this destination or choose another one.'
+          : 'The selected revision contains attachments. Check Attach Files for this destination or choose another one.');
       }
     } else if (!selectedWebhook) {
       destinationIssues.push('Choose a verified webhook for the selected channel.');
@@ -944,11 +1045,13 @@ function EmbedStudioBody({
     ? 'Destination checks incomplete' : 'Destination needs attention'
     : 'No destination blocker found';
 
-  const currentLiveReview: LiveSendReview | null = activeTemplate && publishedSelection && selectedChannelObj &&
+  const messageSource = composing ? { draft: activePayload, messageMode } :
+    activeTemplate && publishedSelection ? { templateId: activeTemplate.id, revisionId: publishedSelection.id } : null;
+  const currentLiveReview: LiveSendReview | null = messageSource && selectedChannelObj &&
     sendValidation?.valid && destinationIssues.length === 0 ? {
       guildId: workspace.guild.id,
       input: {
-        templateId: activeTemplate.id, revisionId: publishedSelection.id,
+        ...messageSource,
         channelId: selectedChannelObj.id, threadId: selectedThread?.id ?? null,
         senderMode, webhookId: senderMode === 'bot' ? null : selectedWebhook?.id ?? null,
         senderProfileId: selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
@@ -958,7 +1061,7 @@ function EmbedStudioBody({
       },
       destination: '#' + selectedChannelObj.name + (selectedThread ? ' / ' +
         selectedThread.name.replace(selectedChannelObj.name + ' / ', '') : ''),
-      template: activeTemplate.name, version: publishedSelection.version,
+      template: activeTemplate?.name ?? 'One-time message', version: publishedSelection?.version ?? null,
       sender: senderMode === 'bot' ? 'Intendant (bot)' :
         effectiveSenderName + ' (' + (senderMode === 'managed_webhook' ? 'Intendant-managed webhook' : 'Verified webhook') + ')',
       effectiveAvatar: effectiveSenderAvatar,
@@ -969,24 +1072,62 @@ function EmbedStudioBody({
     } : null;
   const liveReviewChanged = Boolean(liveReview && JSON.stringify(liveReview) !== JSON.stringify(currentLiveReview));
 
-  async function confirmLiveSend() {
-    if (!liveReview || liveReviewChanged || mutating || liveSendRequest.current) return;
+  function reviewedInput(review: LiveSendReview, isTest: boolean) {
+    const input = { ...review.input, isTest };
+    if (input.draft !== undefined && isTest) input.allowedRoleIds = [];
+    return input;
+  }
+
+  function attemptScope(review: LiveSendReview, isTest: boolean) {
+    return JSON.stringify([review.guildId, reviewedInput(review, isTest)]);
+  }
+
+  const recheckingLive = Boolean(!sendingLive && composing && currentLiveReview && directSendKeys.has(attemptScope(currentLiveReview, false)));
+  const recheckingTest = Boolean(composing && currentLiveReview && directSendKeys.has(attemptScope(currentLiveReview, true)));
+
+  async function sendReviewed(review: LiveSendReview, isTest: boolean) {
+    if (mutating || liveSendRequest.current) return;
     liveSendRequest.current = true;
-    setSendingLive(true);
+    (isTest ? setSendingTest : setSendingLive)(true);
     setLocalError(null);
     setSendFeedback(null);
+    setSendSuccess(null);
+    const input = reviewedInput(review, isTest);
+    const direct = input.draft !== undefined;
+    // Reusing the key after an uncertain response prevents a second Discord write.
+    const keyScope = direct ? attemptScope(review, isTest) : '';
     try {
-      const res = await onPublishToDiscord(liveReview.input);
-      if (!res.ok) setSendFeedback({ isTest: false, target: liveReview.destination,
-        version: liveReview.version, code: res.code, error: res.error });
+      const storageKey = direct ? await directAttemptStorageKey(keyScope, isFixture) : null;
+      if (direct) {
+        input.idempotencyKey = directSendKeys.get(keyScope) ?? readDirectAttempt(storageKey) ?? crypto.randomUUID();
+        rememberDirectSend(keyScope, input.idempotencyKey);
+        storeDirectAttempt(storageKey, input.idempotencyKey);
+      }
+      const result = await onPublishToDiscord(input);
+      if (!result.ok) {
+        if (direct && (result.publicationStatus === 'failed' || result.publicationStatus === 'blocked_permissions')) {
+          rememberDirectSend(keyScope, null);
+          storeDirectAttempt(storageKey, null);
+        }
+        setSendFeedback({ isTest, target: review.destination, version: review.version, code: result.code, error: result.error });
+      } else {
+        if (direct) {
+          rememberDirectSend(keyScope, null);
+          storeDirectAttempt(storageKey, null);
+        }
+        setSendSuccess({ message: isFixture ? 'Fixture send recorded.' : 'Discord send recorded.', next: 'sent' });
+      }
     } catch {
-      setSendFeedback({ isTest: false, target: liveReview.destination,
-        version: liveReview.version, error: 'The send result could not be checked.' });
+      setSendFeedback({ isTest, target: review.destination, version: review.version, error: 'The send result could not be checked.' });
     } finally {
       liveSendRequest.current = false;
-      setSendingLive(false);
-      setLiveReview(null);
+      (isTest ? setSendingTest : setSendingLive)(false);
+      if (!isTest) setLiveReview(null);
     }
+  }
+
+  async function confirmLiveSend() {
+    if (liveReview && !liveReviewChanged) await sendReviewed(liveReview, false);
   }
 
   const updateEmbedAt = (idx: number, patch: Partial<ClassicEmbedSpec>) => {
@@ -1144,7 +1285,7 @@ function EmbedStudioBody({
   }
 
   function openDraftCopy(source: NonNullable<typeof draftCopySource>, name: string, suffix: string, trigger: HTMLButtonElement) {
-    if (!activeTemplate || mutating || draftCopyAttempt.current) return;
+    if (mutating || draftCopyAttempt.current) return;
     draftCopyTrigger.current = trigger;
     setDraftCopyName(name.slice(0, 80 - suffix.length).trimEnd() + suffix);
     setDraftCopyError('');
@@ -1168,7 +1309,7 @@ function EmbedStudioBody({
   }
 
   function openEditorCopy(trigger: HTMLButtonElement) {
-    if (!activeTemplate) return;
+    if (!activeTemplate && !composing) return;
     openDraftCopy({
       version: null,
       description: description.trim() || null,
@@ -1176,12 +1317,12 @@ function EmbedStudioBody({
       messageMode,
       payload: draftPayload,
       sampleVars,
-    }, name.trim() || activeTemplate.name, ' (Draft copy)', trigger);
+    }, name.trim() || activeTemplate?.name || '', composing ? '' : ' (Draft copy)', trigger);
   }
 
   async function saveDraftCopy() {
     const name = draftCopyName.trim();
-    if (!activeTemplate || !draftCopySource || !name || mutating || draftCopyAttempt.current) return;
+    if (!draftCopySource || !name || mutating || draftCopyAttempt.current) return;
     const attempt = {};
     draftCopyAttempt.current = attempt;
     setCopyingDraft(true);
@@ -1202,7 +1343,8 @@ function EmbedStudioBody({
         return;
       }
       setDraftCopySource(null);
-      onSelectTemplate(created.id);
+      if (!composing) onSelectTemplate(created.id);
+      else setSendSuccess({ message: 'Template saved as an unpublished draft.', next: 'templates' });
     } catch {
       if (draftCopyAttempt.current === attempt) setDraftCopyError('Could not create the new draft. Your name and original edits are unchanged.');
     } finally {
@@ -1352,39 +1494,11 @@ function EmbedStudioBody({
     event.target.value = '';
   };
 
-  const handlePublishInvoke = async (isTest: boolean) => {
-    if (!activeTemplate || !selectedChannelId) return;
-    setLocalError(null);
-    if (!publishedSelection) {
-      setLocalError('Publish Revision #1 first before sending a live or test Discord message.');
-      return;
-    }
-    setSendFeedback(null);
-    const target = selectedThreadId !== 'none' && selectedThread
-      ? selectedThread.name : selectedChannelObj ? '#' + selectedChannelObj.name : 'Selected channel';
-    const res = await onPublishToDiscord({
-      templateId: activeTemplate.id,
-      revisionId: publishedSelection.id,
-      channelId: selectedChannelId,
-      threadId: selectedThreadId === 'none' ? null : selectedThreadId,
-      senderMode,
-      webhookId: senderMode === 'bot' ? null : (selectedWebhookId === 'none' ? null : selectedWebhookId),
-      senderProfileId: selectedSenderProfileId === 'none' ? null : selectedSenderProfileId,
-      senderNameOverride: senderNameOverride.trim() || null,
-      senderAvatarOverride: senderAvatarOverride.trim() || null,
-      allowedRoleIds,
-      variables: sampleVars,
-      isTest,
-    });
-    if (!res.ok) {
-      setSendFeedback({ isTest, target, version: publishedSelection.version, code: res.code, error: res.error });
-    }
-  };
   const sendDiagnostic = sendFeedback?.code && Object.hasOwn(sendDiagnostics, sendFeedback.code)
     ? sendDiagnostics[sendFeedback.code] : confirmationUnclear;
   const allHistoryKinds = useRef<HTMLButtonElement>(null);
   const historyCount = useRef<HTMLParagraphElement>(null);
-  const matchingPublications = workspace.publications
+  const matchingPublications = section !== 'sent' ? [] : workspace.publications
     .filter(pub => publicationHistory.kind === 'all' || pub.isTest === (publicationHistory.kind === 'test'))
     .map(pub => ({ pub, evidence: describePublication(pub, workspace.guild.id, isFixture) }))
     .filter(({ evidence }) => publicationHistory.outcome === 'all' ||
@@ -1394,35 +1508,18 @@ function EmbedStudioBody({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-[28px] leading-[1.2] font-semibold text-foreground sm:text-[32px]">
-            Embed Studio
-          </h1>
-          <p className="text-sm font-normal leading-relaxed text-muted-foreground">
-            {isFixture
-              ? `Design server-scoped message templates, webhooks, and reusable media for ${workspace.guild.name} (simulated).`
-              : `Create versioned Discord messages, verify webhooks, manage guild media, and publish to ${workspace.guild.name}.`}
-          </p>
-        </div>
+      {section === 'templates' && <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+          <FileImport className="size-3.5" aria-hidden="true" />
+          Import JSON
+        </Button>
+        <Button size="sm" onClick={() => setNewTplOpen(true)}>
+          <Plus className="size-3.5" aria-hidden="true" />
+          New template
+        </Button>
+      </div>}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-            <FileImport className="size-3.5" aria-hidden="true" />
-            <span>Import JSON</span>
-          </Button>
-          <Button size="sm" onClick={() => setNewTplOpen(true)}>
-            <Plus className="size-3.5" aria-hidden="true" />
-            <span>New template</span>
-          </Button>
-          <Button variant="outline" size="sm" onClick={onRefresh}>
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            <span>Refresh</span>
-          </Button>
-        </div>
-      </div>
-
-      {botHasAdministrator === false ? (
+      {showDestination && botHasAdministrator === false ? (
         <Alert className="border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-fg)]">
           <AlertTriangle className="size-4" aria-hidden="true" />
           <AlertTitle className="text-sm font-medium">
@@ -1441,8 +1538,7 @@ function EmbedStudioBody({
         </Alert>
       ) : null}
 
-      {/* Top library selector */}
-      <Card>
+      {section === 'templates' && <Card>
         <CardHeader className="pb-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -1528,26 +1624,39 @@ function EmbedStudioBody({
             </div>
           )}
         </CardContent>
-      </Card>
+      </Card>}
 
-      {activeTemplate ? (
-        <div className="grid gap-6 xl:grid-cols-12">
-          {/* Left 7 columns: Editor & Media */}
-          <div className="min-w-0 space-y-6 xl:col-span-7">
+      {scheduling && (workspace.templates.some(template => !template.archivedAt) ? (
+        <div className="max-w-sm space-y-1.5">
+          <Label htmlFor="schedule-template">Template</Label>
+          <Select value={activeTemplate?.id ?? ''} onValueChange={onSelectTemplate}>
+            <SelectTrigger id="schedule-template"><SelectValue placeholder="Choose a template" /></SelectTrigger>
+            <SelectContent>
+              {workspace.templates.filter(template => !template.archivedAt).map(template => (
+                <SelectItem key={template.id} value={template.id}>{template.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : <p className="text-sm text-muted-foreground">Create and publish a template revision to schedule a message.</p>)}
+
+      {(composing || editingTemplate || scheduling || section === 'sent') && (
+        <div className={composing || editingTemplate || scheduling ? 'grid gap-6 xl:grid-cols-12' : 'max-w-4xl'}>
+          {(composing || editingTemplate) && <div className="min-w-0 space-y-6 xl:col-span-7">
             <Card>
               <CardHeader>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <CardTitle className="text-[18px] font-semibold">
-                      Template editor
+                      {composing ? 'Message editor' : 'Template editor'}
                     </CardTitle>
-                    <CardDescription className="text-sm">
+                    {activeTemplate && <CardDescription className="text-sm">
                       {activeTemplate.publishedVersion > 0
                         ? `Latest published revision: v${activeTemplate.publishedVersion}`
                         : 'Unpublished draft'}
-                    </CardDescription>
+                    </CardDescription>}
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  {activeTemplate && <div className="flex flex-wrap items-center gap-1.5">
                     <Button
                       type="button"
                       variant="outline"
@@ -1591,13 +1700,13 @@ function EmbedStudioBody({
                       <Archive className="size-3.5" aria-hidden="true" />
                       <span>{activeTemplate.archivedAt ? 'Unarchive' : 'Archive'}</span>
                     </Button>
-                  </div>
+                  </div>}
                 </div>
               </CardHeader>
 
               <CardContent className="space-y-5">
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="min-w-0 space-y-1.5">
+                  {activeTemplate && <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="tpl-name-input">Template name</Label>
                     <Input
                       id="tpl-name-input"
@@ -1605,7 +1714,7 @@ function EmbedStudioBody({
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                     />
-                  </div>
+                  </div>}
                   <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="tpl-mode-select">Discord message mode</Label>
                     <Select
@@ -1638,7 +1747,7 @@ function EmbedStudioBody({
 
                 {messageMode === 'components_v2' && (draftPayload.content.trim() || draftPayload.embeds.length || draftPayload.linkButtons.length) ? (
                   <p className="text-xs text-muted-foreground">
-                    Only the blocks in Content will be published in this V2 revision. Previous Classic revisions are unchanged.
+                    {composing ? 'Only Components V2 blocks are used in this format.' : 'Only the blocks in Content will be published in this V2 revision. Previous Classic revisions are unchanged.'}
                   </p>
                 ) : null}
                 {templateHasSentPubs ? (
@@ -1647,7 +1756,7 @@ function EmbedStudioBody({
                   </p>
                 ) : null}
 
-                <div className="grid gap-4 sm:grid-cols-2">
+                {activeTemplate && <div className="grid gap-4 sm:grid-cols-2">
                   <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="tpl-cat-select">Category</Label>
                     <Select
@@ -1673,21 +1782,24 @@ function EmbedStudioBody({
                       onChange={(e) => setDescription(e.target.value)}
                     />
                   </div>
-                </div>
+                </div>}
 
                 <Separator />
 
                 <Tabs defaultValue="builder" className="w-full">
-                  <TabsList className="grid w-full grid-cols-4">
+                  <TabsList className="flex h-auto w-full flex-wrap">
                     <TabsTrigger value="builder">Content</TabsTrigger>
                     <TabsTrigger value="variables">Variables</TabsTrigger>
                     <TabsTrigger value="media">Guild Media</TabsTrigger>
-                    <TabsTrigger value="revisions">
+                    {activeTemplate && <TabsTrigger value="revisions">
                       Revisions ({activeTemplate.revisions.length})
-                    </TabsTrigger>
+                    </TabsTrigger>}
                   </TabsList>
 
                   <TabsContent value="builder" className="mt-4 space-y-5">
+                    {hasBrandableStudioDraft(draftPayload, messageMode) && <BrandKitApplyButton key={messageMode}
+                      guildId={workspace.guild.id} surface="studio" target={activeTemplate?.id ?? 'default'} isFixture={isFixture}
+                      disabled={mutating} onApply={style => setDraftPayload(draft => applyBrandToStudioDraft(draft, messageMode, style))} />}
                     {messageMode === 'classic' ? (
                       <>
                         <div className="min-w-0 space-y-1.5">
@@ -2467,7 +2579,7 @@ function EmbedStudioBody({
                     </div>
                   </TabsContent>
 
-                  <TabsContent value="revisions" className="mt-4 space-y-3">
+                  {activeTemplate && <TabsContent value="revisions" className="mt-4 space-y-3">
                     {loadedRevisionVersion !== null && (
                       <p role="status" className="text-sm text-muted-foreground">
                         Revision v{loadedRevisionVersion} loaded into the editor. Nothing was saved or published.
@@ -2515,11 +2627,12 @@ function EmbedStudioBody({
                         </div>
                       ))
                     )}
-                  </TabsContent>
+                  </TabsContent>}
                 </Tabs>
 
                 <Separator />
 
+                {activeTemplate ? <>
                 <p role="status" className="text-xs text-muted-foreground">
                   {hasLocalEdits ? 'Unsaved changes. Switching templates keeps this draft while Studio stays open and the saved version stays the same.' : 'No unsaved changes.'}
                 </p>
@@ -2550,13 +2663,17 @@ function EmbedStudioBody({
                     </Button>
                   </div>
                 </div>
+                </> : <div className="flex flex-wrap items-center justify-between gap-2">
+                  {hasLocalEdits && <section aria-label="Unsaved drafts" className="text-xs text-muted-foreground">Draft kept in this open Studio.</section>}
+                  <Button type="button" variant="outline" size="sm" disabled={mutating || !previewValidation.valid}
+                    onClick={event => openEditorCopy(event.currentTarget)}>Save as template</Button>
+                </div>}
               </CardContent>
             </Card>
-          </div>
+          </div>}
 
-          {/* Right 5 columns: Live Preview + Publish + History + Schedule */}
-          <div className="min-w-0 space-y-6 xl:col-span-5">
-            <Card>
+          {showDestination && <div className={scheduling ? 'min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1' : 'min-w-0 space-y-6 xl:col-span-5'}>
+            {(composing || editingTemplate) && <Card>
               <CardContent className="pt-6">
                 <EmbedPreview
                   messageMode={messageMode}
@@ -2568,16 +2685,13 @@ function EmbedStudioBody({
                   onPreviewWidthChange={onPreviewWidthChange}
                 />
               </CardContent>
-            </Card>
+            </Card>}
 
             <Card>
               <CardHeader>
                 <CardTitle className="text-[18px] font-semibold">
-                  Publish to Discord
+                  {scheduling ? 'Destination' : composing ? 'Send to Discord' : 'Publish to Discord'}
                 </CardTitle>
-                <CardDescription className="text-sm">
-                  Send a test or publish live to a verified channel in {workspace.guild.name}.
-                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="min-w-0 space-y-1.5">
@@ -2710,7 +2824,7 @@ function EmbedStudioBody({
                   </div>
                 ) : null}
 
-                <div className="min-w-0 space-y-1.5">
+                {editingTemplate && activeTemplate && <div className="min-w-0 space-y-1.5">
                   <Label htmlFor="pub-revision-select">Revision to send</Label>
                   <Select value={selectedRevisionId} onValueChange={setSelectedRevisionId}>
                     <SelectTrigger className="max-w-full" id="pub-revision-select">
@@ -2727,7 +2841,7 @@ function EmbedStudioBody({
                       ))}
                     </SelectContent>
                   </Select>
-                </div>
+                </div>}
 
                 {workspace.roles.length > 0 ? (
                   <div className="min-w-0 space-y-1.5">
@@ -2760,7 +2874,7 @@ function EmbedStudioBody({
                   </div>
                 ) : null}
 
-                <section aria-label="Destination preflight" className="space-y-1.5 rounded-md border border-border px-3 py-2">
+                {(!composing || (selectedChannelId && destinationIssues.length > 0)) && !scheduling && <section aria-label="Destination preflight" className="space-y-1.5 rounded-md border border-border px-3 py-2">
                   <p role="status" className="text-sm font-medium">{destinationStatus}</p>
                   {destinationIssues.length > 0 && (
                     <ul className="list-disc space-y-1 pl-4 text-xs text-muted-foreground">
@@ -2770,55 +2884,64 @@ function EmbedStudioBody({
                   <p className="text-xs text-muted-foreground">
                     {isFixture ? 'Fixture data only. No Discord message will be sent.' : 'Based on the last loaded channel and webhook details. Discord is checked again if you send.'}
                   </p>
-                </section>
+                </section>}
 
+                {!scheduling && <>
                 <div className="flex flex-wrap gap-2 pt-1">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={mutating || !sendValidation?.valid || !selectedChannelId}
-                    onClick={() => void handlePublishInvoke(true)}
+                    disabled={mutating || sendingTest || sendingLive || !currentLiveReview}
+                    onClick={() => { if (currentLiveReview) void sendReviewed(currentLiveReview, true); }}
                   >
                     <Send className="size-3.5" aria-hidden="true" />
-                    <span>Send test</span>
+                    <span>{sendingTest ? 'Checking test…' : recheckingTest ? 'Resume test send' : 'Send test'}</span>
                   </Button>
                   <Button
                     type="button"
                     size="sm"
                     ref={liveReviewButton}
-                    disabled={mutating || sendingLive || !currentLiveReview}
+                    disabled={mutating || sendingTest || sendingLive || !currentLiveReview}
                     onClick={() => setLiveReview(currentLiveReview)}
                   >
                     <Send className="size-3.5" aria-hidden="true" />
-                    <span>Publish to Discord</span>
+                    <span>{recheckingLive ? 'Resume send' : composing ? 'Review and send' : 'Publish to Discord'}</span>
                   </Button>
                 </div>
+                {sendSuccess && <div className="flex flex-wrap items-center gap-2">
+                  <p role="status" className="text-sm">{sendSuccess.message}</p>
+                  <Button type="button" variant="ghost" size="sm" onClick={() => onSectionChange(sendSuccess.next)}>
+                    {sendSuccess.next === 'templates' ? 'View templates' : 'View sent'}
+                  </Button>
+                </div>}
                 {sendFeedback && (
                   <Alert variant="destructive" role="alert" aria-label="Discord send result" className="min-w-0 break-words">
                     <AlertTitle>{sendDiagnostic.heading}</AlertTitle>
                     <AlertDescription className="space-y-1">
-                      <p>{sendFeedback.isTest ? 'Test send' : 'Live publish'} · {sendFeedback.target} · Revision v{sendFeedback.version}</p>
+                      <p>{sendFeedback.isTest ? 'Test send' : 'Live publish'} · {sendFeedback.target}{sendFeedback.version !== null ? ` · Revision v${sendFeedback.version}` : ''}</p>
                       <p>{sendDiagnostic.next}</p>
                       {sendFeedback.error && <p>{sendFeedback.error}</p>}
                       {sendFeedback.code && <p className="font-mono text-xs">Code: {sendFeedback.code}</p>}
                     </AlertDescription>
                   </Alert>
                 )}
-                {!publishedSelection ? <p className="text-xs text-muted-foreground">Publish a revision before sending.</p> : null}
-                {sendValidation && !sendValidation.valid ? <p role="alert" className="break-words text-xs text-destructive">{sendValidation.errors[0]?.message}</p> : null}
+                {!composing && !publishedSelection ? <p className="text-xs text-muted-foreground">Publish a revision before sending.</p> : null}
+                {sendValidation && !sendValidation.valid && (!composing || Boolean(draftPayload.content.trim() || draftPayload.embeds.length || draftPayload.componentsV2.length)) ? <p role="alert" className="break-words text-xs text-destructive">{sendValidation.errors[0]?.message}</p> : null}
+                </>}
               </CardContent>
             </Card>
+          </div>}
 
-            {/* Schedule */}
-            <Card role="region" aria-label="Schedule publication">
+          {scheduling && <div className="min-w-0 xl:col-span-7 xl:row-start-1"><Card role="region" aria-label="Schedule publication">
               <CardHeader>
                 <CardTitle className="text-[17px] font-semibold">
                   Schedule publication
                 </CardTitle>
-                <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>
+                {activeTemplate && <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>}
               </CardHeader>
               <CardContent className="space-y-3">
+                {activeTemplate && <>
                 <div className="space-y-1.5">
                   <Label htmlFor="schedule-revision-select">Scheduled revision</Label>
                   <Select value={scheduleRevisionChoice} onValueChange={onScheduleRevisionChange} disabled={!availableScheduleRevisions.length || mutating}>
@@ -2893,6 +3016,7 @@ function EmbedStudioBody({
                   <CalendarTime className="size-3.5" aria-hidden="true" />
                   <span>Review schedule</span>
                 </Button>
+                </>}
 
                 {workspace.scheduledJobs.length > 0 ? (
                   <div className="space-y-2 pt-2">
@@ -2946,10 +3070,9 @@ function EmbedStudioBody({
                   </div>
                 ) : <p className="text-xs text-muted-foreground">No saved schedules.</p>}
               </CardContent>
-            </Card>
+            </Card></div>}
 
-            {/* Delivery history */}
-            <Card role="region" aria-label="Publication history">
+            {section === 'sent' && <Card role="region" aria-label="Publication history">
               <CardHeader>
                 <CardTitle className="text-[17px] font-semibold">
                   Publication history
@@ -3001,7 +3124,7 @@ function EmbedStudioBody({
                             #{pub.channelName}{pub.threadId ? ` / ${pub.threadName || 'Thread'}` : ''}
                           </span>
                           <span className="text-xs text-muted-foreground">
-                            v{pub.revisionVersion} · {pub.senderNameSnapshot}
+                            {pub.revisionVersion === 0 ? 'One-time message' : `v${pub.revisionVersion}`} · {pub.senderNameSnapshot}
                           </span>
                         </div>
                         <span className="text-xs text-muted-foreground tabular-nums">
@@ -3048,7 +3171,7 @@ function EmbedStudioBody({
                         </a>}
                         {evidence.hasReceipt ? (
                           <>
-                            <Button
+                            {pub.revisionVersion !== 0 && <Button
                               type="button"
                               variant="outline"
                               size="sm"
@@ -3062,7 +3185,7 @@ function EmbedStudioBody({
                             >
                               <EditIcon className="size-3.5" aria-hidden="true" />
                               <span>Edit in place</span>
-                            </Button>
+                            </Button>}
                             <Button
                               type="button"
                               variant="outline"
@@ -3097,10 +3220,9 @@ function EmbedStudioBody({
                   </>
                 )}
               </CardContent>
-            </Card>
-          </div>
+            </Card>}
         </div>
-      ) : null}
+      )}
 
       <Dialog open={Boolean(previewRevision && revisionPreviewValidation)} onOpenChange={(open) => { if (!open) setPreviewRevisionId(null); }}>
         {previewRevision && revisionPreviewValidation && (
@@ -3134,8 +3256,8 @@ function EmbedStudioBody({
           draftCopyTrigger.current?.focus();
         }}>
           <DialogHeader>
-            <DialogTitle>{draftCopySource?.version == null ? 'Copy editor draft as new draft' : `Copy revision v${draftCopySource.version} as new draft`}</DialogTitle>
-            <DialogDescription>{draftCopySource?.version == null
+            <DialogTitle>{composing ? 'Save as template' : draftCopySource?.version == null ? 'Copy editor draft as new draft' : `Copy revision v${draftCopySource.version} as new draft`}</DialogTitle>
+            <DialogDescription>{composing ? 'Saves a reusable, unpublished draft. No message is sent.' : draftCopySource?.version == null
               ? 'Creates a separate unpublished template from what is in the editor now, including unsaved edits. It does not change the source or copy destinations, senders, role mention settings, schedules, or publication history.'
               : 'Creates a separate unpublished template from this revision. It leaves the original and your edits unchanged, and does not copy schedules, publish a revision, or send a Discord message.'}</DialogDescription>
           </DialogHeader>
@@ -3466,29 +3588,30 @@ function EmbedStudioBody({
           else document.getElementById('main-content')?.focus();
         }}>
           <AlertDialogHeader>
-            <AlertDialogTitle>Publish message to Discord?</AlertDialogTitle>
+            <AlertDialogTitle>{recheckingLive ? 'Resume previous send?' : 'Publish message to Discord?'}</AlertDialogTitle>
             <AlertDialogDescription>
-              This sends the selected published revision, not unsaved editor changes.
+              {recheckingLive ? 'Reuses the previous attempt. If it was never accepted, this can send the message to Discord. Check the channel first.' :
+                composing ? 'Send this message without creating a template.' : 'This sends the selected published revision, not unsaved editor changes.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {liveReview && <>
             <dl className="grid min-w-0 gap-2 text-sm">
               <div><dt className="text-xs text-muted-foreground">Destination</dt><dd className="break-words">{liveReview.destination}</dd></div>
               <div><dt className="text-xs text-muted-foreground">Sender</dt><dd className="break-words">{liveReview.sender}</dd></div>
-              <div><dt className="text-xs text-muted-foreground">Published revision</dt><dd className="break-words">{liveReview.template} / v{liveReview.version}</dd></div>
+              {liveReview.version !== null && <div><dt className="text-xs text-muted-foreground">Published revision</dt><dd className="break-words">{liveReview.template} / v{liveReview.version}</dd></div>}
               <div><dt className="text-xs text-muted-foreground">Allowed role mentions</dt><dd className="break-words">
                 {liveReview.allowedMentions.length ? liveReview.allowedMentions.join(', ') + ' (allowed, not guaranteed to ping).' : 'No role mentions allowed.'}
               </dd></div>
             </dl>
             {sendingLive ? <p ref={livePendingNotice} role="status" tabIndex={-1} className="text-sm text-muted-foreground">Sending to Discord.</p>
               : liveReviewChanged && <p role="alert" className="text-sm text-destructive">
-                Send details changed. Close this review and check the current destination and revision.
+                {composing ? 'Send details changed. Close this review and check the current message and destination.' : 'Send details changed. Close this review and check the current destination and revision.'}
               </p>}
           </>}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={sendingLive}>Cancel</AlertDialogCancel>
             <Button type="button" disabled={sendingLive || mutating || liveReviewChanged} onClick={() => void confirmLiveSend()}>
-              Publish now
+              {recheckingLive ? 'Resume' : composing ? 'Send now' : 'Publish now'}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

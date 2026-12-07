@@ -1,3 +1,4 @@
+import type { StudioPublishInput } from '../../shared/types';
 import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRefreshResult, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
   AuditRecord,
@@ -525,22 +526,7 @@ export class LiveWorkerAdapter implements IntendantAdapter {
 
   async publishEmbedToDiscord(
     guildId: string,
-    input: {
-      templateId: string;
-      revisionId?: string | null;
-      channelId: string;
-      threadId?: string | null;
-      senderMode: PublishSenderMode;
-      webhookId?: string | null;
-      senderProfileId?: string | null;
-      senderNameOverride?: string | null;
-      senderAvatarOverride?: string | null;
-      allowedRoleIds?: string[];
-      variables?: TemplateSampleVariables;
-      isTest?: boolean;
-      idempotencyKey?: string | null;
-      reconcileAction?: 'retry_after_reconcile' | null;
-    },
+    input: StudioPublishInput,
   ): Promise<{
     ok: boolean;
     deduplicated?: boolean;

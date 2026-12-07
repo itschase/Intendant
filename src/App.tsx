@@ -96,7 +96,15 @@ const SECTION_LABELS: Record<NavTab, string> = {
   overview: 'Overview',
   setup: 'Setup',
   roles: 'Roles & Permissions',
-  issues: 'Issues',
+  issues: 'Diagnostics',
+  'creator-hub': 'Creator Hub',
+  'networks': 'Networks',
+  'role-panels': 'Role Panels',
+  'brand-kits': 'Brand Kits',
+  'content-bundles': 'Content Bundles',
+  blueprints: 'Blueprints',
+  'member-perks': 'Member Perks',
+  'multi-server-publish': 'Multi-Server Publishing',
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
@@ -143,6 +151,14 @@ const RolesPermissionsView = lazyDashboardRoute('Roles & Permissions', async () 
 const SetupView = lazyDashboardRoute('Setup', async () =>
   (await import('@/components/SetupView')).SetupView);
 
+const CreatorHubView = lazyDashboardRoute('Creator Hub', async () => (await import('@/components/CreatorHubView')).CreatorHubView);
+const NetworkConsoleView = lazyDashboardRoute('Networks', async () => (await import('@/components/NetworkConsoleView')).default);
+const RolePanelsView = lazyDashboardRoute('Role Panels', async () => (await import('@/components/RolePanelsView')).RolePanelsView);
+const ContentBundlesView = lazyDashboardRoute('Content Bundles', async () => (await import('@/components/ContentBundlesView')).ContentBundlesView);
+const MemberPerksView = lazyDashboardRoute('Member Perks', async () => (await import('@/components/MemberPerksView')).MemberPerksView);
+const MultiServerPublishView = lazyDashboardRoute('Multi-Server Publishing', async () => (await import('@/components/MultiServerPublishView')).MultiServerPublishView);
+const BlueprintsView = lazyDashboardRoute('Blueprints', async () => (await import('@/components/BlueprintsView')).BlueprintsView);
+const BrandKitsView = lazyDashboardRoute('Brand Kits', async () => (await import('@/components/BrandKitsView')).BrandKitsView);
 const IssuesView = lazy(() => import('@/components/IssuesView'));
 const EmbedStudioView = lazy(() => import('@/components/EmbedStudioView').then(module => ({ default: module.EmbedStudioView })));
 const SocialAlertsView = lazy(() => import('@/components/SocialAlertsView').then(module => ({ default: module.SocialAlertsView })));
@@ -1787,6 +1803,36 @@ export default function App({
       );
     }
 
+    if (activeTab === 'creator-hub') {
+      return <CreatorHubView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+    }
+
+    if (activeTab === 'networks') {
+      return <NetworkConsoleView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+    }
+
+    if (activeTab === 'role-panels') {
+      return <RolePanelsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+    }
+
+    if (activeTab === 'content-bundles') {
+      return <ContentBundlesView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+    }
+    if (activeTab === 'member-perks') {
+      return <MemberPerksView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+    }
+    if (activeTab === 'multi-server-publish') {
+      return <MultiServerPublishView key={selectedGuildId} guilds={guilds.filter((guild) => guild.installationStatus === 'installed')} isFixture={isFixture}
+        onLoadDestinations={(guildId) => adapter.getEmbedsWorkspace(guildId)}
+        onPublish={(guildId, input) => adapter.publishEmbedToDiscord(guildId, input)} />;
+    }
+    if (activeTab === 'blueprints') {
+      return <BlueprintsView key={selectedGuildId} guildId={selectedGuildId} guildName={selectedGuildSummary?.name ?? 'Server'} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+    }
+    if (activeTab === 'brand-kits') {
+      return <BrandKitsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+    }
+
     if (activeTab === 'roles') {
       const activeRolesData =
         rolesData && rolesData.guild.id === selectedGuildId ? rolesData : null;
@@ -2007,6 +2053,8 @@ export default function App({
         <EmbedStudioView
           key={selectedGuildId}
           workspace={activeEmbeds}
+          section={routeQuery.studio ?? (selectedTemplateId ? 'templates' : 'compose')}
+          onSectionChange={(studio) => updateRouteQuery({ studio })}
           onUnsavedDraftsChange={reportStudioDrafts}
           loading={loadingEmbeds}
           error={embedsError}
@@ -2152,11 +2200,11 @@ export default function App({
                       ? 'Test message sent to Discord'
                       : 'Published message to Discord',
                 );
-                void loadGuildDetail(selectedGuildId, { preserveScopedBuffers: true });
+                if (!input.draft) void loadGuildDetail(selectedGuildId, { preserveScopedBuffers: true });
               } else if (res.error) {
                 toast.error(res.error);
               }
-              return { ok: res.ok, error: res.error, code: res.code };
+              return { ok: res.ok, error: res.error, code: res.code, publicationStatus: res.publication?.status };
             } catch (err) {
               if (!handleGuildAuthError(err)) {
                 const msg = err instanceof Error ? err.message : 'Publish failed.';
@@ -2863,8 +2911,8 @@ export default function App({
                         className="relative"
                         aria-label={
                           currentIssueCount
-                            ? `Server issues (${currentIssueCount})`
-                            : 'Server issues'
+                            ? `Server diagnostics (${currentIssueCount})`
+                            : 'Server diagnostics'
                         }
                         onClick={event => requestStudioNavigation({kind:'tab',tab:'issues'},event.currentTarget)}
                       >
@@ -2879,7 +2927,7 @@ export default function App({
                         )}
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>Server issues</TooltipContent>
+                    <TooltipContent>Server diagnostics</TooltipContent>
                   </Tooltip>
                 )}
                 {themeToggleButton}

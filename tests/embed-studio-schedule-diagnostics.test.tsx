@@ -67,9 +67,11 @@ async function open(isFixture=false, saveOverride?:()=>Promise<{ok:boolean;error
     onReconcilePublication={async()=>{}} onSchedulePublication={schedule} onToggleScheduledJob={toggle} onDeleteScheduledJob={remove}
     onCreateManagedWebhook={async()=>{}} onVerifyExistingWebhook={async()=>{}} onUploadMedia={async()=>{}} onDeleteMedia={async()=>{}} />;
   const mounted=render(view(workspace));
+  const openScheduled=()=>fireEvent.click(screen.getByRole('button',{name:'Scheduled'}));
+  openScheduled();
   const schedulePane=()=>within(screen.getByRole('region',{name:'Schedule publication'}));
   const pane=schedulePane();
-  return {adapter,workspace,template,revision,latest,pane,schedulePane,update:(data:EmbedsWorkspaceResponse)=>mounted.rerender(view(data)),
+  return {adapter,workspace,template,revision,latest,pane,schedulePane,openScheduled,update:(data:EmbedsWorkspaceResponse)=>mounted.rerender(view(data)),
     row:(destination:string)=>within(pane.getByRole('article',{name:'Release notes to #'+destination})),schedule,toggle,remove,fetcher};
 }
 
@@ -137,9 +139,12 @@ async function pick(label:string, option:string|RegExp) {
 }
 
 it('defaults to the latest revision, independently of the send-now selector, and persists its exact ID',async()=>{
-  const {adapter,pane,latest,schedule,fetcher}=await open();
-  expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Latest published (v2)');
+  const {adapter,latest,schedule,fetcher,openScheduled,schedulePane}=await open();
+  expect(schedulePane().getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Latest published (v2)');
+  fireEvent.click(screen.getByRole('button',{name:'Templates'}));
   await pick('Revision to send',/Revision v1/);
+  openScheduled();
+  const pane=schedulePane();
   expect(pane.getByRole('combobox',{name:'Scheduled revision'})).toHaveTextContent('Latest published (v2)');
   expect(schedule).not.toHaveBeenCalled();
   expect(pane.getByRole('button',{name:'Review schedule'})).toBeDisabled();

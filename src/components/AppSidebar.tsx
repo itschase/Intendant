@@ -5,6 +5,7 @@ import {
   IconChartBar as ChartBar,
   IconGavel as Gavel,
   IconHash as Hash,
+  IconHierarchy as Hierarchy,
   IconSpeakerphone as Speakerphone,
   IconInbox as Inbox,
   IconLayoutDashboard as LayoutDashboard,
@@ -61,25 +62,39 @@ interface AppSidebarProps {
   onInviteGuild: (guild: GuildSummary) => void;
 }
 
-const NAV_ITEMS: Array<{
-  id: NavTab;
-  label: string;
-  icon: typeof LayoutDashboard;
-}> = [
-  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'setup', label: 'Setup', icon: SlidersHorizontal },
-  { id: 'roles', label: 'Roles & Permissions', icon: Shield },
-  { id: 'issues', label: 'Issues', icon: Bell },
-  { id: 'activity', label: 'Activity', icon: Activity },
-  { id: 'notifications', label: 'Notifications', icon: Inbox },
-  { id: 'members', label: 'Members', icon: Users },
-  { id: 'moderation', label: 'Moderation', icon: Gavel },
-  { id: 'embeds', label: 'Embed Studio', icon: MessageCode },
-  { id: 'announcements', label: 'Announcements', icon: Speakerphone },
-  { id: 'stats', label: 'Stats', icon: ChartBar },
-  { id: 'statistics-channels', label: 'Statistics Channels', icon: Hash },
-  { id: 'social', label: 'Social Alerts', icon: Broadcast },
-  { id: 'appearance', label: 'Appearance', icon: Palette },
+const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> }> = [
+  { label: 'Server', items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }] },
+  { label: 'Messages', items: [
+    { id: 'embeds', label: 'Embed Studio', icon: MessageCode },
+    { id: 'announcements', label: 'Announcements', icon: Speakerphone },
+    { id: 'social', label: 'Social Alerts', icon: Broadcast },
+  ] },
+  { label: 'Creators', items: [
+    { id: 'creator-hub', label: 'Creator Hub', icon: Broadcast },
+    { id: 'content-bundles', label: 'Content Bundles', icon: MessageCode },
+  ] },
+  { label: 'Community', items: [
+    { id: 'roles', label: 'Roles & Permissions', icon: Shield },
+    { id: 'role-panels', label: 'Role Panels', icon: Shield },
+    { id: 'member-perks', label: 'Member Perks', icon: Users },
+    { id: 'members', label: 'Members', icon: Users },
+    { id: 'moderation', label: 'Moderation', icon: Gavel },
+    { id: 'stats', label: 'Stats', icon: ChartBar },
+    { id: 'statistics-channels', label: 'Statistics Channels', icon: Hash },
+  ] },
+  { label: 'Networks', items: [
+    { id: 'networks', label: 'Network Console', icon: Hierarchy },
+    { id: 'multi-server-publish', label: 'Multi-Server Publishing', icon: Speakerphone },
+  ] },
+  { label: 'Operations', items: [
+    { id: 'issues', label: 'Diagnostics', icon: Bell },
+    { id: 'activity', label: 'Activity', icon: Activity },
+    { id: 'notifications', label: 'Notifications', icon: Inbox },
+    { id: 'setup', label: 'Setup', icon: SlidersHorizontal },
+    { id: 'appearance', label: 'Appearance', icon: Palette },
+    { id: 'brand-kits', label: 'Brand Kits', icon: Palette },
+    { id: 'blueprints', label: 'Blueprints', icon: SlidersHorizontal },
+  ] },
 ];
 
 function shortInstallHint(status: GuildSummary['installationStatus']): string | null {
@@ -235,13 +250,13 @@ export function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
-        {selectedGuildId ? <SidebarGroup className="select-none">
+        {selectedGuildId ? WORKSPACES.map((group) => <SidebarGroup key={group.label} className="select-none py-1">
           <SidebarGroupLabel className="text-[13px] font-medium">
-            Workspace
+            {group.label}
           </SidebarGroupLabel>
           <SidebarGroupContent>
             <SidebarMenu>
-              {NAV_ITEMS.map((item) => {
+              {group.items.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 const badgeCount =
@@ -254,6 +269,7 @@ export function AppSidebar({
                   <SidebarMenuItem key={item.id}>
                     <SidebarMenuButton
                       isActive={active}
+                      aria-current={active ? 'page' : undefined}
                       className="h-9 text-sm font-medium"
                       onClick={() => {
                         onSelectTab(item.id);
@@ -273,7 +289,7 @@ export function AppSidebar({
               })}
             </SidebarMenu>
           </SidebarGroupContent>
-        </SidebarGroup> : null}
+        </SidebarGroup>) : null}
       </SidebarContent>
 
       {selectedGuild ? (

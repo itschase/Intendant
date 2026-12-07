@@ -1,0 +1,148 @@
+import { useRef, useState } from 'react';
+import type { BrandKitRevision } from '../../shared/brand-kits';
+import type { CreatorHub } from '../../shared/creator-hub';
+import { BLUEPRINT_LIMIT, makeBrandBlueprint, makeCreatorBlueprint, parsePortableBlueprint,
+  type PortableBlueprint } from '../../shared/portable-blueprints';
+import { applyBlueprint, loadBlueprintHub, makeBlueprintPreview } from '@/lib/blueprint-workspace';
+import { loadBrandWorkspace } from '@/lib/brand-kits-workspace';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+
+interface Props { guildId: string; guildName?: string; csrfToken?: string | null; isFixture?: boolean }
+const errorMessage = (cause: unknown) => cause instanceof Error ? cause.message : 'Could not complete the blueprint operation.';
+
+export function BlueprintsView(props: Props) {
+  return <BlueprintsWorkspace key={props.guildId + ':' + !!props.isFixture} {...props} />;
+}
+
+function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false }: Props) {
+  const [source, setSource] = useState<'brand-kit' | 'creator-hub'>('brand-kit');
+  const [kits, setKits] = useState<BrandKitRevision[]>();
+  const [hub, setHub] = useState<CreatorHub>();
+  const [kitId, setKitId] = useState('');
+  const [blueprint, setBlueprint] = useState<PortableBlueprint>();
+  const [input, setInput] = useState('');
+  const [preview, setPreview] = useState<{ blueprint: PortableBlueprint; canApply: boolean; detail: string }>();
+  const [exportError, setExportError] = useState('');
+  const [importError, setImportError] = useState('');
+  const [importResult, setImportResult] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const applying = useRef(false);
+  const activeKit = kits?.find(kit => kit.id === kitId);
+  const destination = guildName ?? 'this server';
+
+  async function loadSource() {
+    if (exporting) return;
+    setExportError(''); setBlueprint(undefined); setExporting(true);
+    try {
+      if (source === 'brand-kit') {
+        const result = await loadBrandWorkspace(guildId, isFixture);
+        setKits(result.kits);
+        setKitId(current => result.kits.some(kit => kit.id === current) ? current : result.kits[0]?.id ?? '');
+      } else {
+        const result = await loadBlueprintHub(guildId, isFixture);
+        setHub(result.hub);
+      }
+    } catch (error) { setExportError(errorMessage(error)); }
+    finally { setExporting(false); }
+  }
+
+  function prepareExport() {
+    setExportError(''); setBlueprint(undefined);
+    try {
+      if (source === 'brand-kit' && activeKit) setBlueprint(makeBrandBlueprint(activeKit));
+      else if (source === 'creator-hub' && hub) setBlueprint(makeCreatorBlueprint(hub));
+    } catch (error) { setExportError(errorMessage(error)); }
+  }
+
+  async function review() {
+    if (busy) return;
+    setBusy(true); setImportError(''); setImportResult(''); setPreview(undefined);
+    try {
+      const candidate = parsePortableBlueprint(input);
+      const result = await makeBlueprintPreview(guildId, isFixture, candidate);
+      setPreview({ blueprint: candidate, ...result });
+    } catch (error) { setImportError(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function apply() {
+    if (busy || applying.current || !preview?.canApply) return;
+    applying.current = true;
+    setBusy(true); setImportError(''); setImportResult(''); setPreview(undefined);
+    try {
+      setImportResult(await applyBlueprint(guildId, isFixture, csrfToken, preview.blueprint));
+      setInput(''); setKits(undefined); setHub(undefined); setBlueprint(undefined);
+    } catch (error) { setImportError(errorMessage(error)); }
+    finally { applying.current = false; setBusy(false); }
+  }
+
+  async function readFile(file?: File) {
+    setPreview(undefined); setImportError(''); setImportResult(''); setInput('');
+    if (!file) return;
+    if (file.size > BLUEPRINT_LIMIT) { setImportError('Blueprint must be 24 KB or smaller.'); return; }
+    setBusy(true);
+    try { setInput(await file.text()); }
+    catch (error) { setImportError(errorMessage(error)); }
+    finally { setBusy(false); }
+  }
+
+  const json = blueprint ? JSON.stringify(blueprint, null, 2) : '';
+  return <section className="mx-auto max-w-5xl space-y-5" aria-labelledby="blueprints-heading">
+    <h1 id="blueprints-heading" className="text-2xl font-semibold">Blueprints</h1>
+    <div className="grid gap-4 lg:grid-cols-2">
+      <Card><CardHeader><CardTitle>Export</CardTitle></CardHeader><CardContent className="space-y-3">
+        <div className="space-y-1"><Label htmlFor="blueprint-source">Source</Label>
+          <Select value={source} disabled={exporting} onValueChange={value => {
+            if (value === 'brand-kit' || value === 'creator-hub') { setSource(value); setBlueprint(undefined); setExportError(''); }
+          }}>
+            <SelectTrigger id="blueprint-source" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="brand-kit">Brand Kit</SelectItem><SelectItem value="creator-hub">Creator Hub</SelectItem></SelectContent>
+          </Select>
+        </div>
+        <Button type="button" variant="outline" disabled={exporting} onClick={() => void loadSource()}>{exporting ? 'Loading…' : 'Load saved settings'}</Button>
+        {source === 'brand-kit' && kits && (kits.length ? <div className="space-y-1"><Label htmlFor="blueprint-kit">Saved kit</Label>
+          <Select value={kitId || undefined} onValueChange={id => { setKitId(id); setBlueprint(undefined); }} disabled={exporting}>
+            <SelectTrigger id="blueprint-kit" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>{kits.map(kit => <SelectItem key={kit.id} value={kit.id}>{kit.name} · v{kit.version}</SelectItem>)}</SelectContent>
+          </Select></div> : <p className="text-sm text-muted-foreground">No saved Brand Kits.</p>)}
+        {source === 'creator-hub' && hub && <p className="text-sm">{hub.sections.length ? hub.title : 'No saved social accounts.'}</p>}
+        {(source === 'brand-kit' ? !!activeKit : !!hub?.sections.length) &&
+          <Button type="button" disabled={exporting} onClick={prepareExport}>Prepare JSON</Button>}
+        {exportError && <p role="alert" className="text-sm text-destructive">{exportError}</p>}
+        {blueprint && <div className="space-y-2">
+          <Label htmlFor="blueprint-output">Portable JSON</Label>
+          <Textarea id="blueprint-output" value={json} rows={6} readOnly className="font-mono text-xs" />
+          <a className="text-sm font-medium underline" download={`intendant-${blueprint.kind}-v1.json`}
+            href={'data:application/json;charset=utf-8,' + encodeURIComponent(json)}>Download JSON</a>
+        </div>}
+      </CardContent></Card>
+      <Card><CardHeader><CardTitle>Import</CardTitle></CardHeader><CardContent className="space-y-3">
+        <div className="space-y-1"><Label htmlFor="blueprint-file">Blueprint file</Label>
+          <Input id="blueprint-file" type="file" accept=".json,application/json" disabled={busy}
+            onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void readFile(file); }} /></div>
+        <div className="space-y-1"><Label htmlFor="blueprint-input">Or paste JSON</Label>
+          <Textarea id="blueprint-input" rows={6} value={input} disabled={busy} maxLength={BLUEPRINT_LIMIT}
+            className="font-mono text-xs" onChange={event => { setInput(event.target.value); setPreview(undefined); setImportError(''); setImportResult(''); }} /></div>
+        <Button type="button" variant="outline" disabled={!input.trim() || busy} onClick={() => void review()}>Preview import</Button>
+        {preview && <div className="space-y-2 rounded-md border border-border p-3">
+          <p className="font-medium">{preview.blueprint.kind === 'brand-kit' ? preview.blueprint.data.name : preview.blueprint.data.title}</p>
+          {preview.blueprint.kind === 'brand-kit' ? <div className="flex gap-1" aria-label="Blueprint palette">
+            {Object.entries(preview.blueprint.data.colors).map(([key, color]) =>
+              <span key={key} title={key + ' ' + color} className="size-5 rounded border border-border" style={{ backgroundColor: color }} />)}
+          </div> : <ul className="text-sm text-muted-foreground">{preview.blueprint.data.sections.map((section, i) =>
+            <li key={i}>{section.platform} · {section.handle} · {section.cards.length} posts</li>)}</ul>}
+          <p className="text-sm text-muted-foreground">{preview.detail}</p>
+          {preview.canApply && <Button type="button" disabled={busy} onClick={() => void apply()}>Apply to {destination}</Button>}
+        </div>}
+        {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
+        {importResult && <p role="status" className="text-sm">{importResult}</p>}
+      </CardContent></Card>
+    </div>
+  </section>;
+}

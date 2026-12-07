@@ -1,3 +1,4 @@
+import type { StudioPublishInput } from '../../shared/types';
 import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRefreshResult, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { readSocialAlertMessage, socialAlertPreviewVars, socialMessagePreset } from '../../shared/social-alert-message';
 import type {
@@ -1060,22 +1061,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
 
   async publishEmbedToDiscord(
     guildId: string,
-    input: {
-      templateId: string;
-      revisionId?: string | null;
-      channelId: string;
-      threadId?: string | null;
-      senderMode: PublishSenderMode;
-      webhookId?: string | null;
-      senderProfileId?: string | null;
-      senderNameOverride?: string | null;
-      senderAvatarOverride?: string | null;
-      allowedRoleIds?: string[];
-      variables?: TemplateSampleVariables;
-      isTest?: boolean;
-      idempotencyKey?: string | null;
-      reconcileAction?: 'retry_after_reconcile' | null;
-    },
+    input: StudioPublishInput,
   ): Promise<{
     ok: boolean;
     deduplicated?: boolean;
@@ -1088,7 +1074,13 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     const ws = this.embedsByGuild[guildId];
     if (!ws) throw new AdapterError(403, 'GUILD_ACCESS_DENIED', 'Unknown fixture server.');
     const tpl = ws.templates.find((t) => t.id === input.templateId);
-    if (!tpl) throw new AdapterError(404, 'UNKNOWN', 'Template not found.');
+    if (!input.draft && !tpl) throw new AdapterError(404, 'UNKNOWN', 'Template not found.');
+    if (input.draft && !input.idempotencyKey) throw new AdapterError(400, 'UNKNOWN', 'Missing direct send key.');
+    const directId = input.draft ? 'compose_' + input.idempotencyKey : null;
+    if (directId) {
+      const prior = ws.publications.find((item) => item.templateId === directId);
+      if (prior) return { ok: true, deduplicated: true, publication: deepClone(prior), publications: deepClone(ws.publications) };
+    }
 
     const ch = ws.availableChannels.find((c) => c.id === input.channelId);
     if (!ch) throw new AdapterError(403, 'CHANNEL_ACCESS_DENIED', 'Selected channel could not be verified.');
@@ -1102,10 +1094,11 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     }
 
     const rev =
-      (input.revisionId ? tpl.revisions.find((r) => r.id === input.revisionId) : tpl.revisions[0]) ?? null;
-    const mode = rev?.messageMode ?? tpl.messageMode;
-    const draft = rev?.payload ?? tpl.draftPayload;
-    const vars = { ...(rev?.sampleVars ?? tpl.draftSampleVars), ...(input.variables ?? {}) };
+      (input.revisionId ? tpl?.revisions.find((r) => r.id === input.revisionId) : tpl?.revisions[0]) ?? null;
+    const mode = input.messageMode ?? rev?.messageMode ?? tpl?.messageMode;
+    const draft = input.draft ?? rev?.payload ?? tpl?.draftPayload;
+    if (!mode || !draft) throw new AdapterError(400, 'UNKNOWN', 'Invalid message draft.');
+    const vars = { ...(rev?.sampleVars ?? tpl?.draftSampleVars), ...(input.variables ?? {}) };
 
     const validation = validateAndRenderEmbedDraft({
       messageMode: mode,
@@ -1132,9 +1125,9 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     const pub: EmbedPublicationRecord = {
       id: `pub_${Date.now()}`,
       guildId,
-      templateId: tpl.id,
-      revisionId: rev?.id ?? tpl.publishedRevisionId ?? 'draft',
-      revisionVersion: rev?.version ?? tpl.publishedVersion,
+      templateId: tpl?.id ?? directId!,
+      revisionId: rev?.id ?? tpl?.publishedRevisionId ?? directId ?? 'draft',
+      revisionVersion: rev?.version ?? tpl?.publishedVersion ?? 0,
       messageMode: mode,
       isTest: Boolean(input.isTest),
       channelId: ch.id,
@@ -1153,7 +1146,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       errorCode: null,
       errorMessage: null,
       actionableHint: null,
-      renderedSummary: validation.rendered.embeds[0]?.title || validation.rendered.content.slice(0, 80) || tpl.name,
+      renderedSummary: validation.rendered.embeds[0]?.title || validation.rendered.content.slice(0, 80) || tpl?.name || 'Direct message',
       actorUserId: FIXTURE_PERSONAS[this.personaId].user.id,
       actorLabel: FIXTURE_PERSONAS[this.personaId].user.globalName ?? 'Operator',
       createdAt: nowIso,

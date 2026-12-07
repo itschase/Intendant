@@ -3,6 +3,7 @@ import { DISCORD_LIMITS, validateAndRenderEmbedDraft, type EmbedValidationResult
 import type {
   DestinationChannelOption,
   EmbedMessageMode,
+  EmbedMessageDraft,
   EmbedPublicationRecord,
   EmbedPublicationStatus,
   PublishSenderMode,
@@ -130,7 +131,7 @@ export function buildDestinationChannelsForViewer(params: {
   return out;
 }
 
-export interface PublishRevisionParams {
+interface PublishMessageParams {
   env: Env;
   fetcher: FetchLike;
   appOrigin: string;
@@ -139,8 +140,6 @@ export interface PublishRevisionParams {
   actorUserId: string;
   actorLabel: string;
   viewerGuild?: DiscordPartialGuild | null; // Present for manager UI requests; omitted for background/webhook events
-  templateId: string;
-  revisionId?: string | null;
   channelId: string;
   threadId?: string | null;
   senderMode: PublishSenderMode;
@@ -156,6 +155,11 @@ export interface PublishRevisionParams {
   auditAction?: string;
   youtubeThumbnailUrl?: string;
 }
+
+export type PublishRevisionParams = PublishMessageParams & (
+  | { templateId: string; revisionId?: string | null; compose?: never }
+  | { templateId?: never; revisionId?: never; compose: { payload: EmbedMessageDraft; messageMode: EmbedMessageMode; key: string } }
+);
 
 export type PublishOutcome =
   | { ok: true; deduplicated?: boolean; publication: EmbedPublicationRecord }
@@ -191,7 +195,10 @@ export async function publishTemplateRevisionToDiscord(
   const nowIso = new Date().toISOString();
 
   // Check duplicate / ambiguous idempotency key first
-  if (params.idempotencyKey) {
+  const idempotencyKey = params.compose
+    ? `compose:${params.actorUserId}:${params.compose.key}`
+    : params.idempotencyKey;
+  if (idempotencyKey) {
     const existingRow = await env.DB.prepare(
       `SELECT id, guild_id, template_id, revision_id, revision_version, message_mode,
               is_test, channel_id, channel_name, thread_id, thread_name,
@@ -203,19 +210,19 @@ export async function publishTemplateRevisionToDiscord(
        FROM embed_publications
        WHERE guild_id = ? AND idempotency_key = ?`,
     )
-      .bind(guildId, params.idempotencyKey)
+      .bind(guildId, idempotencyKey)
       .first<Parameters<typeof mapPublicationRow>[0]>();
 
     if (existingRow) {
       const mapped = mapPublicationRow(existingRow);
       if (mapped.status === 'sent' || mapped.status === 'edited' ||
-          (mapped.status === 'deleted' && params.idempotencyKey.startsWith('social:'))) {
+          (mapped.status === 'deleted' && idempotencyKey.startsWith('social:'))) {
         return { ok: true, deduplicated: true, publication: mapped };
       }
       if (mapped.status === 'pending') {
         return { ok: false, status: 409, code: 'DELIVERY_IN_PROGRESS', error: 'This message is already being sent. Check delivery history before retrying.', publication: mapped };
       }
-      if (mapped.status === 'ambiguous' && params.reconcileAction !== 'retry_after_reconcile') {
+      if (mapped.status === 'ambiguous' && (params.compose || params.reconcileAction !== 'retry_after_reconcile')) {
         return {
           ok: false,
           status: 409,
@@ -225,14 +232,29 @@ export async function publishTemplateRevisionToDiscord(
           publication: mapped,
         };
       }
+      if (params.compose) {
+        return {
+          ok: false, status: mapped.status === 'rate_limited' ? 429 : 409,
+          code: mapped.errorCode ?? 'DELIVERY_ATTEMPT_EXISTS',
+          error: mapped.errorMessage ?? 'This send already has a receipt. Start a new send to post another message.',
+          publication: mapped,
+        };
+      }
     }
   }
 
-  // Load guild-scoped template and pinned revision
-  const tplBundle = await getGuildTemplateAndRevision(
+  const composeId = params.compose ? `compose_${crypto.randomUUID()}` : null;
+  // Direct sends are represented by publication snapshots, not editable template rows.
+  const tplBundle = params.compose && composeId ? {
+    template: { id: composeId, name: 'Standalone message' },
+    revision: {
+      id: composeId, version: 0, messageMode: params.compose.messageMode,
+      payload: params.compose.payload, sampleVars: {},
+    },
+  } : await getGuildTemplateAndRevision(
     env.DB,
     guildId,
-    params.templateId,
+    params.templateId ?? '',
     params.revisionId,
     params.auditAction === 'social.test_send' || params.auditAction === 'social.deliver',
   );
@@ -270,16 +292,22 @@ export async function publishTemplateRevisionToDiscord(
     ...(params.variables ?? {}),
   };
 
-  const renderedResult = validateAndRenderEmbedDraft({
-    messageMode: revision.messageMode,
-    draft: revision.messageMode === 'components_v2' && params.youtubeThumbnailUrl
-      ? withYouTubeAlertThumbnail(revision.payload, params.youtubeThumbnailUrl)
-      : revision.payload,
-    variables: mergedVariables,
-    senderMode: params.senderMode,
-    mediaAssets,
-    nowIso,
-  });
+  let renderedResult: EmbedValidationResult;
+  try {
+    renderedResult = validateAndRenderEmbedDraft({
+      messageMode: revision.messageMode,
+      draft: revision.messageMode === 'components_v2' && params.youtubeThumbnailUrl
+        ? withYouTubeAlertThumbnail(revision.payload, params.youtubeThumbnailUrl)
+        : revision.payload,
+      variables: mergedVariables,
+      senderMode: params.senderMode,
+      mediaAssets,
+      nowIso,
+    });
+  } catch (error) {
+    if (!params.compose || !(error instanceof TypeError || error instanceof RangeError)) throw error;
+    return { ok: false, status: 400, code: 'INVALID_COMPOSE_DRAFT', error: 'The message has an invalid block or field.' };
+  }
 
   if (!renderedResult.valid) {
     return {
@@ -489,12 +517,16 @@ export async function publishTemplateRevisionToDiscord(
     }
   }
 
+  if (params.compose && uploadAttachments.length !== attachSpecs.length) {
+    return { ok: false, status: 400, code: 'INVALID_COMPOSE_DRAFT', error: 'A selected attachment is no longer available on this server.' };
+  }
+
   const publicationId = `pub_${crypto.randomUUID()}`;
   const targetChannelOrThread = params.threadId ?? params.channelId;
   const renderedSummary =
     renderedResult.rendered.embeds[0]?.title ||
     renderedResult.rendered.content.slice(0, 120) ||
-    `${template.name} (v${revision.version})`;
+    (params.compose ? template.name : `${template.name} (v${revision.version})`);
 
   const discordPayload = params.auditAction === 'social.deliver'
     ? withSocialRolePreamble(renderedResult, revision.messageMode, resolvedAllowedRoles)
@@ -506,7 +538,7 @@ export async function publishTemplateRevisionToDiscord(
     messageMode: revision.messageMode,
   });
 
-  const claim = await env.DB.prepare(
+  const claimStatement = env.DB.prepare(
     `INSERT INTO embed_publications (
        id, guild_id, template_id, revision_id, revision_version, message_mode,
        is_test, channel_id, channel_name, thread_id, thread_name,
@@ -520,6 +552,7 @@ export async function publishTemplateRevisionToDiscord(
        status = 'pending',
        updated_at = excluded.updated_at
      WHERE embed_publications.status NOT IN ('pending', 'sent', 'edited')
+       AND embed_publications.template_id NOT GLOB 'compose_*'
        AND (embed_publications.status <> 'deleted' OR embed_publications.idempotency_key NOT LIKE 'social:%')
        AND (embed_publications.status <> 'ambiguous' OR ? = 1)`,
   )
@@ -541,7 +574,7 @@ export async function publishTemplateRevisionToDiscord(
       senderNameSnapshot,
       senderAvatarUrl,
       JSON.stringify(resolvedAllowedRoles),
-      params.idempotencyKey ?? null,
+      idempotencyKey ?? null,
       renderedSummary.slice(0, 200),
       payloadSnapshotJson,
       params.actorUserId,
@@ -549,8 +582,15 @@ export async function publishTemplateRevisionToDiscord(
       nowIso,
       nowIso,
       params.reconcileAction === 'retry_after_reconcile' ? 1 : 0,
-    )
-    .run();
+    );
+  const claim = params.compose
+    ? (await env.DB.batch([
+      // A direct send does not require visiting Templates to create a guild parent.
+      env.DB.prepare('INSERT OR IGNORE INTO guilds (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
+        .bind(guildId, params.guildName, nowIso, nowIso),
+      claimStatement,
+    ]))[1]
+    : await claimStatement.run();
 
   if (claim.meta.changes === 0) {
     return { ok: false, status: 409, code: 'DELIVERY_IN_PROGRESS', error: 'A send with this key already exists. Check delivery history.' };
@@ -620,10 +660,11 @@ export async function publishTemplateRevisionToDiscord(
       updatedAt,
       guildId,
       publicationId,
-      params.idempotencyKey ?? '__no_idemp__',
+      idempotencyKey ?? '__no_idemp__',
     )
     .run();
 
+  const messageLabel = params.compose ? 'standalone message' : `"${template.name}" v${revision.version}`;
   await insertAuditEventIdempotent(env.DB, {
     id: crypto.randomUUID(),
     guildId,
@@ -638,8 +679,8 @@ export async function publishTemplateRevisionToDiscord(
         ? 'missing_permissions'
         : 'unavailable',
     summary: sendResult.ok
-      ? `${params.isTest ? 'Test sent' : 'Published'} "${template.name}" v${revision.version} to ${targetChannelName} via ${params.senderMode === 'bot' ? 'Intendant' : senderNameSnapshot}.`
-      : `Failed publishing "${template.name}" v${revision.version} to ${targetChannelName}: ${sendResult.error}`,
+      ? `${params.isTest ? 'Test sent' : 'Published'} ${messageLabel} to ${targetChannelName} via ${params.senderMode === 'bot' ? 'Intendant' : senderNameSnapshot}.`
+      : `Failed publishing ${messageLabel} to ${targetChannelName}: ${sendResult.error}`,
     detail: {
       templateId: template.id,
       revisionId: revision.id,
@@ -666,7 +707,7 @@ export async function publishTemplateRevisionToDiscord(
      WHERE guild_id = ? AND (id = ? OR idempotency_key = ?)
      ORDER BY updated_at DESC LIMIT 1`,
   )
-    .bind(guildId, publicationId, params.idempotencyKey ?? '__no_idemp__')
+    .bind(guildId, publicationId, idempotencyKey ?? '__no_idemp__')
     .first<Parameters<typeof mapPublicationRow>[0]>();
 
   const publication = mapPublicationRow(savedRow!);
@@ -733,6 +774,10 @@ export async function editPublishedDiscordMessage(params: {
       code: 'MESSAGE_NOT_EDITABLE',
       error: 'Only confirmed sent messages that have not been deleted can be edited in place.',
     };
+  }
+
+  if (existing.templateId.startsWith('compose_')) {
+    return { ok: false, status: 409, code: 'MESSAGE_NOT_EDITABLE', error: 'This standalone message is not linked to an editable template.' };
   }
 
   const targetRevisionId = params.revisionId ?? existing.revisionId;

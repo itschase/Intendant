@@ -22,6 +22,7 @@ import { announcementMessageFromRevision, parseAnnouncementMessage, validateAnno
 import { bannerVariables } from '../../shared/announcement-profile';
 import type { EmbedMessageMode } from '../../shared/types';
 import { syncGuildIssuesFromCheck } from '../lib/issues';
+import { handleRolePanelComponent } from '../lib/role-panels';
 import type { Env } from '../types';
 
 const INTERACTION_RESPONSE_PONG = 1;
@@ -33,6 +34,7 @@ interface DiscordInteractionPayload {
   type?: number;
   guild_id?: string;
   data?: {
+    custom_id?: string;
     name?: string;
     options?: Array<{
       name?: string;
@@ -77,7 +79,7 @@ function hasActorManagementPermission(rawPermissions: string | undefined): boole
 export async function handleDiscordInteraction(
   request: Request,
   env: Env,
-  options: { fetcher?: FetchLike; nowMs?: number } = {},
+  options: { fetcher?: FetchLike; nowMs?: number; context?: Pick<ExecutionContext, 'waitUntil'> } = {},
 ): Promise<Response> {
   if (!isInteractionsConfigured(env) || !env.DISCORD_PUBLIC_KEY) {
     return errorResponse(
@@ -106,12 +108,17 @@ export async function handleDiscordInteraction(
   try {
     const decoded = new TextDecoder().decode(rawBody);
     payload = JSON.parse(decoded) as DiscordInteractionPayload;
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Invalid interaction');
   } catch {
     return errorResponse(400, 'Malformed interaction JSON.', 'INVALID_JSON');
   }
 
   if (payload.type === 1) {
     return jsonResponse({ type: INTERACTION_RESPONSE_PONG });
+  }
+
+  if (payload.type === 3 && typeof payload.data?.custom_id === 'string' && payload.data.custom_id.startsWith('irp:')) {
+    return handleRolePanelComponent(payload, env, options.fetcher ?? fetch, options.context);
   }
 
   if (payload.type !== 2) {

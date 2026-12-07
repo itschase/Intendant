@@ -1,0 +1,63 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { CreatorHubView } from '../src/components/CreatorHubView';
+
+const guildId = '123456789012345678';
+const channelId = '223456789012345678';
+const messageId = '323456789012345678';
+
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it('lets fixture users save and reorder without calling any live endpoint', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const view = render(<CreatorHubView guildId={guildId} csrfToken={null} isFixture />);
+  const title = screen.getByRole('textbox', { name: 'Hub title' });
+  fireEvent.change(title, { target: { value: 'Fixture creator links' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Move account 1, post 2 up' }));
+  expect(screen.getAllByRole('textbox', { name: 'Post title' })[0]).toHaveValue('Behind the scenes');
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByText('Fixture saved locally.');
+  expect(screen.getByRole('button', { name: 'Copy to Embed Studio' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Publish to Discord' })).not.toBeInTheDocument();
+  view.unmount();
+  render(<CreatorHubView guildId={guildId} csrfToken={null} isFixture />);
+  expect(screen.getByRole('textbox', { name: 'Hub title' })).toHaveValue('Fixture creator links');
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('sends only an explicitly published saved Discord preview and shows its receipt', async () => {
+  const hub = {
+    title: 'Creator links',
+    sections: [{
+      platform: 'YouTube', handle: '@creator', profileUrl: '', accent: '#5865F2', subtitle: '',
+      cards: [{ title: 'New video', description: '', url: 'https://example.com/video', buttonLabel: 'Watch' }],
+    }],
+  };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ hub, version: 1 }))
+    .mockResolvedValueOnce(Response.json({ publication: { discordMessageId: messageId }, deduplicated: false }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  const title = await screen.findByRole('textbox', { name: 'Hub title' });
+  fireEvent.click(screen.getByRole('button', { name: 'Publish to Discord' }));
+  const send = screen.getByRole('button', { name: 'Send new message' });
+  expect(send).toBeDisabled();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Discord text channel ID' }), { target: { value: channelId } });
+  expect(send).toBeEnabled();
+  fireEvent.change(title, { target: { value: 'Unsaved change' } });
+  expect(send).toBeDisabled();
+  fireEvent.change(title, { target: { value: hub.title } });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(send);
+  expect(await screen.findByRole('link', { name: 'Open Discord message' })).toHaveAttribute('href', `https://discord.com/channels/${guildId}/${channelId}/${messageId}`);
+  const [path, request] = fetcher.mock.calls[1];
+  expect(path).toBe(`/api/guilds/${guildId}/embeds/publish`);
+  expect(request).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': 'fixture-csrf' } });
+  expect(JSON.parse(request.body)).toMatchObject({
+    messageMode: 'components_v2', channelId, senderMode: 'bot', idempotencyKey: `creator_hub_v1_${channelId}`,
+    draft: { componentsV2: [{ type: 'container' }] },
+  });
+});

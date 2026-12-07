@@ -714,6 +714,9 @@ export async function handlePublishEmbedToDiscord(
     return errorResponse(400, 'Invalid JSON body.', 'INVALID_JSON');
   }
 
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return errorResponse(400, 'Expected a JSON object.', 'INVALID_JSON');
+  }
   const templateId = typeof body.templateId === 'string' ? body.templateId.trim() : '';
   const channelId = typeof body.channelId === 'string' ? body.channelId.trim() : '';
   const threadId = typeof body.threadId === 'string' && isValidSnowflake(body.threadId) ? body.threadId : null;
@@ -722,8 +725,32 @@ export async function handlePublishEmbedToDiscord(
       ? (body.senderMode as PublishSenderMode)
       : 'bot';
 
-  if (!templateId || templateId.startsWith('alert_tpl_') || !isValidSnowflake(channelId)) {
-    return errorResponse(400, 'Select a template and valid Discord channel before publishing.', 'INVALID_PUBLISH_TARGET');
+  const composeRequested = Object.hasOwn(body, 'draft');
+  const idempotencyKey = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+  let compose: { payload: EmbedMessageDraft; messageMode: EmbedMessageMode; key: string } | undefined;
+  if (composeRequested) {
+    if (body.templateId != null || body.revisionId != null) {
+      return errorResponse(400, 'Send either a new message or a saved template revision, not both.', 'INVALID_COMPOSE_SOURCE');
+    }
+    if (!/^[a-zA-Z0-9_-]{1,96}$/.test(idempotencyKey)) {
+      return errorResponse(400, 'A valid send key is required for standalone messages.', 'INVALID_COMPOSE_KEY');
+    }
+    const messageMode = body.messageMode as EmbedMessageMode;
+    const payload = sanitizeDraft(body.draft);
+    if (!payload || !VALID_MODES.has(messageMode) || JSON.stringify(body.draft).length > 64_000) {
+      return errorResponse(400, 'The draft or message format is invalid.', 'INVALID_COMPOSE_DRAFT');
+    }
+    if ((body.threadId != null && !threadId) ||
+        (body.senderMode != null && !VALID_SENDER_MODES.has(body.senderMode as PublishSenderMode))) {
+      return errorResponse(400, 'Select a valid Discord thread and sender.', 'INVALID_PUBLISH_TARGET');
+    }
+    compose = { payload, messageMode, key: idempotencyKey };
+  } else if (idempotencyKey.startsWith('compose:')) {
+    return errorResponse(400, 'That send key is reserved.', 'INVALID_COMPOSE_KEY');
+  }
+
+  if ((!compose && (!templateId || /^(alert_tpl_|compose_)/.test(templateId))) || !isValidSnowflake(channelId)) {
+    return errorResponse(400, 'Select a valid message and Discord channel before publishing.', 'INVALID_PUBLISH_TARGET');
   }
 
   const outcome = await publishTemplateRevisionToDiscord({
@@ -735,8 +762,9 @@ export async function handlePublishEmbedToDiscord(
     actorUserId: auth.session.user_id,
     actorLabel: auth.session.global_name ?? auth.session.username,
     viewerGuild: authz.guild,
-    templateId,
-    revisionId: typeof body.revisionId === 'string' ? body.revisionId : null,
+    ...(compose ? { compose } : {
+      templateId, revisionId: typeof body.revisionId === 'string' ? body.revisionId : null,
+    }),
     channelId,
     threadId,
     senderMode,
@@ -749,10 +777,7 @@ export async function handlePublishEmbedToDiscord(
       : [],
     variables: sanitizeSampleVars(body.variables),
     isTest: body.isTest === true,
-    idempotencyKey:
-      typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
-        ? body.idempotencyKey.trim().slice(0, 120)
-        : null,
+    idempotencyKey: compose ? null : idempotencyKey.slice(0, 120) || null,
     reconcileAction: body.reconcileAction === 'retry_after_reconcile' ? 'retry_after_reconcile' : null,
   });
 

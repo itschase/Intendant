@@ -1,3 +1,10 @@
+import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
+import { handleContentBundleCollection, handleDeleteContentBundle } from './routes/content-bundles';
+import { handleNetworkRoleSync } from './routes/network-role-sync';
+import { handleCreatorHub } from './routes/creator-hub';
+import { handleNetworkConsole } from './routes/network-console';
+import { handleRolePanels } from './routes/role-panels';
+import { handleBrandKits } from './routes/brand-kits';
 import { runJoinRoleReadback } from './lib/role-delivery-readback';
 import { runStatsCounterRefresh } from './lib/stats-counter-refresh';
 import { runReactionRoleTick } from './lib/reaction-role-tick';
@@ -141,6 +148,26 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         });
       }
 
+      const creatorHub = /^\/api\/guilds\/([^/]+)\/creator-hub$/.exec(pathname);
+      if (creatorHub) return handleCreatorHub(request, env, creatorHub[1], fetcher);
+      const networks = /^\/api\/guilds\/([^/]+)\/network$/.exec(pathname);
+      if (networks) return handleNetworkConsole(request, env, networks[1], fetcher);
+      const perks = /^\/api\/guilds\/([^/]+)\/community\/member-perks(?:\/([^/]+))?$/.exec(pathname);
+      if (perks) {
+        return perks[2] ? handleMemberPerkClaim(request, env, perks[1], perks[2], fetcher) : handleMemberPerks(request, env, perks[1], fetcher);
+      }
+      const rolePanels = /^\/api\/guilds\/([^/]+)\/community\/role-panels$/.exec(pathname);
+      if (rolePanels) return handleRolePanels(request, env, rolePanels[1], fetcher);
+      const brandKits = /^\/api\/guilds\/([^/]+)\/brand-kits$/.exec(pathname);
+      if (brandKits) return handleBrandKits(request, env, brandKits[1], fetcher);
+
+      const bundleCollection = /^\/api\/guilds\/([^/]+)\/content-bundles$/.exec(pathname);
+      if (bundleCollection) return handleContentBundleCollection(request, env, bundleCollection[1], fetcher);
+      const bundleItem = /^\/api\/guilds\/([^/]+)\/content-bundles\/([^/]+)$/.exec(pathname);
+      if (bundleItem && request.method === 'DELETE') return handleDeleteContentBundle(request, env, bundleItem[1], bundleItem[2], fetcher);
+      const roleSync = /^\/api\/guilds\/([^/]+)\/network\/role-sync$/.exec(pathname);
+      if (roleSync) return handleNetworkRoleSync(request, env, roleSync[1], fetcher);
+
       const announcements = /^\/api\/guilds\/([^/]+)\/announcements$/.exec(pathname);
       if (announcements && ['GET', 'POST', 'PATCH'].includes(request.method)) {
         return handleAnnouncements(request, env, announcements[1], fetcher);
@@ -170,6 +197,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         return handleDiscordInteraction(request, env, {
           fetcher,
           nowMs: deps.nowMs,
+          context: ctx,
         });
       }
 

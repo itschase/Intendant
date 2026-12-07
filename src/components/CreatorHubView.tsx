@@ -1,0 +1,254 @@
+import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
+import { useEffect, useId, useMemo, useState } from 'react';
+import {
+  createCreatorHubDraft, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
+  MAX_CREATOR_SECTIONS, moveCreatorItem, validateCreatorHub,
+  type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorSection,
+} from '../../shared/creator-hub';
+import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
+import type { EmbedPublicationRecord } from '../../shared/types';
+import { EmbedPreview } from '@/components/EmbedPreview';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
+import { parseError, readGuildWithRetry } from '@/lib/guild-read-retry';
+import { buildDashboardPath } from '@/lib/routing';
+
+function Field({ label, value, onChange, max, placeholder }: {
+  label: string; value: string; onChange: (value: string) => void; max: number; placeholder?: string;
+}) {
+  const id = useId();
+  return <div className="space-y-1.5">
+    <Label htmlFor={id}>{label}</Label>
+    <Input id={id} value={value} maxLength={max} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
+  </div>;
+}
+
+function OrderActions({ label, index, count, disabled, onMove, onRemove }: {
+  label: string; index: number; count: number; disabled: boolean; onMove: (direction: -1 | 1) => void; onRemove: () => void;
+}) {
+  return <div className="flex flex-wrap gap-1">
+    <Button size="sm" variant="ghost" aria-label={`Move ${label} up`} disabled={disabled || index === 0} onClick={() => onMove(-1)}>Up</Button>
+    <Button size="sm" variant="ghost" aria-label={`Move ${label} down`} disabled={disabled || index >= count - 1} onClick={() => onMove(1)}>Down</Button>
+    <Button size="sm" variant="ghost" aria-label={`Remove ${label}`} disabled={disabled} onClick={onRemove}>Remove</Button>
+  </div>;
+}
+
+
+export function CreatorHubView(props: { guildId: string; csrfToken: string | null; isFixture?: boolean }) {
+  return <CreatorHubWorkspace key={`${props.guildId}:${!!props.isFixture}`} {...props} />;
+}
+
+function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: string; csrfToken: string | null; isFixture?: boolean }) {
+  const fixture = isFixture ? fixtureHubs.get(guildId) ?? sampleHub : null;
+  const [hub, setHub] = useState<CreatorHub | null>(fixture?.hub ?? null);
+  const [version, setVersion] = useState(fixture?.version ?? 0);
+  const [saved, setSaved] = useState<CreatorHub | null>(fixture?.hub ?? null);
+  const [loading, setLoading] = useState(!isFixture);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
+  const [copiedTemplateId, setCopiedTemplateId] = useState<string | null>(null);
+  const [previewWidth, setPreviewWidth] = useState<'desktop' | 'mobile'>('desktop');
+  const [channelId, setChannelId] = useState('');
+  const [showPublish, setShowPublish] = useState(false);
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
+  const base = `/api/guilds/${encodeURIComponent(guildId)}`;
+
+  useEffect(() => {
+    if (isFixture) return;
+    const controller = new AbortController();
+    void readGuildWithRetry(`${base}/creator-hub`, (response) => response.json() as Promise<CreatorHubResponse>,
+      (path, init) => fetch(path, { ...init, signal: controller.signal }))
+      .then((response) => {
+        if (controller.signal.aborted) return;
+        setHub(response.hub);
+        setSaved(response.hub);
+        setVersion(response.version);
+      })
+      .catch((reason: unknown) => {
+        if (!controller.signal.aborted) setError(getError(reason));
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [base, isFixture, loadAttempt]);
+
+  const preview = useMemo(() => {
+    if (!hub?.sections.length) return null;
+    try {
+      return validateAndRenderEmbedDraft({
+        messageMode: 'components_v2', draft: createCreatorHubDraft(validateCreatorHub(hub)), variables: {}, mediaAssets: [],
+      });
+    } catch { return null; }
+  }, [hub]);
+
+  function draftChange(update: (current: CreatorHub) => CreatorHub) {
+    setStatus('');
+    setReceiptUrl(null);
+    setCopiedTemplateId(null);
+    setHub((current) => current ? update(current) : current);
+  }
+  function updateSection(index: number, update: (section: CreatorSection) => CreatorSection) {
+    draftChange((current) => ({ ...current, sections: current.sections.map((section, i) => i === index ? update(section) : section) }));
+  }
+  function updateCard(sectionIndex: number, cardIndex: number, patch: Partial<CreatorCard>) {
+    updateSection(sectionIndex, (section) => ({ ...section, cards: section.cards.map((card, i) => i === cardIndex ? { ...card, ...patch } : card) }));
+  }
+
+  const dirty = JSON.stringify(hub) !== JSON.stringify(saved);
+  const canPublish = !isFixture && !!csrfToken && version > 0 && !!preview?.valid && !dirty;
+
+  async function publish() {
+    const destination = channelId.trim();
+    if (!hub || !canPublish || busy || !/^\d{17,20}$/.test(destination)) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    setReceiptUrl(null);
+    try {
+      const response = await fetch(`${base}/embeds/publish`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
+        body: JSON.stringify({
+          draft: createCreatorHubDraft(validateCreatorHub(hub)),
+          messageMode: 'components_v2',
+          channelId: destination,
+          senderMode: 'bot',
+          idempotencyKey: `creator_hub_v${version}_${destination}`,
+        }),
+      });
+      if (!response.ok) throw await parseError(response);
+      const result = await response.json() as { publication: EmbedPublicationRecord; deduplicated: boolean };
+      const messageId = result.publication.discordMessageId;
+      if (messageId && /^\d{17,20}$/.test(messageId)) {
+        setReceiptUrl(`https://discord.com/channels/${guildId}/${destination}/${messageId}`);
+      }
+      setStatus(result.deduplicated ? 'This saved version was already sent to that channel.' : 'Creator Hub sent to Discord.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function mutate(copy: boolean) {
+    if (!hub || (!csrfToken && !isFixture) || busy) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const clean = validateCreatorHub(hub);
+      if (copy && (!preview?.valid || dirty)) throw new Error('Save a hub with a valid Discord preview first.');
+      if (isFixture) {
+        if (!copy) {
+          fixtureHubs.set(guildId, { hub: clean, version: version + 1 });
+          setHub(clean);
+          setSaved(clean);
+          setVersion(version + 1);
+          setStatus('Fixture saved locally.');
+        }
+        return;
+      }
+      const response = await fetch(copy ? `${base}/embeds/templates` : `${base}/creator-hub`, {
+        method: copy ? 'POST' : 'PUT',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
+        body: JSON.stringify(copy ? {
+          name: clean.title, category: 'creator_activity', messageMode: 'components_v2',
+          payload: createCreatorHubDraft(clean), publishInitialRevision: false,
+        } : { hub: clean, version }),
+      });
+      if (!response.ok) throw await parseError(response);
+      if (copy) {
+        setStatus('Unpublished draft copied to Embed Studio.');
+        const result = await response.json() as { template: { id: string } };
+        setCopiedTemplateId(result.template.id);
+      } else {
+        const result = await response.json() as CreatorHubResponse;
+        setHub(result.hub);
+        setSaved(result.hub);
+        setVersion(result.version);
+        setStatus('Creator Hub saved.');
+      }
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  return <section aria-labelledby="creator-hub-title" className="space-y-5">
+    <header className="space-y-1">
+      <h1 id="creator-hub-title" className="text-2xl font-semibold tracking-tight">Creator Hub</h1>
+      <p className="text-sm text-muted-foreground">One Discord message for your social accounts. Choose and order up to three posts per account.</p>
+      {isFixture && <p className="text-sm text-muted-foreground">Fixture preview. Discord and Embed Studio actions are off.</p>}
+    </header>
+    {loading ? <div aria-label="Loading Creator Hub" aria-busy="true" className="grid gap-4 lg:grid-cols-2">
+      <Skeleton className="h-56" /><Skeleton className="h-56" />
+    </div> : null}
+    {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
+    {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
+    {!loading && !hub ? <Button variant="outline" onClick={() => { setLoading(true); setError(''); setLoadAttempt((n) => n + 1); }}>Retry</Button> : null}
+    {hub && <div className="grid items-start gap-5 xl:grid-cols-2">
+      <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
+        <h2 className="text-base font-semibold">Discord preview</h2>
+        {preview ? <EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
+          onPreviewWidthChange={setPreviewWidth} /> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
+      </div>
+      <fieldset disabled={busy} className="order-2 min-w-0 space-y-4 xl:order-1">
+        <legend className="sr-only">Creator Hub settings</legend>
+        <Field label="Hub title" value={hub.title} onChange={(title) => draftChange((current) => ({ ...current, title }))} max={80} />
+        {hub.sections.map((section, index) => <div key={index} className="space-y-3 rounded-lg border bg-card p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base font-semibold">{section.platform || `Account ${index + 1}`}</h2>
+            <OrderActions label={`account ${index + 1}`} index={index} count={hub.sections.length} disabled={busy}
+              onMove={(direction) => draftChange((current) => ({ ...current, sections: moveCreatorItem(current.sections, index, direction) }))}
+              onRemove={() => draftChange((current) => ({ ...current, sections: current.sections.filter((_, i) => i !== index) }))} />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Platform" placeholder="YouTube" value={section.platform} max={28} onChange={(platform) => updateSection(index, (current) => ({ ...current, platform }))} />
+            <Field label="Handle" placeholder="@creator" value={section.handle} max={61} onChange={(handle) => updateSection(index, (current) => ({ ...current, handle }))} />
+            <Field label="Profile link (optional)" value={section.profileUrl} max={500} onChange={(profileUrl) => updateSection(index, (current) => ({ ...current, profileUrl }))} />
+            <Field label="Accent color" value={section.accent} max={7} onChange={(accent) => updateSection(index, (current) => ({ ...current, accent }))} />
+          </div>
+          <Field label="Account caption (optional)" value={section.subtitle} max={120} onChange={(subtitle) => updateSection(index, (current) => ({ ...current, subtitle }))} />
+          <div className="space-y-2">
+            {section.cards.map((card, cardIndex) => <div key={cardIndex} className="space-y-3 rounded-md border bg-background p-3">
+              <div className="flex flex-wrap items-center justify-between">
+                <h3 className="text-sm font-medium">Post {cardIndex + 1}</h3>
+                <OrderActions label={`account ${index + 1}, post ${cardIndex + 1}`} index={cardIndex} count={section.cards.length} disabled={busy}
+                  onMove={(direction) => updateSection(index, (current) => ({ ...current, cards: moveCreatorItem(current.cards, cardIndex, direction) }))}
+                  onRemove={() => updateSection(index, (current) => ({ ...current, cards: current.cards.filter((_, i) => i !== cardIndex) }))} />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Post title" value={card.title} max={80} onChange={(title) => updateCard(index, cardIndex, { title })} />
+                <Field label="Post link" value={card.url} max={500} onChange={(url) => updateCard(index, cardIndex, { url })} />
+                <Field label="Post caption (optional)" value={card.description} max={140} onChange={(description) => updateCard(index, cardIndex, { description })} />
+                <Field label="Link button label" value={card.buttonLabel} max={24} onChange={(buttonLabel) => updateCard(index, cardIndex, { buttonLabel })} />
+              </div>
+            </div>)}
+            <Button variant="outline" size="sm" disabled={section.cards.length >= MAX_CREATOR_CARDS}
+              onClick={() => updateSection(index, (current) => ({ ...current, cards: [...current.cards, emptyCreatorCard()] }))}>Add post</Button>
+          </div>
+        </div>)}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" disabled={hub.sections.length >= MAX_CREATOR_SECTIONS}
+            onClick={() => draftChange((current) => ({ ...current, sections: [...current.sections, emptyCreatorSection()] }))}>Add account</Button>
+          <Button disabled={!dirty || (!csrfToken && !isFixture)} onClick={() => void mutate(false)}>Save</Button>
+          <Button variant="secondary" disabled={isFixture || dirty || !preview?.valid || !!copiedTemplateId || !csrfToken} onClick={() => void mutate(true)}>Copy to Embed Studio</Button>
+          {copiedTemplateId && <Button variant="link" asChild><a href={buildDashboardPath({ guildId, tab: 'embeds', templateId: copiedTemplateId })}>Open Embed Studio</a></Button>}
+          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => setShowPublish((open) => !open)}>Publish to Discord</Button>}
+        </div>
+        {showPublish && <div className="space-y-3 rounded-lg border bg-card p-4">
+          <p className="text-sm text-muted-foreground">{canPublish ? 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>
+          <Field label="Discord text channel ID" value={channelId} max={20} onChange={(next) => { setChannelId(next); setReceiptUrl(null); }} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={!canPublish || !/^\d{17,20}$/.test(channelId.trim()) || !!receiptUrl} onClick={() => void publish()}>Send new message</Button>
+            {receiptUrl && <Button variant="link" asChild><a href={receiptUrl} target="_blank" rel="noreferrer">Open Discord message</a></Button>}
+          </div>
+        </div>}
+      </fieldset>
+    </div>}
+  </section>;
+}
+
+function getError(reason: unknown) {
+  return reason instanceof Error ? reason.message : 'Creator Hub could not be loaded.';
+}

@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import { createCreatorHubDraft, moveCreatorItem, validateCreatorHub, type CreatorHub } from '../shared/creator-hub';
+import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
+
+function hubFixture(): CreatorHub {
+  return {
+    title: 'Creator links',
+    sections: ['YouTube', 'Twitch', 'TikTok', 'Instagram'].map((platform) => ({
+      platform, handle: 'my_handle', accent: '#5865F2', profileUrl: 'https://example.com/creator', subtitle: '',
+      cards: Array.from({ length: 3 }, (_, i) => ({
+        title: `${platform} post ${i + 1}`, description: 'A recent post', url: `https://example.com/creator/${i}`, buttonLabel: 'Watch',
+      })),
+    })),
+  };
+}
+
+describe('creator hub Discord presentation', () => {
+  it('fits four independently ordered accounts with three numbered, clickable curated posts each', () => {
+    const fixture = hubFixture();
+    fixture.sections = moveCreatorItem(fixture.sections, 2, -1);
+    fixture.sections[0].cards = moveCreatorItem(fixture.sections[0].cards, 2, -1);
+    const draft = createCreatorHubDraft(validateCreatorHub(fixture));
+    const preview = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+    expect(preview.errors).toEqual([]);
+    expect(draft.componentsV2).toHaveLength(4);
+    expect(draft.componentsV2[0]).toMatchObject({ blocks: [
+      { content: expect.stringContaining('YouTube \u00b7 @my') },
+      { content: expect.stringContaining('YouTube post 1') },
+      { content: expect.stringContaining('YouTube post 3') },
+      { content: expect.stringContaining('YouTube post 2') },
+      { buttons: [
+        { label: 'Profile', url: 'https://example.com/creator' },
+        { label: '1. Watch', url: 'https://example.com/creator/0' },
+        { label: '2. Watch', url: 'https://example.com/creator/2' },
+        { label: '3. Watch', url: 'https://example.com/creator/1' },
+      ] },
+    ] });
+    expect(draft.componentsV2[1]).toMatchObject({ blocks: [{ content: expect.stringContaining('TikTok') }, {}, {}, {}, {}] });
+  });
+
+  it('rejects impossible counts, unsafe links, and empty handles before storage', () => {
+    const fixture = hubFixture();
+    expect(() => validateCreatorHub({ ...fixture, sections: [...fixture.sections, fixture.sections[0]] })).toThrow(/at most 4/);
+    for (const url of ['javascript:alert(1)', 'https://credential:pass@example.com', 'https://discord.com/api/v10/webhooks/123/token']) {
+      fixture.sections[0].cards[0].url = url;
+      expect(() => validateCreatorHub(fixture)).toThrow(/HTTPS/);
+    }
+    fixture.sections[0].handle = '@';
+    fixture.sections[0].cards[0].url = 'https://example.com';
+    expect(() => validateCreatorHub(fixture)).toThrow(/needs a handle/);
+  });
+
+  it('can reload every normalized saved value without changing it', () => {
+    const fixture = hubFixture();
+    fixture.sections[0].handle = 'x'.repeat(60);
+    fixture.sections[0].cards[0].url = 'https://EXAMPLE.com';
+    const clean = validateCreatorHub(fixture);
+    expect(clean.sections[0].handle).toBe('@' + 'x'.repeat(60));
+    expect(clean.sections[0].cards[0].url).toBe('https://example.com/');
+    expect(validateCreatorHub(clean)).toEqual(clean);
+    fixture.sections[0].cards[0].url = 'https://example.com/' + '\u{1F680}'.repeat(100);
+    expect(() => validateCreatorHub(fixture)).toThrow(/HTTPS/);
+  });
+});
