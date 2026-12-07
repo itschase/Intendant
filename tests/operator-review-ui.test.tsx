@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { OperatorReviewView } from '../src/components/OperatorReviewView';
 import { writeCampaignBrief, type CampaignBrief } from '../src/lib/campaign-briefs';
+import { localReviewDay, reviewItems } from '../src/lib/operator-review';
 import type { GuildIssue } from '../shared/types';
 
 const scope = { guildId: '450000000000000001', accountId: '450000000000009901', isFixture: true };
@@ -67,4 +68,41 @@ it('does not keep a newly reopened finding parked', () => {
   expect(screen.queryByText('Missing permission')).not.toBeInTheDocument();
   owner.rerender(draw({ issues: [{ ...issue(), status: 'reopened', reopenedAt: '2027-01-03T00:00:00.000Z' }] }));
   expect(screen.getByText('Missing permission')).toBeVisible();
+});
+
+it('orders only valid local-calendar targets and keeps stale errors out of urgent work', () => {
+  const urgent = { ...issue(), id: 'fresh_error', stale: false };
+  const later = { ...brief, id: 'within-week', launchDate: '2027-01-09' };
+  const invalid = { ...brief, id: 'invalid', launchDate: '2027-02-29' };
+  const overdue = { ...brief, id: 'overdue', launchDate: '2026-12-31' };
+  const rows = reviewItems(scope.guildId, [issue(), urgent], [brief, later, invalid, overdue], '2027-01-02');
+  expect(rows.map(row => [row.id, row.group, row.timing])).toEqual([
+    ['issue:fresh_error', 'now', undefined],
+    ['campaign:overdue', 'now', 'Target date passed'],
+    ['campaign:local-brief', 'now', 'Due today'],
+    ['campaign:within-week', 'upcoming', undefined],
+    ['issue:issue_1', 'verify', undefined],
+    ['campaign:invalid', 'planned', undefined],
+  ]);
+  expect(rows.at(-1)?.date).toBeUndefined();
+  expect(localReviewDay(new Date(2027, 0, 2, 23, 59))).toBe('2027-01-02');
+});
+
+it('filters Review and Later without changing totals or hiding stale findings permanently', () => {
+  expect(writeCampaignBrief(scope, brief, null).status).toBe('saved');
+  render(draw());
+  expect(screen.getByRole('heading', { name: 'Verify in Diagnostics' })).toBeVisible();
+  const filter = screen.getByRole('button', { name: 'Campaign briefs' });
+  fireEvent.click(filter);
+  expect(filter).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByText('Missing permission')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Review 2' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Park Winter event' }));
+  expect(screen.getByText('No items match this source.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Later 1' }));
+  expect(screen.getByText('Winter event')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /^Diagnostics$/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Show all sources' }));
+  expect(screen.getByRole('button', { name: 'All sources' })).toHaveFocus();
+  expect(screen.getByText('Winter event')).toBeVisible();
 });
