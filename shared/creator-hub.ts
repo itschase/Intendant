@@ -35,7 +35,14 @@ export interface CreatorHub {
   coverUrl?: string;
   sections: CreatorSection[];
 }
+export interface CreatorHubSourceHealth {
+  sourceUrl: string;
+  status: 'current' | 'unavailable' | 'not_connected' | 'deferred';
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+}
 export interface CreatorHubRefreshState {
+  sources?: CreatorHubSourceHealth[];
   enabled: boolean;
   lastCheckedAt: string | null;
   lastSuccessAt: string | null;

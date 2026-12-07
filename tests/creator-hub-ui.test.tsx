@@ -152,3 +152,42 @@ it('pins real feed rows, orders them, and keeps a rotated-out post editable afte
   expect(screen.getByText('Past post settings (1)')).toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
+
+it('shows factual mixed feed health and checks again only by explicit action', async () => {
+  const successfulUrl = 'https://www.youtube.com/@healthy';
+  const unavailableUrl = 'https://www.youtube.com/@missing';
+  const unknownUrl = 'https://www.youtube.com/@untested';
+  const timestamp = '2026-12-07T13:00:00Z';
+  const account = { mode: 'automatic', platform: 'YouTube', accent: '#5865F2', subtitle: '', cards: [] };
+  const hub = { title: 'Mixed feeds', sections: [
+    { ...account, profileUrl: successfulUrl, handle: '@healthy' },
+    { ...account, profileUrl: unavailableUrl, handle: '@missing',
+      cards: [{ title: 'Saved card', description: '', url: 'https://www.youtube.com/watch?v=missing1234', buttonLabel: 'Watch' }] },
+    { ...account, profileUrl: unknownUrl, handle: '@untested' },
+  ] };
+  const refresh = { enabled: true, lastCheckedAt: timestamp, lastSuccessAt: null, status: 'source_unavailable', sources: [
+    { sourceUrl: successfulUrl, status: 'current', lastCheckedAt: timestamp, lastSuccessAt: timestamp },
+    { sourceUrl: unavailableUrl, status: 'unavailable', lastCheckedAt: timestamp, lastSuccessAt: '2026-12-06T13:00:00Z' },
+  ] };
+  const fetcher = vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      expect(JSON.parse(String(init.body))).toEqual({ action: 'refresh-now' });
+    }
+    return Response.json({ hub, version: 1, refresh });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  expect(await screen.findByText('Feed checked · no recent posts', { exact: false })).toBeVisible();
+  expect(screen.getByText('Feed unavailable')).toBeVisible();
+  expect(screen.getByText('No feed check recorded for this profile yet.')).toBeVisible();
+  expect(screen.getByText('Saved feed posts kept.', { exact: false })).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const title = screen.getByRole('textbox', { name: 'Hub title' });
+  fireEvent.change(title, { target: { value: 'Unsaved title' } });
+  expect(screen.queryByRole('button', { name: 'Check Hub feeds' })).not.toBeInTheDocument();
+  expect(screen.getByText('Save your changes to check again.')).toBeVisible();
+  fireEvent.change(title, { target: { value: hub.title } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check Hub feeds' }));
+  expect(await screen.findByText('Some feeds did not refresh. Their saved posts were kept.')).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});

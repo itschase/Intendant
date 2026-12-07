@@ -10,6 +10,10 @@ Open **Curate posts** on an automatic profile. Pin up to two posts and reorder t
 
 Editing doesn't call the provider or publish. Save the Hub, then use **Update Discord message** for changes to an already linked publication. Existing automatic checks keep the curation in the Hub and do not add extra fetches. A pin is an editorial choice, not proof the platform still hosts that media.
 
+## Feed status and recovery
+
+Each automatic account reports the most recent recorded result. A successful check can return no recent posts; an unavailable feed keeps its saved cards and last successful timestamp. If the provider is not connected, restore its connection before checking again. A deferred source could not be checked within the refresh budget. Opening the Hub reads recorded results without contacting providers. Use **Check Hub feeds** to retry the whole enabled Hub through the same 15-minute cooldown, after saving any pending edits. Previously cached provider identity alone is not a recorded health result.
+
 ## Resource bounds
 
 One Cloudflare cron per day, one indexed due-row lookup if nothing is enabled, and up to four due hubs and 24 outbound requests per invocation. No always-on process, new Durable Object, live provider connection, or per-guild timer. Charges are limited to that scheduled Worker invocation and indexed queries/updates on candidates; the provider's transient errors are not immediately retried. Previously verified provider metadata is cached for up to seven days to keep routine feeds cheap. Oldest due work is selected first. If more than four hubs are due, or remote requests exhaust the cap, untreated hubs can carry over to the next run. At larger scale shard the work into explicit quota-budgeted batches; do not increase scan frequency without measuring available account capacity.

@@ -170,3 +170,66 @@ it('refreshes the automatic cards beneath a saved pin and edits only the bound p
   expect(visibleCreatorCards(section).map(card => card.title)).toEqual(['Featured archive', 'Newest upload']);
   expect(patcher).toHaveBeenCalledTimes(1);
 });
+
+it('records health independently for mixed feeds and does not treat legacy identity cache as a successful check', async () => {
+  const now = scheduled + 16 * day;
+  const secondUrl = 'https://www.youtube.com/@second';
+  const twitchUrl = 'https://www.twitch.tv/archives';
+  const broken = { ...draft.sections[0] };
+  const mixed = validateCreatorHub({ title: 'Mixed', sections: [
+    broken,
+    { ...broken, cards: [], profileUrl: secondUrl, handle: '@second' },
+    { ...broken, cards: [], platform: 'Twitch', profileUrl: twitchUrl, handle: '@archives' },
+  ] });
+  const originalProfile = { platform: 'YouTube', label: 'Example', handle: '@example', url: 'https://www.youtube.com/channel/UCx123456789012345678901' };
+  await db.prepare('UPDATE creator_hubs SET hub_json = ?, version = version + 1 WHERE guild_id = ?').bind(JSON.stringify(mixed), paused).run();
+  await setCreatorHubRefresh(db, paused, true, now - 1);
+  await db.prepare('UPDATE creator_hub_refresh SET cache_json = ? WHERE guild_id = ?')
+    .bind(JSON.stringify([{ sourceUrl: profile, profile: originalProfile, resolvedAt: now - day }]), paused).run();
+  expect((await readCreatorHubRefresh(db, paused))?.sources).toEqual([]);
+  provider.mockReset();
+  provider.mockResolvedValueOnce({ status: 'unavailable' })
+    .mockResolvedValueOnce({ status: 'ok', profile: { ...originalProfile, handle: '@second' }, posts: [] })
+    .mockResolvedValueOnce({ status: 'unsupported' });
+  const fetcher = vi.fn<FetchLike>();
+  expect(await runCreatorHubRefresh({ DB: db }, fetcher, now, now, paused)).toMatchObject({ checked: 1, failed: 0 });
+  expect(provider.mock.calls[0][2]).toMatchObject({ sourceUrl: profile, profile: originalProfile });
+  expect((await readCreatorHubRefresh(db, paused))?.sources).toEqual([
+    { sourceUrl: profile, status: 'unavailable', lastCheckedAt: new Date(now).toISOString(), lastSuccessAt: null },
+    { sourceUrl: secondUrl, status: 'current', lastCheckedAt: new Date(now).toISOString(), lastSuccessAt: new Date(now).toISOString() },
+    { sourceUrl: twitchUrl, status: 'not_connected', lastCheckedAt: new Date(now).toISOString(), lastSuccessAt: null },
+  ]);
+  const stored = await db.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(paused).first<string>('hub_json');
+  expect(validateCreatorHub(JSON.parse(stored!)).sections[0].cards).toEqual(broken.cards);
+  expect(fetcher).not.toHaveBeenCalled();
+
+  const later = now + day;
+  provider.mockResolvedValue({ status: 'unavailable' });
+  await runCreatorHubRefresh({ DB: db }, fetcher, later, later, paused);
+  expect((await readCreatorHubRefresh(db, paused))?.sources?.[1]).toEqual({
+    sourceUrl: secondUrl, status: 'unavailable', lastCheckedAt: new Date(later).toISOString(), lastSuccessAt: new Date(now).toISOString(),
+  });
+});
+
+it('distinguishes capped checks from provider failures without exceeding the outbound cap', async () => {
+  const now = scheduled + 18 * day;
+  const second = 'https://www.youtube.com/@second';
+  await db.prepare('UPDATE creator_hubs SET hub_json = ?, version = version + 1 WHERE guild_id = ?')
+    .bind(JSON.stringify({ ...draft, sections: [draft.sections[0], { ...draft.sections[0], handle: '@second', profileUrl: second }] }), paused).run();
+  await setCreatorHubRefresh(db, paused, true, now - 1);
+  provider.mockReset();
+  provider.mockImplementationOnce(async (_profile, fetcher: FetchLike) => {
+    for (let i = 0; i < 25; i++) {
+      await fetcher('https://www.youtube.com/fixture');
+    }
+    return { status: 'unavailable' };
+  });
+  const fetcher = vi.fn<FetchLike>().mockResolvedValue(Response.json({}));
+  await runCreatorHubRefresh({ DB: db }, fetcher, now, now, paused);
+  expect(fetcher).toHaveBeenCalledTimes(24);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect((await readCreatorHubRefresh(db, paused))?.sources).toMatchObject([
+    { sourceUrl: profile, status: 'deferred', lastCheckedAt: new Date(now).toISOString() },
+    { sourceUrl: second, status: 'deferred', lastCheckedAt: new Date(now - day).toISOString() },
+  ]);
+});
