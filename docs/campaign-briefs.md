@@ -4,4 +4,6 @@ Open **Campaign Briefs** under **Creators** to plan a creator launch, series, ev
 
 Once the links are valid, save and review the brief. **Prepare Content Bundle** stages a copy for the current account and server; **Use campaign draft** then fills a blank bundle. It never overwrites a receiving draft, saves a bundle, or sends to Discord. To send, save the bundle, review the actual Discord channel, then send explicitly from Content Bundles. The target day, private notes, and checklist are never copied. Repeat this process for another delivery from the same brief, or reuse its saved bundle. An existing pending handoff must be used or dismissed first.
 
+**Duplicate brief** opens an unsaved copy of a saved or archived brief. It keeps the layout, message and content links, but clears the target date, checklist and private notes. The original stays unchanged.
+
 Briefs are kept on this browser only (12 per account/server; active and archived count together). Other operators and devices do not see them, and clearing site data removes them. Archiving makes a brief read-only until restored; deleting an archived brief does not touch saved bundles or Discord receipts. A handoff expires after 30 minutes and stays in the same browser tab. No background runs, credential reuse, source fetching or scheduled publishing is added.

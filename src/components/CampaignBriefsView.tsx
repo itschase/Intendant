@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import {
   CAMPAIGN_CHECKS, CAMPAIGN_FORMATS, MAX_CAMPAIGN_BRIEFS, campaignBriefsKey, deleteArchivedCampaignBrief,
-  parseCampaignBrief, queueCampaignBundle, readCampaignBriefs, readCampaignBundle, writeCampaignBrief,
+  duplicateCampaignBrief, parseCampaignBrief, queueCampaignBundle, readCampaignBriefs, readCampaignBundle, writeCampaignBrief,
   type CampaignBrief, type CampaignCheck, type CampaignFormat,
 } from '@/lib/campaign-briefs';
 import { readCreatorBundle } from '@/lib/creator-bundle-handoff';
@@ -22,6 +22,7 @@ type Props = {
   isFixture?: boolean;
   onDirtyChange?: (guildId: string, dirty: boolean) => void;
 };
+type BriefAction = { type: 'open'; brief: CampaignBrief | 'new' } | { type: 'duplicate'; source: CampaignBrief };
 const checks = Object.entries(CAMPAIGN_CHECKS) as [CampaignCheck, string][];
 const formats = Object.entries(CAMPAIGN_FORMATS) as [CampaignFormat, string][];
 const platforms = Object.entries(CONTENT_BUNDLE_PLATFORM_LABELS) as [ContentBundlePlatform, string][];
@@ -53,7 +54,7 @@ function BriefsWorkspace(scope: Props) {
   const [error, setError] = useState('');
   const [preview, setPreview] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [switchTo, setSwitchTo] = useState<CampaignBrief | 'new' | null>(null);
+  const [switchTo, setSwitchTo] = useState<BriefAction | null>(null);
   const [formBaseline, setFormBaseline] = useState(() => JSON.stringify(edit));
   const dirty = JSON.stringify(edit) !== formBaseline;
   const bundleUrl = buildDashboardPath({ guildId: scope.guildId, tab: 'content-bundles' });
@@ -100,9 +101,37 @@ function BriefsWorkspace(scope: Props) {
     setStatus('');
   }
 
+  function applyAction(action: BriefAction) {
+    if (action.type === 'open') { open(action.brief); return; }
+    setSwitchTo(null);
+    const latest = readCampaignBriefs(scope);
+    const source = latest?.find(brief => brief.id === action.source.id);
+    if (!latest || !source || source.revision !== action.source.revision) {
+      setError('Could not copy this brief. Reopen the saved brief and try again.');
+      setBriefs(latest);
+      return;
+    }
+    if (latest.length >= MAX_CAMPAIGN_BRIEFS) {
+      setError('This server already has 12 briefs. Delete an archived brief to make room.');
+      setBriefs(latest);
+      return;
+    }
+    const copy = duplicateCampaignBrief(source);
+    setEdit(copy);
+    setSaved(null);
+    setFormBaseline('');
+    setShowArchived(false);
+    setError('');
+    setStatus('Copy created. Save it as a new brief when ready.');
+  }
+
+  function requestAction(action: BriefAction) {
+    if (dirty) setSwitchTo(action);
+    else applyAction(action);
+  }
+
   function requestOpen(brief: CampaignBrief | 'new') {
-    if (dirty) setSwitchTo(brief);
-    else open(brief);
+    requestAction({ type: 'open', brief });
   }
 
   function write(brief: CampaignBrief, confirmation: string) {
@@ -245,6 +274,8 @@ function BriefsWorkspace(scope: Props) {
               <Button type="button" variant="outline" disabled={!parsed} onClick={() => setPreview(true)}>Review draft</Button>
               {saved && !dirty && <Button type="button" variant="ghost" onClick={() => write({ ...saved, archived: !saved.archived },
                 saved.archived ? 'Brief restored.' : 'Brief archived. Saved bundles and sent messages are unchanged.')}>{saved.archived ? 'Restore brief' : 'Archive brief'}</Button>}
+              {saved && <Button type="button" variant="outline" disabled={briefs.length >= MAX_CAMPAIGN_BRIEFS}
+                onClick={() => requestAction({ type: 'duplicate', source: saved })}>Duplicate brief</Button>}
               {saved?.archived && <Button type="button" variant="ghost" onClick={() => setRemoving(true)}>Delete archived brief</Button>}
             </div>
           </form>
@@ -296,7 +327,7 @@ function BriefsWorkspace(scope: Props) {
         <DialogHeader><DialogTitle>Discard unsaved brief edits?</DialogTitle><DialogDescription>Your last saved brief stays unchanged.</DialogDescription></DialogHeader>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => setSwitchTo(null)}>Keep editing</Button>
-          <Button type="button" variant="destructive" onClick={() => { if (switchTo) open(switchTo); }}>Discard edits</Button>
+          <Button type="button" variant="destructive" onClick={() => { if (switchTo) applyAction(switchTo); }}>Discard edits</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

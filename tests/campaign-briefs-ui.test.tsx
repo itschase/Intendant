@@ -128,3 +128,82 @@ it('reports dirty edits and warns before leaving until the brief is saved or unm
   expect(onDirtyChange).toHaveBeenLastCalledWith(scope.guildId, false);
   expect(leaving()).toBe(true);
 });
+
+it('duplicates a saved brief independently after the existing dirty guard allows it', () => {
+  expect(writeCampaignBrief(scope, fixture, null).status).toBe('saved');
+  const onDirtyChange = vi.fn();
+  const network = vi.fn();
+  vi.stubGlobal('fetch', network);
+  const view = render(<CampaignBriefsView {...scope} onDirtyChange={onDirtyChange} />);
+  fireEvent.click(screen.getByRole('button', { name: /Launch Week/ }));
+  fireEvent.change(screen.getByLabelText('Campaign title'), { target: { value: 'Unsaved title' } });
+  const duplicate = screen.getByRole('button', { name: 'Duplicate brief' });
+  fireEvent.click(duplicate);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Keep editing' }));
+  expect(screen.getByLabelText('Campaign title')).toHaveValue('Unsaved title');
+  expect(readCampaignBriefs(scope)).toEqual([fixture]);
+
+  fireEvent.click(duplicate);
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard edits' }));
+  expect(screen.getByLabelText('Campaign title')).toHaveValue('Launch Week (copy)');
+  expect(screen.getByLabelText('Target date (optional)')).toHaveValue('');
+  expect(screen.getByLabelText('Private planning notes')).toHaveValue('');
+  expect(screen.getByRole('checkbox', { name: 'Review message copy' })).not.toBeChecked();
+  expect(screen.getByLabelText('Message copy')).toHaveValue(fixture.bundle.description);
+  expect(within(screen.getByRole('group', { name: 'Content 1 (primary)' })).getByLabelText('Content URL')).toHaveValue(fixture.bundle.links[0].url);
+  expect(onDirtyChange).toHaveBeenLastCalledWith(scope.guildId, true);
+  expect(readCampaignBriefs(scope)).toEqual([fixture]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Save brief' }));
+  const saved = readCampaignBriefs(scope);
+  expect(saved).toHaveLength(2);
+  const [copy, original] = saved!;
+  expect(original).toEqual(fixture);
+  expect(copy.id).not.toBe(fixture.id);
+  expect(copy.revision).toBe(1);
+  expect(copy.format).toBe(fixture.format);
+  expect(copy.bundle.links.map(({ id, ...link }, index) => {
+    expect(id).not.toBe(fixture.bundle.links[index].id);
+    return link;
+  })).toEqual(fixture.bundle.links.map(({ platform, label, url }) => ({ platform, label, url })));
+  expect(copy.bundle.primaryId).toBe(copy.bundle.links[0].id);
+  view.unmount();
+  render(<CampaignBriefsView {...scope} />);
+  expect(screen.getByRole('button', { name: /Launch Week \(copy\)/ })).toBeInTheDocument();
+  expect(network).not.toHaveBeenCalled();
+});
+
+it('uses an archived brief as a starting point and disallows duplication at the local brief cap', () => {
+  const archived = { ...fixture, archived: true };
+  expect(writeCampaignBrief(scope, archived, null).status).toBe('saved');
+  const view = render(<CampaignBriefsView {...scope} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Archived' }));
+  fireEvent.click(screen.getByRole('button', { name: /Launch Week/ }));
+  expect(screen.getByLabelText('Campaign title')).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Duplicate brief' }));
+  expect(screen.getByLabelText('Campaign title')).toBeEnabled();
+  expect(readCampaignBriefs(scope)).toEqual([archived]);
+  view.unmount();
+
+  for (let index = 0; index < 11; index += 1) {
+    expect(writeCampaignBrief(scope, { ...fixture, id: 'campaign-' + index }, null).status).toBe('saved');
+  }
+  render(<CampaignBriefsView {...scope} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Archived' }));
+  fireEvent.click(screen.getByRole('button', { name: /Launch Week/ }));
+  expect(screen.getByRole('button', { name: 'Duplicate brief' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'New brief' })).toBeDisabled();
+});
+
+it('preserves local edits if the selected source changes before discard confirmation', () => {
+  expect(writeCampaignBrief(scope, fixture, null).status).toBe('saved');
+  render(<CampaignBriefsView {...scope} />);
+  fireEvent.click(screen.getByRole('button', { name: /Launch Week/ }));
+  fireEvent.change(screen.getByLabelText('Campaign title'), { target: { value: 'Unsaved title' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Duplicate brief' }));
+  expect(writeCampaignBrief(scope, { ...fixture, notes: 'Changed in another tab' }, 1).status).toBe('saved');
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Discard edits' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Reopen the saved brief');
+  expect(screen.getByLabelText('Campaign title')).toHaveValue('Unsaved title');
+  expect(readCampaignBriefs(scope)).toHaveLength(1);
+});

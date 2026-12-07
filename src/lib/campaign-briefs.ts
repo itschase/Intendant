@@ -26,6 +26,28 @@ export type CampaignBrief = {
   bundle: ContentBundleDraft;
 };
 
+export function duplicateCampaignBrief(source: CampaignBrief): CampaignBrief {
+  const links = source.bundle.links.map(link => ({ ...link, id: crypto.randomUUID() }));
+  const primaryIndex = source.bundle.links.findIndex(link => link.id === source.bundle.primaryId);
+  const suffix = ' (copy)';
+  let title = '';
+  for (const char of source.bundle.title) {
+    if (title.length + char.length + suffix.length > 100) break;
+    title += char;
+  }
+  return {
+    id: crypto.randomUUID(),
+    revision: 1,
+    format: source.format,
+    launchDate: '',
+    notes: '',
+    checks: [],
+    archived: false,
+    bundle: { title: title.trimEnd() + suffix, description: source.bundle.description,
+      links, primaryId: links[primaryIndex].id },
+  };
+}
+
 const snowflake = /^\d{17,20}$/;
 const scopeKey = ({ guildId, accountId, isFixture }: CampaignScope) =>
   accountId && snowflake.test(accountId) && snowflake.test(guildId)
