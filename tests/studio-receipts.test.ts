@@ -30,7 +30,7 @@ it('rejects malformed or unauthorized exact lookups before touching publication 
 it('looks up one Studio-only receipt using both exact ID and authorized guild, without loading its payload', async () => {
   const first = vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({ id, guildId, isTest: 1, status: 'ambiguous' });
   const bind = vi.fn(() => ({ first }));
-  const prepare = vi.fn((_query: string) => ({ bind }));
+  const prepare = vi.fn<(query: string) => { bind: typeof bind }>(() => ({ bind }));
   const env = { DB: { prepare } } as unknown as Env;
   mocks.session.mockResolvedValue({ session: { user_id: guildId } });
   mocks.authorize.mockResolvedValue({ ok: true, guild: { id: guildId } });
