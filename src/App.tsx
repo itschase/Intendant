@@ -34,6 +34,7 @@ import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { DiscordAccountAvatar, DiscordAccountProfile } from '@/components/DiscordAccount';
 import { ServerHome } from '@/components/ServerHome';
 import { DashboardRouteBoundary } from '@/components/DashboardRouteBoundary';
+import { loadDashboardModule } from '@/lib/dashboard-module';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import {
   AccessDeniedState,
@@ -128,7 +129,7 @@ function lazyDashboardRoute<Props extends object>(
   label: string,
   load: () => Promise<(props: Props) => ReactNode>,
 ) {
-  const Route = lazy(async () => ({ default: await load() }));
+  const Route = lazy(async () => ({ default: await loadDashboardModule(load) }));
   return function DashboardRoute(props: Props) {
     return <DashboardRouteBoundary label={label}><Route {...props} /></DashboardRouteBoundary>;
   };
@@ -170,10 +171,10 @@ const MemberPerksView = lazyDashboardRoute('Member Perks', async () => (await im
 const MultiServerPublishView = lazyDashboardRoute('Multi-Server Publishing', async () => (await import('@/components/MultiServerPublishView')).MultiServerPublishView);
 const BlueprintsView = lazyDashboardRoute('Blueprints', async () => (await import('@/components/BlueprintsView')).BlueprintsView);
 const BrandKitsView = lazyDashboardRoute('Brand Kits', async () => (await import('@/components/BrandKitsView')).BrandKitsView);
-const IssuesView = lazy(() => import('@/components/IssuesView'));
-const EmbedStudioView = lazy(() => import('@/components/EmbedStudioView').then(module => ({ default: module.EmbedStudioView })));
-const SocialAlertsView = lazy(() => import('@/components/SocialAlertsView').then(module => ({ default: module.SocialAlertsView })));
-const AnnouncementsView = lazy(() => import('@/components/AnnouncementsView').then(module => ({ default: module.AnnouncementsView })));
+const IssuesView = lazy(() => loadDashboardModule(() => import('@/components/IssuesView')));
+const EmbedStudioView = lazy(() => loadDashboardModule(() => import('@/components/EmbedStudioView')).then(module => ({ default: module.EmbedStudioView })));
+const SocialAlertsView = lazy(() => loadDashboardModule(() => import('@/components/SocialAlertsView')).then(module => ({ default: module.SocialAlertsView })));
+const AnnouncementsView = lazy(() => loadDashboardModule(() => import('@/components/AnnouncementsView')).then(module => ({ default: module.AnnouncementsView })));
 
 function getRecoveredServer(userId: string | undefined): string | undefined {
   if (!userId) return undefined;
@@ -2074,16 +2075,16 @@ export default function App({
     }
 
     if (activeTab === 'announcements' && selectedGuildId) {
-      return <Suspense fallback={<DashboardLoadingSkeleton />}>
+      return <DashboardRouteBoundary key={selectedGuildId + ":Announcements"} label="Announcements">
         <AnnouncementsView key={selectedGuildId} guildId={selectedGuildId} adapter={adapter}
           owner={guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.reason === 'owner'} />
-      </Suspense>;
+      </DashboardRouteBoundary>;
     }
 
     if (activeTab === 'embeds' && selectedGuildId) {
       const activeEmbeds =
         embedsData && embedsData.guild.id === selectedGuildId ? embedsData : null;
-      return <DashboardRouteBoundary key="EmbedStudioView" label="Embed Studio">
+      return <DashboardRouteBoundary key={selectedGuildId + ":EmbedStudioView"} label="Embed Studio">
         <EmbedStudioView
           key={selectedGuildId}
           accountId={session?.user?.id}
@@ -2455,7 +2456,7 @@ export default function App({
     if (activeTab === 'social' && selectedGuildId) {
       const activeSocial =
         socialData && socialData.guild.id === selectedGuildId ? socialData : null;
-      return <DashboardRouteBoundary key="SocialAlertsView" label="Social Alerts">
+      return <DashboardRouteBoundary key={selectedGuildId + ":SocialAlertsView"} label="Social Alerts">
         <SocialAlertsView
           key={selectedGuildId}
           workspace={activeSocial}
@@ -2740,7 +2741,7 @@ export default function App({
 
     if (activeTab === 'issues') {
       return (
-        <Suspense fallback={<DashboardLoadingSkeleton />}>
+        <DashboardRouteBoundary key={selectedGuildId + ":Diagnostics"} label="Diagnostics">
           <IssuesView
             detail={guildDetail}
             accountId={session?.user?.id}
@@ -2780,7 +2781,7 @@ export default function App({
             onOpenSetup={() => handleSelectTab('setup')}
             onOpenActivity={() => handleSelectTab('activity')}
           />
-        </Suspense>
+        </DashboardRouteBoundary>
       );
     }
 
