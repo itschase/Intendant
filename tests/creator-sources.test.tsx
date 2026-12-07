@@ -7,7 +7,7 @@ import { CreatorHubView } from '../src/components/CreatorHubView';
 import { SocialAlertsView } from '../src/components/SocialAlertsView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 import { fixtureHubs, sampleHub } from '../src/lib/creator-hub-fixture';
-import { readCreatorSourceDraft } from '../src/lib/creator-sources';
+import { readCreatorSourceDraft, saveCreatorSourceDraft } from '../src/lib/creator-sources';
 
 const guildId = '100000000000000001';
 const anotherGuild = '100000000000000002';
@@ -84,4 +84,52 @@ it('preserves a working side when alerts fail to load', async () => {
   expect(await screen.findByText(/Social Alerts could not be loaded/)).toBeVisible();
   expect(screen.getByRole('article', { name: 'Instagram: @brand0' })).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Prepare alert' })).toBeNull();
+});
+
+it('finds records with real reuse opportunities and distinguishes saved alert overlaps', async () => {
+  seed(['https://www.twitch.tv/alderstreamer', 'https://www.youtube.com/@reuse', 'https://www.instagram.com/reuse']);
+  const workspace = await adapter.getSocialWorkspace(guildId);
+  const active = workspace.rules.find(rule => rule.provider === 'twitch')!;
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const ruleCopies = [
+    { ...active, id: 'matching', name: 'Same event and destination', enabled: true },
+    { ...active, id: 'paused', name: 'Paused copy', enabled: false },
+    { ...active, id: 'thread', name: 'Different thread', threadId: '400000000000000003', enabled: true },
+    { ...active, id: 'foreign', name: 'Foreign accidental record', guildId: anotherGuild, enabled: true },
+  ];
+  render(<CreatorSourcesView guildId={guildId} isFixture adapter={{ getSocialWorkspace: async () => ({
+    ...workspace, rules: [{ ...active, enabled: true }, ...ruleCopies],
+  }) }} />);
+  const filters = await screen.findByRole('group', { name: 'Filter creator sources' });
+  fireEvent.click(within(filters).getByRole('button', { name: /Ready for an alert/ }));
+  expect(screen.getAllByRole('article')).toHaveLength(1);
+  expect(screen.getByRole('article', { name: 'YouTube: @brand1' })).toBeVisible();
+  fireEvent.click(within(filters).getByRole('button', { name: /Review overlaps/ }));
+  const twitch = screen.getByRole('article', { name: 'Twitch: @brand0' });
+  expect(within(twitch).getAllByText(/at the same destination as another enabled alert/)).toHaveLength(2);
+  expect(within(twitch).queryByText(/Foreign accidental record/)).toBeNull();
+  expect(within(twitch).getByText(/Thread 400000000000000003/)).toBeVisible();
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'same destination' } });
+  expect(screen.getByRole('article', { name: 'Twitch: @brand0' })).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('does not offer an alert draft when no eligible destination was established', async () => {
+  seed(['https://www.youtube.com/@reuse']);
+  const workspace = await adapter.getSocialWorkspace(guildId);
+  render(<CreatorSourcesView guildId={guildId} isFixture adapter={{ getSocialWorkspace: async () => ({
+    ...workspace, channelsStatus: 'unavailable', availableChannels: [],
+  }) }} />);
+  const row = await screen.findByRole('article', { name: 'YouTube: @brand0' });
+  expect(within(row).getByText('No eligible alert channel was verified.')).toBeVisible();
+  expect(within(row).queryByRole('link', { name: 'Prepare alert' })).toBeNull();
+});
+
+it('does not silently replace a different source waiting in the destination workspace', () => {
+  expect(saveCreatorSourceDraft(guildId, 'creator-hub', 'https://www.youtube.com/@first')).toBe(true);
+  expect(saveCreatorSourceDraft(guildId, 'creator-hub', 'https://www.youtube.com/@different')).toBe(false);
+  expect(readCreatorSourceDraft(guildId, 'creator-hub')?.url).toBe('https://www.youtube.com/@first');
+  expect(saveCreatorSourceDraft(anotherGuild, 'creator-hub', 'https://www.youtube.com/@different')).toBe(true);
+  expect(saveCreatorSourceDraft(guildId, 'social', 'https://www.youtube.com/@different')).toBe(true);
 });
