@@ -290,6 +290,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const allHistoryButton = useRef<HTMLButtonElement>(null);
   const historyDetails = useRef<HTMLDetailsElement>(null);
   const historySummary = useRef<HTMLElement>(null);
+  const [reuseSource, setReuseSource] = useState<BannerEvent | ''>('');
   const [workspace, setWorkspace] = useState<Workspace>();
   const [resources, setResources] = useState<AnnouncementResources>();
   const [drafts, setDrafts] = useState<Partial<Record<BannerEvent, Draft>>>({});
@@ -323,6 +324,13 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const storageKey = 'intendant:fixture:announcements:' + guildId;
   const path = '/api/guilds/' + encodeURIComponent(guildId) + '/announcements';
   const saved = workspace?.eventRules?.find(row => row.kind === kind);
+  const savedBanners = useMemo(() => (Object.keys(eventInfo) as BannerEvent[]).flatMap(event => {
+    const row = workspace?.eventRules?.find(item => item.kind === event);
+    if (!row || event === kind) return [];
+    const state = fromSaved(event, row);
+    const design = (state.artwork || row.disabled_artwork) && parseAnnouncementArtwork(state.design);
+    return design ? [{ event, design }] : [];
+  }), [kind, workspace?.eventRules]);
   const baseline = useMemo(() => fromSaved(kind, saved), [kind, saved]);
   const draft = drafts[kind] ?? baseline;
   const { artwork, design: artworkDraft, channelId, message } = draft;
@@ -385,6 +393,18 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     setDrafts(current=>{const item=current[kind]??baseline;return {...current,[kind]:{...item,design:{...item.design,...patch}}};});
     setNotice('');setSaveError('');
   }
+  function reuseBanner() {
+    const source = savedBanners.find(candidate => candidate.event === reuseSource);
+    if (!source || !artwork || working) return;
+    artGesture.current = null;
+    setArtHistory(current => {
+      const history = current[kind] ?? { undo: [], redo: [] };
+      return { ...current, [kind]: { undo: [...history.undo.slice(-39), artworkDraft], redo: [] } };
+    });
+    update({ design: source.design });
+    setReuseSource('');
+    setNotice(eventInfo[source.event].label + ' banner copied to this draft.');
+  }
   function applyLook(look:'clean'|'studio'|'glow') {
     const style=artworkDraft.avatar;
     const frame=look==='clean'?{width:0,color:'#ffffff',opacity:100}:look==='studio'?{width:3,color:'#ffffff',opacity:84}:{width:5,color:'#8cb0ff',opacity:72};
@@ -409,7 +429,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   }
   function selectEvent(event: string) {
     if (!isBannerEvent(event) || event === kind || working) return;
-    setKind(event); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
+    setKind(event); setReuseSource(''); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
     try { sessionStorage.setItem(tabKey,event); } catch { /* Selection still works. */ }
   }
   useEffect(() => {
@@ -481,7 +501,6 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const destinations=kind==='ban'?channels.filter(c=>c.privateForEveryone!==false):channels;
   const channel = destinations.find(c => c.id === channelId);
   const preview = validateAnnouncementMessage(message,sampleVariables.values,artwork);
-  const copySources=(Object.keys(eventInfo) as BannerEvent[]).filter(key=>key!==kind && workspace?.eventRules?.some(row=>row.kind===key && (row.artwork_json || row.disabled_artwork)));
   const messageIssue = announcementComposerIssue(preview,artwork);
   const channelIssue = !channel ? 'Choose a Discord channel.' : artwork && !channel.botCanAttach ? 'Intendant cannot attach images in this channel.' :
     preview.rendered.embeds.length && !channel.botCanEmbed ? 'Intendant cannot send embeds in this channel.' : '';
@@ -642,7 +661,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-2xl font-semibold tracking-tight">Announcements</h1>
       <a href={buildDashboardPath({guildId,tab:'issues'})+'#announcement-delivery'} target="_blank" rel="noreferrer"
-        className="text-xs text-muted-foreground underline underline-offset-4" aria-label="View delivery in Issues (new tab)">Issues</a>
+        className="text-xs text-muted-foreground underline underline-offset-4" aria-label="View announcement delivery in Diagnostics (new tab)">Diagnostics</a>
     </header>
     {(loadError || channelError) && <Alert role="alert"><AlertDescription className="flex flex-wrap items-center gap-2">{loadError || channelError}<Button variant="outline" size="sm" onClick={() => refresh(n => n + 1)}>Retry</Button></AlertDescription></Alert>}
     {!workspace ? !loadError && <section className="grid gap-4" aria-label="Loading announcements"><Skeleton className="h-10 w-full" /><Skeleton className="h-48 w-full" /></section> :
@@ -651,8 +670,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         {(Object.keys(eventInfo) as BannerEvent[]).map(event=>{
           const info=eventInfo[event], Icon=info.icon, row=workspace.eventRules?.find(item=>item.kind===event);
           const changed=drafts[event] && JSON.stringify(drafts[event])!==JSON.stringify(fromSaved(event,row));
-          return <TabsTrigger key={event} value={event} aria-label={info.label} aria-describedby={changed ? 'unsaved-'+event : undefined} disabled={working} className="min-w-0 gap-1 py-2 text-xs sm:gap-2 sm:text-sm">
-            <Icon className="hidden sm:block"/><span>{info.label}</span>
+          const savedState = row ? (row.enabled ? 'Saved on' : 'Saved off') : 'Not set';
+          return <TabsTrigger key={event} value={event} aria-label={info.label} aria-describedby={'announcement-state-'+event+(changed ? ' unsaved-'+event : '')} disabled={working} className="min-w-0 flex-col gap-0.5 py-2 text-xs sm:text-sm">
+            <span className="flex items-center gap-1.5"><Icon className="hidden sm:block"/><span>{info.label}</span></span>
+            <span id={'announcement-state-'+event} className="text-[10px] font-normal text-muted-foreground">{savedState}</span>
             {changed && <><span aria-hidden="true" title="Unsaved changes" className="size-1.5 shrink-0 rounded-full bg-current"/><span id={'unsaved-'+event} className="sr-only">Unsaved changes</span></>}
           </TabsTrigger>;
         })}
@@ -707,6 +728,17 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             <TabsTrigger value="layers" className="min-w-0 py-2 text-xs sm:text-sm">Layers</TabsTrigger>
           </TabsList>
           <TabsContent value="layout" className="grid min-w-0 content-start gap-4 py-2">
+            {savedBanners.length > 0 && <details key={kind} className="rounded-md border border-border p-3">
+              <summary className="cursor-pointer select-none text-sm font-medium">Reuse a saved banner</summary>
+              <div className="mt-3 grid gap-2">
+                <StudioSelect label="Copy banner from" value={savedBanners.some(item => item.event === reuseSource) ? reuseSource : ''}
+                  onChange={value => setReuseSource(isBannerEvent(value) ? value : '')}
+                  options={savedBanners.map(({event}) => ({value: event, label: eventInfo[event].label}))} placeholder="Choose an announcement"/>
+                <p className="text-xs text-muted-foreground">Copies the banner, including its text. Message, destination and delivery settings stay unchanged.</p>
+                <Button type="button" variant="outline" size="sm" className="justify-self-start"
+                  disabled={working || !savedBanners.some(item => item.event === reuseSource)} onClick={reuseBanner}>Copy to banner draft</Button>
+              </div>
+            </details>}
             <section aria-label="Canvas size and shape" className="grid min-w-0 gap-3 rounded-md border border-border p-3">
               <div><h3 className="text-balance text-sm font-medium">Canvas size and shape</h3>
                 <p className="text-pretty text-xs text-muted-foreground">Changes the whole banner. A corner radius above zero leaves transparent space outside the card.</p></div>
@@ -780,9 +812,6 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               <StudioSelect label="Banner position in Discord" value={artworkDraft.placement??'below'} options={{auto:'Automatic',above:'Above message',below:'Attachment below message',...(message.mode!=='components_v2'?{embed:'Inside an embed'}:{})}}
                 onChange={placement=>updateArtwork({placement:placement as AnnouncementArtworkSettings['placement']})}/>
-              <StudioSelect label="Reuse a saved design" value="" disabled={!copySources.length} placeholder={copySources.length?'Copy from another event':'No other saved banners'}
-                options={copySources.map(event=>({value:event,label:eventInfo[event].label}))}
-                onChange={source=>{if(isBannerEvent(source))updateArtwork(fromSaved(source,workspace.eventRules?.find(row=>row.kind===source)).design);}}/>
               </div>
             </section>
           </TabsContent>
