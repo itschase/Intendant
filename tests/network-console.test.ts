@@ -19,7 +19,16 @@ const second = '170000000000000003';
 const unrelated = '170000000000000004';
 const inbound = { direction: 'inbound', otherGuildId: owner } as const;
 const outbound = { direction: 'outbound', otherGuildId: peer } as const;
-const mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'network-console' } });
+const mf = new Miniflare({
+  modules: true,
+  compatibilityDate: '2025-01-01',
+  // Exercise RequestInit in the actual Workers runtime, not the Node fetch implementation.
+  script: `export default { fetch(request) {
+    const redirect = new URL(request.url).searchParams.get('redirect');
+    return new Response(new Request('https://discord.com/api/v10/gateway', { redirect }).redirect);
+  } }`,
+  d1Databases: { DB: 'network-console' },
+});
 let db: D1Database;
 
 beforeAll(async () => {
@@ -289,6 +298,16 @@ it('rechecks transient Discord errors for both exact installations without creat
   });
   expect(throttled.status).toBe(429);
   expect(await throttled.json()).toMatchObject({ code: 'NETWORK_INSTALLATION_THROTTLED', error: expect.stringContaining('Destination') });
+  const redirected = vi.fn(async (input: RequestInfo | URL | string, init?: RequestInit) => {
+    expect(await (await mf.dispatchFetch('https://fixture.test/?redirect=' + init?.redirect)).text()).toBe('manual');
+    const id = new URL(String(input)).pathname.split('/').at(-1);
+    return id === target ? new Response(null, { status: 302, headers: { Location: 'https://other.example' } })
+      : Response.json({ id, owner_id: actor });
+  });
+  const refused = await check(redirected);
+  expect(refused.status).toBe(503);
+  expect(redirected).toHaveBeenCalledTimes(2);
+  expect(redirected.mock.calls.every(([input]) => new URL(String(input)).origin === 'https://discord.com')).toBe(true);
   const wrongGuild = await check(async input => Response.json({ id: String(input).endsWith(target) ? unrelated : source }));
   expect(wrongGuild.status).toBe(503);
   expect(await wrongGuild.json()).toMatchObject({ code: 'NETWORK_INSTALLATION_UNAVAILABLE', error: expect.stringContaining('Destination') });
