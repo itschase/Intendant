@@ -37,6 +37,8 @@ export interface CreatorHubRefreshState {
   nextCheckAt: string | null;
   status: string;
   publicationId: string | null;
+  messageUrl?: string | null;
+  cadenceDays?: 1 | 3 | 7;
 }
 export interface CreatorHubResponse {
   hub: CreatorHub;

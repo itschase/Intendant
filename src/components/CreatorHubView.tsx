@@ -136,7 +136,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   async function addProfile() {
     if (!hub || busy || hub.sections.length >= MAX_CREATOR_SECTIONS) return;
     const parsed = parseCreatorFeedSource(sourceUrl.trim());
-    if (!parsed) { setError('Enter a YouTube, TikTok, or Instagram profile URL.'); return; }
+    if (!parsed) { setError('Enter a YouTube, Twitch, Kick, TikTok, or Instagram profile URL.'); return; }
     if (hub.sections.some(section => parseCreatorFeedSource(section.profileUrl)?.url === parsed.url)) {
       setError('That profile is already in this hub.'); return;
     }
@@ -148,20 +148,47 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
         : await hubAction<{ section: CreatorSection }>({ action: 'resolve', url: parsed.url });
       draftChange((current) => ({ ...current, sections: [...current.sections, result.section] }));
       setSourceUrl('');
-      setStatus(parsed.automatic ? 'Latest posts loaded. Save to keep this profile up to date.' : 'Profile added as a link. Automatic posts are not available for this platform.');
+      setStatus(result.section.mode === 'automatic' ? 'Latest posts loaded. Save to keep this profile up to date.' : parsed.platform === 'Twitch' ? 'Twitch profile added as a link. Connect Twitch to import broadcasts.' : 'Profile added as a link. Automatic posts are not connected for this platform.');
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
 
-  async function toggleRefresh() {
+  async function setRefreshSettings(enabled: boolean, cadenceDays?: 1 | 3 | 7) {
     if (busy || !saved?.sections.some(section => section.mode === 'automatic')) return;
-    const enabled = !refresh?.enabled;
     setBusy(true);
     setError('');
     try {
-      if (isFixture) setRefresh({ enabled, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null });
-      else setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'set-refresh', enabled })).refresh);
-      setStatus(enabled ? 'Daily refresh is on.' : 'Daily refresh paused. Existing posts stay visible.');
+      if (isFixture) setRefresh({ enabled, cadenceDays: cadenceDays ?? refresh?.cadenceDays, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null });
+      else setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'set-refresh', enabled, cadenceDays })).refresh);
+      setStatus(enabled ? 'Refresh settings saved.' : 'Refresh paused. Existing posts stay visible.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function refreshNow() {
+    if (busy || dirty || !refresh?.enabled || isFixture) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const result = await hubAction<CreatorHubResponse>({ action: 'refresh-now' });
+      setHub(result.hub);
+      setSaved(result.hub);
+      setVersion(result.version);
+      setRefresh(result.refresh ?? null);
+      setStatus(result.refresh?.status === 'source_unavailable' ? 'A source could not refresh. Its last good posts were kept.' : 'Source check finished.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function updateExisting() {
+    if (!canPublish || busy || !refresh?.messageUrl) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'update-publication', version })).refresh);
+      setStatus('Updated the linked Discord message. Nothing was reposted.');
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
@@ -193,11 +220,11 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
         setReceiptUrl(`https://discord.com/channels/${guildId}/${destination}/${messageId}`);
       }
       setStatus(result.deduplicated ? 'This saved version was already sent to that channel.' : 'Creator Hub sent to Discord.');
-      if (messageId && hub.sections.some(section => section.mode === 'automatic')) {
+      if (messageId && result.publication.id) {
         try {
           const binding = await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'bind-publication', publicationId: result.publication.id });
           setRefresh(binding.refresh);
-          setStatus(binding.refresh.enabled ? 'Creator Hub sent and linked for daily updates.' : 'Creator Hub sent. Daily updates are paused.');
+          setStatus(binding.refresh.enabled ? 'Creator Hub sent and linked for future updates.' : 'Creator Hub sent. You can edit this message from the Hub.');
         } catch {
           setError('The message was sent, but automatic updates could not be linked.');
         }
@@ -300,18 +327,26 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
           <Field label="Social profile URL" value={sourceUrl} placeholder="https://www.youtube.com/@creator" max={500} onChange={setSourceUrl} />
           <div className="flex flex-wrap items-center gap-3">
             <Button disabled={!sourceUrl.trim() || hub.sections.length >= MAX_CREATOR_SECTIONS || (!csrfToken && !isFixture)} onClick={() => void addProfile()}>Add profile</Button>
-            <p className="text-sm text-muted-foreground">YouTube loads recent uploads. TikTok and Instagram add profile links.</p>
+            <p className="text-sm text-muted-foreground">YouTube loads uploads. Twitch loads broadcasts when connected. Kick, TikTok and Instagram add profile links.</p>
           </div>
         </div>
         {saved?.sections.some(section => section.mode === 'automatic') && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
           <div className="space-y-1">
-            <h2 className="text-base font-semibold">Daily updates {refresh?.enabled ? 'on' : 'paused'}</h2>
+            <h2 className="text-base font-semibold">{refresh?.cadenceDays && refresh.cadenceDays !== 1 ? 'Automatic updates' : 'Daily updates'} {refresh?.enabled ? 'on' : 'paused'}</h2>
             <p className="text-sm text-muted-foreground">{refresh?.lastSuccessAt ? 'Last synced ' + new Date(refresh.lastSuccessAt).toLocaleString() : 'No daily check has run yet.'}</p>
             {refresh?.status === 'source_unavailable' && <p className="text-sm text-muted-foreground">The source was unavailable. Your last posts stayed visible.</p>}
-            {refresh?.status === 'republish_required' && <p className="text-sm text-muted-foreground">Saved layout changes need to be published before Discord updates resume.</p>}
+            {refresh?.status === 'republish_required' && <p className="text-sm text-muted-foreground">Use Update Discord message to apply your saved layout to the original post.</p>}
             {refresh?.status === 'delivery_failed' && <p className="text-sm text-muted-foreground">Discord could not update the linked message. Check its channel and permissions.</p>}
           </div>
-          <Button variant="outline" onClick={() => void toggleRefresh()}>{refresh?.enabled ? 'Pause updates' : 'Resume updates'}</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-sm">Refresh frequency <select className="rounded-md border bg-background p-1.5" aria-label="Refresh frequency" value={refresh?.cadenceDays ?? 1}
+              onChange={event => { const next = Number(event.target.value); if (next === 1 || next === 3 || next === 7) void setRefreshSettings(!!refresh?.enabled, next); }}>
+              <option value={1}>Daily</option><option value={3}>Every 3 days</option><option value={7}>Weekly</option>
+            </select></label>
+            <Button variant="outline" onClick={() => void setRefreshSettings(!refresh?.enabled)}>{refresh?.enabled ? 'Pause updates' : 'Resume updates'}</Button>
+            <Button variant="outline" disabled={!refresh?.enabled || dirty || isFixture} onClick={() => void refreshNow()}>Refresh now</Button>
+            {refresh?.nextCheckAt && <span className="text-xs text-muted-foreground">Next check {new Date(refresh.nextCheckAt).toLocaleString()}</span>}
+          </div>
         </div>}
         {hub.sections.map((section, index) => <div key={index} className="space-y-3 rounded-lg border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -371,7 +406,9 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
           <Button disabled={!dirty || (!csrfToken && !isFixture)} onClick={() => void mutate(false)}>Save</Button>
           <Button variant="secondary" disabled={isFixture || dirty || !preview?.valid || !!copiedTemplateId || !csrfToken} onClick={() => void mutate(true)}>Copy to Embed Studio</Button>
           {copiedTemplateId && <Button variant="link" asChild><a href={buildDashboardPath({ guildId, tab: 'embeds', templateId: copiedTemplateId })}>Open Embed Studio</a></Button>}
-          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>Publish to Discord</Button>}
+          {refresh?.messageUrl && <><Button variant="outline" disabled={!canPublish} onClick={() => void updateExisting()}>Update Discord message</Button>
+            <Button variant="link" asChild><a href={refresh.messageUrl} target="_blank" rel="noreferrer">Open linked message</a></Button></>}
+          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>{refresh?.messageUrl ? 'Publish a new copy' : 'Publish to Discord'}</Button>}
         </div>
         {showPublish && <div className="space-y-3 rounded-lg border bg-card p-4">
           <p className="text-sm text-muted-foreground">{canPublish ? hub.sections.some(section => section.mode === 'automatic') ? 'The linked Discord message updates in place on future checks.' : 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>

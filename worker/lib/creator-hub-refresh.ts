@@ -2,7 +2,7 @@ import { createCreatorHubDraft, validateCreatorHub, type CreatorHub, type Creato
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { editDiscordBotMessage, type FetchLike } from './discord-api';
 import { isValidSnowflake } from './http';
-import { refreshCreatorFeed, type VerifiedYouTubeFeedProfile } from './creator-feed-provider';
+import { refreshCreatorFeed, type VerifiedCreatorFeedProfile } from './creator-feed-provider';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import type { Env } from '../types';
 
@@ -162,14 +162,14 @@ export async function updateBoundCreatorHub(env: Env, guildId: string, version: 
 
 const oneLine = (input: string, max: number): string => input.replace(/\p{Cc}+/gu, ' ').trim().slice(0, max);
 
-interface FeedCacheEntry { sourceUrl: string; profile: VerifiedYouTubeFeedProfile; resolvedAt: number }
+interface FeedCacheEntry { sourceUrl: string; profile: VerifiedCreatorFeedProfile; resolvedAt: number }
 
-async function refreshSection(section: CreatorSection, fetcher: FetchLike, cache: FeedCacheEntry[], nextCache: FeedCacheEntry[], now: number): Promise<CreatorSection | null> {
+async function refreshSection(section: CreatorSection, fetcher: FetchLike, cache: FeedCacheEntry[], nextCache: FeedCacheEntry[], now: number, env: Env): Promise<CreatorSection | null> {
   try {
     const parsed = parseCreatorFeedSource(section.profileUrl);
     if (!parsed?.automatic) return null;
     const previous = cache.find(entry => entry.sourceUrl === parsed.url && entry.resolvedAt >= now - 7 * dayMs);
-    const result = await refreshCreatorFeed(section.profileUrl, fetcher, previous);
+    const result = await refreshCreatorFeed(section.profileUrl, fetcher, previous, env);
     if (result.status !== 'ok') {
       if (previous) nextCache.push(previous);
       return null;
@@ -236,7 +236,7 @@ export async function runCreatorHubRefresh(
         const sections: CreatorSection[] = [];
         for (const section of hub.sections) {
           if (section.mode !== 'automatic') { sections.push(section); continue; }
-          const refreshed = await refreshSection(section, boundedFetch, cache, nextCache, now);
+          const refreshed = await refreshSection(section, boundedFetch, cache, nextCache, now, env);
           if (!refreshed) failures++;
           sections.push(refreshed ?? section);
         }

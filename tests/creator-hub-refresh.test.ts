@@ -6,7 +6,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { createCreatorHubDraft, validateCreatorHub, type CreatorHub } from '../shared/creator-hub';
 import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 import type { FetchLike } from '../worker/lib/discord-api';
-import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh } from '../worker/lib/creator-hub-refresh';
+import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../worker/lib/creator-hub-refresh';
 
 const provider = vi.hoisted(() => vi.fn());
 vi.mock('../worker/lib/creator-feed-provider', () => ({ refreshCreatorFeed: provider }));
@@ -99,6 +99,19 @@ it('refreshes only opted-in sources, claims once, and edits the exact prior bot 
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(await readCreatorHubRefresh(db, guild)).toMatchObject({ status: 'republish_required' });
 
+  const newVersion = await db.prepare('SELECT version FROM creator_hubs WHERE guild_id = ?').bind(guild).first<number>('version');
+  const manualPatch = vi.fn<FetchLike>(async (url, options) => {
+    expect(options?.method).toBe('PATCH');
+    expect(String(url)).toContain('/messages/' + message);
+    expect(String(options?.body)).toContain('Unpublished title');
+    return Response.json({ id: message, channel_id: channel });
+  });
+  expect(await updateBoundCreatorHub(env, guild, newVersion! - 1, manualPatch)).toBe('conflict');
+  expect(manualPatch).not.toHaveBeenCalled();
+  expect(await updateBoundCreatorHub(env, guild, newVersion!, manualPatch)).toBe('updated');
+  expect(await updateBoundCreatorHub(env, guild, newVersion!, manualPatch)).toBe('updated');
+  expect(manualPatch).toHaveBeenCalledTimes(1);
+
   await db.prepare('UPDATE creator_hubs SET version = version + 1, hub_json = ? WHERE guild_id = ?')
     .bind(JSON.stringify({ ...draft, sections: [manual] }), guild).run();
   const noSources = provider.mock.calls.length;
@@ -108,4 +121,20 @@ it('refreshes only opted-in sources, claims once, and edits the exact prior bot 
   expect(provider).toHaveBeenCalledTimes(noSources);
   await db.prepare('UPDATE creator_hubs SET version = version + 1, hub_json = ? WHERE guild_id = ?').bind(JSON.stringify(draft), guild).run();
   expect(await setCreatorHubRefresh(db, guild, true, scheduled + 5 * day)).toMatchObject({ enabled: true });
+});
+
+
+it('uses the saved cadence and rate-limits one-server manual checks without rescheduling it', async () => {
+  source('Manual check result');
+  const now = scheduled + 10 * day;
+  const env = { DB: db };
+  const fetcher = vi.fn<FetchLike>();
+  const state = await setCreatorHubRefresh(db, separate, true, now - 1, 3);
+  expect(state).toMatchObject({ cadenceDays: 3, nextCheckAt: new Date(now).toISOString() });
+  expect(await runCreatorHubRefresh(env, fetcher, now, now, separate)).toMatchObject({ checked: 1 });
+  expect(await runCreatorHubRefresh(env, fetcher, now + 1, now + 1, separate)).toMatchObject({ checked: 0 });
+  expect(await readCreatorHubRefresh(db, separate)).toMatchObject({ nextCheckAt: new Date(now).toISOString() });
+  await runCreatorHubRefresh(env, fetcher, now, now);
+  expect(await readCreatorHubRefresh(db, separate)).toMatchObject({ cadenceDays: 3, nextCheckAt: new Date(now + 3 * day).toISOString() });
+  expect(fetcher).not.toHaveBeenCalled();
 });

@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   refreshRead: vi.fn(), refreshSet: vi.fn(), refreshBind: vi.fn(), fetchFeed: vi.fn(), auth: vi.fn(), authorize: vi.fn(), csrf: vi.fn(), sameOrigin: vi.fn(), parent: vi.fn(),
 }));
 vi.mock('../worker/lib/creator-hub-refresh', () => ({ readCreatorHubRefresh: mocks.refreshRead, setCreatorHubRefresh: mocks.refreshSet, bindCreatorHubPublication: mocks.refreshBind }));
-vi.mock('../worker/lib/creator-feed-provider', () => ({ refreshCreatorFeed: mocks.fetchFeed }));
+vi.mock('../worker/lib/creator-feed-provider', () => ({ refreshCreatorFeed: mocks.fetchFeed, creatorFeedConnectionReady: (platform: string) => platform === 'YouTube' }));
 vi.mock('../worker/routes/auth', () => ({ resolveAuthenticatedSession: mocks.auth }));
 vi.mock('../worker/routes/guilds', () => ({ authorizeGuildLive: mocks.authorize }));
 vi.mock('../worker/lib/embeds-store', () => ({ ensureGuildParentRow: mocks.parent }));
