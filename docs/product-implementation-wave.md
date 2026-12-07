@@ -10,11 +10,11 @@ This is the implementation log for the agreed F01–F13 backlog. Routes are scop
 | F04 Brand Kits | Versioned guild kits, pinned per-surface placements and explicit Studio draft application. | Full Hub and Directory application and placement rollout UI. |
 | F05 Fan Subscriptions | Not implemented in this wave. | Per-member creator, platform and alert-type preferences with safe delivery. |
 | F06 Content Bundles | Saved, explicit cross-platform release lists, primary link, preview and reviewed publication as one message. | Richer media and merge/split workflow. |
-| F07 Multi-Server Publishing | Not implemented in this wave. | Scoped publication plan, destination approvals and individually recoverable receipts. |
+| F07 Multi-Server Publishing | Explicit plain-text publishing to two to five independently verified servers, with one channel and individual receipts per server. | Rich-message batches and durable saved publication plans. |
 | F08 Network & Directory | Invite, accept, pause or disconnect linked servers; opt-in private directory for approved peers. | Public directory publishing and wider network capability management. |
 | F09 Role Sync | Directional, jointly approved mappings and targeted add-only application; no background synchronizer or sweeps. | Authorized live role verification and automatic reconciliation. |
 | F10 Creator Teams | Not implemented in this wave. | Creator-specific review and publish delegation. |
-| F11 Member Perks | Not implemented in this wave. | Eligibility checks, atomic claim caps and publish controls. |
+| F11 Member Perks | Owner-managed offers, authenticated membership/role verification, private reward URLs, and atomic claim caps. | Additional reward automation and off-platform fulfillment. |
 | F12 Server Blueprints | Portable Brand Kit and Creator Hub exports, import preview, append-only Brand Kits and guarded initial Creator Hub apply. | Role/channel mapping, more template types and general undo. |
 | F13 Diagnostics | Existing Issues links now open Diagnostics; scoped check-area filters and the existing announcement delivery checks share the same workspace. | Broader issue producers and per-issue recovery across all new modules. |
 

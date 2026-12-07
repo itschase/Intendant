@@ -76,12 +76,16 @@ const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: strin
   { label: 'Community', items: [
     { id: 'roles', label: 'Roles & Permissions', icon: Shield },
     { id: 'role-panels', label: 'Role Panels', icon: Shield },
+    { id: 'member-perks', label: 'Member Perks', icon: Users },
     { id: 'members', label: 'Members', icon: Users },
     { id: 'moderation', label: 'Moderation', icon: Gavel },
     { id: 'stats', label: 'Stats', icon: ChartBar },
     { id: 'statistics-channels', label: 'Statistics Channels', icon: Hash },
   ] },
-  { label: 'Networks', items: [{ id: 'networks', label: 'Network Console', icon: Hierarchy }] },
+  { label: 'Networks', items: [
+    { id: 'networks', label: 'Network Console', icon: Hierarchy },
+    { id: 'multi-server-publish', label: 'Multi-Server Publishing', icon: Speakerphone },
+  ] },
   { label: 'Operations', items: [
     { id: 'issues', label: 'Diagnostics', icon: Bell },
     { id: 'activity', label: 'Activity', icon: Activity },

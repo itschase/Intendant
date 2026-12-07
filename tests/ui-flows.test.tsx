@@ -1423,7 +1423,7 @@ describe('Intendant UI flows and state isolation', () => {
 
     // Issues acknowledge & reopen
     const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
-    fireEvent.click(within(sidebar).getByRole('button', { name: /^Issues$/i }));
+    fireEvent.click(within(sidebar).getByRole('button', { name: /^Diagnostics$/i }));
     expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Acknowledge$/i }));
     expect(await screen.findByRole('button', { name: /^Reopen$/i })).toBeInTheDocument();
@@ -1472,6 +1472,7 @@ describe('Intendant UI flows and state isolation', () => {
     const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Embed Studio$/i }));
     expect(await screen.findByRole('heading', { name: 'Embed Studio' })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Templates', exact: true }));
     expect(await screen.findByText('Server Announcement')).toBeInTheDocument();
     expect(screen.getByText('Weekly Ops Briefing (Components V2)')).toBeInTheDocument();
 

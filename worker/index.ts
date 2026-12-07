@@ -1,3 +1,4 @@
+import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
 import { handleContentBundleCollection, handleDeleteContentBundle } from './routes/content-bundles';
 import { handleNetworkRoleSync } from './routes/network-role-sync';
 import { handleCreatorHub } from './routes/creator-hub';
@@ -151,6 +152,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (creatorHub) return handleCreatorHub(request, env, creatorHub[1], fetcher);
       const networks = /^\/api\/guilds\/([^/]+)\/network$/.exec(pathname);
       if (networks) return handleNetworkConsole(request, env, networks[1], fetcher);
+      const perks = /^\/api\/guilds\/([^/]+)\/community\/member-perks(?:\/([^/]+))?$/.exec(pathname);
+      if (perks) {
+        return perks[2] ? handleMemberPerkClaim(request, env, perks[1], perks[2], fetcher) : handleMemberPerks(request, env, perks[1], fetcher);
+      }
       const rolePanels = /^\/api\/guilds\/([^/]+)\/community\/role-panels$/.exec(pathname);
       if (rolePanels) return handleRolePanels(request, env, rolePanels[1], fetcher);
       const brandKits = /^\/api\/guilds\/([^/]+)\/brand-kits$/.exec(pathname);

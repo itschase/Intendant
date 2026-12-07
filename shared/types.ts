@@ -53,7 +53,9 @@ export type NavTab =
   | 'role-panels'
   | 'brand-kits'
   | 'content-bundles'
-  | 'blueprints';
+  | 'blueprints'
+  | 'member-perks'
+  | 'multi-server-publish';
 
 export interface PermissionDiagnosticItem {
   key: string;
