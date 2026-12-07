@@ -1,4 +1,4 @@
-import type { CreatorHub, CreatorHubResponse } from '../../shared/creator-hub';
+import { visibleCreatorCards, type CreatorHub, type CreatorHubResponse } from '../../shared/creator-hub';
 import { makeBrandBlueprint, type PortableBlueprint } from '../../shared/portable-blueprints';
 import { loadBrandWorkspace, writeBrandAction } from './brand-kits-workspace';
 import { parseError } from './guild-read-retry';
@@ -27,17 +27,10 @@ export function prepareBlueprintHub(hub: CreatorHub): CreatorHub {
   // must not activate that work in a different server.
   return { ...hub, sections: hub.sections.map(section => {
     if (section.mode !== 'automatic') return section;
-    const { cardOverrides, ...saved } = section;
-    if (cardOverrides?.length) {
-      const overrides = new Map(cardOverrides.map(entry => [entry.url, entry]));
-      saved.cards = saved.cards.flatMap(card => {
-        const override = overrides.get(card.url);
-        if (override?.hidden) return [];
-        return [{ ...card, ...(override?.title && { title: override.title }),
-          ...(override?.imageUrl && { imageUrl: override.imageUrl }) }];
-      });
-    }
-    return { ...saved, mode: 'links' };
+    const saved = { ...section, mode: 'links' as const, cards: visibleCreatorCards(section) };
+    delete saved.cardOverrides;
+    delete saved.pinnedCards;
+    return saved;
   }) };
 }
 

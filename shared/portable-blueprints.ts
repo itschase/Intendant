@@ -52,6 +52,10 @@ function portableHub(raw: unknown): CreatorHub {
       ...override, url: portableLink(override.url),
       ...(override.imageUrl && { imageUrl: portableLink(override.imageUrl) }),
     })) }),
+    ...(section.pinnedCards && { pinnedCards: section.pinnedCards.map(card => ({
+      ...card, url: portableLink(card.url),
+      ...(card.imageUrl && { imageUrl: portableLink(card.imageUrl) }),
+    })) }),
     cards: section.cards.map(card => ({
       ...card, url: portableLink(card.url),
       ...(card.imageUrl && { imageUrl: portableLink(card.imageUrl) }),

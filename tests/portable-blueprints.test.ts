@@ -1,3 +1,4 @@
+import { prepareBlueprintHub } from '../src/lib/blueprint-workspace';
 import { expect, it } from 'vitest';
 import { makeBrandBlueprint, makeCreatorBlueprint, parsePortableBlueprint } from '../shared/portable-blueprints';
 import type { BrandKitRevision } from '../shared/brand-kits';
@@ -47,4 +48,20 @@ it('checks portable Creator Hub image and override URLs before preview', () => {
   }
   const blueprint = makeCreatorBlueprint({ ...hub, coverUrl: 'https://images.example.com/cover.webp?utm_source=social' });
   expect(blueprint.data).toMatchObject({ coverUrl: 'https://images.example.com/cover.webp' });
+});
+
+it('carries the visible pinned snapshot and captions, but no active feed, into a destination', () => {
+  const [defaultSection] = hub.sections;
+  const pin = { title: 'Earlier upload', description: '', url: 'https://www.youtube.com/watch?v=earlier', buttonLabel: 'Watch' };
+  const section = { ...defaultSection, mode: 'automatic' as const, profileUrl: 'https://www.youtube.com/@test', pinnedCards: [pin],
+    cardOverrides: [{ url: pin.url, description: 'Editor caption' }, { url: defaultSection.cards[0].url, hidden: true }] };
+  const source = makeCreatorBlueprint({ ...hub, sections: [section] });
+  if (source.kind !== 'creator-hub') throw Error('Expected a Creator Hub blueprint.');
+  const [destination] = prepareBlueprintHub(source.data).sections;
+  expect(destination).toMatchObject({ mode: 'links', cards: [{ ...pin, description: 'Editor caption' }] });
+  expect(destination).not.toHaveProperty('pinnedCards');
+  expect(destination).not.toHaveProperty('cardOverrides');
+  expect(() => makeCreatorBlueprint({ ...hub, sections: [{ ...section, pinnedCards: [
+    { ...pin, imageUrl: 'https://images.example.com/private.webp?signature=temporary' },
+  ] }] })).toThrow(/public links/);
 });
