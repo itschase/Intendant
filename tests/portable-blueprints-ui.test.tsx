@@ -240,3 +240,78 @@ it('exports a blocked plan as unchanged with a recovery checklist', async () => 
   expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
   expect(fetcher.mock.calls).toHaveLength(1);
 });
+
+function addBlueprintFiles(...files: Array<Pick<File, 'name' | 'size' | 'text'>>) {
+  fireEvent.change(screen.getByLabelText('Blueprint files'), { target: { files } });
+}
+
+const blueprintFile = (name: string, value: unknown) => ({
+  name, size: 20, text: vi.fn(async () => JSON.stringify(value)),
+});
+
+it('stages multiple files locally and only saves the blueprint that was individually reviewed', async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ bundles: [] }))
+    .mockResolvedValueOnce(Response.json({ bundles: [] }))
+    .mockResolvedValueOnce(Response.json({ bundle: { ...portableBundle.data, id: 'added', version: 1 } }))
+    .mockResolvedValueOnce(Response.json({ kits: [], canEdit: false }));
+  vi.stubGlobal('fetch', fetcher);
+  const { rerender } = render(<BlueprintsView guildId="dest" guildName="Destination" csrfToken="fixture" />);
+  fireEvent.change(screen.getByLabelText('Or paste JSON'), { target: { value: '{ "my draft": true }' } });
+  addBlueprintFiles(blueprintFile('style.json', brand), blueprintFile('release.json', portableBundle),
+    { name: 'broken.json', size: 11, text: vi.fn(async () => 'not-json') });
+  expect(await screen.findByRole('heading', { name: 'Staged files (3/8)' })).toBeInTheDocument();
+  expect(screen.getByText(/Choose an Intendant blueprint JSON file/)).toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Select release.json' }));
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+  const apply = await screen.findByRole('button', { name: 'Apply to Destination' });
+  expect(fetcher.mock.calls).toHaveLength(1);
+
+  fireEvent.click(apply);
+  expect(await screen.findByText('New Content Bundle saved.')).toBeInTheDocument();
+  expect(screen.getByText('Imported')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Select release.json' })).toBeNull();
+  expect(fetcher.mock.calls.filter(call => call[1].method === 'POST')).toHaveLength(1);
+  expect(fetcher.mock.calls[2][0]).toBe('/api/guilds/dest/content-bundles');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Use pasted JSON' }));
+  expect(screen.getByLabelText('Or paste JSON')).toHaveValue('{ "my draft": true }');
+  fireEvent.click(screen.getByRole('button', { name: 'Select style.json' }));
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+  expect(await screen.findByText('Blocked')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  expect(fetcher.mock.calls.filter(call => call[1].method === 'POST')).toHaveLength(1);
+  expect(fetcher.mock.calls.every(call => !String(call[0]).includes('publish'))).toBe(true);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear imported' }));
+  expect(screen.queryByText('Imported')).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Staged files (2/8)' })).toBeInTheDocument();
+  expect(screen.getByText('Blocked')).toBeInTheDocument();
+  expect(screen.getByText(/Choose an Intendant blueprint JSON file/)).toBeInTheDocument();
+
+  rerender(<BlueprintsView guildId="another" guildName="Another Server" csrfToken="fixture" />);
+  expect(screen.queryByRole('heading', { name: /Staged files/ })).toBeNull();
+  expect(screen.getByLabelText('Or paste JSON')).toHaveValue('');
+});
+
+it('limits staged entries and never reads an oversized or overflow file', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="dest" guildName="Destination" />);
+  const oversized = { name: 'big.json', size: 30 * 1024, text: vi.fn(async () => '{}') };
+  const overflow = blueprintFile('overflow.json', brand);
+  addBlueprintFiles(oversized, ...Array.from({ length: 7 }, (_, i) => blueprintFile('extra-' + i + '.json', brand)), overflow);
+  expect(await screen.findByRole('heading', { name: 'Staged files (8/8)' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Blueprint files')).toBeDisabled();
+  expect(screen.getByText(/1 file was not staged/)).toBeInTheDocument();
+  expect(screen.getByText('Blueprint must be 24 KB or smaller.')).toBeInTheDocument();
+  expect(oversized.text).not.toHaveBeenCalled();
+  expect(overflow.text).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove big.json' }));
+  expect(screen.getByLabelText('Blueprint files')).toBeEnabled();
+  expect(fetcher).not.toHaveBeenCalled();
+});

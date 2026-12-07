@@ -2,6 +2,8 @@
 
 Use **Blueprints** in the source server to export a saved Brand Kit, Creator Hub, or Content Bundle. In the destination server, select the JSON file (or paste it), compare the destination’s current and after-import settings, and explicitly apply. Switch servers before previewing another destination. A review is read-only and does not carry over when you switch servers.
 
+To bring several items to one destination, add up to eight **Blueprint files** (24 KB per file) to stage them in the tab. Select one staged file, choose **Preview import**, and apply only that file. Invalid or blocked items stay visible with their reason. Importing does not queue or post Discord messages. The collection, pasted JSON, and unpublished reviews are cleared when you leave or switch servers; completed imports are saved to the destination. The pasted editor is independent of selected files.
+
 Open **Review checklist and details** after previewing to see which fields the new copy would save, what still needs manual setup, and why a blocked preview cannot be applied. **Download review** creates a plain-text snapshot with the destination, current and proposed values, skipped settings, checklist, and any note you typed. It is not an import file or proof of approval. The download omits the blueprint JSON and actual resource URLs. Check any notes for private details before sharing, and preview again in Intendant before applying.
 
 - Brand Kits are copied as new v1 kits. Existing kits and placements stay unchanged. The preview flags names already in use and blocks identical kits.
