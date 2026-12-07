@@ -1,0 +1,142 @@
+import type { NetworkRoleChange, NetworkRoleMapping, NetworkRoleSyncResult } from '../../shared/network-role-sync';
+import { evaluateCommunityRoleChange } from '../lib/community-role-policy';
+import { fetchDiscordGuildLiveContext, fetchDiscordGuildMemberById, type FetchLike } from '../lib/discord-api';
+import { errorResponse, isConfiguredValue, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
+import type { DiscordGuild, Env } from '../types';
+import { resolveAuthenticatedSession } from './auth';
+import { authorizeGuildLive } from './guilds';
+
+type Mapping = {
+  id: string; source_guild_id: string; target_guild_id: string; source_role_id: string; target_role_id: string;
+  source_owner_id: string; target_owner_id: string | null;
+};
+
+const active = `EXISTS (SELECT 1 FROM server_network_peers p WHERE p.owner_guild_id = network_role_mappings.owner_guild_id
+  AND p.peer_guild_id = network_role_mappings.peer_guild_id AND p.state = 'active')`;
+
+function parse(raw: unknown): NetworkRoleChange | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const body = raw as Record<string, unknown>;
+  const snowflake = (id: unknown): id is string => typeof id === 'string' && isValidSnowflake(id);
+  if (body.action === 'propose' && snowflake(body.ownerGuildId) && snowflake(body.peerGuildId)
+    && snowflake(body.sourceRoleId) && snowflake(body.targetRoleId)) {
+    return { action: body.action, ownerGuildId: body.ownerGuildId, peerGuildId: body.peerGuildId,
+      sourceRoleId: body.sourceRoleId, targetRoleId: body.targetRoleId };
+  }
+  if (typeof body.mappingId !== 'string' || !/^[a-f0-9-]{36}$/.test(body.mappingId)) return null;
+  if (body.action === 'approve' || body.action === 'remove') return { action: body.action, mappingId: body.mappingId };
+  return body.action === 'sync' && snowflake(body.memberId) ? { action: body.action, mappingId: body.mappingId, memberId: body.memberId } : null;
+}
+
+async function list(db: D1Database, guildId: string) {
+  const rows = await db.prepare(`SELECT id, source_guild_id, target_guild_id, source_role_id, target_role_id, target_owner_id
+    FROM network_role_mappings WHERE (source_guild_id = ?1 OR target_guild_id = ?1) AND ${active} LIMIT 200`).bind(guildId).all<Mapping>();
+  const mappings: NetworkRoleMapping[] = rows.results.map((row) => ({
+    id: row.id, sourceGuildId: row.source_guild_id, targetGuildId: row.target_guild_id,
+    sourceRoleId: row.source_role_id, targetRoleId: row.target_role_id, approved: Boolean(row.target_owner_id),
+  }));
+  return jsonResponse({ mappings });
+}
+
+async function sync(env: Env, guildId: string, userId: string, input: Extract<NetworkRoleChange, { action: 'sync' }>, fetcher: FetchLike): Promise<Response> {
+  const row = await env.DB.prepare(`SELECT * FROM network_role_mappings WHERE id = ? AND target_guild_id = ?
+    AND target_owner_id = ? AND ${active}`).bind(input.mappingId, guildId, userId).first<Mapping>();
+  if (!row) return errorResponse(409, 'This role mapping needs approval from both current owners.', 'MAPPING_NOT_READY');
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return errorResponse(503, 'Discord connection unavailable.', 'DISCORD_NOT_CONFIGURED');
+
+  // A claim precedes Discord reads and writes, so unsuccessful probes also count toward the cap.
+  const now = Date.now();
+  const id = crypto.randomUUID();
+  const claim = await env.DB.prepare(`INSERT INTO network_role_sync_attempts(id, mapping_id, target_guild_id, member_id, started_ms, status)
+    SELECT ?1, id, ?3, ?4, ?5, 'pending' FROM network_role_mappings WHERE id = ?2 AND target_guild_id = ?3 AND target_owner_id = ?6
+    AND ${active} AND (SELECT count(*) FROM network_role_sync_attempts WHERE target_guild_id = ?3 AND started_ms >= ?7) < 20
+    AND NOT EXISTS (SELECT 1 FROM network_role_sync_attempts WHERE mapping_id = ?2 AND member_id = ?4 AND (started_ms >= ?8 OR status IN ('pending', 'uncertain')))`)
+    .bind(id, row.id, guildId, input.memberId, now, userId, now - 3600000, now - 120000).run();
+  if (!claim.meta.changes) return jsonResponse({ outcome: 'limited' satisfies NetworkRoleSyncResult });
+
+  let outcome: NetworkRoleSyncResult = 'rejected';
+  try {
+    const [sourceGuild, source, target, targetMember] = await Promise.all([
+      fetcher('https://discord.com/api/v10/guilds/' + row.source_guild_id, {
+        headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, signal: AbortSignal.timeout(4000), redirect: 'error',
+      }).then((response) => response.ok ? (response.json() as Promise<DiscordGuild>) : null).catch(() => null),
+      fetchDiscordGuildMemberById(env, row.source_guild_id, input.memberId, fetcher),
+      fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher),
+      fetchDiscordGuildMemberById(env, guildId, input.memberId, fetcher),
+    ]);
+    if (sourceGuild?.id !== row.source_guild_id || sourceGuild.owner_id !== row.source_owner_id
+      || !sourceGuild.roles.some((role) => role.id === row.source_role_id)
+      || source?.user?.id !== input.memberId || source.user.bot || source.pending || !source.roles.includes(row.source_role_id)
+      || target.status !== 'ok' || target.guild?.id !== guildId || target.guild.owner_id !== userId
+      || target.botMember?.user?.id !== env.DISCORD_CLIENT_ID || targetMember?.user?.id !== input.memberId || targetMember.user.bot || targetMember.pending) {
+      return jsonResponse({ outcome });
+    }
+    const decision = evaluateCommunityRoleChange({
+      guild: target.guild, channels: target.channels, bot: target.botMember, member: targetMember, roleId: row.target_role_id,
+      configuredRoleIds: new Set([row.target_role_id]), protectedRoleIds: new Set(), ownedRoleIds: new Set(), operation: 'add',
+    });
+    if (!decision.ok) return jsonResponse({ outcome });
+    if (!decision.changeRequired) {
+      outcome = 'already_has_role';
+      return jsonResponse({ outcome });
+    }
+    const stillApproved = await env.DB.prepare(`SELECT id FROM network_role_mappings WHERE id = ? AND target_guild_id = ?
+      AND target_owner_id = ? AND ${active}`).bind(row.id, guildId, userId).first();
+    if (!stillApproved) return jsonResponse({ outcome });
+
+    outcome = 'uncertain';
+    const response = await fetcher(`https://discord.com/api/v10/guilds/${guildId}/members/${input.memberId}/roles/${row.target_role_id}`, {
+      method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(4000),
+      headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN, 'X-Audit-Log-Reason': 'Intendant Network Role Sync' },
+    });
+    if (response.status === 204) outcome = 'applied';
+    else if (response.status >= 400 && response.status < 500 && response.status !== 408) outcome = 'rejected';
+    return jsonResponse({ outcome });
+  } catch {
+    return jsonResponse({ outcome });
+  } finally {
+    await env.DB.prepare('UPDATE network_role_sync_attempts SET status = ?, member_id = CASE WHEN ? THEN member_id ELSE NULL END WHERE id = ? AND target_guild_id = ?')
+      .bind(outcome === 'already_has_role' ? 'applied' : outcome, Number(outcome === 'uncertain'), id, guildId).run();
+    // The hourly budget is target-scoped and pruned on demand, never with a scheduled job.
+    await env.DB.prepare(`DELETE FROM network_role_sync_attempts WHERE id IN (
+      SELECT id FROM network_role_sync_attempts WHERE target_guild_id = ? AND started_ms < ?
+      LIMIT 20)`).bind(guildId, now - 86400000).run();
+  }
+}
+
+export async function handleNetworkRoleSync(request: Request, env: Env, guildId: string, fetcher: FetchLike = fetch): Promise<Response> {
+  if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
+  if (request.method !== 'GET' && request.method !== 'POST') return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) return errorResponse(401, 'Sign in to continue.', 'UNAUTHENTICATED');
+  if (request.method === 'POST' && (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, auth.session.csrf_token_hash)))) {
+    return errorResponse(403, 'Refresh the dashboard and try again.', 'CSRF_INVALID');
+  }
+  const authority = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!authority.ok) return authority.response;
+  if (authority.reason !== 'owner') return errorResponse(403, 'Only the server owner can manage role sync.', 'OWNER_REQUIRED');
+  if (request.method === 'GET') return list(env.DB, guildId);
+  const input = parse(await request.json().catch(() => null));
+  if (!input) return errorResponse(400, 'Check the role settings and try again.', 'INVALID_MAPPING');
+  const userId = auth.session.user_id;
+  if (input.action === 'sync') return sync(env, guildId, userId, input, fetcher);
+  let statement: D1PreparedStatement | undefined;
+  if (input.action === 'propose') {
+    const target = input.ownerGuildId === guildId ? input.peerGuildId : input.peerGuildId === guildId ? input.ownerGuildId : null;
+    if (target && target !== guildId && input.sourceRoleId !== guildId && input.targetRoleId !== target) {
+      statement = env.DB.prepare(`INSERT INTO network_role_mappings(id, owner_guild_id, peer_guild_id, source_guild_id, target_guild_id, source_role_id, target_role_id, source_owner_id)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+        WHERE EXISTS (SELECT 1 FROM server_network_peers WHERE owner_guild_id = ?2 AND peer_guild_id = ?3 AND state = 'active')
+        AND (SELECT count(*) FROM network_role_mappings WHERE owner_guild_id = ?2 AND peer_guild_id = ?3) < 5 ON CONFLICT DO NOTHING`)
+        .bind(crypto.randomUUID(), input.ownerGuildId, input.peerGuildId, guildId, target, input.sourceRoleId, input.targetRoleId, userId);
+    }
+  } else if (input.action === 'approve') {
+    statement = env.DB.prepare(`UPDATE network_role_mappings SET target_owner_id = ?1 WHERE id = ?2 AND target_guild_id = ?3 AND target_owner_id IS NULL AND ${active}`)
+      .bind(userId, input.mappingId, guildId);
+  } else if (input.action === 'remove') {
+    statement = env.DB.prepare('DELETE FROM network_role_mappings WHERE id = ?1 AND (source_guild_id = ?2 OR target_guild_id = ?2)')
+      .bind(input.mappingId, guildId);
+  }
+  if (!statement || !(await statement.run()).meta.changes) return errorResponse(409, 'This role mapping change is unavailable.', 'MAPPING_UNAVAILABLE');
+  return list(env.DB, guildId);
+}

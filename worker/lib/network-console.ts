@@ -71,7 +71,12 @@ export async function applyNetworkChange(
     if (input.action === 'accept' && !outbound) {
       query = db.prepare(`UPDATE server_network_peers SET state = 'active' ${match} AND state = 'pending'`).bind(...pair);
     } else if (input.action === 'pause') {
-      query = db.prepare(`UPDATE server_network_peers SET state = 'paused', owner_directory = 0, peer_directory = 0, directory_label = NULL ${match} AND state = 'active'`).bind(...pair);
+      const [paused] = await db.batch([
+        db.prepare(`UPDATE server_network_peers SET state = 'paused', owner_directory = 0, peer_directory = 0, directory_label = NULL ${match} AND state = 'active'`).bind(...pair),
+        db.prepare(`DELETE FROM network_role_mappings ${match} AND EXISTS (
+          SELECT 1 FROM server_network_peers WHERE owner_guild_id = ? AND peer_guild_id = ? AND state = 'paused')`).bind(...pair, ...pair),
+      ]);
+      return paused.meta.changes > 0;
     } else if (input.action === 'resume' && outbound) {
       query = db.prepare(`UPDATE server_network_peers SET state = 'pending' ${match} AND state = 'paused'`).bind(...pair);
     } else if (input.action === 'disconnect') {

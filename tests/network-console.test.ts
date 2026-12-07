@@ -5,10 +5,11 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { applyNetworkChange, loadNetworkWorkspace } from '../worker/lib/network-console';
 import { handleNetworkConsole, parseNetworkChange } from '../worker/routes/network-console';
 import { authorizeGuildLive } from '../worker/routes/guilds';
+import { handleNetworkRoleSync } from '../worker/routes/network-role-sync';
 import type { Env } from '../worker/types';
 
 vi.mock('../worker/routes/auth', () => ({
-  resolveAuthenticatedSession: async () => ({ session: { csrf_token_hash: await (await import('../worker/lib/crypto')).sha256Hex('fixture-csrf-token') } }),
+  resolveAuthenticatedSession: async (request: Request) => ({ session: { user_id: request.headers.get('x-fixture-actor'), csrf_token_hash: await (await import('../worker/lib/crypto')).sha256Hex('fixture-csrf-token') } }),
 }));
 vi.mock('../worker/routes/guilds', () => ({ authorizeGuildLive: vi.fn() }));
 
@@ -23,8 +24,10 @@ let db: D1Database;
 
 beforeAll(async () => {
   db = await mf.getD1Database('DB') as unknown as D1Database;
-  const ddl = await readFile(new URL('../migrations/0024_network_console.sql', import.meta.url), 'utf8');
-  for (const stmt of ddl.split(';').filter((sql) => sql.trim())) await db.prepare(stmt).run();
+  for (const migration of ['0024_network_console.sql', '0028_network_role_sync.sql']) {
+    const ddl = await readFile(new URL('../migrations/' + migration, import.meta.url), 'utf8');
+    for (const stmt of ddl.split(';').filter((sql) => sql.trim())) await db.prepare(stmt).run();
+  }
 }, 15_000);
 
 afterAll(async () => { await mf.dispose(); });
@@ -98,4 +101,74 @@ it('round trips a change through the owner route with same-origin CSRF and scope
   const read = await handleNetworkConsole(new Request(url), env, unrelated);
   expect(read.headers.get('cache-control')).toBe('no-store');
   expect(await read.json()).toEqual({ ownedName: 'Unrelated network', links: [], directories: [] });
+});
+it('syncs roles only after rechecking both consenting owners and the exact member, and never removes roles', async () => {
+  const source = '170000000000000011';
+  const target = '170000000000000012';
+  const sourceOwner = '170000000000000021';
+  const targetOwner = '170000000000000022';
+  const sourceRole = '170000000000000031';
+  const targetRole = '170000000000000032';
+  const bot = '170000000000000041';
+  const botRole = '170000000000000042';
+  const member = '170000000000000051';
+  const secondMember = '170000000000000052';
+  const env = { DB: db, DISCORD_CLIENT_ID: bot, DISCORD_BOT_TOKEN: 'fixture-token' } as Env;
+  await applyNetworkChange(db, source, 'Role source', { action: 'save', name: 'Role network' });
+  await applyNetworkChange(db, source, 'Role source', { action: 'invite', peerGuildId: target });
+  await applyNetworkChange(db, target, 'Role target', { action: 'accept', direction: 'inbound', otherGuildId: source });
+  let observedSourceOwner = sourceOwner;
+  let targetPermission = '8';
+  let putResult = 204;
+  const writes: string[] = [];
+  const role = (id: string, position: number, permissions = '0') => ({ id, position, permissions });
+  const fetcher = vi.fn(async (input: RequestInfo | URL | string, init?: RequestInit) => {
+    const path = new URL(String(input)).pathname;
+    if (init?.method === 'PUT') {
+      writes.push(path);
+      return new Response(null, { status: putResult });
+    }
+    if (path.endsWith('/' + source)) return Response.json({ id: source, owner_id: observedSourceOwner, roles: [role(sourceRole, 1)] });
+    if (path.endsWith('/' + target)) return Response.json({ id: target, owner_id: targetOwner, roles: [
+      role(target, 0), role(targetRole, 1, targetPermission), role(botRole, 2, '268435456'),
+    ] });
+    if (path.endsWith('/channels')) return Response.json([]);
+    if (path.endsWith('/' + bot)) return Response.json({ user: { id: bot }, roles: [botRole] });
+    for (const id of [member, secondMember]) {
+      if (path.endsWith('/' + id)) return Response.json({ user: { id }, roles: path.includes(source) ? [sourceRole] : [] });
+    }
+    return new Response(null, { status: 404 });
+  });
+  const post = (guildId: string, actorId: string, body: unknown) => {
+    vi.mocked(authorizeGuildLive).mockResolvedValue({ ok: true, guild: { id: guildId, name: 'Fixture', owner: true, permissions: '8', icon: null }, reason: 'owner' });
+    return handleNetworkRoleSync(new Request(`https://app.example/api/guilds/${guildId}/network/role-sync`, {
+      method: 'POST', headers: { Origin: 'https://app.example', 'x-csrf-token': 'fixture-csrf-token', 'x-fixture-actor': actorId },
+      body: JSON.stringify(body),
+    }), env, guildId, fetcher as Parameters<typeof handleNetworkRoleSync>[3]);
+  };
+  const proposed = await post(source, sourceOwner, { action: 'propose', ownerGuildId: source, peerGuildId: target, sourceRoleId: sourceRole, targetRoleId: targetRole });
+  expect(proposed.status).toBe(200);
+  const mappingId = (await proposed.json() as { mappings: { id: string }[] }).mappings[0].id;
+  const sync = { action: 'sync', mappingId, memberId: member };
+  expect((await post(source, sourceOwner, { action: 'approve', mappingId })).status).toBe(409);
+  expect((await post(target, targetOwner, sync)).status).toBe(409);
+  expect((await post(target, targetOwner, { action: 'approve', mappingId })).status).toBe(200);
+  expect((await post(target, '170000000000000023', sync)).status).toBe(409);
+  expect(await (await post(target, targetOwner, sync)).json()).toEqual({ outcome: 'rejected' });
+  observedSourceOwner = targetOwner;
+  targetPermission = '0';
+  expect(await (await post(target, targetOwner, sync)).json()).toEqual({ outcome: 'rejected' });
+  expect(writes).toEqual([]);
+  observedSourceOwner = sourceOwner;
+  putResult = 503;
+  expect(await (await post(target, targetOwner, sync)).json()).toEqual({ outcome: 'uncertain' });
+  expect(await (await post(target, targetOwner, sync)).json()).toEqual({ outcome: 'limited' });
+  expect(writes).toEqual([`/api/v10/guilds/${target}/members/${member}/roles/${targetRole}`]);
+  expect((await db.prepare('SELECT status FROM network_role_sync_attempts WHERE mapping_id = ? AND member_id = ?').bind(mappingId, member).first())).toEqual({ status: 'uncertain' });
+  putResult = 204;
+  expect(await (await post(target, targetOwner, { ...sync, memberId: secondMember })).json()).toEqual({ outcome: 'applied' });
+  expect(writes).toHaveLength(2);
+  expect(await applyNetworkChange(db, source, 'Role source', { action: 'pause', direction: 'outbound', otherGuildId: target })).toBe(true);
+  expect((await db.prepare('SELECT id FROM network_role_mappings WHERE id = ?').bind(mappingId).first())).toBeNull();
+  expect((await post(target, targetOwner, sync)).status).toBe(409);
 });

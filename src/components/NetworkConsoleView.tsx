@@ -5,6 +5,7 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Skeleton } from './ui/skeleton';
 import { Switch } from './ui/switch';
+import NetworkRoleSync from './NetworkRoleSync';
 
 type Props = { guildId: string; csrfToken: string | null; fixture?: boolean };
 
@@ -66,6 +67,7 @@ function NetworkConsole({ guildId, csrfToken, fixture }: Props) {
     void apply(change);
   };
   const blocked = fixture || working || !csrfToken;
+  const activeLinks = workspace?.links.filter((link) => link.state === 'active') ?? [];
   return <div className="space-y-6" aria-busy={working || (!fixture && !workspace && !error)}>
     <header><h1 className="text-2xl font-semibold tracking-tight">Server Network</h1>
       <p className="text-sm text-muted-foreground">Connect servers with approval from each owner.</p></header>
@@ -123,6 +125,8 @@ function NetworkConsole({ guildId, csrfToken, fixture }: Props) {
           </article>;
         })}
       </section>
+      {!fixture && activeLinks.length > 0 && <NetworkRoleSync guildId={guildId} csrfToken={csrfToken}
+        key={activeLinks.map((link) => link.ownerGuildId + ':' + link.peerGuildId).join(',')} links={activeLinks} />}
       {workspace.directories.length > 0 && <section className="space-y-3">
         <h2 className="font-semibold">Network directories</h2>
         {workspace.directories.map((directory) => <article key={directory.ownerGuildId} className="rounded-xl border p-4">
