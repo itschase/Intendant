@@ -1,5 +1,6 @@
 import { clearCreatorBundle, readCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { clearCampaignBundle, readCampaignBundle } from '@/lib/campaign-briefs';
+import { getBundlePreflight, moveBundleAlternate, type BundleField } from '@/lib/content-bundle-preflight';
 import { readFixtureContentBundles, writeFixtureContentBundles } from '@/lib/content-bundles-fixture';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useState } from 'react';
@@ -8,6 +9,7 @@ import {
   type ContentBundle, type ContentBundleDraft, type ContentBundlePlatform,
 } from '../../shared/content-bundles';
 import type { DestinationChannelOption, EmbedPublicationRecord } from '../../shared/types';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog';
 import { Button } from './ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from './ui/dialog';
@@ -46,6 +48,9 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
+  const [showChecks, setShowChecks] = useState(false);
+  const [pendingBundle, setPendingBundle] = useState<Edit | null>(null);
+  const [draftPreview, setDraftPreview] = useState<ContentBundleDraft | null>(null);
   const [review, setReview] = useState<ContentBundle | null>(null);
   const [remove, setRemove] = useState<ContentBundle | null>(null);
   const [destinations, setDestinations] = useState<Destination[] | null>(null);
@@ -55,8 +60,10 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
   const [attempt, setAttempt] = useState<{ key: string; identity: string; uncertain: boolean } | null>(null);
   const [completedDelivery, setCompletedDelivery] = useState(false);
   const selected = bundles.find((bundle) => bundle.id === edit.id);
+  const { draft, blockers } = getBundlePreflight(edit);
+  const alternates = edit.links.filter(link => link.id !== edit.primaryId);
   const dirty = !selected || selected.version !== edit.version ||
-    JSON.stringify(parseContentBundleDraft(edit)) !== JSON.stringify(parseContentBundleDraft(selected));
+    JSON.stringify(draft) !== JSON.stringify(parseContentBundleDraft(selected));
 
   useEffect(() => {
     if (isFixture) return;
@@ -88,11 +95,18 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
 
   function start(next: Edit) {
     setEdit(next);
+    setShowChecks(false);
     setError('');
     setStatus('');
   }
 
   const hasDraft = !!(edit.id || edit.title || edit.description || edit.links.some(link => link.url || link.label));
+  function requestBundle(next: Edit) {
+    if (next.id && next.id === edit.id) return;
+    if (hasDraft && dirty) setPendingBundle(next);
+    else start(next);
+  }
+
   function dismissCampaign() {
     clearCampaignBundle(campaignScope);
     setIncomingCampaign(null);
@@ -119,15 +133,28 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
     setStatus('Post added as the primary link. Add another platform, then save.');
   }
 
+  function visibleBlocker(field: BundleField, linkId?: string) {
+    return showChecks ? blockers.find(blocker => blocker.field === field && blocker.linkId === linkId)?.message : undefined;
+  }
+
+  function validateForReview() {
+    if (draft) return draft;
+    setShowChecks(true);
+    const first = blockers[0];
+    if (first) {
+      const focusId = first.linkId ? 'bundle-link-' + edit.links.findIndex(link => link.id === first.linkId) + '-' + first.field
+        : first.field === 'links' ? 'content-bundle-add-link' : 'content-bundle-' + first.field;
+      document.getElementById(focusId)?.focus();
+    }
+    return null;
+  }
+
   async function save() {
-    if (busy || !ready) return;
+    if (busy || !ready || attempt?.uncertain) return;
     setError('');
     setStatus('');
-    const draft = parseContentBundleDraft(edit);
-    if (!draft) {
-      setError('Add a title and two to six distinct HTTPS links that match their selected platforms.');
-      return;
-    }
+    const draft = validateForReview();
+    if (!draft) return;
     setBusy(true);
     try {
       let bundle: ContentBundle;
@@ -148,6 +175,7 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
       if (isFixture) writeFixtureContentBundles(guildId, next);
       setBundles(next);
       setEdit(bundle);
+      setShowChecks(false);
       setStatus('Bundle saved.');
     } catch (error) {
       setError(error instanceof Error ? error.message : 'Could not save the bundle.');
@@ -253,7 +281,7 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
     </aside>}
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-xl font-semibold">Content bundles</h1>
-      <Button variant="outline" disabled={busy || !ready || !!attempt?.uncertain} onClick={() => start(blankBundle())}>New bundle</Button>
+      <Button variant="outline" disabled={busy || !ready || !!attempt?.uncertain} onClick={() => requestBundle(blankBundle())}>New bundle</Button>
     </header>
     {!ready && !loadError && <p role="status">Loading bundles…</p>}
     {loadError && <div className="flex items-center gap-3"><p role="alert">Could not load bundles.</p><Button variant="outline" onClick={() => { setLoadError(false); setReload(reload + 1); }}>Retry</Button></div>}
@@ -264,24 +292,33 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
           {bundles.length === 0 && <p className="text-sm text-muted-foreground">No saved bundles.</p>}
           {bundles.map((bundle) => <Button key={bundle.id} variant={bundle.id === edit.id ? 'secondary' : 'ghost'}
             aria-pressed={bundle.id === edit.id} className="w-full justify-start overflow-hidden" disabled={busy || !!attempt?.uncertain}
-            onClick={() => start(bundle)}><span className="truncate">{bundle.title}</span></Button>)}
+            onClick={() => requestBundle(bundle)}><span className="truncate">{bundle.title}</span></Button>)}
         </CardContent>
       </Card>
       <Card>
         <CardHeader><CardTitle>{selected ? 'Edit bundle' : 'New bundle'}</CardTitle></CardHeader>
         <CardContent>
-          <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+          <form noValidate className="space-y-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
             <fieldset disabled={busy || !!attempt?.uncertain} className="space-y-4">
               <div className="space-y-1.5"><Label htmlFor="content-bundle-title">Title</Label>
-                <Input id="content-bundle-title" value={edit.title} maxLength={100}
-                  onChange={(event) => setEdit({ ...edit, title: event.target.value })} /></div>
+                <Input id="content-bundle-title" value={edit.title} maxLength={100} {...bundleFieldA11y('content-bundle-title', visibleBlocker('title'))}
+                  onChange={(event) => setEdit({ ...edit, title: event.target.value })} />
+                <BundleFieldError id="content-bundle-title" message={visibleBlocker('title')} /></div>
               <div className="space-y-1.5"><Label htmlFor="content-bundle-description">Description</Label>
                 <Textarea id="content-bundle-description" value={edit.description} maxLength={700}
-                  onChange={(event) => setEdit({ ...edit, description: event.target.value })} /></div>
+                  {...bundleFieldA11y('content-bundle-description', visibleBlocker('description'))}
+                  onChange={(event) => setEdit({ ...edit, description: event.target.value })} />
+                <BundleFieldError id="content-bundle-description" message={visibleBlocker('description')} /></div>
               {edit.links.map((link, index) => {
                 const update = (patch: Partial<typeof link>) =>
                   setEdit({ ...edit, links: edit.links.map((other) => other.id === link.id ? { ...other, ...patch } : other) });
                 const prefix = 'bundle-link-' + index;
+                const alternateIndex = alternates.findIndex(alternate => alternate.id === link.id);
+                const labelError = visibleBlocker('label', link.id);
+                const urlError = visibleBlocker('url', link.id);
+                const move = (direction: -1 | 1) => setEdit({
+                  ...edit, links: moveBundleAlternate(edit.links, edit.primaryId, link.id, direction),
+                });
                 return <fieldset key={link.id} className="space-y-2 rounded-md border p-3">
                   <legend className="px-1 text-sm font-medium">Link {index + 1}</legend>
                   <div className="grid gap-2 sm:grid-cols-2">
@@ -292,14 +329,24 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
                           <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
                       </Select></div>
                     <div className="space-y-1.5"><Label htmlFor={prefix + '-label'}>Link label</Label>
-                      <Input id={prefix + '-label'} value={link.label} maxLength={42} onChange={(event) => update({ label: event.target.value })} /></div>
+                      <Input id={prefix + '-label'} value={link.label} maxLength={42} {...bundleFieldA11y(prefix + '-label', labelError)}
+                        onChange={(event) => update({ label: event.target.value })} />
+                      <BundleFieldError id={prefix + '-label'} message={labelError} /></div>
                   </div>
                   <div className="space-y-1.5"><Label htmlFor={prefix + '-url'}>Content URL</Label>
-                    <Input id={prefix + '-url'} type="url" value={link.url} maxLength={500} onChange={(event) => update({ url: event.target.value })} /></div>
+                    <Input id={prefix + '-url'} type="url" value={link.url} maxLength={500} {...bundleFieldA11y(prefix + '-url', urlError)}
+                      onChange={(event) => update({ url: event.target.value })} />
+                    <BundleFieldError id={prefix + '-url'} message={urlError} /></div>
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" variant={edit.primaryId === link.id ? 'secondary' : 'outline'} size="sm"
                       aria-pressed={edit.primaryId === link.id} onClick={() => setEdit({ ...edit, primaryId: link.id })}>
                       {edit.primaryId === link.id ? 'Primary link' : 'Make primary'}</Button>
+                    {alternateIndex >= 0 && alternates.length > 1 && <>
+                      <Button type="button" variant="ghost" size="sm" disabled={alternateIndex === 0}
+                        aria-label={'Move Link ' + (index + 1) + ' earlier'} onClick={() => move(-1)}>Move earlier</Button>
+                      <Button type="button" variant="ghost" size="sm" disabled={alternateIndex === alternates.length - 1}
+                        aria-label={'Move Link ' + (index + 1) + ' later'} onClick={() => move(1)}>Move later</Button>
+                    </>}
                     {edit.links.length > 2 && <Button type="button" variant="ghost" size="sm" onClick={() => {
                       const links = edit.links.filter((other) => other.id !== link.id);
                       setEdit({ ...edit, links, primaryId: edit.primaryId === link.id ? links[0].id : edit.primaryId });
@@ -307,32 +354,49 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
                   </div>
                 </fieldset>;
               })}
-              <Button type="button" variant="outline" disabled={edit.links.length === 6}
+              <BundleFieldError id="content-bundle-add-link" message={visibleBlocker('links')} />
+              <Button id="content-bundle-add-link" type="button" variant="outline" disabled={edit.links.length === 6}
                 onClick={() => setEdit({ ...edit, links: [...edit.links, blankLink()] })}>Add alternate</Button>
             </fieldset>
             <div className="flex flex-wrap gap-2">
               <Button type="submit" disabled={busy || !dirty || !!attempt?.uncertain}>Save bundle</Button>
+              <Button type="button" variant="outline" disabled={busy || !!attempt?.uncertain}
+                onClick={() => { const draft = validateForReview(); if (draft) setDraftPreview(draft); }}>Preview draft</Button>
               {selected && <Button type="button" variant="outline" disabled={busy || dirty}
                 onClick={() => openReview(selected)}>{attempt?.uncertain ? 'Resume send' : 'Review send'}</Button>}
               {selected && <Button type="button" variant="ghost" disabled={busy || !!attempt?.uncertain} onClick={() => setRemove(selected)}>Delete bundle</Button>}
             </div>
+            {showChecks && blockers.length > 0 && <p role="alert" className="text-sm text-destructive">Check the highlighted fields before continuing.</p>}
             {status && <p role="status" className="text-sm">{status}</p>}
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           </form>
         </CardContent>
       </Card>
     </div>}
+    <AlertDialog open={!!pendingBundle} onOpenChange={open => { if (!open) setPendingBundle(null); }}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Discard unsaved bundle changes?</AlertDialogTitle>
+          <AlertDialogDescription>The current edits will not carry over to the next bundle.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep editing</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={() => { if (pendingBundle) start(pendingBundle); }}>Discard changes</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+    <Dialog open={!!draftPreview} onOpenChange={open => { if (!open) setDraftPreview(null); }}>
+      <DialogContent className="max-h-[85dvh] overflow-y-auto">
+        <DialogHeader><DialogTitle>Content bundle preview</DialogTitle><DialogDescription>Draft only. No channel selected.</DialogDescription></DialogHeader>
+        {draftPreview && <BundleSendContents bundle={draftPreview} showUrls />}
+        <DialogFooter><Button type="button" variant="outline" onClick={() => setDraftPreview(null)}>Back to editing</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
     <Dialog open={!!review} onOpenChange={(open) => { if (!open && !busy) setReview(null); }}>
       <DialogContent>
         <DialogHeader><DialogTitle>Send content bundle</DialogTitle><DialogDescription>One message, sent as Intendant.</DialogDescription></DialogHeader>
         {review && <>
-          <div className="space-y-2">
-            <strong>{review.title}</strong>
-            {review.description && <p className="text-sm text-muted-foreground">{review.description}</p>}
-            <ul className="space-y-1 text-sm">{[...review.links].sort((a, b) => Number(b.id === review.primaryId) - Number(a.id === review.primaryId))
-              .map((link) => <li key={link.id}><a href={link.url} target="_blank" rel="noreferrer" className="underline">
-                {CONTENT_BUNDLE_PLATFORM_LABELS[link.platform]} · {link.label}</a>{link.id === review.primaryId ? ' (primary)' : ''}</li>)}</ul>
-          </div>
+          <BundleSendContents bundle={review} />
           <DiscordChannelPicker id="bundle-channel" label="Discord channel" value={channelId} choices={destinations ?? []}
             disabled={busy || !!attempt?.uncertain || completedDelivery} onChange={setChannelId}
             placeholder={destinations ? destinations.length ? 'Choose a channel' : 'No writable channels' : 'Loading channels'} />
@@ -353,4 +417,25 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
       </DialogContent>
     </Dialog>
   </section>;
+}
+
+function bundleFieldA11y(id: string, message: string | undefined) {
+  return message ? { 'aria-invalid': true as const, 'aria-describedby': id + '-error' } : {};
+}
+
+function BundleFieldError({ id, message }: { id: string; message?: string }) {
+  return message ? <p id={id + '-error'} className="text-sm text-destructive">{message}</p> : null;
+}
+
+function BundleSendContents({ bundle, showUrls }: { bundle: ContentBundleDraft; showUrls?: boolean }) {
+  const links = [...bundle.links].sort((a, b) => Number(b.id === bundle.primaryId) - Number(a.id === bundle.primaryId));
+  return <div className="min-w-0 space-y-2">
+    <p className="break-words font-semibold">{bundle.title}</p>
+    {bundle.description && <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">{bundle.description}</p>}
+    <ol aria-label="Bundle link order" className="space-y-2 text-sm">{links.map(link => <li key={link.id} className="break-words">
+      <a href={link.url} target="_blank" rel="noreferrer" className="underline">
+        {CONTENT_BUNDLE_PLATFORM_LABELS[link.platform]} · {link.label}</a>{link.id === bundle.primaryId ? ' (primary)' : ''}
+      {showUrls && <p className="break-all text-xs text-muted-foreground">{link.url}</p>}
+    </li>)}</ol>
+  </div>;
 }

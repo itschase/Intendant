@@ -4,8 +4,8 @@ Use one Content Bundle when the same launch, event, or clip has several platform
 
 ## Assemble and send
 
-1. Open **Content Bundles** in the server where you want to save the bundle. Start from a blank bundle or add a post from Creator Hub, an approved Creator Teams submission, or a Campaign Brief. A handoff fills a draft; it does not save or send anything.
-2. Add two to six distinct content links and select the primary one. Save the bundle.
+1. Open **Content Bundles** in the server where you want to save the bundle. Start from a blank bundle or add a post from Creator Hub, an approved Creator Teams submission, or a Campaign Brief. A handoff fills a draft; it does not save or send anything. Opening another bundle or starting a blank one asks before discarding unsaved content.
+2. Add two to six distinct content links and select the primary one. Move alternates earlier or later to change their order after the primary link. Use **Preview draft** to check the exact order and URLs without saving or selecting a channel. If a field blocks preview or save, correct the highlighted field. Then save the bundle.
 3. Choose **Review send**, check the link order, and pick a writable Discord channel. No destination is inherited from a source post or another server.
 4. Confirm the send. If confirmation is unknown, check the channel before resuming the same attempt. The saved bundle and the Discord message are separate records; deleting the bundle does not remove sent messages.
 
