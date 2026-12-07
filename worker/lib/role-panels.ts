@@ -30,7 +30,7 @@ export function panelDiscordFetch(env: Env, fetcher: FetchLike, path: string, in
   if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return Promise.resolve(null);
   const headers = new Headers(init.headers);
   headers.set('Authorization', 'Bot ' + env.DISCORD_BOT_TOKEN);
-  return fetcher('https://discord.com/api/v10' + path, { ...init, headers, redirect: 'error', signal: AbortSignal.timeout(3000) })
+  return fetcher('https://discord.com/api/v10' + path, { ...init, headers, redirect: 'manual', signal: AbortSignal.timeout(3000) })
     .catch(() => null);
 }
 
@@ -172,7 +172,7 @@ export function handleRolePanelComponent(payload: ComponentPayload, env: Env, fe
     await fetcher(`https://discord.com/api/v10/webhooks/${click.appId}/${click.token}/messages/@original`, {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
-      redirect: 'error', signal: AbortSignal.timeout(3000),
+      redirect: 'manual', signal: AbortSignal.timeout(3000),
     }).catch(() => null);
   })());
   return jsonResponse({ type: 5, data: { flags: 64 } });

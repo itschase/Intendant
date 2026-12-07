@@ -56,7 +56,7 @@ export async function dispatchGuildAnnouncements(
   type GuildCounts = { approximate_member_count?: number; premium_subscription_count?: number } | null;
   let countsPromise: Promise<GuildCounts> | undefined;
   const getGuildCounts = () => countsPromise ??= fetcher('https://discord.com/api/v10/guilds/' + guildId + '?with_counts=true', {
-    headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, signal: AbortSignal.timeout(3000), redirect: 'error',
+    headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, signal: AbortSignal.timeout(3000), redirect: 'manual',
   }).then((r) => r.ok ? r.json() as Promise<GuildCounts> : null).catch(() => null);
   const templateBundles = new Map<string, Promise<Awaited<ReturnType<typeof getGuildTemplateAndRevision>>>>();
   const inlineSnapshots = new Map<string, Promise<{ message_mode: EmbedMessageMode; payload_json: string; sample_vars_json: string } | null>>();

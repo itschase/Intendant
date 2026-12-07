@@ -15,7 +15,7 @@ export function twitchFeedConfigured(env?: TwitchFeedCredentials): env is Requir
 
 async function requestJson(fetcher: FetchLike, url: string, options: RequestInit) {
   const response = await fetcher(url, {
-    ...options, redirect: 'error', signal: AbortSignal.timeout(3500),
+    ...options, redirect: 'manual', signal: AbortSignal.timeout(3500),
   });
   if (!response.ok || !response.body || Number(response.headers.get('content-length')) > maxBody) {
     void response.body?.cancel().catch(() => undefined);

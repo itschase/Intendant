@@ -81,7 +81,7 @@ export async function runStatsCounterRefresh(env: Env, fetcher: FetchLike = fetc
       continue;
     }
     const response = await guard.fetcher('https://discord.com/api/v10/channels/' + live.channelId, {
-      method: 'PATCH', redirect: 'error', signal: AbortSignal.timeout(4000),
+      method: 'PATCH', redirect: 'manual', signal: AbortSignal.timeout(4000),
       headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN, 'Content-Type': 'application/json',
         'X-Audit-Log-Reason': 'Intendant scheduled Statistics Channel refresh' },
       body: JSON.stringify({ name: live.proposedName }),

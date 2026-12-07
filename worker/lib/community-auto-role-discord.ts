@@ -22,7 +22,7 @@ export function createAutoRoleDiscord(env: Env, fetcher: FetchLike): AutoRoleDis
       if (![guildId, memberId, roleId].every(isValidSnowflake) || !isConfiguredValue(env.DISCORD_BOT_TOKEN)) return 'rejected';
       try {
         const response = await fetcher('https://discord.com/api/v10/guilds/' + guildId + '/members/' + memberId + '/roles/' + roleId, {
-          method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(4000),
+          method: 'PUT', redirect: 'manual', signal: AbortSignal.timeout(4000),
           headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN, 'X-Audit-Log-Reason': source === 'reaction' ? 'Intendant Reaction Roles' : source === 'persistent' ? 'Intendant Persistent Roles' : 'Intendant Auto Roles' },
         });
         if (response.status === 204) return 'accepted';
