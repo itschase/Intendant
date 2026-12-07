@@ -1,3 +1,4 @@
+import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useState } from 'react';
 import { parseRolePanelSettings, type RolePanel, type RolePanelSettings } from '../../shared/role-panels';
 import type { AutoRoleOption } from './AutoRolesCard';
@@ -166,8 +167,8 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture }: Pr
             <Input id="rp-title" value={draft.title} maxLength={100} onChange={e => update('title', e.target.value)} /></div>
           <div className="space-y-1.5"><Label htmlFor="rp-description">Description</Label>
             <Textarea id="rp-description" value={draft.description} maxLength={1500} onChange={e => update('description', e.target.value)} /></div>
-          <PanelSelect id="rp-channel" label="Channel" value={draft.channelId} choices={(inventory?.channels ?? [])
-            .map(channel => ({ ...channel, name: '#' + channel.name }))} onChange={value => update('channelId', value)} disabled={!!selected?.messageId} />
+          <DiscordChannelPicker id="rp-channel" label="Channel" value={draft.channelId} choices={inventory?.channels ?? []}
+            unavailableLabel="Previously selected channel (unavailable)" onChange={value => update('channelId', value)} disabled={!!selected?.messageId} />
           <div className="grid gap-3 sm:grid-cols-2">
             <PanelSelect id="rp-layout" label="Layout" value={draft.layout}
               choices={[{ id: 'buttons', name: 'Buttons' }, { id: 'select', name: 'Dropdown' }]}

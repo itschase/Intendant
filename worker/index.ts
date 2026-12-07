@@ -1,4 +1,5 @@
 import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
+import { handleDiscordDestinations } from './routes/discord-destinations';
 import { handleContentBundleCollection, handleDeleteContentBundle } from './routes/content-bundles';
 import { handleNetworkRoleSync } from './routes/network-role-sync';
 import { handleCreatorHub } from './routes/creator-hub';
@@ -147,6 +148,9 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
           fetcher,
         });
       }
+
+      const discordDestinations = /^\/api\/guilds\/([^/]+)\/discord-destinations$/.exec(pathname);
+      if (discordDestinations) return handleDiscordDestinations(request, env, discordDestinations[1], fetcher);
 
       const creatorHub = /^\/api\/guilds\/([^/]+)\/creator-hub$/.exec(pathname);
       if (creatorHub) return handleCreatorHub(request, env, creatorHub[1], fetcher);

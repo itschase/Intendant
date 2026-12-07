@@ -67,7 +67,8 @@ it('reviews a saved cross-platform bundle and posts one direct Studio payload un
   expect(screen.getByRole('link', { name: /TikTok.*Short/ })).toHaveAttribute('href', 'https://www.tiktok.com/@creator/video/1');
   const channelInput = screen.getByLabelText('Discord channel');
   await waitFor(() => expect(channelInput).not.toBeDisabled());
-  fireEvent.change(channelInput, { target: { value: channel } });
+  fireEvent.click(channelInput);
+  fireEvent.click(await screen.findByRole('option', { name: '#updates' }));
   fireEvent.click(screen.getByRole('button', { name: 'Send to Discord' }));
   expect(await screen.findByRole('link', { name: 'Open Discord message' })).toBeInTheDocument();
   expect(posts).toHaveLength(1);

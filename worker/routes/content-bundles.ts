@@ -1,7 +1,7 @@
 import { parseContentBundleDraft, type ContentBundle } from '../../shared/content-bundles';
-import { fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
+import type { FetchLike } from '../lib/discord-api';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
-import { buildDestinationChannelsForViewer } from '../lib/publisher';
+import { listDiscordDestinations } from './discord-destinations';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
@@ -41,20 +41,7 @@ export async function handleContentBundleCollection(
   const auth = await authorize(request, env, guildId, fetcher);
   if (auth instanceof Response) return auth;
   if (request.method === 'GET' && new URL(request.url).searchParams.get('destinations') === '1') {
-    const context = await fetchDiscordGuildLiveContext(env, guildId, auth.userId, auth.guild, fetcher);
-    if (context.status !== 'ok' || !context.guild || !context.channels) {
-      return errorResponse(503, 'Could not verify Discord channels.', 'DISCORD_API_UNAVAILABLE');
-    }
-    const destinations = buildDestinationChannelsForViewer({
-      guild: context.guild,
-      botMember: context.botMember,
-      channels: context.channels,
-      threads: [],
-      viewerUserId: auth.userId,
-      viewerGuild: auth.guild,
-      viewerMember: context.viewerMember,
-    }).filter((channel) => channel.botCanSend);
-    return jsonResponse({ destinations });
+    return listDiscordDestinations(env, guildId, auth.userId, auth.guild, fetcher);
   }
   if (request.method === 'GET') {
     const rows = await env.DB.prepare(

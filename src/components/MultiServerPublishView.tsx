@@ -1,3 +1,4 @@
+import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useRef, useState } from 'react';
 import type { EmbedMessageDraft, EmbedPublicationRecord, EmbedsWorkspaceResponse } from '../../shared/types';
 import { DISCORD_LIMITS } from '../../shared/embed-validation';
@@ -202,11 +203,8 @@ export function MultiServerPublishView({ guilds, isFixture, onLoadDestinations, 
               return <li key={target.guildId} className="flex flex-wrap items-end justify-between gap-2 rounded-md border border-border p-3">
                 <div className="min-w-0 space-y-1">
                   <p className="break-words text-sm font-medium">{guild?.name ?? 'Server no longer available'}</p>
-                  {guild && target.state === 'ready' ? <Select value={target.channelId} disabled={running}
-                    onValueChange={channelId => setTargets(previous => previous.map(item => item.guildId === target.guildId ? { ...item, channelId } : item))}>
-                    <SelectTrigger aria-label={'Channel for ' + guild.name} className="max-w-full"><SelectValue placeholder="Choose a channel" /></SelectTrigger>
-                    <SelectContent>{target.channels.map(channel => <SelectItem key={channel.id} value={channel.id}>#{channel.name}</SelectItem>)}</SelectContent>
-                  </Select> : guild && target.state === 'loading' ? <p role="status" className="text-xs text-muted-foreground">Checking channels…</p> :
+                  {guild && target.state === 'ready' ? <DiscordChannelPicker hideLabel label={'Channel for ' + guild.name} value={target.channelId} choices={target.channels} disabled={running}
+                    onChange={channelId => setTargets(previous => previous.map(item => item.guildId === target.guildId ? { ...item, channelId } : item))} /> : guild && target.state === 'loading' ? <p role="status" className="text-xs text-muted-foreground">Checking channels…</p> :
                     <p className="text-xs text-muted-foreground">No verified channel available. Check access in Setup or remove this server.</p>}
                 </div>
                 <Button type="button" variant="ghost" size="sm" disabled={running || target.state === 'loading'}

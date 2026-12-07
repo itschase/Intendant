@@ -1,3 +1,4 @@
+import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { applyBrandToStudioDraft, hasBrandableStudioDraft } from '../../shared/studio-draft-brand';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
@@ -2694,22 +2695,9 @@ function EmbedStudioBody({
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <div className="min-w-0 space-y-1.5">
-                  <Label htmlFor="pub-channel-select">Channel</Label>
-                  <Select value={selectedChannelId} onValueChange={setSelectedChannelId}>
-                    <SelectTrigger className="max-w-full" id="pub-channel-select">
-                      <SelectValue placeholder="Select Discord channel" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {primaryChannels.map((ch) => (
-                        <SelectItem key={ch.id} value={ch.id}>
-                          #{ch.name}{' '}
-                          {senderMode === 'bot' && !ch.botCanSend ? '(bot cannot send)' : ''}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                <DiscordChannelPicker label="Channel" id="pub-channel-select" value={selectedChannelId} onChange={setSelectedChannelId}
+                  choices={primaryChannels.map(ch => ({ ...ch, detail: senderMode === 'bot' && !ch.botCanSend ? 'bot cannot send' : undefined }))}
+                  unavailableLabel="Previously selected channel (unavailable)" />
 
                 {threads.length > 0 ? (
                   <div className="min-w-0 space-y-1.5">
