@@ -1,0 +1,99 @@
+import { readFile } from 'node:fs/promises';
+import { Miniflare } from 'miniflare';
+import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { createCreatorHubDraft, validateCreatorHub, type CreatorHub } from '../shared/creator-hub';
+import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
+import type { FetchLike } from '../worker/lib/discord-api';
+import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh } from '../worker/lib/creator-hub-refresh';
+
+const provider = vi.hoisted(() => vi.fn());
+vi.mock('../worker/lib/creator-feed-provider', () => ({ refreshCreatorFeed: provider }));
+const day = 24 * 60 * 60 * 1000;
+const scheduled = Date.UTC(2026, 11, 8, 6, 25);
+const guild = '110000000000000001', separate = '110000000000000002', paused = '110000000000000003';
+const actor = '130000000000000001', channel = '140000000000000001', message = '150000000000000001';
+const profile = 'https://www.youtube.com/@example';
+const post = { title: 'Old card', description: '', url: 'https://www.youtube.com/watch?v=abcd1234567', buttonLabel: 'Open post' };
+const manual = { platform: 'Instagram', handle: '@manual', profileUrl: 'https://www.instagram.com/manual/', accent: '#445566', subtitle: '', cards: [] };
+const draft = validateCreatorHub({ title: 'Original', sections: [
+  { platform: 'YouTube', handle: '@example', profileUrl: profile, mode: 'automatic', accent: '#445566', subtitle: '', cards: [post] },
+  manual,
+] });
+
+let runtime: Miniflare;
+let db: D1Database;
+beforeAll(async () => {
+  runtime = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'creator-hub-refresh' } });
+  db = await runtime.getD1Database('DB') as unknown as D1Database;
+  await db.prepare('CREATE TABLE guilds (id TEXT PRIMARY KEY)').run();
+  for (const file of ['0023_creator_hubs.sql', '0004_embed_studio_social_alerts.sql', '0031_creator_hub_refresh.sql']) {
+    const text = await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8');
+    for (const stmt of text.replace(/^--.*$/gm, '').split(';').filter(s => s.trim())) {
+      if (file.startsWith('0004') && !stmt.includes('CREATE TABLE IF NOT EXISTS embed_publications')) continue;
+      await db.prepare(stmt).run();
+    }
+  }
+  for (const id of [guild, separate, paused]) {
+    await db.prepare('INSERT INTO guilds VALUES (?)').bind(id).run();
+    await db.prepare('INSERT INTO creator_hubs VALUES (?, 1, ?, ?, ?)').bind(id, JSON.stringify(draft), actor, '2026-12-07').run();
+  }
+});
+afterAll(async () => { await runtime?.dispose(); });
+
+async function makeReceipt(id: string, guildId: string, hub: CreatorHub, receiptActor = actor) {
+  const rendered = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: createCreatorHubDraft(hub), variables: {}, senderMode: 'bot' });
+  if (!rendered.valid) throw Error('Invalid test fixture');
+  await db.prepare(
+    "INSERT INTO embed_publications (id,guild_id,template_id,revision_id,revision_version,message_mode,channel_id,channel_name,sender_mode,sender_name_snapshot,status,discord_message_id,rendered_summary,payload_snapshot_json,actor_user_id,actor_label,created_at,updated_at) " +
+    "VALUES (?,?,'t','r',1,'components_v2',?,'updates','bot','Test','sent',?,'Creator Hub',?,?,'Test','2026-12-07','2026-12-07')",
+  ).bind(id, guildId, channel, message, JSON.stringify({ discordPayload: rendered.discordPayload, senderMode: 'bot', messageMode: 'components_v2' }), receiptActor).run();
+}
+
+function source(title: string) {
+  provider.mockResolvedValue({ status: 'ok', profile: { platform: 'YouTube', label: 'Example Creator', url: 'https://www.youtube.com/channel/UCx123456789012345678901', handle: '@example', avatarUrl: 'https://yt3.googleusercontent.com/fixture' }, posts: [{ title, url: 'https://www.youtube.com/watch?v=abcd1234567' }] });
+}
+
+it('refreshes only opted-in sources, claims once, and edits the exact prior bot message without a new send', async () => {
+  await makeReceipt('foreign', separate, draft);
+  await makeReceipt('different-payload', guild, { ...draft, title: 'Not the Hub' });
+  await makeReceipt('hub', guild, draft);
+  expect(await bindCreatorHubPublication(db, guild, 'foreign', actor, scheduled - 1)).toBe(false);
+  expect(await bindCreatorHubPublication(db, guild, 'different-payload', actor, scheduled - 1)).toBe(false);
+  expect(await bindCreatorHubPublication(db, guild, 'hub', '130000000000000002', scheduled - 1)).toBe(false);
+  expect(await bindCreatorHubPublication(db, guild, 'hub', actor, scheduled - 1)).toBe(true);
+  expect(await readCreatorHubRefresh(db, separate)).toBeNull();
+  await setCreatorHubRefresh(db, paused, false, scheduled - 1);
+  await setCreatorHubRefresh(db, guild, true, scheduled - 1);
+  source('Latest card');
+  const fetcher = vi.fn<FetchLike>(async (url, options) => {
+    expect(options?.method).toBe('PATCH');
+    expect(String(url)).toMatch(new RegExp('/channels/' + channel + '/messages/' + message + '$'));
+    expect(JSON.stringify(options?.body)).toContain('Latest card');
+    return Response.json({ id: message, channel_id: channel });
+  });
+  const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-discord' };
+  const concurrent = await Promise.all([runCreatorHubRefresh(env, fetcher, scheduled, scheduled), runCreatorHubRefresh(env, fetcher, scheduled, scheduled)]);
+  expect(concurrent.reduce((n, result) => n + result.edited, 0)).toBe(1);
+  expect(provider).toHaveBeenCalledTimes(1);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(await readCreatorHubRefresh(db, guild)).toMatchObject({ status: 'updated', publicationId: 'hub', nextCheckAt: new Date(scheduled + day).toISOString() });
+  expect(await readCreatorHubRefresh(db, paused)).toMatchObject({ enabled: false, lastCheckedAt: null });
+  const current = await db.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(guild).first<string>('hub_json');
+  expect(JSON.parse(current!).sections[1]).toEqual(validateCreatorHub(draft).sections[1]);
+  await runCreatorHubRefresh(env, fetcher, scheduled + day, scheduled + day);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+
+  provider.mockResolvedValue({ status: 'unavailable' });
+  await runCreatorHubRefresh(env, fetcher, scheduled + 2 * day, scheduled + 2 * day);
+  expect(await readCreatorHubRefresh(db, guild)).toMatchObject({ status: 'source_unavailable', lastSuccessAt: new Date(scheduled + day).toISOString() });
+  const retained = await db.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(guild).first<string>('hub_json');
+  expect(JSON.parse(retained!).sections[0].cards[0].title).toBe('Latest card');
+
+  // User edited their working draft since the last publish. A newer feed updates
+  // that draft, but must not silently publish the operator's new title.
+  source('Newest card');
+  await db.prepare("UPDATE creator_hubs SET version = version + 1, hub_json = json_set(hub_json, '$.title', 'Unpublished title') WHERE guild_id = ?").bind(guild).run();
+  await runCreatorHubRefresh(env, fetcher, scheduled + 3 * day, scheduled + 3 * day);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(await readCreatorHubRefresh(db, guild)).toMatchObject({ status: 'republish_required' });
+});
