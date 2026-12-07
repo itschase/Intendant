@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { EmbedStudioView } from '../src/components/EmbedStudioView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
+import { studioCollectionsKey } from '../src/lib/studio-template-collections';
 import type { EmbedsWorkspaceResponse } from '../shared/types';
 
 const guildId='100000000000000001';
@@ -12,7 +13,7 @@ const content=()=>screen.getByRole('textbox',{name:'Message content above embeds
 const title=()=>screen.getByRole('textbox',{name:'Template name'});
 const template=(name:string)=>screen.getByRole('button',{name:new RegExp("^"+name)});
 beforeAll(()=>{Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:()=>undefined});});
-afterEach(()=>{cleanup();vi.unstubAllGlobals();});
+afterEach(()=>{cleanup();vi.unstubAllGlobals();window.localStorage.clear();});
 
 async function open() {
   const adapter=new FixturePreviewAdapter('dual_operator','normal');
@@ -29,12 +30,12 @@ async function open() {
   const onPublishToDiscord=vi.fn(async()=>({ok:true}));
   const fetcher=vi.fn(async()=>{throw new Error('Template switching may not make a network call.');});
   vi.stubGlobal('fetch',fetcher);
-  function Harness() {
+  function Harness({accountId}:{accountId?: string}) {
     const [selectedTemplateId,setSelectedTemplateId]=useState<string|null>('first');
     const [query,setQuery]=useState('');
     const [archived,setArchived]=useState(false);
     const [data,setData]=useState<EmbedsWorkspaceResponse>(workspace);
-    return <EmbedStudioView workspace={data} selectedTemplateId={selectedTemplateId} onSelectTemplate={setSelectedTemplateId}
+    return <EmbedStudioView accountId={accountId} workspace={data} selectedTemplateId={selectedTemplateId} onSelectTemplate={setSelectedTemplateId}
       error={null} loading={false} mutating={false} searchQuery={query} showArchived={archived} previewWidth="mobile" isFixture botHasAdministrator={true}
       onSearchChange={setQuery} onShowArchivedChange={setArchived} onPreviewWidthChange={()=>{}} onRefresh={()=>{
         setData(prev=>({ ...prev,templates:prev.templates.map(row=>row.id==='first'
@@ -48,7 +49,7 @@ async function open() {
       onSchedulePublication={async()=>{}} onToggleScheduledJob={async()=>{}} onDeleteScheduledJob={async()=>{}}
       onCreateManagedWebhook={async()=>{}} onVerifyExistingWebhook={async()=>{}} onUploadMedia={async()=>{}} onDeleteMedia={async()=>{}} />;
   }
-  const mount=()=>render(<Harness/>);
+  const mount=(accountId?:string)=>render(<Harness accountId={accountId}/>);
   return {mount,fetcher,onUpdateTemplate,onPublishRevision,onPublishToDiscord};
 }
 
@@ -205,4 +206,49 @@ it('copies saved content into Compose and requires permission before replacing e
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button',{name:'Replace Compose draft'}));
   expect(content()).toHaveValue('Saved second');
   for (const call of [fetcher,onUpdateTemplate,onPublishToDiscord]) expect(call).not.toHaveBeenCalled();
+});
+
+it('organizes saved templates in a personal collection without changing the open draft or writing to Discord', async()=>{
+  const {mount,fetcher,onUpdateTemplate,onPublishRevision,onPublishToDiscord}=await open();
+  const studio=mount('operator-a');
+  fireEvent.change(content(),{target:{value:'In progress, not in the collection'}});
+  fireEvent.click(screen.getByRole('button',{name:'Template collections'}));
+  const dialog=within(screen.getByRole('dialog',{name:'Template collections'}));
+  fireEvent.change(dialog.getByRole('textbox',{name:'Collection name'}),{target:{value:'  Creator   launch  '}});
+  fireEvent.click(dialog.getByRole('button',{name:'Create collection'}));
+  fireEvent.click(dialog.getByRole('checkbox',{name:'Second template'}));
+  expect(dialog.getByRole('checkbox',{name:'Second template'})).toBeChecked();
+  fireEvent.click(dialog.getByRole('button',{name:'Close'}));
+  const library=within(screen.getByRole('group',{name:'Saved templates'}));
+  expect(library.queryByRole('button',{name:/First template/})).not.toBeInTheDocument();
+  expect(library.getByRole('button',{name:/Second template/})).toBeVisible();
+  expect(content()).toHaveValue('In progress, not in the collection');
+  expect(screen.getByText(/The open template is outside these filters/)).toBeVisible();
+  const raw=window.localStorage.getItem(studioCollectionsKey('operator-a',guildId,true)!);
+  expect(JSON.parse(raw!)).toMatchObject([{name:'Creator launch',templateIds:['second']}]);
+  expect(raw).not.toContain('In progress');
+  for(const call of [fetcher,onUpdateTemplate,onPublishRevision,onPublishToDiscord]) expect(call).not.toHaveBeenCalled();
+  studio.unmount();
+
+  const other=mount('operator-b');
+  expect(screen.queryByRole('combobox',{name:'Filter by template collection'})).not.toBeInTheDocument();
+  other.unmount();
+
+  mount('operator-a');
+  const filter=screen.getByRole('combobox',{name:'Filter by template collection'});
+  fireEvent.keyDown(filter,{key:'Enter'});
+  fireEvent.click(await screen.findByRole('option',{name:'Creator launch'}));
+  expect(screen.getByRole('button',{name:/Second template/})).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Template collections'}));
+  const manage=within(screen.getByRole('dialog',{name:'Template collections'}));
+  fireEvent.change(manage.getByRole('textbox',{name:'Collection name'}),{target:{value:'Launches'}});
+  fireEvent.click(manage.getByRole('button',{name:'Save name'}));
+  expect(manage.getByDisplayValue('Launches')).toBeVisible();
+  fireEvent.click(manage.getByRole('button',{name:'Remove collection'}));
+  const confirm=within(screen.getByRole('alertdialog',{name:'Remove this collection?'}));
+  fireEvent.click(confirm.getByRole('button',{name:'Remove collection'}));
+  fireEvent.click(manage.getByRole('button',{name:'Close'}));
+  expect(screen.getByRole('button',{name:/First template/})).toBeVisible();
+  expect(screen.getByRole('button',{name:/Second template/})).toBeVisible();
+  expect(window.localStorage.getItem(studioCollectionsKey('operator-a',guildId,true)!)).toBeNull();
 });

@@ -2084,6 +2084,7 @@ export default function App({
       return <DashboardRouteBoundary key="EmbedStudioView" label="Embed Studio">
         <EmbedStudioView
           key={selectedGuildId}
+          accountId={session?.user?.id}
           workspace={activeEmbeds}
           section={routeQuery.studio ?? (selectedTemplateId ? 'templates' : 'compose')}
           onSectionChange={(studio) => updateRouteQuery({ studio })}

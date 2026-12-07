@@ -61,6 +61,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { StudioTemplateCollections } from '@/components/StudioTemplateCollections';
+import { readStudioCollections, studioCollectionsKey, writeStudioCollections, type StudioTemplateCollection } from '@/lib/studio-template-collections';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
@@ -96,6 +98,7 @@ const studioSections: { id: EmbedStudioSection; label: string }[] = [
 ];
 
 interface EmbedStudioViewProps {
+  accountId?: string;
   section?: EmbedStudioSection;
   onSectionChange?: (section: EmbedStudioSection) => void;
   workspace: EmbedsWorkspaceResponse | null;
@@ -554,6 +557,21 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   const [publicationHistory, setPublicationHistory] = useState(defaultPublicationHistory);
   const [scheduleRevisions, setScheduleRevisions] = useState<Record<string, string>>({});
   const { workspace, loading, error, onRefresh } = props;
+  const collectionKey = studioCollectionsKey(props.accountId, workspace?.guild.id, props.isFixture);
+  const initialCollections = useMemo(() => readStudioCollections(collectionKey), [collectionKey]);
+  const [collectionState, setCollectionState] = useState<{ key: string | null; list: StudioTemplateCollection[]; active: string } | null>(null);
+  const scopedCollections = collectionState?.key === collectionKey ? collectionState : null;
+  const collections = scopedCollections?.list ?? initialCollections;
+  const currentCollection = collections.find(row => row.id === scopedCollections?.active);
+  function chooseCollection(id: string) {
+    setCollectionState(prev => ({ key: collectionKey, list: prev?.key === collectionKey ? prev.list : collections, active: id }));
+  }
+  function saveCollections(update: (fresh: StudioTemplateCollection[]) => StudioTemplateCollection[] | null) {
+    const next = update(readStudioCollections(collectionKey));
+    if (!next || !writeStudioCollections(collectionKey, next)) return false;
+    setCollectionState(prev => ({ key: collectionKey, list: next, active: prev?.key === collectionKey ? prev.active : 'all' }));
+    return true;
+  }
   const [localSection, setLocalSection] = useState<EmbedStudioSection>(() => props.selectedTemplateId ? 'templates' : 'compose');
   const section = props.section ?? localSection;
   function changeSection(next: EmbedStudioSection) {
@@ -649,7 +667,9 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   if (!workspace) return null;
 
   const archiveTemplates = workspace.templates.filter(t => props.showArchived ? Boolean(t.archivedAt) : !t.archivedAt);
+  const selectedMembers = currentCollection ? new Set(currentCollection.templateIds) : null;
   const filteredTemplates = archiveTemplates.filter((t) => {
+    if (selectedMembers && !selectedMembers.has(t.id)) return false;
     if (libraryFilters.category !== 'all' && t.category !== libraryFilters.category) return false;
     if (libraryFilters.status !== 'all' && (t.publishedVersion > 0 ? 'published' : 'draft') !== libraryFilters.status) return false;
     if (libraryFilters.format !== 'all' && t.messageMode !== libraryFilters.format) return false;
@@ -734,6 +754,11 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       rememberDirectSend={rememberDirectSend}
       workspace={workspace}
       filteredTemplates={filteredTemplates}
+      collectionControls={section === 'templates' && collectionKey ? <StudioTemplateCollections key={collectionKey}
+        templates={workspace.templates} collections={collections} selectedId={currentCollection?.id ?? 'all'}
+        onSelect={chooseCollection} onSave={saveCollections} /> : null}
+      collectionFilterActive={Boolean(currentCollection)}
+      onClearCollectionFilter={() => chooseCollection('all')}
       libraryFilters={libraryFilters}
       onLibraryFiltersChange={setLibraryFilters}
       onUseSavedInCompose={(template) => {
@@ -778,6 +803,9 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
 function EmbedStudioBody({
   workspace,
   filteredTemplates,
+  collectionControls,
+  collectionFilterActive,
+  onClearCollectionFilter,
   libraryFilters,
   onLibraryFiltersChange,
   onUseSavedInCompose,
@@ -829,6 +857,9 @@ function EmbedStudioBody({
 }: EmbedStudioViewProps & {
   workspace: EmbedsWorkspaceResponse;
   filteredTemplates: EmbedTemplateRecord[];
+  collectionControls: React.ReactNode;
+  collectionFilterActive: boolean;
+  onClearCollectionFilter: () => void;
   libraryFilters: LibraryFilters;
   onLibraryFiltersChange: (filters: LibraryFilters) => void;
   onUseSavedInCompose: (template: EmbedTemplateRecord) => void;
@@ -1721,6 +1752,7 @@ function EmbedStudioBody({
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
+          {collectionControls}
           <div role="group" aria-label="Template filters" className="grid gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center">
             <Select value={libraryFilters.category} onValueChange={(category: LibraryFilters['category']) => onLibraryFiltersChange({ ...libraryFilters, category })}>
               <SelectTrigger aria-label="Filter templates by category"><SelectValue /></SelectTrigger>
@@ -1740,8 +1772,8 @@ function EmbedStudioBody({
               <SelectTrigger aria-label="Sort templates"><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="newest">Recently updated</SelectItem><SelectItem value="name">Name A to Z</SelectItem><SelectItem value="oldest">Oldest updated</SelectItem></SelectContent>
             </Select>
-            {(searchQuery || showArchived || Object.entries(defaultLibraryFilters).some(([key, value]) => libraryFilters[key as keyof LibraryFilters] !== value)) &&
-              <Button variant="ghost" size="sm" onClick={() => { onSearchChange(''); onShowArchivedChange(false); onLibraryFiltersChange(defaultLibraryFilters); }}>Clear filters</Button>}
+            {(collectionFilterActive || searchQuery || showArchived || Object.entries(defaultLibraryFilters).some(([key, value]) => libraryFilters[key as keyof LibraryFilters] !== value)) &&
+              <Button variant="ghost" size="sm" onClick={() => { onSearchChange(''); onShowArchivedChange(false); onLibraryFiltersChange(defaultLibraryFilters); onClearCollectionFilter(); }}>Clear filters</Button>}
           </div>
           {activeTemplate && !filteredTemplates.some(item => item.id === activeTemplate.id) &&
             <p className="text-xs text-muted-foreground">Still editing {activeTemplate.name}. The open template is outside these filters.</p>}
