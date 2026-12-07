@@ -5,6 +5,7 @@ import {
   type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorSection,
 } from '../../shared/creator-hub';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
+import type { EmbedPublicationRecord } from '../../shared/types';
 import { EmbedPreview } from '@/components/EmbedPreview';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -64,6 +65,9 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   const [status, setStatus] = useState('');
   const [copiedTemplateId, setCopiedTemplateId] = useState<string | null>(null);
   const [previewWidth, setPreviewWidth] = useState<'desktop' | 'mobile'>('desktop');
+  const [channelId, setChannelId] = useState('');
+  const [showPublish, setShowPublish] = useState(false);
+  const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const base = `/api/guilds/${encodeURIComponent(guildId)}`;
 
   useEffect(() => {
@@ -95,6 +99,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
 
   function draftChange(update: (current: CreatorHub) => CreatorHub) {
     setStatus('');
+    setReceiptUrl(null);
     setCopiedTemplateId(null);
     setHub((current) => current ? update(current) : current);
   }
@@ -106,6 +111,39 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   }
 
   const dirty = JSON.stringify(hub) !== JSON.stringify(saved);
+  const canPublish = !isFixture && !!csrfToken && version > 0 && !!preview?.valid && !dirty;
+
+  async function publish() {
+    const destination = channelId.trim();
+    if (!hub || !canPublish || busy || !/^\d{17,20}$/.test(destination)) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    setReceiptUrl(null);
+    try {
+      const response = await fetch(`${base}/embeds/publish`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
+        body: JSON.stringify({
+          draft: createCreatorHubDraft(validateCreatorHub(hub)),
+          messageMode: 'components_v2',
+          channelId: destination,
+          senderMode: 'bot',
+          idempotencyKey: `creator_hub_v${version}_${destination}`,
+        }),
+      });
+      if (!response.ok) throw await parseError(response);
+      const result = await response.json() as { publication: EmbedPublicationRecord; deduplicated: boolean };
+      const messageId = result.publication.discordMessageId;
+      if (messageId && /^\d{17,20}$/.test(messageId)) {
+        setReceiptUrl(`https://discord.com/channels/${guildId}/${destination}/${messageId}`);
+      }
+      setStatus(result.deduplicated ? 'This saved version was already sent to that channel.' : 'Creator Hub sent to Discord.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
   async function mutate(copy: boolean) {
     if (!hub || (!csrfToken && !isFixture) || busy) return;
     setBusy(true);
@@ -209,7 +247,16 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
           <Button disabled={!dirty || (!csrfToken && !isFixture)} onClick={() => void mutate(false)}>Save</Button>
           <Button variant="secondary" disabled={isFixture || dirty || !preview?.valid || !!copiedTemplateId || !csrfToken} onClick={() => void mutate(true)}>Copy to Embed Studio</Button>
           {copiedTemplateId && <Button variant="link" asChild><a href={buildDashboardPath({ guildId, tab: 'embeds', templateId: copiedTemplateId })}>Open Embed Studio</a></Button>}
+          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => setShowPublish((open) => !open)}>Publish to Discord</Button>}
         </div>
+        {showPublish && <div className="space-y-3 rounded-lg border bg-card p-4">
+          <p className="text-sm text-muted-foreground">{canPublish ? 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>
+          <Field label="Discord text channel ID" value={channelId} max={20} onChange={(next) => { setChannelId(next); setReceiptUrl(null); }} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button disabled={!canPublish || !/^\d{17,20}$/.test(channelId.trim()) || !!receiptUrl} onClick={() => void publish()}>Send new message</Button>
+            {receiptUrl && <Button variant="link" asChild><a href={receiptUrl} target="_blank" rel="noreferrer">Open Discord message</a></Button>}
+          </div>
+        </div>}
       </fieldset>
     </div>}
   </section>;

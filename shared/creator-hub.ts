@@ -45,7 +45,9 @@ function record(value: unknown): Record<string, unknown> {
 }
 
 function line(value: unknown, max: number, label: string, required = true): string {
-  if (typeof value !== 'string' || value.length > max || /[\r\n\x00-\x1f\x7f]/.test(value) || (required && !value.trim())) {
+  if (typeof value !== 'string' || value.length > max ||
+      [...value].some((character) => character.charCodeAt(0) < 32 || character.charCodeAt(0) === 127) ||
+      (required && !value.trim())) {
     throw new Error(`${label} must be ${required ? '1 to' : 'at most'} ${max} characters on one line.`);
   }
   return value.trim();
@@ -56,7 +58,7 @@ function safeLink(value: unknown, label: string, required = true): string {
   if (!raw) return '';
   try {
     const url = new URL(raw);
-    if (url.protocol === 'https:' && !url.username && !url.password &&
+    if (url.protocol === 'https:' && url.href.length <= 500 && !url.username && !url.password &&
         !/\/api\/(?:v\d+\/)?webhooks(?:\/|$)/i.test(url.pathname)) return url.href;
   } catch { /* use field-specific validation below */ }
   throw new Error(`${label} needs a public HTTPS link without credentials.`);
@@ -72,13 +74,15 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
     const section = record(rawSection);
     const label = `Account ${index + 1}`;
     const accent = line(section.accent, 7, `${label} color`);
+    const handle = line(section.handle, 61, `${label} handle`).replace(/^@+/, '').trim();
     if (!/^#[\da-f]{6}$/i.test(accent)) throw new Error(`${label} needs a six-digit color.`);
+    if (!handle || handle.length > 60 || /\s/.test(handle)) throw new Error(`${label} needs a handle of up to 60 characters without spaces.`);
     if (!Array.isArray(section.cards) || section.cards.length > MAX_CREATOR_CARDS) {
       throw new Error(`${label} can show at most ${MAX_CREATOR_CARDS} posts.`);
     }
     return {
       platform: line(section.platform, 28, `${label} platform`),
-      handle: '@' + line(section.handle, 60, `${label} handle`).replace(/^@+/, '').trim(),
+      handle: '@' + handle,
       profileUrl: safeLink(section.profileUrl, `${label} profile`, false),
       accent,
       subtitle: line(section.subtitle, 120, `${label} subtitle`, false),
@@ -94,7 +98,6 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
       }),
     };
   });
-  if (sections.some((section) => section.handle === '@')) throw new Error('Each account needs a handle.');
   return { title, sections };
 }
 
