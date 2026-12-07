@@ -468,6 +468,9 @@ export function sanitizeAppReturnPath(raw: string | null | undefined): string {
     return '/';
   }
 
+  if (/^\/perks\/\d{17,20}\/[a-f0-9]{32}$/.test(parsedUrl.pathname)) {
+    return parsedUrl.pathname;
+  }
   const route = parseDashboardUrl(parsedUrl.pathname, parsedUrl.search);
   if (route.kind === 'server' && route.guildId) {
     return buildDashboardPath({
