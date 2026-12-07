@@ -425,7 +425,15 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     if (props.onSectionChange) props.onSectionChange(next);
     else setLocalSection(next);
   }
-  const directSendKeys = useRef(new Map<string, string>());
+  const [directSendKeys, setDirectSendKeys] = useState<ReadonlyMap<string, string>>(() => new Map());
+  function rememberDirectSend(scope: string, key: string | null) {
+    setDirectSendKeys(current => {
+      const next = new Map(current);
+      if (key === null) next.delete(scope);
+      else next.set(scope, key);
+      return next;
+    });
+  }
   const [discardDraft, setDiscardDraft] = useState<StudioUnsavedDraft | null>(null);
   const discardDraftTrigger = useRef<HTMLButtonElement>(null);
   const draftTrayHeading = useRef<HTMLDivElement>(null);
@@ -540,7 +548,25 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     });
   }
 
-  return <>
+  return <div className="space-y-4">
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div className="space-y-1">
+        <h1 className="text-[28px] leading-[1.2] font-semibold text-foreground sm:text-[32px]">Embed Studio</h1>
+        {props.isFixture && <p className="text-sm text-muted-foreground">Fixture mode. No Discord messages are sent.</p>}
+      </div>
+      <Button variant="outline" size="sm" onClick={onRefresh}>
+        <RefreshCw className="size-3.5" aria-hidden="true" />
+        Refresh
+      </Button>
+    </div>
+    <nav aria-label="Embed Studio sections" className="flex flex-wrap gap-1 border-b border-border pb-2">
+        {studioSections.map(({ id, label }) => (
+          <Button key={id} type="button" size="sm" variant={section === id ? 'secondary' : 'ghost'}
+            aria-current={section === id ? 'page' : undefined} onClick={() => changeSection(id)}>
+            {label}
+          </Button>
+        ))}
+    </nav>
     <EmbedStudioBody
       key={`${scope}:${version}`}
       unsavedDrafts={unsavedDrafts}
@@ -559,7 +585,8 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       {...props}
       section={section}
       onSectionChange={changeSection}
-      directSendKeys={directSendKeys.current}
+      directSendKeys={directSendKeys}
+      rememberDirectSend={rememberDirectSend}
       workspace={workspace}
       filteredTemplates={filteredTemplates}
       activeTemplate={activeTemplate}
@@ -582,7 +609,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
-  </>;
+  </div>;
 }
 
 function EmbedStudioBody({
@@ -592,6 +619,7 @@ function EmbedStudioBody({
   section,
   onSectionChange,
   directSendKeys,
+  rememberDirectSend,
   unsavedDrafts,
   draftTrayHeading,
   onDiscardDraft,
@@ -616,7 +644,6 @@ function EmbedStudioBody({
   onSearchChange,
   onShowArchivedChange,
   onPreviewWidthChange,
-  onRefresh,
   onCreateTemplate,
   onUpdateTemplate,
   onPublishRevision,
@@ -639,7 +666,8 @@ function EmbedStudioBody({
   activeTemplate: EmbedTemplateRecord | null;
   section: EmbedStudioSection;
   onSectionChange: (section: EmbedStudioSection) => void;
-  directSendKeys: Map<string, string>;
+  directSendKeys: ReadonlyMap<string, string>;
+  rememberDirectSend: (scope: string, key: string | null) => void;
   unsavedDrafts: StudioUnsavedDraft[];
   draftTrayHeading: React.RefObject<HTMLDivElement | null>;
   onDiscardDraft: (draft: StudioUnsavedDraft, trigger: HTMLButtonElement) => void;
@@ -1042,17 +1070,17 @@ function EmbedStudioBody({
     const keyScope = direct ? attemptScope(review, isTest) : '';
     if (direct) {
       input.idempotencyKey = directSendKeys.get(keyScope) ?? crypto.randomUUID();
-      directSendKeys.set(keyScope, input.idempotencyKey);
+      rememberDirectSend(keyScope, input.idempotencyKey);
     }
     try {
       const result = await onPublishToDiscord(input);
       if (!result.ok) {
         if (direct && (result.publicationStatus === 'failed' || result.publicationStatus === 'blocked_permissions')) {
-          directSendKeys.delete(keyScope);
+          rememberDirectSend(keyScope, null);
         }
         setSendFeedback({ isTest, target: review.destination, version: review.version, code: result.code, error: result.error });
       } else {
-        if (direct) directSendKeys.delete(keyScope);
+        if (direct) rememberDirectSend(keyScope, null);
         setSendSuccess({ message: isFixture ? 'Fixture send recorded.' : 'Discord send recorded.', next: 'sent' });
       }
     } catch {
@@ -1446,40 +1474,16 @@ function EmbedStudioBody({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="text-[28px] leading-[1.2] font-semibold text-foreground sm:text-[32px]">
-            Embed Studio
-          </h1>
-          {isFixture && <p className="text-sm text-muted-foreground">Fixture mode. No Discord messages are sent.</p>}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {section === 'templates' && <>
-          <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-            <FileImport className="size-3.5" aria-hidden="true" />
-            <span>Import JSON</span>
-          </Button>
-          <Button size="sm" onClick={() => setNewTplOpen(true)}>
-            <Plus className="size-3.5" aria-hidden="true" />
-            <span>New template</span>
-          </Button>
-          </>}
-          <Button variant="outline" size="sm" onClick={onRefresh}>
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-            <span>Refresh</span>
-          </Button>
-        </div>
-      </div>
-
-      <nav aria-label="Embed Studio sections" className="flex flex-wrap gap-1 border-b border-border pb-2">
-        {studioSections.map(({ id, label }) => (
-          <Button key={id} type="button" size="sm" variant={section === id ? 'secondary' : 'ghost'}
-            aria-current={section === id ? 'page' : undefined} onClick={() => onSectionChange(id)}>
-            {label}
-          </Button>
-        ))}
-      </nav>
+      {section === 'templates' && <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+          <FileImport className="size-3.5" aria-hidden="true" />
+          Import JSON
+        </Button>
+        <Button size="sm" onClick={() => setNewTplOpen(true)}>
+          <Plus className="size-3.5" aria-hidden="true" />
+          New template
+        </Button>
+      </div>}
 
       {showDestination && botHasAdministrator === false ? (
         <Alert className="border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] text-[var(--status-warning-fg)]">
@@ -2631,7 +2635,7 @@ function EmbedStudioBody({
             </Card>
           </div>}
 
-          {showDestination && <div className={scheduling ? 'min-w-0 xl:col-start-8 xl:col-span-5' : 'min-w-0 space-y-6 xl:col-span-5'}>
+          {showDestination && <div className={scheduling ? 'min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1' : 'min-w-0 space-y-6 xl:col-span-5'}>
             {(composing || editingTemplate) && <Card>
               <CardContent className="pt-6">
                 <EmbedPreview
@@ -3562,7 +3566,7 @@ function EmbedStudioBody({
             </dl>
             {sendingLive ? <p ref={livePendingNotice} role="status" tabIndex={-1} className="text-sm text-muted-foreground">Sending to Discord.</p>
               : liveReviewChanged && <p role="alert" className="text-sm text-destructive">
-                Send details changed. Close this review and check the current message and destination.
+                {composing ? 'Send details changed. Close this review and check the current message and destination.' : 'Send details changed. Close this review and check the current destination and revision.'}
               </p>}
           </>}
           <AlertDialogFooter>
