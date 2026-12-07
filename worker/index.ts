@@ -1,3 +1,7 @@
+import { handleCreatorHub } from './routes/creator-hub';
+import { handleNetworkConsole } from './routes/network-console';
+import { handleRolePanels } from './routes/role-panels';
+import { handleBrandKits } from './routes/brand-kits';
 import { runJoinRoleReadback } from './lib/role-delivery-readback';
 import { runStatsCounterRefresh } from './lib/stats-counter-refresh';
 import { runReactionRoleTick } from './lib/reaction-role-tick';
@@ -141,6 +145,15 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         });
       }
 
+      const creatorHub = /^\/api\/guilds\/([^/]+)\/creator-hub$/.exec(pathname);
+      if (creatorHub) return handleCreatorHub(request, env, creatorHub[1], fetcher);
+      const networks = /^\/api\/guilds\/([^/]+)\/network$/.exec(pathname);
+      if (networks) return handleNetworkConsole(request, env, networks[1], fetcher);
+      const rolePanels = /^\/api\/guilds\/([^/]+)\/community\/role-panels$/.exec(pathname);
+      if (rolePanels) return handleRolePanels(request, env, rolePanels[1], fetcher);
+      const brandKits = /^\/api\/guilds\/([^/]+)\/brand-kits$/.exec(pathname);
+      if (brandKits) return handleBrandKits(request, env, brandKits[1], fetcher);
+
       const announcements = /^\/api\/guilds\/([^/]+)\/announcements$/.exec(pathname);
       if (announcements && ['GET', 'POST', 'PATCH'].includes(request.method)) {
         return handleAnnouncements(request, env, announcements[1], fetcher);
@@ -170,6 +183,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         return handleDiscordInteraction(request, env, {
           fetcher,
           nowMs: deps.nowMs,
+          context: ctx,
         });
       }
 

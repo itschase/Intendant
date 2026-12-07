@@ -492,8 +492,8 @@ describe('Intendant UI flows and state isolation', () => {
     openGuild();
     render(<FixtureAppRoot />);
     await screen.findByRole('heading', { name: 'Alder Community' });
-    fireEvent.click(screen.getByRole('button', { name: 'Server issues (1)' }));
-    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Server diagnostics (1)' }));
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
     expect(screen.getByText('Suggested fix')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
 
@@ -1388,7 +1388,7 @@ describe('Intendant UI flows and state isolation', () => {
       '/app/servers/200000000000000002/issues?severity=error',
     );
     render(<FixtureAppRoot />);
-    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
     expect(screen.getAllByText(/Birch Workshop/).length).toBeGreaterThan(0);
     expect(window.location.pathname).toBe('/app/servers/200000000000000002/issues');
 
@@ -1400,7 +1400,7 @@ describe('Intendant UI flows and state isolation', () => {
 
     window.history.replaceState({}, '', '/app/servers/200000000000000002/issues');
     fireEvent(window, new PopStateEvent('popstate'));
-    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
 
     // 3. Unknown route shows NotFoundRouteState and recovers cleanly
     window.history.replaceState({}, '', '/app/servers/nonexistent/route');
@@ -1418,7 +1418,7 @@ describe('Intendant UI flows and state isolation', () => {
     // Issues acknowledge & reopen
     const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Issues$/i }));
-    expect(await screen.findByRole('heading', { name: 'Issues' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Acknowledge$/i }));
     expect(await screen.findByRole('button', { name: /^Reopen$/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Reopen$/i }));

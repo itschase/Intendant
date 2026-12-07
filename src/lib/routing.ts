@@ -21,6 +21,10 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'stats',
   'statistics-channels',
   'social',
+  'creator-hub',
+  'networks',
+  'role-panels',
+  'brand-kits',
 ] as const;
 
 export type IssueStatusFilter = 'all' | IssueLifecycleStatus;
@@ -47,6 +51,7 @@ export interface RouteQueryState {
   target?: string;
   page?: number;
   preview?: 'desktop' | 'mobile';
+  studio?: 'compose' | 'templates' | 'scheduled' | 'sent';
   archived?: boolean;
   provider?: SocialProviderId;
 }
@@ -179,6 +184,8 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
   } else if (tab === 'embeds') {
     const q = sanitizeSearchQuery(params.get('q'));
     const archived = params.get('archived');
+    const studio = params.get('studio');
+    if (studio === 'compose' || studio === 'templates' || studio === 'scheduled' || studio === 'sent') query.studio = studio;
     const preview = params.get('preview');
     if (q) query.q = q;
     if (archived === '1' || archived === 'true') query.archived = true;
@@ -424,6 +431,7 @@ export function buildDashboardPath(input: {
       if (q.preview === 'mobile') params.set('preview', 'mobile');
     } else if (input.tab === 'embeds') {
       if (q.archived) params.set('archived', '1');
+      if (q.studio) params.set('studio', q.studio);
       if (q.preview === 'mobile') params.set('preview', 'mobile');
     } else if (input.tab === 'social') {
       if (q.provider && VALID_SOCIAL_PROVIDERS.has(q.provider)) params.set('provider', q.provider);

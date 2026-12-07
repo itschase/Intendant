@@ -96,7 +96,11 @@ const SECTION_LABELS: Record<NavTab, string> = {
   overview: 'Overview',
   setup: 'Setup',
   roles: 'Roles & Permissions',
-  issues: 'Issues',
+  issues: 'Diagnostics',
+  'creator-hub': 'Creator Hub',
+  'networks': 'Networks',
+  'role-panels': 'Role Panels',
+  'brand-kits': 'Brand Kits',
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
@@ -143,6 +147,10 @@ const RolesPermissionsView = lazyDashboardRoute('Roles & Permissions', async () 
 const SetupView = lazyDashboardRoute('Setup', async () =>
   (await import('@/components/SetupView')).SetupView);
 
+const CreatorHubView = lazyDashboardRoute('Creator Hub', async () => (await import('@/components/CreatorHubView')).CreatorHubView);
+const NetworkConsoleView = lazyDashboardRoute('Networks', async () => (await import('@/components/NetworkConsoleView')).default);
+const RolePanelsView = lazyDashboardRoute('Role Panels', async () => (await import('@/components/RolePanelsView')).RolePanelsView);
+const BrandKitsView = lazyDashboardRoute('Brand Kits', async () => (await import('@/components/BrandKitsView')).BrandKitsView);
 const IssuesView = lazy(() => import('@/components/IssuesView'));
 const EmbedStudioView = lazy(() => import('@/components/EmbedStudioView').then(module => ({ default: module.EmbedStudioView })));
 const SocialAlertsView = lazy(() => import('@/components/SocialAlertsView').then(module => ({ default: module.SocialAlertsView })));
@@ -1787,6 +1795,22 @@ export default function App({
       );
     }
 
+    if (activeTab === 'creator-hub') {
+      return <CreatorHubView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+    }
+
+    if (activeTab === 'networks') {
+      return <NetworkConsoleView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+    }
+
+    if (activeTab === 'role-panels') {
+      return <RolePanelsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+    }
+
+    if (activeTab === 'brand-kits') {
+      return <BrandKitsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+    }
+
     if (activeTab === 'roles') {
       const activeRolesData =
         rolesData && rolesData.guild.id === selectedGuildId ? rolesData : null;
@@ -2007,6 +2031,8 @@ export default function App({
         <EmbedStudioView
           key={selectedGuildId}
           workspace={activeEmbeds}
+          section={routeQuery.studio ?? (selectedTemplateId ? 'templates' : 'compose')}
+          onSectionChange={(studio) => updateRouteQuery({ studio })}
           onUnsavedDraftsChange={reportStudioDrafts}
           loading={loadingEmbeds}
           error={embedsError}
@@ -2863,8 +2889,8 @@ export default function App({
                         className="relative"
                         aria-label={
                           currentIssueCount
-                            ? `Server issues (${currentIssueCount})`
-                            : 'Server issues'
+                            ? `Server diagnostics (${currentIssueCount})`
+                            : 'Server diagnostics'
                         }
                         onClick={event => requestStudioNavigation({kind:'tab',tab:'issues'},event.currentTarget)}
                       >
@@ -2879,7 +2905,7 @@ export default function App({
                         )}
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>Server issues</TooltipContent>
+                    <TooltipContent>Server diagnostics</TooltipContent>
                   </Tooltip>
                 )}
                 {themeToggleButton}
