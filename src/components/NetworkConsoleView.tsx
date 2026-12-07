@@ -157,6 +157,7 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
         })}
       </section>
       {!fixture && activeLinks.length > 0 && <NetworkRoleSync guildId={guildId} csrfToken={csrfToken}
+        serverNames={Object.fromEntries(managedGuilds.map(server => [server.id, server.name]))}
         key={activeLinks.map((link) => link.ownerGuildId + ':' + link.peerGuildId).join(',')} links={activeLinks} />}
       {workspace.directories.length > 0 && <section className="space-y-3">
         <h2 className="font-semibold">Network directories</h2>
