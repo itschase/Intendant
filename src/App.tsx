@@ -2178,11 +2178,11 @@ export default function App({
                       ? 'Test message sent to Discord'
                       : 'Published message to Discord',
                 );
-                void loadGuildDetail(selectedGuildId, { preserveScopedBuffers: true });
+                if (!input.draft) void loadGuildDetail(selectedGuildId, { preserveScopedBuffers: true });
               } else if (res.error) {
                 toast.error(res.error);
               }
-              return { ok: res.ok, error: res.error, code: res.code };
+              return { ok: res.ok, error: res.error, code: res.code, publicationStatus: res.publication?.status };
             } catch (err) {
               if (!handleGuildAuthError(err)) {
                 const msg = err instanceof Error ? err.message : 'Publish failed.';

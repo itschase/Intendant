@@ -496,6 +496,12 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
     expect(screen.getByText('Suggested fix')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
+    const checkArea = screen.getByRole('group', { name: 'Filter by check area' });
+    fireEvent.click(within(checkArea).getByRole('button', { name: 'Installation' }));
+    expect(screen.queryByRole('heading', { name: /Move Intendant to the top/i })).not.toBeInTheDocument();
+    fireEvent.click(within(checkArea).getByRole('button', { name: 'Permissions' }));
+    expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
+    fireEvent.click(within(checkArea).getByRole('button', { name: 'All checks' }));
 
     fireEvent.click(screen.getByLabelText('Server'));
     fireEvent.click(await screen.findByRole('option', { name: /Birch Workshop/i }));
