@@ -20,4 +20,4 @@ npm test -- tests/banner-webp-lossless.test.ts tests/banner-raster-quality.test.
 - While a new design is rendering, the editor labels the displayed canvas as simulated instead of showing a stale exact preview. Report whether a problem is in the generated file itself or only in the displayed preview at a particular zoom.
 - Measure compositor and encoder timings separately under the same input and environment if performance is suspected. This matrix does not estimate Cloudflare CPU, Discord recompression, or unsupported script shaping.
 
-[Banner Studio guide](announcement-banner-studio.md) · [Operator release record](operator-release-waves.md)
+[Banner Studio guide](announcement-banner-studio.md) · [Operator release record](archive/releases/operator-release-waves.md)

@@ -1,6 +1,6 @@
 # Intendant community customization audit
 
-Release assessment. This is not a parity or production sign-off. See [verified work and remaining gates](community-release-gates.md).
+Release assessment. This is not a parity or production sign-off. See [verified work and remaining gates](../../community-release-gates.md).
 
 | Workspace | Available on the continuation branch | Remaining product or platform constraint |
 | --- | --- | --- |

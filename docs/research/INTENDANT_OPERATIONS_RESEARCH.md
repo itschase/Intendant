@@ -2,7 +2,7 @@
 
 Research snapshot for December 4, 2026. All numerical targets below are proposals for owner approval and measurement. Account entitlements, costs, Discord approvals, implementation and recovery remain unverified.
 
-This plan follows the [roadmap](./PROJECT_ROADMAP.md) and [foundation research](./RESEARCH_AND_PLAN.md). It uses the [Message Studio delivery contract](./EMBED_SYSTEM_RESEARCH_AND_PLAN.md), [notification replay policies](./PLATFORM_NOTIFICATIONS_PLAN.md), [multi-server authorization and cancellation model](./MULTI_SERVER_ADMINISTRATION_PLAN.md), and [Spotlight publication model](./CREATOR_SPOTLIGHT_PLAN.md).
+This plan follows the [roadmap](PROJECT_ROADMAP.md) and [foundation research](RESEARCH_AND_PLAN.md). It uses the [Message Studio delivery contract](EMBED_SYSTEM_RESEARCH_AND_PLAN.md), [notification replay policies](PLATFORM_NOTIFICATIONS_PLAN.md), [multi-server authorization and cancellation model](MULTI_SERVER_ADMINISTRATION_PLAN.md), and [Spotlight publication model](CREATOR_SPOTLIGHT_PLAN.md).
 
 ## 1. Cloudflare foundation and release order
 

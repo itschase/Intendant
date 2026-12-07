@@ -4,7 +4,7 @@
 
 | Lane | Owns |
 | --- | --- |
-| `announcements` | Announcement rules, editor, personalized artwork, and announcement delivery workflows. |
+| `announcements` | Announcement settings, editor, personalized artwork, and announcement delivery workflows. |
 | `embed-studio` | Standalone Embed Studio editing, templates, preview, and publishing. |
 | `codex/<module>` | A distinct product module when implementation starts, for example `codex/auto-roles` or `codex/ticket-intake`. Check existing local and remote refs before choosing the name. |
 
@@ -20,7 +20,7 @@ Keep Announcements and Embed Studio on their named branches as separate ongoing 
 
 Start release integration from the current `origin/main` in a separate worktree. Integrate only the reviewed changes intended for that release, using ordinary pull requests into `main`; a verified lane may be reviewed directly into `main` if its whole diff is in scope. Recheck the combined diff, tests, build, migration compatibility and applicable release gates before promotion. Do not merge unrelated or unfinished changes merely because they share a lane. Record the resulting commit, deployment status and production smoke separately. Keep the feature branches for their next cycle.
 
-`main` is the only production deployment source. Feature and integration branches are not staging or production and must not deploy the Worker or change production configuration. See [Production setup](../README.md#production-setup) for the existing release path.
+`main` is the only production deployment source. Feature and integration branches are not staging or production and must not deploy the Worker or change production configuration. See [the production runbook](development.md#production-release) for the existing release path.
 
 ## Historical review refs
 

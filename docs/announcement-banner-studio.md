@@ -15,7 +15,7 @@ The signed-in Koya guild dashboard was used to inspect and capture all event cho
 - Use the banner’s automatic placement, attach it after a message, embed it inside a Classic message, or place it directly in a Classic image or V2 gallery with the generated-banner option. Where the banner is referenced explicitly, there is no duplicate generated attachment display.
 - Ban announcements require a private Discord destination explicitly hidden from @everyone. Mention notifications remain off. Sending requires the destination and the bot's permissions to still be valid when the event is processed.
 
-Before saving an enabled announcement, check its destination and content in **Rule draft preflight**. Actual delivery readiness is separate: use **Next steps** for receiver, Gateway, intake, or dispatcher guidance. See [announcement repair](operator-operations.md#check-a-draft-before-enabling-delivery).
+Check the destination and preview before saving an enabled announcement. Use the [announcement delivery runbook](announcement-delivery.md) for receiver, intake, and delivery status.
 
 ## Editing the banner
 

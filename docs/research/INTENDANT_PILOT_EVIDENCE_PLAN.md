@@ -2,7 +2,7 @@
 
 Research brief · December 4, 2026 · Proposed protocol. Platform behavior below comes from public documentation. The Intendant walkthroughs have not been run.
 
-**What an owner should be able to tell.** Intendant names the server and intended action before anything changes, explains who can act and why a check failed, and distinguishes a confirmed result from an uncertain one. A guild owner can pause their own work without interrupting another guild. Operations can show that a backup can be read and restored safely. This brief turns the [Intendant proposal](./INTENDANT_PROPOSAL.md), [operations gates](./INTENDANT_OPERATIONS_RESEARCH.md), [administrative pilot](./INTENDANT_ADMIN_PILOT.md) and [automation research](./INTENDANT_AUTOMATION_RESEARCH.md) into a rehearsal.
+**What an owner should be able to tell.** Intendant names the server and intended action before anything changes, explains who can act and why a check failed, and distinguishes a confirmed result from an uncertain one. A guild owner can pause their own work without interrupting another guild. Operations can show that a backup can be read and restored safely. This brief turns the [Intendant proposal](INTENDANT_PROPOSAL.md), [operations gates](INTENDANT_OPERATIONS_RESEARCH.md), [administrative pilot](INTENDANT_ADMIN_PILOT.md) and [automation research](INTENDANT_AUTOMATION_RESEARCH.md) into a rehearsal.
 
 ## Prepare two independent test servers
 

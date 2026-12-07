@@ -1,3 +1,6 @@
+# Gateway implementation and fixture evidence
+
+Start with the [announcement delivery runbook](announcement-delivery.md) for current production status and activation. The managed-receiver examples below are historical and do not authorize another Cloudflare listener.
 
 ### Reaction Roles pilot gate
 
@@ -9,16 +12,6 @@ References: [Gateway reaction events](https://docs.discord.com/developers/events
 
 Saved counters may be scheduled separately from private stats collection or Gateway intake. The existing minute tick does not rename them unless COMMUNITY_COUNTER_REFRESH_ENABLED=true and the owner has saved an interval. Confirm the first name manually and use dedicated public voice channels. The scheduler revalidates owner and channel, does nothing for unchanged counts, and pauses instead of overwriting an outside name change. A definite 429 uses the shared Discord backoff; an unconfirmed write needs manual reconciliation.
 
-
-### Production: the Cloudflare-hosted receiver is retired
-
-Production retains the old SQLite Durable Object only to clear legacy alarms. It does not connect to Discord or schedule announcement polling. Announcement delivery remains off until an approved external Gateway companion is live and verified. An outbound connection cannot hibernate on Cloudflare, so putting one back would repeat the shared duration-quota failure. See the [Cloudflare usage release gate](cloudflare-usage-release-gate.md).
-
-Use one external receiver with durable event checkpoints, bounded reconnects, and explicitly managed guilds. Prove immediate Welcome, Boost, and Ban dispatch and a bounded Goodbye correlation and recovery path on the approved test server before enabling live delivery. A heartbeat proves connection, not a delivered message; verify the saved Discord message receipt.
-
-### Reading the workspace status
-
-Keep the receiver, intake, dispatcher, and saved announcement settings distinct. Managed receiver health reflects the connection check for the configured guild. External intake credentials only prove that the endpoint is configured; the owner workspace cannot confirm an external listener is connected. A configured receiver cannot dispatch for a guild outside the deployment scope. The preview and save actions do not post to Discord. An attempted send, including one with an unconfirmed outcome, is not a delivery receipt: use the recorded Discord message ID as the confirmation signal.
 
 ## Historical managed-receiver fixtures: staggered departures
 

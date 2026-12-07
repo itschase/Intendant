@@ -18,7 +18,7 @@ The filter does not carry out moderation, change provider authorization, permiss
 
 ## Live: role observations, audit, and delivery
 
-Use the [operator guide](operator-operations.md) for exact navigation and fixture reproduction. This batch ties three existing reads into an operator workflow without adding provider requests to filters, changing authorization, or writing to Discord.
+Use the [operator guide](../../operator-operations.md) for exact navigation and fixture reproduction. This batch ties three existing reads into an operator workflow without adding provider requests to filters, changing authorization, or writing to Discord.
 
 - Roles: name current, checking, last-known and unavailable observations; retain read-only same-server roles only when current human authority is known on a bot-side failure. Discard mismatched results and pause role editing when the observation is stale.
 - Audit: classify role and channel permission events using the existing Discord native audit response; keep search and filters local to the selected server.
@@ -31,13 +31,13 @@ Use the [operator guide](operator-operations.md) for exact navigation and fixtur
 **Verification:** 287 tests, lint, typecheck, and the production build passed. The browser fixture displayed Draft off and opened, claimed, closed, and reopened a synthetic ticket. The production build was checked to exclude ticket UI labels. Production deployment is tracked separately by this commit and its Cloudflare check.
 
 - Announcement repair: guide an operator from Announcements delivery readiness or a draft preflight warning to the right next step. Distinguish receiver, per-server intake, dispatcher and Gateway conditions. When the bot is known to be absent, open Setup for that server separately without losing the draft. Navigating does not retry or send a post, change settings, or add a provider read.
-- Ticket intake: the [example ticket workflow](ticket-intake-fixture.md) exercises open, claim, close, and reopen in synthetic fixture data only. Keep it out of the live dashboard and do not add ticket storage, transport, or Discord actions.
+- Ticket intake: the [example ticket workflow](../../ticket-intake-fixture.md) exercises open, claim, close, and reopen in synthetic fixture data only. Keep it out of the live dashboard and do not add ticket storage, transport, or Discord actions.
 
 ## Banner quality and permission-scope handoff
 
 **Verification:** All 295 tests passed, lint and typecheck completed, and the production build succeeded. The browser fixture confirmed no Fit upscaling at desktop width or page overflow on mobile; exact-output tests independently verify native dimensions and lossless bytes.
 
-Use [banner quality checks](banner-quality-checks.md) for exact-size reproduction and the codec/raster distinction. The editor labels the current exact WebP separately from its editable preview and does not show an older exact image as the current draft. Fit avoids enlarging a smaller banner, while 1:1 uses one CSS pixel per image pixel. Missing typography spaces stay blank instead of falling back to visible punctuation.
+Use [banner quality checks](../../banner-quality-checks.md) for exact-size reproduction and the codec/raster distinction. The editor labels the current exact WebP separately from its editable preview and does not show an older exact image as the current draft. Fit avoids enlarging a smaller banner, while 1:1 uses one CSS pixel per image pixel. Missing typography spaces stay blank instead of falling back to visible punctuation.
 
 Setup now distinguishes the server-wide permission check from channel overrides and links eligible operators to Roles & Permissions for the same server. This is read-only guidance, not proof the bot can post to a particular channel. Neither improvement changes guild activation, saved draft settings, or Discord permissions.
 ## First operator slice
@@ -51,9 +51,9 @@ Use fixture accounts or mocked Discord for write flow tests. Compare the build o
 
 ## Follow-on slices
 
-1. Staff review (fixture-only): [fixture-only Case preview and production decision gates](staff-case-visibility.md). Open a synthetic preview from an existing moderation audit row. No live case interface, transport, case storage, private notes, or Discord actions. All 269 tests, lint, typecheck and the production build passed. Brave verified the synthetic reference, keyboard open and close, and return focus. The production bundle was checked for absence of the example-case control and dialog labels; no real case data or Discord actions were used.
+1. Staff review (fixture-only): [fixture-only Case preview and production decision gates](../../staff-case-visibility.md). Open a synthetic preview from an existing moderation audit row. No live case interface, transport, case storage, private notes, or Discord actions. All 269 tests, lint, typecheck and the production build passed. Brave verified the synthetic reference, keyboard open and close, and return focus. The production bundle was checked for absence of the example-case control and dialog labels; no real case data or Discord actions were used.
 2. Scoped role/log follow-through: role observation freshness and role/channel audit filters are in the live operations batch above. Future work must retain the same authority and server isolation.
-3. Production ticket intake: blocked until [the ticket decisions](ticket-intake-fixture.md#decisions-required-before-production) are approved and verified. Leave broad integrations and paid infrastructure out unless required and approved.
+3. Production ticket intake: blocked until [the ticket decisions](../../ticket-intake-fixture.md#decisions-required-before-production) are approved and verified. Leave broad integrations and paid infrastructure out unless required and approved.
 
 ## Evidence expected at handoff
 
@@ -64,4 +64,4 @@ Update this page's current slice or link its release record before handing off. 
 - **Scope and boundaries:** State what changed and what did not, including any changes to provider permissions or retention. Record whether any live Discord actions occurred. Use synthetic names or redacted evidence: never record tokens, secret values, private audit reasons, identifying details, or unsanitized provider responses.
 - **Next slice:** State the first remaining action, its dependency or blocker, and how to verify it. Do not present proposed or unverified work as released.
 
-Preserve other worktrees, existing Cloudflare configuration, and the current rollout. See [release gates](community-release-gates.md), [Gateway readiness](community-gateway-readiness.md), and [interface conventions](interface-conventions.md).
+Preserve other worktrees, existing Cloudflare configuration, and the current rollout. See [release gates](../../community-release-gates.md), [Gateway readiness](../../community-gateway-readiness.md), and [interface conventions](../../interface-conventions.md).

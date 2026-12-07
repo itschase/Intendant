@@ -1,6 +1,6 @@
 # Discord management platform: integration research
 
-Research date: December 4, 2026. This catalog extends [RESEARCH_AND_PLAN.md](./RESEARCH_AND_PLAN.md). It is a broad shortlist, not a claim to enumerate every available integration. Product capabilities are based on linked primary documentation or repository descriptions; no integration has been installed, tested, security-audited, or approved for reuse. Availability, access restrictions, terms and prices must be rechecked when implemented.
+Research date: December 4, 2026. This catalog extends [RESEARCH_AND_PLAN.md](RESEARCH_AND_PLAN.md). It is a broad shortlist, not a claim to enumerate every available integration. Product capabilities are based on linked primary documentation or repository descriptions; no integration has been installed, tested, security-audited, or approved for reuse. Availability, access restrictions, terms and prices must be rechecked when implemented.
 
 **Priority key:** P0 = foundation; P1 = strong early candidate; P2 = useful optional module; P3 = defer until demand or technical validation. **Delivery:** HTTP = ordinary Workers HTTP request/webhook; G = Discord Gateway needed for that Discord event; Poll = scheduled provider API/feed request. These indicate the integration mechanism, not a claim that a whole feature works without extra permissions.
 
@@ -21,7 +21,7 @@ These are the most reusable integrations because every server can benefit withou
 | [Gateway events](https://discord.com/developers/docs/events/gateway-events) | P2: joins/leaves, message event logging, reaction and voice tools | G and relevant intents; message content and member access can be privileged. No guarantee every missed event is recoverable. |
 | [Application role connections](https://discord.com/developers/docs/resources/application-role-connection-metadata) | P3: verified profile or linked-role metadata | External account linking, specific policies and metadata constraints; not a substitute for authorizing guild administration. |
 
-**Usefulness for this project:** build an interaction-first base; add Gateway modules when there is a real requirement. The [prior plan](./RESEARCH_AND_PLAN.md) explains the Durable Object lifecycle and alternative container approach.
+**Usefulness for this project:** build an interaction-first base; add Gateway modules when there is a real requirement. The [prior plan](RESEARCH_AND_PLAN.md) explains the Durable Object lifecycle and alternative container approach.
 
 ## 2. Creator, development and community integrations
 

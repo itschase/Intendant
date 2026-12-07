@@ -1,6 +1,6 @@
 # Staff case visibility
 
-**Status:** Fixture-only prototype implemented. This document records boundaries and decisions still required for production. The case preview is not enabled or bundled in production. The [operator release sequence](operator-release-waves.md) holds release evidence and the next work.
+**Scope:** This page describes only the synthetic case preview inside the native Activity fixture. It is not the separate Moderation workspace or its case schema. Read the [current release status](status.md) before assigning production work; [earlier fixture evidence](archive/releases/operator-release-waves.md) is historical.
 
 ## Fixture contract
 
@@ -10,7 +10,7 @@ Show a preview only while the matching guild and its successful native audit res
 
 ## Production decision matrix
 
-The proposed defaults below are for review, not permission to implement or activate production cases.
+These were proposals for the Activity prototype, not production instructions for the separate Moderation workspace.
 
 | Boundary | Existing contract | Proposed default and blocked production gate |
 | --- | --- | --- |

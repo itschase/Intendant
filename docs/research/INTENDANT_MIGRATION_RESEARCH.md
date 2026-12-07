@@ -1,6 +1,6 @@
 # Intendant server setup, bot coexistence and migration
 
-Research brief · December 4, 2026. Extends the [Intendant proposal](./INTENDANT_PROPOSAL.md), [administration expansion](./INTENDANT_ADMIN_EXPANSION.md) and [notification plan](./PLATFORM_NOTIFICATIONS_PLAN.md). Findings below come from public documentation. The migration workflow and acceptance test are proposed and have yet to be exercised in staging.
+Research brief · December 4, 2026. Extends the [Intendant proposal](INTENDANT_PROPOSAL.md), [administration expansion](INTENDANT_ADMIN_EXPANSION.md) and [notification plan](PLATFORM_NOTIFICATIONS_PLAN.md). Findings below come from public documentation. The migration workflow and acceptance test are proposed and have yet to be exercised in staging.
 
 ## What Intendant can inventory
 
