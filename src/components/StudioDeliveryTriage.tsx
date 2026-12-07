@@ -60,7 +60,12 @@ export function StudioDeliveryTriage({ guildId, accountId, records, sentPath }: 
   const [scope, setScope] = useState<Scope>('all');
   const [filter, setFilter] = useState<Filter>('all');
   const storageKey = deliveryReviewKey(accountId, guildId);
-  const [review, setReview] = useState(() => readDeliveryReviews(storageKey));
+  const [storage] = useState(() => {
+    if (!storageKey) return null;
+    try { return window.localStorage; }
+    catch { return null; }
+  });
+  const [review, setReview] = useState(() => readDeliveryReviews(storage, storageKey));
   const resultStatus = useRef<HTMLParagraphElement>(null);
   const sectionHeading = useRef<HTMLHeadingElement>(null);
   const notesById = new Map(review.notes.map(note => [note.publicationId, note]));
@@ -83,14 +88,14 @@ export function StudioDeliveryTriage({ guildId, accountId, records, sentPath }: 
   const visible = entries.filter(entry => matches(entry, filter));
 
   function saveNote(id: string, evidence: string, state: DeliveryReviewState) {
-    setReview(updateDeliveryReview(review.storageAvailable ? storageKey : null, review.notes, id,
+    setReview(updateDeliveryReview(review.storageAvailable ? storage : null, storageKey, review.notes, id,
       { publicationId: id, evidence, state, notedAt: Date.now() }));
   }
 
   function removeNote(id: string, outsideRecent = false) {
-    setReview(updateDeliveryReview(review.storageAvailable ? storageKey : null, review.notes, id, null));
+    setReview(updateDeliveryReview(review.storageAvailable ? storage : null, storageKey, review.notes, id, null));
     if (outsideRecent) sectionHeading.current?.focus();
-    else if (filter === 'reviewed') resultStatus.current?.focus();
+    else resultStatus.current?.focus();
   }
 
   return <section aria-labelledby="delivery-triage" className="min-w-0 space-y-3 border-t border-border pt-3">

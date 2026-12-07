@@ -12,6 +12,11 @@ export const DELIVERY_REVIEW_STATES = [
 ] as const;
 
 export type DeliveryReviewState = typeof DELIVERY_REVIEW_STATES[number]['value'];
+export type DeliveryReviewStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
 export type DeliveryReviewNote = {
   publicationId: string;
   evidence: string;
@@ -58,13 +63,13 @@ function isReviewNote(raw: unknown, now: number): raw is DeliveryReviewNote {
     && item.notedAt <= now && now - item.notedAt <= MAX_AGE_MS;
 }
 
-export function readDeliveryReviews(key: string | null, now = Date.now()): {
+export function readDeliveryReviews(storage: DeliveryReviewStorage | null, key: string | null, now = Date.now()): {
   notes: DeliveryReviewNote[];
   storageAvailable: boolean;
 } {
-  if (!key) return { notes: [], storageAvailable: false };
+  if (!storage || !key) return { notes: [], storageAvailable: false };
   let raw: string | null;
-  try { raw = window.localStorage.getItem(key); }
+  try { raw = storage.getItem(key); }
   catch { return { notes: [], storageAvailable: false }; }
   if (!raw || raw.length > MAX_STORED_CHARACTERS) return { notes: [], storageAvailable: true };
   try {
@@ -82,15 +87,16 @@ export function readDeliveryReviews(key: string | null, now = Date.now()): {
 }
 
 export function updateDeliveryReview(
-  key: string | null, current: readonly DeliveryReviewNote[], publicationId: string, note: DeliveryReviewNote | null,
+  storage: DeliveryReviewStorage | null, key: string | null, current: readonly DeliveryReviewNote[],
+  publicationId: string, note: DeliveryReviewNote | null,
 ): { notes: DeliveryReviewNote[]; storageAvailable: boolean } {
-  const latest = readDeliveryReviews(key);
+  const latest = readDeliveryReviews(storage, key);
   const from = latest.storageAvailable ? latest.notes : current;
   const notes = [...(note ? [note] : []), ...from.filter(item => item.publicationId !== publicationId)].slice(0, LIMIT);
-  if (!key) return { notes, storageAvailable: false };
+  if (!storage || !key) return { notes, storageAvailable: false };
   try {
-    if (notes.length) window.localStorage.setItem(key, JSON.stringify(notes));
-    else window.localStorage.removeItem(key);
+    if (notes.length) storage.setItem(key, JSON.stringify(notes));
+    else storage.removeItem(key);
     return { notes, storageAvailable: true };
   } catch { return { notes, storageAvailable: false }; }
 }
