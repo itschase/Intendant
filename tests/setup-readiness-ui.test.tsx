@@ -82,3 +82,35 @@ describe('Setup readiness', () => {
     expect(onRefreshDiagnostics).toHaveBeenCalledOnce();
   });
 });
+
+describe('Setup goals', () => {
+  it('switches between genuine server-scoped workspaces with their own prerequisites', () => {
+    render(<SetupView {...props} detail={{ ...base, userAuthority: { ...base.userAuthority, authorized: true, reason: 'owner' } }} />);
+    const goals = within(screen.getByRole('region', { name: 'What are you setting up?' }));
+    const announcement = goals.getByRole('button', { name: 'Welcome and goodbye' });
+    expect(announcement).toHaveAttribute('aria-pressed', 'true');
+    expect(goals.getByRole('link', { name: 'Open Announcements' })).toHaveAttribute('href', '/app/servers/' + base.guild.id + '/announcements');
+    fireEvent.click(goals.getByRole('button', { name: 'Server Network' }));
+    expect(announcement).toHaveAttribute('aria-pressed', 'false');
+    expect(goals.getByText(/its owner must approve/i)).toBeInTheDocument();
+    expect(goals.getByRole('link', { name: 'Open Server Network' })).toHaveAttribute('href', '/app/servers/' + base.guild.id + '/networks');
+    fireEvent.click(goals.getByRole('button', { name: 'Role Panels' }));
+    expect(goals.getByText(/below its highest role/i)).toBeInTheDocument();
+    expect(goals.getByRole('link', { name: 'Open Role Panels' })).toHaveAttribute('href', '/app/servers/' + base.guild.id + '/role-panels');
+  });
+
+  it('explains owner-only paths without blocking a manager from the Creator Hub draft', () => {
+    const refresh = vi.fn();
+    render(<SetupView {...props} onRefreshDiagnostics={refresh} detail={{ ...base,
+      userAuthority: { ...base.userAuthority, authorized: true, reason: 'administrator' },
+      botAccess: { ...base.botAccess, installationStatus: 'unavailable' },
+    }} />);
+    const goals = within(screen.getByRole('region', { name: 'What are you setting up?' }));
+    expect(goals.getByText(/owner can configure/i)).toBeInTheDocument();
+    expect(goals.queryByRole('link', { name: 'Open Announcements' })).not.toBeInTheDocument();
+    fireEvent.click(goals.getByRole('button', { name: 'Creator Hub' }));
+    expect(goals.getByText(/need a verified installation/i)).toBeInTheDocument();
+    expect(goals.getByRole('link', { name: 'Open Creator Hub' })).toHaveAttribute('href', '/app/servers/' + base.guild.id + '/creator-hub');
+    expect(refresh).not.toHaveBeenCalled();
+  });
+});
