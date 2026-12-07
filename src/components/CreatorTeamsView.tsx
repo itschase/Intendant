@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
 import { creatorTeamMemberId, creatorTeamPortalPath, creatorTeamsApiPath, type CreatorTeam, type CreatorTeamDraft, type CreatorTeamWorkspace } from '../../shared/creator-teams';
+import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
+import { CONTENT_BUNDLE_PLATFORM_LABELS, parseContentBundleLink, type ContentBundlePlatform } from '../../shared/content-bundles';
+import { queueCreatorBundle, readCreatorBundle } from '@/lib/creator-bundle-handoff';
+import { buildDashboardPath } from '@/lib/routing';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -11,8 +15,14 @@ type Props = { guildId: string; csrfToken: string | null; fixture: boolean };
 const fixtureTeamId = '00000000000000000000000000000001';
 const mockTeams: CreatorTeam[] = [{ id: fixtureTeamId, name: 'Studio desk', contributorIds: ['100000000000000035'] }];
 const mockDrafts: CreatorTeamDraft[] = [{ id: '00000000000000000000000000000002', memberId: '100000000000000035',
-  title: 'New studio tour', body: 'The latest studio tour is ready to share.', url: 'https://www.youtube.com/@example',
+  title: 'New studio tour', body: 'The latest studio tour is ready to share.', url: 'https://www.youtube.com/watch?v=NewTour2026',
   status: 'pending', note: '', createdAt: 0 }];
+
+function bundlePlatform(url: string | null | undefined): ContentBundlePlatform | null {
+  if (!url || parseCreatorFeedSource(url)) return null;
+  const platforms = Object.keys(CONTENT_BUNDLE_PLATFORM_LABELS) as ContentBundlePlatform[];
+  return platforms.find(platform => parseContentBundleLink({ id: 'check', platform, label: 'Submitted link', url })) ?? null;
+}
 
 async function requestJson<T>(url: string, options?: RequestInit): Promise<T> {
   const response = await fetch(url, { ...options, credentials: 'same-origin' });
@@ -27,6 +37,7 @@ export function CreatorTeamsView(props: Props) {
 
 function CreatorTeamsWorkspace({ guildId, csrfToken, fixture }: Props) {
   const api = creatorTeamsApiPath(guildId);
+  const bundlesPath = buildDashboardPath({ guildId, tab: 'content-bundles' });
   const [teams, setTeams] = useState<CreatorTeam[]>();
   const [selected, setSelected] = useState<string>();
   const [drafts, setDrafts] = useState<CreatorTeamDraft[]>();
@@ -37,6 +48,7 @@ function CreatorTeamsWorkspace({ guildId, csrfToken, fixture }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [handoffIssue, setHandoffIssue] = useState('');
   const [retry, setRetry] = useState(0);
   const active = teams?.find(team => team.id === selected);
   const shown = fixture ? active?.id === fixtureTeamId ? fixtureDrafts : [] : drafts;
@@ -69,7 +81,7 @@ function CreatorTeamsWorkspace({ guildId, csrfToken, fixture }: Props) {
   }
   function selectTeam(id: string) {
     if (id === selected) return;
-    setSelected(id); setDrafts(undefined); setMemberId(''); setNotes({}); setError(''); setNotice('');
+    setSelected(id); setDrafts(undefined); setMemberId(''); setNotes({}); setError(''); setNotice(''); setHandoffIssue('');
   }
   function changeSeat(id: string, action: 'add' | 'remove') {
     if (!active || !creatorTeamMemberId(id)) return;
@@ -90,11 +102,32 @@ function CreatorTeamsWorkspace({ guildId, csrfToken, fixture }: Props) {
     });
   }
 
+  function stageBundle(event: React.MouseEvent<HTMLAnchorElement>, draft: CreatorTeamDraft) {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const platform = bundlePlatform(draft.url);
+    if (draft.status !== 'approved' || !draft.url || !platform) {
+      event.preventDefault();
+      return;
+    }
+    const existing = readCreatorBundle(guildId, fixture);
+    if (existing && existing.link.url !== draft.url) {
+      event.preventDefault();
+      setHandoffIssue('Another post is waiting in Content Bundles. Use or dismiss that post first.');
+      return;
+    }
+    if (!existing && !queueCreatorBundle(guildId, fixture, { title: draft.title, platform, url: draft.url })) {
+      event.preventDefault();
+      setHandoffIssue('Could not prepare the bundle. You can still start a blank draft.');
+    }
+  }
+
   return <div className="space-y-5">
     <header><h1 className="text-2xl font-semibold">Creator Teams</h1>
       <p className="text-sm text-muted-foreground">Let contributors submit drafts for review without giving them access to server settings.</p></header>
     {error && <p role="alert" className="text-sm text-destructive">{error}
       <Button variant="link" onClick={() => { setError(''); setRetry(n => n + 1); }}>Refresh</Button></p>}
+    {handoffIssue && <p role="alert" className="text-sm text-destructive">{handoffIssue}{' '}
+      <a className="underline" href={bundlesPath}>Open Content Bundles</a></p>}
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
     {!teams && !error && <Skeleton className="h-36" />}
     {teams && <div className="grid items-start gap-4 lg:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)]">
@@ -150,10 +183,15 @@ function CreatorTeamsWorkspace({ guildId, csrfToken, fixture }: Props) {
                 <Button size="sm" disabled={busy} onClick={() => review(draft, 'approved')}>Approve</Button>
                 <Button size="sm" variant="outline" disabled={busy || !(notes[draft.id] ?? '').trim()} onClick={() => review(draft, 'returned')}>Return with feedback</Button>
               </div>
-            </div> : draft.status === 'approved' && <Button size="sm" variant="outline" onClick={() => {
-              void navigator.clipboard.writeText([draft.title, draft.body, draft.url].filter(Boolean).join('\n\n'))
-                .then(() => setNotice('Approved draft copied.'), () => setError('Could not copy the draft.'));
-            }}>Copy approved draft</Button>}
+            </div> : draft.status === 'approved' && <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" onClick={() => {
+                void navigator.clipboard.writeText([draft.title, draft.body, draft.url].filter(Boolean).join('\n\n'))
+                  .then(() => setNotice('Approved draft copied.'), () => setError('Could not copy the draft.'));
+              }}>Copy approved draft</Button>
+              {bundlePlatform(draft.url) && <Button size="sm" variant="outline" asChild>
+                <a href={bundlesPath} onClick={(event) => stageBundle(event, draft)}>Prepare Content Bundle</a>
+              </Button>}
+            </div>}
           </article>)}
         </CardContent></Card>
       </div>}

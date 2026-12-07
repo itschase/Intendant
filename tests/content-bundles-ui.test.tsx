@@ -94,7 +94,7 @@ it('uses a Creator Hub post only with explicit approval and does not overwrite a
   vi.stubGlobal('fetch', fetcher);
   expect(queueCreatorBundle(server, true, { title: 'Creator upload', platform: 'YouTube', url: 'https://www.youtube.com/watch?v=gd123456789' })).toBe(true);
   const other = render(<ContentBundlesView guildId="450000000000000002" csrfToken={null} isFixture />);
-  expect(screen.queryByText('Start a bundle from Creator Hub')).not.toBeInTheDocument();
+  expect(screen.queryByText('Start a bundle from this post')).not.toBeInTheDocument();
   other.unmount();
   render(<ContentBundlesView guildId={server} csrfToken={null} isFixture />);
   const take = screen.getByRole('button', { name: 'Use as primary link' });
@@ -105,6 +105,6 @@ it('uses a Creator Hub post only with explicit approval and does not overwrite a
   fireEvent.click(take);
   expect(screen.getByLabelText('Title')).toHaveValue('Creator upload');
   expect(within(screen.getByRole('group', { name: 'Link 1' })).getByLabelText('Content URL')).toHaveValue('https://www.youtube.com/watch?v=gd123456789');
-  expect(screen.queryByText('Start a bundle from Creator Hub')).not.toBeInTheDocument();
+  expect(screen.queryByText('Start a bundle from this post')).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });

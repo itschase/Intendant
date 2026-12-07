@@ -207,8 +207,8 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
   };
 
   return <section className="space-y-5">
-    {incomingPost && <aside className="space-y-2 rounded-lg border bg-card p-4" aria-label="Post from Creator Hub">
-      <h2 className="font-semibold">Start a bundle from Creator Hub</h2>
+    {incomingPost && <aside className="space-y-2 rounded-lg border bg-card p-4" aria-label="Incoming creator post">
+      <h2 className="font-semibold">Start a bundle from this post</h2>
       <p className="text-sm">{incomingPost.title}</p>
       <div className="flex gap-2">
         <Button onClick={acceptCreatorPost} disabled={!!(edit.title || edit.description || edit.links.some(link => link.url || link.label))}>Use as primary link</Button>
