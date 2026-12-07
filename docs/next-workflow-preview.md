@@ -31,3 +31,17 @@ The `review/intendant-operator-workbench` fixture starts at port 4180. The five 
 - **Creator Hub:** In Curate posts, select the exact rows, then preview and apply hide/show, unpin, or reset. Review the visible before and after; undo affects the draft only, until it is saved separately.
 - **Studio Templates:** Organize existing templates into personal collections. Removing a template from a collection leaves that template and open drafts alone.
 - **Delivery Desk:** Record a structured personal observation and return to the exact record after refresh. A note does not confirm delivery, remove an uncertain item from Verify first, or authorize another send.
+
+## Creator Operations follow-up
+
+Run the fixture on port 4181 with `npm run dev -- --host 127.0.0.1 --port 4181 --strictPort`.
+
+| Workflow | Verify before release |
+| --- | --- |
+| Blueprint import | Add multiple files. Invalid entries stay separate, and selecting a file opens its own preview without applying it. |
+| Campaign agenda | Check the overdue, today, upcoming, and undated groups. Opening a different brief still protects an unsaved draft. |
+| Creator Sources | Compare a shared source across Hub and Alerts. Only equivalent enabled alert destinations and events count as overlaps, and opening either editor does not save anything. |
+| Role panel publication | Confirm the title, labels, and destination before publishing. A missing destination blocks publication; viewing the review does not publish. |
+| Studio navigation | Search Find for Sent receipts from an open Studio draft. The exact section opens and the draft stays intact. |
+
+The Network Console hotfix is tracked separately in [PR #25](https://github.com/itschase/Intendant/pull/25). Use **Check installations** to verify access without creating a server link. Connecting servers remains a separate action.
