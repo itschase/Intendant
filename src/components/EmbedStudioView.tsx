@@ -922,7 +922,8 @@ function EmbedStudioBody({
         : senderMode !== 'bot' && selectedSenderProfileId !== 'none' && !selectedProfile
           ? 'Choose a loaded sender profile or select Webhook default.'
           : '';
-  const currentScheduleReview: ScheduleReview | null = activeTemplate && scheduledRevision && selectedChannelObj &&
+  const scheduleDeliveryActive = Boolean(isFixture || workspace.scheduleDelivery === 'active');
+  const currentScheduleReview: ScheduleReview | null = scheduleDeliveryActive && activeTemplate && scheduledRevision && selectedChannelObj &&
     !scheduleDestinationIssue && scheduleInstant?.ok && pickedTime ? {
       guildId: workspace.guild.id,
       input: {
@@ -2926,10 +2927,12 @@ function EmbedStudioBody({
                 <CardTitle className="text-[17px] font-semibold">
                   Schedule publication
                 </CardTitle>
-                {activeTemplate && <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>}
+                {!scheduleDeliveryActive ? <CardDescription>Scheduled delivery is off. Saved schedules won’t send. Use Templates to send a message now.</CardDescription>
+                  : isFixture ? <CardDescription>Fixture schedules are simulated. Nothing is sent to Discord.</CardDescription>
+                    : activeTemplate && <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>}
               </CardHeader>
               <CardContent className="space-y-3">
-                {activeTemplate && <>
+                {scheduleDeliveryActive && activeTemplate && <>
                 <div className="space-y-1.5">
                   <Label htmlFor="schedule-revision-select">Scheduled revision</Label>
                   <Select value={scheduleRevisionChoice} onValueChange={onScheduleRevisionChange} disabled={!availableScheduleRevisions.length || mutating}>
@@ -3018,7 +3021,7 @@ function EmbedStudioBody({
                       const destination = `#${job.channelName}${job.threadId ? ' / ' + threadLabel : ''}`;
                       const title = template?.name ?? 'Template not loaded';
                       const label = `${title} to ${destination}`;
-                      const statusLabel = { scheduled:'Scheduled', paused:'Paused', completed:'Completed', failed:'Failed', cancelled:'Cancelled' }[job.status];
+                      const statusLabel = { scheduled: scheduleDeliveryActive ? 'Scheduled' : 'Inactive', paused:'Paused', completed:'Completed', failed:'Failed', cancelled:'Cancelled' }[job.status];
                       const statusTone: StatusTone = job.status === 'failed' ? 'danger' : 'unknown';
                       const canToggle = job.status === 'scheduled' || job.status === 'paused';
                       return (
@@ -3031,7 +3034,7 @@ function EmbedStudioBody({
                             <StatusBadge tone={statusTone} label={statusLabel} />
                           </div>
                           {canToggle && <p className="text-muted-foreground tabular-nums">
-                            {job.status === 'paused' ? 'Saved run time' : 'Next planned run'} (your local time): <time dateTime={job.nextRunAt}>{formatLocalTime(job.nextRunAt, isFixture)}</time>.
+                            {job.status === 'paused' || !scheduleDeliveryActive ? 'Saved run time' : 'Next planned run'} (your local time): <time dateTime={job.nextRunAt}>{formatLocalTime(job.nextRunAt, isFixture)}</time>.
                             {' '}Timezone label: {job.timezone}.
                           </p>}
                           {job.lastRunAt ? <p className="text-muted-foreground tabular-nums">
@@ -3044,7 +3047,7 @@ function EmbedStudioBody({
                             {evidence.reviewUrl && <a className="underline underline-offset-4" href={evidence.reviewUrl} target="_blank" rel="noreferrer">Check last Discord destination</a>}
                           </p> : (job.lastPublicationId || job.lastRunAt) && <p className="text-muted-foreground">No receipt for the last run in loaded publication history.</p>}
                           <div className="flex flex-wrap gap-1">
-                            {canToggle && <Button type="button" variant="outline" size="sm" disabled={mutating} aria-label={`${job.status === 'paused' ? 'Resume' : 'Pause'} schedule for ${label}`}
+                            {canToggle && (job.status === 'scheduled' || scheduleDeliveryActive) && <Button type="button" variant="outline" size="sm" disabled={mutating} aria-label={`${job.status === 'paused' ? 'Resume' : 'Pause'} schedule for ${label}`}
                               onClick={() => void onToggleScheduledJob(job.id, job.status === 'paused' ? 'scheduled' : 'paused')}>
                               {job.status === 'paused' ? 'Resume' : 'Pause'}
                             </Button>}

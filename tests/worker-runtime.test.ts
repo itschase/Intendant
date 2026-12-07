@@ -873,9 +873,17 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const app = 'https://staging.example.workers.dev';
     const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
     const headers = { Cookie:owner.sessionCookie, Origin:app, 'X-CSRF-Token':owner.csrfToken, 'Content-Type':'application/json' };
-    const create = (nextRunAt:string) => handler.fetch(new Request(app+'/api/guilds/'+ALDER_ID+'/embeds/schedule', {
+    const create = (nextRunAt:string, enabled = true) => handler.fetch(new Request(app+'/api/guilds/'+ALDER_ID+'/embeds/schedule', {
       method:'POST',headers,body:JSON.stringify({ templateId:'missing-template',channelId:ALDER_ID.slice(0,15)+'901',nextRunAt }),
+    }), {...env, STUDIO_SCHEDULE_DELIVERY_ENABLED: enabled ? 'true' : undefined});
+    const inactive = await create('2099-11-01T01:30:00-05:00', false);
+    expect(inactive.status).toBe(409);
+    expect(await inactive.json()).toMatchObject({code:'STUDIO_SCHEDULE_DELIVERY_INACTIVE'});
+    const resume = await handler.fetch(new Request(app+'/api/guilds/'+ALDER_ID+'/embeds/schedule/existing-id', {
+      method:'PATCH',headers,body:JSON.stringify({status:'scheduled'}),
     }), env);
+    expect(resume.status).toBe(409);
+    expect(await resume.json()).toMatchObject({code:'STUDIO_SCHEDULE_DELIVERY_INACTIVE'});
     const past = await create('2001-02-03T06:00:00Z');
     expect(past.status).toBe(400);
     expect(await past.json()).toMatchObject({code:'SCHEDULE_TIME_NOT_FUTURE'});

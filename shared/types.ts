@@ -805,6 +805,7 @@ export interface EmbedsWorkspaceResponse {
   senderProfiles: SenderProfileRecord[];
   publications: EmbedPublicationRecord[];
   scheduledJobs: ScheduledPublicationRecord[];
+  scheduleDelivery?: 'active' | 'inactive';
   availableChannels: DestinationChannelOption[];
   channelsStatus: 'available' | 'unavailable' | 'not_installed';
   channelsNote: string;

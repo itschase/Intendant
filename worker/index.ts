@@ -1,3 +1,4 @@
+import { scheduledTasksCron } from './lib/studio-schedule-delivery';
 import { handleCreatorTeams } from './routes/creator-teams';
 import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
 import { handleDiscordDestinations } from './routes/discord-destinations';
@@ -99,7 +100,7 @@ import type { Env } from './types';
 
 export const communityAnnouncementCron = '* * * * *';
 export const communityMaintenanceCron = '17 * * * *';
-export const scheduledTasksCron = '*/5 * * * *';
+export { scheduledTasksCron };
 
 export interface WorkerHandlerDeps {
   fetcher?: FetchLike;
@@ -127,7 +128,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         await runCommunityMaintenance(env, deps.nowMs);
         return;
       }
-      await runScheduledTasks(env, fetcher);
+      if (event.cron === scheduledTasksCron) await runScheduledTasks(env, fetcher);
     },
 
     async fetch(

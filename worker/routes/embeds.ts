@@ -1,3 +1,4 @@
+import { isStudioScheduleDeliveryEnabled } from '../lib/studio-schedule-delivery';
 import {
   detectDisallowedDiscordGeneratedFields,
   exportPortableTemplate,
@@ -176,6 +177,7 @@ export async function buildEmbedsWorkspace(params: {
     senderProfiles,
     publications,
     scheduledJobs,
+    scheduleDelivery: isStudioScheduleDeliveryEnabled(env) ? 'active' : 'inactive',
     availableChannels,
     channelsStatus,
     channelsNote,
@@ -935,6 +937,10 @@ export async function handleReconcileEmbedPublication(
   });
 }
 
+function inactiveScheduleDelivery() {
+  return errorResponse(409, 'Scheduled delivery is off. Use Embed Studio to send the message now.', 'STUDIO_SCHEDULE_DELIVERY_INACTIVE');
+}
+
 export async function handleManageScheduledPublication(
   request: Request,
   env: Env,
@@ -972,6 +978,7 @@ export async function handleManageScheduledPublication(
   if (request.method === 'PATCH' && jobId) {
     const nextStatus = body.status === 'paused' ? 'paused' : body.status === 'scheduled' ? 'scheduled' : null;
     if (!nextStatus) return errorResponse(400, 'Invalid schedule status.', 'INVALID_STATUS');
+    if (nextStatus === 'scheduled' && !isStudioScheduleDeliveryEnabled(env)) return inactiveScheduleDelivery();
     await env.DB.prepare(
       `UPDATE scheduled_publications SET status = ?, updated_at = ? WHERE guild_id = ? AND id = ?`,
     )
@@ -983,6 +990,7 @@ export async function handleManageScheduledPublication(
   const templateId = typeof body.templateId === 'string' ? body.templateId : '';
   const channelId = typeof body.channelId === 'string' ? body.channelId : '';
   const channelName = typeof body.channelName === 'string' ? body.channelName.slice(0, 64) : channelId;
+  if (!isStudioScheduleDeliveryEnabled(env)) return inactiveScheduleDelivery();
   const nextRunRaw = typeof body.nextRunAt === 'string' ? body.nextRunAt : '';
   const recurrence = body.recurrence === 'daily' || body.recurrence === 'weekly' ? body.recurrence : 'once';
   const senderMode = VALID_SENDER_MODES.has(body.senderMode as PublishSenderMode)
