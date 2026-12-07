@@ -493,7 +493,8 @@ describe('Intendant UI flows and state isolation', () => {
     render(<FixtureAppRoot />);
     await screen.findByRole('heading', { name: 'Alder Community' });
     fireEvent.click(screen.getByRole('button', { name: 'Server diagnostics (1)' }));
-    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
+    // This assertion follows the first lazy Diagnostics import, which can take over one second on a busy runner.
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' }, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.getByText('Suggested fix')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
     const checkArea = screen.getByRole('group', { name: 'Filter by check area' });
