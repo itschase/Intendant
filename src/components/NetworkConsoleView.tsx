@@ -35,6 +35,7 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
   const [name, setName] = useState(workspace?.ownedName ?? '');
   const [target, setTarget] = useState('');
   const [working, setWorking] = useState(false);
+  const [checkResult, setCheckResult] = useState('');
   useEffect(() => {
     if (fixture) return;
     const request = new AbortController();
@@ -56,6 +57,7 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
     if (fixture || working || !csrfToken) return;
     setWorking(true);
     setError('');
+    setCheckResult('');
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -68,6 +70,26 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
       if (input.action === 'invite' || input.action === 'connect') setTarget('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update your network.');
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function checkInstallations(peerGuildId: string) {
+    if (fixture || working) return;
+    setWorking(true);
+    setError('');
+    setCheckResult('');
+    try {
+      const response = await fetch(endpoint + '?verifyPeer=' + encodeURIComponent(peerGuildId));
+      const result = await response.json();
+      if (!response.ok || result?.ready !== true || (result.mode !== 'connect' && result.mode !== 'invite')) {
+        throw new Error(result?.error || 'Could not verify installations.');
+      }
+      setCheckResult(result.mode === 'connect' ? 'Both installations and your ownership are verified.'
+        : 'Both installations are verified. The other server owner must approve.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not verify installations.');
     } finally {
       setWorking(false);
     }
@@ -112,7 +134,7 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
           if (selected) void apply({ action: direct ? 'connect' : 'invite', peerGuildId: selected.id });
         }}>
           <DiscordChannelPicker kind="server" label="Server to connect" className="max-w-md"
-            choices={choices} value={selected?.id ?? ''} onChange={setTarget} disabled={working} />
+            choices={choices} value={selected?.id ?? ''} onChange={id => { setTarget(id); setCheckResult(''); setError(''); }} disabled={working} />
           {selected && <p className="text-sm text-muted-foreground">{direct
             ? 'You own both servers. Connect them now without switching servers.'
             : 'This sends a request for the other server owner to approve.'}</p>}
@@ -121,7 +143,12 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
             : otherManaged.some(server => server.installationStatus !== 'installed' && !alreadyLinked.has(server.id))
               ? 'Intendant must be installed and verified on another server before you can connect it.'
               : 'Your other installed servers already have a connection or a pending request.'}</p>}
-          <Button type="submit" variant="outline" disabled={blocked || !selected}>{direct ? 'Connect servers' : 'Request connection'}</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" variant="outline" disabled={blocked || !selected}>{direct ? 'Connect servers' : 'Request connection'}</Button>
+            {selected && !fixture && <Button type="button" variant="ghost" disabled={working}
+              onClick={() => void checkInstallations(selected.id)}>Check installations</Button>}
+          </div>
+          {selected && checkResult && <p role="status" className="text-sm text-muted-foreground">{checkResult}</p>}
         </form>}
       </section>
       <section className="space-y-3">
