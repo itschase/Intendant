@@ -80,6 +80,9 @@ it('triages only the loaded attempts, requires verification before resending, an
   expect(triage().getByText('Delivery unconfirmed')).toBeVisible();
   fireEvent.click(triage().getByRole('button', { name: 'Undo review mark' }));
   expect(triage().getByText('No recent attempts match these filters.')).toBeVisible();
+  fireEvent.click(triage().getByRole('button', { name: 'Clear filters' }));
+  expect(summary).toHaveFocus();
+  expect(summary).toHaveTextContent('Showing 5 of 5 recent attempts');
 
   fireEvent.click(triage().getByRole('button', { name: 'Blocked or failed 1' }));
   expect(triage().getByText('Permission blocked')).toBeVisible();

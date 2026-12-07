@@ -78,7 +78,7 @@ export function StudioDeliveryTriage({ guildId, records, sentPath }: {
 
   return <section aria-labelledby="delivery-triage" className="min-w-0 space-y-3 border-t border-border pt-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 id="delivery-triage" className="text-sm font-medium">Studio delivery review</h3>
+      <h3 id="delivery-triage" className="text-balance text-sm font-medium">Studio delivery review</h3>
       <a className="text-xs underline underline-offset-4" href={sentPath}>Open Studio Sent</a>
     </div>
     {!records.length ? <p className="text-xs text-muted-foreground">No Studio attempts in the recent activity checked.</p> : <>
@@ -92,7 +92,7 @@ export function StudioDeliveryTriage({ guildId, records, sentPath }: {
           {label} <span className="tabular-nums text-muted-foreground">{entries.filter(entry => matches(entry, value)).length}</span>
         </Button>)}
       </div>
-      <p role="status" ref={resultStatus} tabIndex={-1} className="text-xs text-muted-foreground">
+      <p role="status" ref={resultStatus} tabIndex={-1} className="text-pretty text-xs text-muted-foreground">
         Showing {visible.length} of {records.length} recent attempts. Review marks apply to this check only.
       </p>
       {visible.length ? <ul className="grid gap-2 lg:grid-cols-2" aria-label="Recent Studio outcomes">
@@ -110,7 +110,7 @@ export function StudioDeliveryTriage({ guildId, records, sentPath }: {
             {Number.isFinite(Date.parse(record.createdAt)) && <time dateTime={record.createdAt} className="block text-xs text-muted-foreground">
               {new Date(record.createdAt).toLocaleString()}
             </time>}
-            {result.next && <p className="text-xs text-muted-foreground">{result.next}</p>}
+            {result.next && <p className="text-pretty text-xs text-muted-foreground">{result.next}</p>}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               {result.category === 'receipt' && destination && <a className="text-xs underline underline-offset-4" target="_blank" rel="noreferrer"
                 href={destination + '/' + record.discordMessageId}>Open Discord receipt</a>}
@@ -124,7 +124,14 @@ export function StudioDeliveryTriage({ guildId, records, sentPath }: {
             </div>
           </li>;
         })}
-      </ul> : <p className="text-sm text-muted-foreground">No recent attempts match these filters.</p>}
+      </ul> : <div className="flex flex-wrap items-center gap-2">
+        <p className="text-pretty text-sm text-muted-foreground">No recent attempts match these filters.</p>
+        <Button type="button" variant="outline" size="sm" onClick={() => {
+          setScope('all');
+          setFilter('all');
+          resultStatus.current?.focus();
+        }}>Clear filters</Button>
+      </div>}
     </>}
   </section>;
 }
