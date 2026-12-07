@@ -260,3 +260,37 @@ it('reads only the bounded recent destination checks for its owner, without show
   expect(fetcher).not.toHaveBeenCalled();
   expect(await db.prepare('SELECT COUNT(*) AS total FROM network_role_sync_attempts WHERE target_guild_id=?').bind(destination).first('total')).toBe(26);
 });
+
+it('rechecks transient Discord errors for both exact installations without creating a link', async () => {
+  const source = '170000000000000111';
+  const target = '170000000000000112';
+  const actor = '170000000000000113';
+  const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-token' } as Env;
+  const guild = (id: string, name: string) => ({ id, owner: true, permissions: '8', name, icon: null });
+  vi.mocked(authorizeGuildLive).mockResolvedValue({
+    ok: true, reason: 'owner', guild: guild(source, 'Origin'),
+    liveGuilds: [guild(source, 'Origin'), guild(target, 'Destination')],
+  });
+  const url = 'https://app.example/api/guilds/' + source + '/network?verifyPeer=' + target;
+  const check = (fetcher: Parameters<typeof handleNetworkConsole>[3]) => handleNetworkConsole(
+    new Request(url, { headers: { 'x-fixture-actor': actor } }), env, source, fetcher);
+  let targetReads = 0;
+  const recovered = await check(async input => {
+    const id = new URL(String(input)).pathname.split('/').at(-1);
+    if (id === target && targetReads++ === 0) return new Response(null, { status: 503 });
+    return Response.json({ id });
+  });
+  expect(targetReads).toBe(2);
+  expect(await recovered.json()).toEqual({ ready: true, mode: 'connect' });
+  const throttled = await check(async input => {
+    const id = new URL(String(input)).pathname.split('/').at(-1);
+    return id === target ? new Response(null, { status: 429, headers: { 'retry-after': '60' } })
+      : Response.json({ id, owner_id: actor });
+  });
+  expect(throttled.status).toBe(429);
+  expect(await throttled.json()).toMatchObject({ code: 'NETWORK_INSTALLATION_THROTTLED', error: expect.stringContaining('Destination') });
+  const wrongGuild = await check(async input => Response.json({ id: String(input).endsWith(target) ? unrelated : source }));
+  expect(wrongGuild.status).toBe(503);
+  expect(await wrongGuild.json()).toMatchObject({ code: 'NETWORK_INSTALLATION_UNAVAILABLE', error: expect.stringContaining('Destination') });
+  expect((await loadNetworkWorkspace(db, source)).links).toHaveLength(0);
+});
