@@ -1,3 +1,4 @@
+import { clearCreatorBundle, readCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useState } from 'react';
 import {
@@ -34,6 +35,7 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
   const endpoint = '/api/guilds/' + encodeURIComponent(guildId) + '/content-bundles';
   const [bundles, setBundles] = useState<ContentBundle[]>([]);
   const [edit, setEdit] = useState<Edit>(blankBundle);
+  const [incomingPost, setIncomingPost] = useState(() => readCreatorBundle(guildId, isFixture));
   const [loadError, setLoadError] = useState(false);
   const [reload, setReload] = useState(0);
   const [ready, setReady] = useState(isFixture);
@@ -84,6 +86,15 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
     setEdit(next);
     setError('');
     setStatus('');
+  }
+
+  function acceptCreatorPost() {
+    if (!incomingPost || edit.title || edit.description || edit.links.some(link => link.url || link.label)) return;
+    const link = incomingPost.link;
+    start({ title: incomingPost.title, description: '', primaryId: link.id, links: [link, blankLink()] });
+    clearCreatorBundle(guildId, isFixture);
+    setIncomingPost(null);
+    setStatus('Post added as the primary link. Add another platform, then save.');
   }
 
   async function save() {
@@ -196,6 +207,15 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
   };
 
   return <section className="space-y-5">
+    {incomingPost && <aside className="space-y-2 rounded-lg border bg-card p-4" aria-label="Post from Creator Hub">
+      <h2 className="font-semibold">Start a bundle from Creator Hub</h2>
+      <p className="text-sm">{incomingPost.title}</p>
+      <div className="flex gap-2">
+        <Button onClick={acceptCreatorPost} disabled={!!(edit.title || edit.description || edit.links.some(link => link.url || link.label))}>Use as primary link</Button>
+        <Button variant="ghost" onClick={() => { clearCreatorBundle(guildId, isFixture); setIncomingPost(null); }}>Dismiss</Button>
+      </div>
+      {(edit.title || edit.description || edit.links.some(link => link.url || link.label)) && <p className="text-xs text-muted-foreground">Start a blank bundle to use this post without replacing your current edits.</p>}
+    </aside>}
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-xl font-semibold">Content bundles</h1>
       <Button variant="outline" disabled={busy || !ready || !!attempt?.uncertain} onClick={() => start(blankBundle())}>New bundle</Button>

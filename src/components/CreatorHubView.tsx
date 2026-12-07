@@ -1,3 +1,4 @@
+import { queueCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useState } from 'react';
@@ -312,11 +313,15 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
                 <section key={index} aria-label={section.platform + ' ' + creatorSectionHeading(section)} className="space-y-2">
                   <h3 className="text-sm font-semibold">{section.platform} {'\u00b7'} {creatorSectionHeading(section)}</h3>
                   <div className="grid gap-2 sm:grid-cols-3">
-                    {visibleCreatorCards(section).map((card, cardIndex) => <a key={cardIndex} href={card.url} target="_blank" rel="noreferrer" className="overflow-hidden rounded-md border bg-muted/40 hover:bg-muted">
+                    {visibleCreatorCards(section).map((card, cardIndex) => <div key={cardIndex} className="overflow-hidden rounded-md border bg-muted/40">
+                      <a href={card.url} target="_blank" rel="noreferrer" className="block hover:bg-muted">
                       {card.imageUrl && <img src={card.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer"
                         onError={event => { event.currentTarget.hidden = true; }} className="aspect-video w-full object-cover" />}
                       <span className="block p-2 text-sm font-medium">{card.title}</span>
-                    </a>)}
+                      </a>
+                      <Button variant="ghost" size="sm" asChild><a href={buildDashboardPath({ guildId, tab: 'content-bundles' })}
+                        onClick={event => { if (!queueCreatorBundle(guildId, !!isFixture, { title: card.title, platform: section.platform, url: card.url })) { event.preventDefault(); setError('Could not carry this post into Content Bundles.'); } }}>Use in a bundle</a></Button>
+                    </div>)}
                   </div>
                 </section>)}
             </div>

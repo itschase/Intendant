@@ -37,7 +37,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const isLinkId = (value: unknown): value is string =>
   typeof value === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(value);
 
-function normalizeLink(value: unknown): ContentBundleLink | null {
+export function parseContentBundleLink(value: unknown): ContentBundleLink | null {
   if (!isObject(value) || !isLinkId(value.id) || typeof value.platform !== 'string' ||
       !Object.hasOwn(hosts, value.platform) || typeof value.label !== 'string' || typeof value.url !== 'string') return null;
   const platform = value.platform as ContentBundlePlatform;
@@ -70,7 +70,7 @@ export function parseContentBundleDraft(value: unknown): ContentBundleDraft | nu
   const seenIds = new Set<string>();
   const seenUrls = new Set<string>();
   for (const raw of value.links) {
-    const link = normalizeLink(raw);
+    const link = parseContentBundleLink(raw);
     if (!link || seenIds.has(link.id) || seenUrls.has(link.url)) return null;
     seenIds.add(link.id);
     seenUrls.add(link.url);
