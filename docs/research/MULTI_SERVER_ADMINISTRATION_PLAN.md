@@ -1,6 +1,6 @@
 # Multi-server administration: research and product plan
 
-Research date: December 4, 2026. Extends [RESEARCH_AND_PLAN.md](./RESEARCH_AND_PLAN.md). This workspace currently contains planning documents, not an implementation. This is a proposed design; no Discord capabilities have been integration-tested.
+Research date: December 4, 2026. Extends [RESEARCH_AND_PLAN.md](RESEARCH_AND_PLAN.md). This workspace currently contains planning documents, not an implementation. This is a proposed design; no Discord capabilities have been integration-tested.
 
 ## Product direction
 

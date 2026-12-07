@@ -1,0 +1,18 @@
+# Intendant documentation
+
+Start with [what is live](status.md). This index separates current instructions from research and old release evidence.
+
+| I want to… | Go here |
+| --- | --- |
+| Install or find my server | [Discord installation and server discovery](intendant-discord-install.md) |
+| Operate roles, audit, or announcements | [Operator guide](operator-operations.md), [announcement delivery](announcement-delivery.md), [Banner Studio](announcement-banner-studio.md) |
+| Troubleshoot image quality or publishing | [Banner quality checks](banner-quality-checks.md), [font licenses](announcement-font-licenses/README.md), [Embed Studio revisions and publishing](embed-studio-revisions.md) |
+| Understand event and statistics processing | [Event intake](community-events.md), [Gateway implementation](community-gateway-readiness.md), [community release gates](community-release-gates.md), [statistics integration](community-stats-integration.md) |
+| Run, test, or release the project | [Development and release](development.md), [branch workflow](branch-workflow.md), [Cloudflare usage gate](cloudflare-usage-release-gate.md) |
+| Review performance | [Route loading](dashboard-route-loading.md), [Appearance request budget](appearance-request-budget.md), [offline operation-budget replay](framework/operation-budget.md) |
+| Give another agent a scoped task | [AI Studio, Antigravity and OpenCode handoff](ai-studio/README.md), [project skills](project-skills.md), [skill source audit](project-skill-source-audit.md) |
+| Extend the interface | [Interface conventions](interface-conventions.md), [manager experience](intendant-manager-experience.md), [case visibility](staff-case-visibility.md), [ticket fixture](ticket-intake-fixture.md) |
+| Maintain the build notifier | [Build notifier runbook](../ops/build-notifier/README.md) |
+| Find plans, comparisons, or older evidence | [Research and roadmap](research/README.md), [release and handoff archive](archive/README.md) |
+
+When updating docs, edit the owning guide instead of copying its setup or status into a second file. Update [current status](status.md) when verification or activation changes. Keep dated evidence in the archive and proposals in research. Do not record credentials, private Discord records, or unsanitized provider responses.

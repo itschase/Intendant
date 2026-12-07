@@ -8,16 +8,16 @@ Build one lightweight Discord application and a multi-tenant dashboard for serve
 
 ## Source and coordination status
 
-This roadmap consolidates [foundation research](./RESEARCH_AND_PLAN.md), [research prompt](./RESEARCH_PROMPT.md), [integration catalog](./INTEGRATION_RESEARCH.md), [multi-server plan](./MULTI_SERVER_ADMINISTRATION_PLAN.md), [message system plan](./EMBED_SYSTEM_RESEARCH_AND_PLAN.md), [message/design experience](./EMBED_DESIGN_EXPERIENCE_RESEARCH.md), [Creator Spotlight plan](./CREATOR_SPOTLIGHT_PLAN.md), [platform notifications plan](./PLATFORM_NOTIFICATIONS_PLAN.md), and [Koya feature benchmark](./KOYA_FEATURE_BENCHMARK.md). They are planning inputs, not implementation evidence. The initial multi-server update and Koya benchmark are complete; provider feasibility, product decisions and implementation verification remain open. Reconcile any later specialty updates before implementation.
+This roadmap consolidates [foundation research](RESEARCH_AND_PLAN.md), [research prompt](RESEARCH_PROMPT.md), [integration catalog](INTEGRATION_RESEARCH.md), [multi-server plan](MULTI_SERVER_ADMINISTRATION_PLAN.md), [message system plan](EMBED_SYSTEM_RESEARCH_AND_PLAN.md), [message/design experience](EMBED_DESIGN_EXPERIENCE_RESEARCH.md), [Creator Spotlight plan](CREATOR_SPOTLIGHT_PLAN.md), [platform notifications plan](PLATFORM_NOTIFICATIONS_PLAN.md), and [Koya feature benchmark](KOYA_FEATURE_BENCHMARK.md). They are planning inputs, not implementation evidence. The initial multi-server update and Koya benchmark are complete; provider feasibility, product decisions and implementation verification remain open. Reconcile any later specialty updates before implementation.
 
 | Existing chat (exact title) | Workstream / source | Dependency and handoff |
 |---|---|---|
 | **discord-bot coordinator** | Overall coordination and Chase's product decisions | Reviews scope and resolves cross-workstream tradeoffs; no assumption that approval to plan authorizes provisioning. |
 | **Research Discord bot foundation** | Architecture, integrations and this roadmap | Supplies OAuth, Worker, D1, recovery and two-tenant proof gates to all workstreams. |
-| **Plan multi-server role management** | [Administration and roles](./MULTI_SERVER_ADMINISTRATION_PLAN.md) | Initial research update completed; depends on P0 authorization, with previewed bulk jobs and linked-server sync after single-guild safety. |
-| **Plan embed management framework** | [Message system](./EMBED_SYSTEM_RESEARCH_AND_PLAN.md) and [design experience](./EMBED_DESIGN_EXPERIENCE_RESEARCH.md) | Shared dashboard patterns and message contracts serve pilot, notifications and Spotlight; update in progress. |
-| **Design creator spotlight experience** | [Creator Spotlight](./CREATOR_SPOTLIGHT_PLAN.md) | Depends on template lifecycle, tenant authorization and creator data; update in progress. |
-| **Plan platform notifications** | [Platform notifications](./PLATFORM_NOTIFICATIONS_PLAN.md) | Twitch-first proposed slice depends on source adapters, delivery safety and Message Studio; additional provider feasibility remains pending. |
+| **Plan multi-server role management** | [Administration and roles](MULTI_SERVER_ADMINISTRATION_PLAN.md) | Initial research update completed; depends on P0 authorization, with previewed bulk jobs and linked-server sync after single-guild safety. |
+| **Plan embed management framework** | [Message system](EMBED_SYSTEM_RESEARCH_AND_PLAN.md) and [design experience](EMBED_DESIGN_EXPERIENCE_RESEARCH.md) | Shared dashboard patterns and message contracts serve pilot, notifications and Spotlight; update in progress. |
+| **Design creator spotlight experience** | [Creator Spotlight](CREATOR_SPOTLIGHT_PLAN.md) | Depends on template lifecycle, tenant authorization and creator data; update in progress. |
+| **Plan platform notifications** | [Platform notifications](PLATFORM_NOTIFICATIONS_PLAN.md) | Twitch-first proposed slice depends on source adapters, delivery safety and Message Studio; additional provider feasibility remains pending. |
 
 ## Benchmark findings and resulting priorities
 
@@ -25,7 +25,7 @@ This roadmap consolidates [foundation research](./RESEARCH_AND_PLAN.md), [resear
 
 [Noti](https://noti.bot/social-notifications) provides a product benchmark for per-creator routing, customized messages and live alerts. [Paru Twitch](https://paru.app/twitch) describes clip posts, go-live messages and Discord event integration. They establish useful user expectations, not a guarantee that their provider access, timing or implementation can be reproduced. Provider APIs, policies, rights and actual costs are separate gates.
 
-The [Koya benchmark](./KOYA_FEATURE_BENCHMARK.md) adds documented references for event-specific welcome settings, message/card customization, reason presets, ticket panels and filtered RSS feeds. Its public documentation and pricing are product evidence, not a live dashboard audit or a decision about our product's pricing. Useful later candidates include moderation reason templates, ticket panel support-role setup, filtered feed notifications and opt-in birthdays or rank cards, each gated by need, privacy and platform constraints.
+The [Koya benchmark](KOYA_FEATURE_BENCHMARK.md) adds documented references for event-specific welcome settings, message/card customization, reason presets, ticket panels and filtered RSS feeds. Its public documentation and pricing are product evidence, not a live dashboard audit or a decision about our product's pricing. Useful later candidates include moderation reason templates, ticket panel support-role setup, filtered feed notifications and opt-in birthdays or rank cards, each gated by need, privacy and platform constraints.
 
 ## P0 — two-server end-to-end foundation
 
@@ -40,7 +40,7 @@ The [Koya benchmark](./KOYA_FEATURE_BENCHMARK.md) adds documented references for
 
 ## P1 — focused private pilot
 
-For the current release state, reproducible checks, and next owner-ready slice, start with the [operator release handoff](docs/operator-release-waves.md). The read-only Discord audit filter is not an Intendant moderation case system: it filters the fetched recent entries without storing them or performing Discord actions.
+For the current release state, reproducible checks, and next owner-ready slice, start with the [operator release handoff](../archive/releases/operator-release-waves.md). The read-only Discord audit filter is not an Intendant moderation case system: it filters the fetched recent entries without storing them or performing Discord actions.
 
 **Goal:** a useful daily workflow that exercises shared components without expanding into many modules. Default proposal: a reusable announcement template in Message Studio plus an auditable, permission-checked single-member role action or moderation case. Chase selects the operational workflow; bulk mutation is not required for the first pilot.
 
@@ -61,11 +61,11 @@ Introduce **single-guild mass roles** only after a separate feasibility check fo
 
 ## P3 — creator notifications and Spotlight
 
-After the P1 template contract and isolated async delivery are proven, add a shared provider adapter, subscription health, tenant-specific routing and safe notification publishing. The [specialist plan](./PLATFORM_NOTIFICATIONS_PLAN.md) proposes a Twitch EventSub first slice, subject to Chase's choice and a real authorized test. YouTube upload feeds and GitHub/RSS/Steam are subsequent candidates. Do not promise all platforms, instantaneous detection or consistent API access. Verify event types, subscriptions, authentication, delivery signatures where available, permissions, policy, rate limits and cost per source.
+After the P1 template contract and isolated async delivery are proven, add a shared provider adapter, subscription health, tenant-specific routing and safe notification publishing. The [specialist plan](PLATFORM_NOTIFICATIONS_PLAN.md) proposes a Twitch EventSub first slice, subject to Chase's choice and a real authorized test. YouTube upload feeds and GitHub/RSS/Steam are subsequent candidates. Do not promise all platforms, instantaneous detection or consistent API access. Verify event types, subscriptions, authentication, delivery signatures where available, permissions, policy, rate limits and cost per source.
 
-Notification setup should allow channel, creator, safe ping role, template and test delivery; make subscription failures visible. Deduplicate provider events and handle out-of-order changes, revocation and uncertain Discord sends. For YouTube, distinguish new videos from feed updates and verify subscription renewal. Follow the privacy and delivery controls in [integration research](./INTEGRATION_RESEARCH.md).
+Notification setup should allow channel, creator, safe ping role, template and test delivery; make subscription failures visible. Deduplicate provider events and handle out-of-order changes, revocation and uncertain Discord sends. For YouTube, distinguish new videos from feed updates and verify subscription renewal. Follow the privacy and delivery controls in [integration research](INTEGRATION_RESEARCH.md).
 
-Creator Spotlight builds on the same templates and guild permissions. Its first proposed release is staff-curated profiles, classic embed/link-button previews, explicit test-send and publish, revision history and controlled updates; no external account integration or automated rotation is required. Submissions and staff-reviewed ownership come next; discovery and themes, then live surfaces, are later phases. A linked Discord identity alone does not prove ownership of an external social account. See the [specialist plan](./CREATOR_SPOTLIGHT_PLAN.md).
+Creator Spotlight builds on the same templates and guild permissions. Its first proposed release is staff-curated profiles, classic embed/link-button previews, explicit test-send and publish, revision history and controlled updates; no external account integration or automated rotation is required. Submissions and staff-reviewed ownership come next; discovery and themes, then live surfaces, are later phases. A linked Discord identity alone does not prove ownership of an external social account. See the [specialist plan](CREATOR_SPOTLIGHT_PLAN.md).
 
 **Acceptance:** Two guilds independently route the same source without access to each other's configuration; simulated duplicate, invalid and revoked provider notifications are handled; unsafe mentions and untrusted payloads cannot escape policy; staff can test, disable and diagnose; output uses the shared message system. Provider-specific live tests and measured costs are recorded before rollout.
 

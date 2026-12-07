@@ -1,6 +1,8 @@
 # Embed Studio and social alerts
 
-This work order extends Intendant's current dashboard, server Appearance screen, audit history, and manager Notifications. Build the editor, channel publishing, identity controls, and social alerts as connected workflows in one pass. Use the [working README](README.md) to choose the source branch, follow the interface rules, and report the handoff.
+> Historical work order. Use the [current engineering handoff](../../ai-studio/README.md) for new work and release instructions.
+
+This work order extends Intendant's current dashboard, server Appearance screen, audit history, and manager Notifications. Build the editor, channel publishing, identity controls, and social alerts as connected workflows in one pass. Use the [working README](../../ai-studio/README.md) to choose the source branch, follow the interface rules, and report the handoff.
 
 ## 1. Message library and editor
 
@@ -47,7 +49,7 @@ Add a **Social Alerts** page and rule wizard. Keep existing Notifications for ma
 | **YouTube** | Channel uploads using documented push subscriptions. Distinguish new uploads from updates to titles/descriptions, deduplicate by stable video ID and make subscription renewal visible. |
 | **RSS / Atom** | New public feed entries, with safe feed fetch, bounded parsing, conditional requests, polling limits, and per-feed/item deduplication. Disable unrestricted fetching if the runtime cannot validate each outbound destination and redirect. |
 | **Kick** | Add live alerts if the current official event and authorization path can be verified. Expose capability and failure states before enabling delivery. |
-| **Other sources** | Keep a typed provider interface ready for GitHub releases, Bluesky, Mastodon, X, Reddit, authorized TikTok video access, and supported Instagram/Facebook activity. Use the [existing provider research](../../INTENDANT_PROVIDER_EXPANSION.md) as an inventory and recheck current endpoints. Each adapter needs documented event support, account requirements, a realistic update cadence, and independent tests before production use. |
+| **Other sources** | Keep a typed provider interface ready for GitHub releases, Bluesky, Mastodon, X, Reddit, authorized TikTok video access, and supported Instagram/Facebook activity. Use the [existing provider research](../../research/INTENDANT_PROVIDER_EXPANSION.md) as an inventory and recheck current endpoints. Each adapter needs documented event support, account requirements, a realistic update cadence, and independent tests before production use. |
 
 - Normalize verified events once and route them to each guild independently. Verify upstream signatures or feed origin before accepting events, persist provider event IDs and destination deduplication, and bound retries. Separate subscription state from rule state so operators can distinguish “paused” from “provider disconnected.” Renew subscriptions, surface provider rate limits and permission failures, and offer a manual check where useful.
 - Start provider delivery in preview or isolated staging. Create realistic signed test fixtures, sample uploads/live events and verification tests. Preserve operator settings and audit transitions when a provider is unavailable. Queue delivery only for enabled, authorized rules. Route all provider events through the same template renderer and publisher as manual announcements.

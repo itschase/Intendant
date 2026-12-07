@@ -2,9 +2,9 @@
 
 **Product proposal — December 4, 2026.** Intendant is a proposed Discord bot and web dashboard that gives each community one place to manage its server, staff, messages and creator activity. Chase's servers are the first audience. The underlying product should also support other owners, with each server's data and permissions kept separate from day one.
 
-This is a plan, not a list of shipped features. The private GitHub repository and planning documents exist; the application has not been built. Estimates, Discord behavior, provider access and hosting choices need testing. The older [roadmap](./PROJECT_ROADMAP.md) remains useful technical context, but its statement that there is no Git repository and its open naming question are superseded: the project is named **Intendant**, and a private repository exists.
+This is a plan, not a list of shipped features. The private GitHub repository and planning documents exist; the application has not been built. Estimates, Discord behavior, provider access and hosting choices need testing. The older [roadmap](PROJECT_ROADMAP.md) remains useful technical context, but its statement that there is no Git repository and its open naming question are superseded: the project is named **Intendant**, and a private repository exists.
 
-See the [research expansion](./INTENDANT_RESEARCH_EXPANSION.md) for a scored shortlist and broader directions from the next planning round.
+See the [research expansion](INTENDANT_RESEARCH_EXPANSION.md) for a scored shortlist and broader directions from the next planning round.
 
 ## The experience
 
@@ -16,13 +16,13 @@ A staff member opens a case, sees the reason and previous actions they are allow
 
 An owner who manages two servers sees them in one account but their data stays separate. If both server owners later agree to link the servers, they can preview a specific rule such as giving a community role in server B to qualifying members of server A. The link does not copy private cases, bans or permissions automatically.
 
-The [administrative pilot](./INTENDANT_ADMIN_PILOT.md) and [administration expansion](./INTENDANT_ADMIN_EXPANSION.md) make that separation concrete: each server approves its own mappings and can revoke future work. Later, an owner could share a versioned event-channel blueprint for another server to review, while the recipient keeps local overrides. A shared name never silently identifies a role or channel. A server-wide pause can stop new Intendant writes; an already in-flight Discord request may still complete.
+The [administrative pilot](INTENDANT_ADMIN_PILOT.md) and [administration expansion](INTENDANT_ADMIN_EXPANSION.md) make that separation concrete: each server approves its own mappings and can revoke future work. Later, an owner could share a versioned event-channel blueprint for another server to review, while the recipient keeps local overrides. A shared name never silently identifies a role or channel. A server-wide pause can stop new Intendant writes; an already in-flight Discord request may still complete.
 
 ## What makes Intendant useful
 
 The differentiator is an operationally clear, customizable experience: **show what will happen, explain why, and provide a record of the outcome**. A common message and design system should make features feel related, while each server chooses its own rules, content and visual identity.
 
-Use [shadcn/ui](https://ui.shadcn.com/) as the editable component foundation for the entire dashboard. Build an original interface with a clear server switcher, contextual navigation, accessible forms, useful empty states and previews. Design for a laptop and phone, keyboard operation, clear contrast and readable errors. [CloudMod](https://docs.cloudmod.io/), [Koya](./KOYA_FEATURE_BENCHMARK.md), [Noti](https://noti.bot/) and [Paru](https://paru.app/twitch) are product research references, not dependencies or designs to copy.
+Use [shadcn/ui](https://ui.shadcn.com/) as the editable component foundation for the entire dashboard. Build an original interface with a clear server switcher, contextual navigation, accessible forms, useful empty states and previews. Design for a laptop and phone, keyboard operation, clear contrast and readable errors. [CloudMod](https://docs.cloudmod.io/), [Koya](KOYA_FEATURE_BENCHMARK.md), [Noti](https://noti.bot/) and [Paru](https://paru.app/twitch) are product research references, not dependencies or designs to copy.
 
 ## What the platform could include
 
@@ -42,7 +42,7 @@ Each row is independently configurable; the first release does not include the e
 
 ## Everyday examples
 
-**A reusable announcement.** An owner creates a template with a title, body, color and button, previews it with sample values, saves a draft and chooses when to publish. A test goes only to an explicitly selected test channel. Publishing a template does not automatically send it everywhere. Future creator alerts and welcome messages can reuse the same renderer while keeping each module's permitted variables and destinations separate. A versioned server brand can supply approved accents and assets without altering accessibility-critical controls. See [customization research](./INTENDANT_CUSTOMIZATION_RESEARCH.md).
+**A reusable announcement.** An owner creates a template with a title, body, color and button, previews it with sample values, saves a draft and chooses when to publish. A test goes only to an explicitly selected test channel. Publishing a template does not automatically send it everywhere. Future creator alerts and welcome messages can reuse the same renderer while keeping each module's permitted variables and destinations separate. A versioned server brand can supply approved accents and assets without altering accessibility-critical controls. See [customization research](INTENDANT_CUSTOMIZATION_RESEARCH.md).
 
 **A welcome card.** After the event connection has been proven, a join event can send a text or embed welcome with an optional card showing a background, member name and avatar. If the image fails, a readable text welcome can still be sent. Much later, a layer editor could arrange text, shapes and images for welcomes, Spotlight and other modules; it needs accessible non-canvas controls, safe asset processing and measured rendering cost.
 
@@ -52,7 +52,7 @@ Each row is independently configurable; the first release does not include the e
 
 **A creator alert.** A manager follows a Twitch creator, chooses a channel and permitted ping role, and tests a message based on an approved template. If Twitch revokes the subscription, the alert becomes unhealthy and the manager sees how to reconnect. An unknown or stale live status is shown as unknown, not as offline.
 
-Creator Spotlight can begin as a staff-curated profile. Later, a creator might submit a new video for review: approval creates an approved revision, while a separate staff action publishes it. A linked Discord account alone does not prove ownership of external accounts. See [creator expansion](./INTENDANT_CREATOR_EXPANSION.md) and [provider expansion](./INTENDANT_PROVIDER_EXPANSION.md) for proposed provider-specific limits, roles and consent.
+Creator Spotlight can begin as a staff-curated profile. Later, a creator might submit a new video for review: approval creates an approved revision, while a separate staff action publishes it. A linked Discord account alone does not prove ownership of external accounts. See [creator expansion](INTENDANT_CREATOR_EXPANSION.md) and [provider expansion](INTENDANT_PROVIDER_EXPANSION.md) for proposed provider-specific limits, roles and consent.
 
 **An automation recipe.** “When a verified GitHub release arrives, post a release template to the updates channel.” Intendant checks the signed incoming event, identifies the configured server and repository, filters duplicates, then sends a permitted message. If Discord rejects the destination, the delivery appears as failed. If the network times out after Discord may have accepted the send, the outcome is marked uncertain and checked before a risky retry.
 
@@ -62,7 +62,7 @@ Offer a recommended least-privilege installation and, if the server owner choose
 
 Roles and channel visibility can change after a preview, OAuth login or queued job. Revalidate sensitive actions at execution and fail safely when authority is unknown. A user viewing one server should never be able to fetch another server's settings or transcripts merely by changing an ID.
 
-An optional **check-only mode** could let staff inspect intended changes without operational Discord mutations, including test posts. Discord's already enabled native rules would continue independently. Removing Administrator from the bot should include a permission review, a fresh check after the change and a pause for unsupported operations. The [staff research](./INTENDANT_STAFF_RESEARCH.md) proposes a casebook and one timeout as a small moderation slice, with web appeals before DM modmail because a bot DM does not identify the relevant server by itself.
+An optional **check-only mode** could let staff inspect intended changes without operational Discord mutations, including test posts. Discord's already enabled native rules would continue independently. Removing Administrator from the bot should include a permission review, a fresh check after the change and a pause for unsupported operations. The [staff research](INTENDANT_STAFF_RESEARCH.md) proposes a casebook and one timeout as a small moderation slice, with web appeals before DM modmail because a bot DM does not identify the relevant server by itself.
 
 ## How the pieces work together
 
@@ -86,7 +86,7 @@ Background queues can handle retries and bursts, but delivery is not magically e
 
 **2. Staff and administration.** Add a permission explorer, staff case workflow, settings baselines and drift review; then selected-member bulk changes with frozen previews, per-member results and safe cancellation. **Pass when:** unsupported calculations show unknown, authority changes invalidate work, partial jobs and retries are accounted for, and compensation cannot overwrite unrelated later changes.
 
-For member-facing additions, a self-service role panel and `/faq` can start with interactions. Discord already offers native onboarding, rules screening, polls and event interest, so Intendant should add value around them. See [community research](./INTENDANT_COMMUNITY_RESEARCH.md). Timed roles, birthdays and giveaways need recovery tests so an old job cannot undo a newer decision or redraw a winner.
+For member-facing additions, a self-service role panel and `/faq` can start with interactions. Discord already offers native onboarding, rules screening, polls and event interest, so Intendant should add value around them. See [community research](INTENDANT_COMMUNITY_RESEARCH.md). Timed roles, birthdays and giveaways need recovery tests so an old job cannot undo a newer decision or redraw a winner.
 
 **3. Creator and publishing features.** Build a staff-curated Spotlight using shared templates, then one provider integration—Twitch EventSub is a candidate—and expand based on real demand. **Pass when:** two servers configure and route independently, provider verification and revoked credentials are tested, duplicate/uncertain deliveries are visible, and actual provider limits and cost are recorded.
 
@@ -114,7 +114,7 @@ The following are a shortlist, not installed dependencies. Repository-level lice
 | [GoodBot](https://github.com/DionathaGoulart/GoodBot) | Feature and dashboard reference for tickets, moderation and roles. | MIT; Node/Next/Postgres architecture differs; small project, code not audited. |
 | [Pavisie](https://github.com/Ceicero/pavisie) | Ideas for modular features, staff workflows and retention. | AGPL-3.0; inspiration only unless its obligations are deliberately accepted after review. |
 
-See the completed [open-source reuse catalog](./INTENDANT_REUSE_CATALOG.md) for 26 candidates, source-level evidence and additional license terms. For example, Discohook's AGPL editor is a design reference, while Open Ticket's actual license adds conditions that make it unsuitable as a simple drop-in dependency. Public source code is not a guarantee of quality or permission to reuse every asset. No commercial pricing model has been selected for Intendant.
+See the completed [open-source reuse catalog](INTENDANT_REUSE_CATALOG.md) for 26 candidates, source-level evidence and additional license terms. For example, Discohook's AGPL editor is a design reference, while Open Ticket's actual license adds conditions that make it unsuitable as a simple drop-in dependency. Public source code is not a guarantee of quality or permission to reuse every asset. No commercial pricing model has been selected for Intendant.
 
 ## Reliability, privacy and operating cost
 
@@ -122,7 +122,7 @@ Cloudflare Workers can host the web app and interaction endpoints; D1 can store 
 
 D1 Time Travel helps undo database mistakes but does not solve loss of the whole provider or account. Plan encrypted versioned exports, a separately administered off-provider copy, key recovery and periodic isolated restore tests. A code rollback does not roll back the database. Proposed recovery targets must be chosen and demonstrated, not advertised as guarantees. Retention, data export/deletion, private transcripts, abuse reporting, backup access and breach response need decisions before broader onboarding.
 
-The completed [operations plan](./INTENDANT_OPERATIONS_RESEARCH.md) proposes testing provider loss separately from a bad migration. Its initial target of up to 24 hours of data loss and one business day to recover refers to **read-only access to core records**, not full bot dispatch; cutover and resumed Discord actions require separate measurement. Restored jobs remain paused until uncertain effects and any deletion requests have been reconciled.
+The completed [operations plan](INTENDANT_OPERATIONS_RESEARCH.md) proposes testing provider loss separately from a bad migration. Its initial target of up to 24 hours of data loss and one business day to recover refers to **read-only access to core records**, not full bot dispatch; cutover and resumed Discord actions require separate measurement. Restored jobs remain paused until uncertain effects and any deletion requests have been reconciled.
 
 Cost depends on active servers, events, database operations, long-lived connections, card rendering, storage and provider quotas. Measure a small pilot before forecasting growth; do not promise free hosting, a specific uptime, automated failover or universal provider access. Record which features degrade when Discord, the Gateway, a provider or Cloudflare is unavailable.
 
@@ -139,4 +139,4 @@ Cost depends on active servers, events, database operations, long-lived connecti
 
 ## Research coverage
 
-This proposal incorporates the completed [administration expansion](./INTENDANT_ADMIN_EXPANSION.md), [administrative pilot](./INTENDANT_ADMIN_PILOT.md), [automation research](./INTENDANT_AUTOMATION_RESEARCH.md), [staff research](./INTENDANT_STAFF_RESEARCH.md), [community research](./INTENDANT_COMMUNITY_RESEARCH.md), [operations research](./INTENDANT_OPERATIONS_RESEARCH.md), [reuse catalog](./INTENDANT_REUSE_CATALOG.md), [customization research](./INTENDANT_CUSTOMIZATION_RESEARCH.md), [provider expansion](./INTENDANT_PROVIDER_EXPANSION.md) and [creator expansion](./INTENDANT_CREATOR_EXPANSION.md). Their findings are proposals grounded in documentation and source inspection; Discord behavior, dependency runtime compatibility and production claims remain untested. No requested specialist artifact was missing at this snapshot.
+This proposal incorporates the completed [administration expansion](INTENDANT_ADMIN_EXPANSION.md), [administrative pilot](INTENDANT_ADMIN_PILOT.md), [automation research](INTENDANT_AUTOMATION_RESEARCH.md), [staff research](INTENDANT_STAFF_RESEARCH.md), [community research](INTENDANT_COMMUNITY_RESEARCH.md), [operations research](INTENDANT_OPERATIONS_RESEARCH.md), [reuse catalog](INTENDANT_REUSE_CATALOG.md), [customization research](INTENDANT_CUSTOMIZATION_RESEARCH.md), [provider expansion](INTENDANT_PROVIDER_EXPANSION.md) and [creator expansion](INTENDANT_CREATOR_EXPANSION.md). Their findings are proposals grounded in documentation and source inspection; Discord behavior, dependency runtime compatibility and production claims remain untested. No requested specialist artifact was missing at this snapshot.

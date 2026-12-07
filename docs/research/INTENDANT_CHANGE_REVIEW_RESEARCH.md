@@ -1,6 +1,6 @@
 # Intendant: permission-change review opportunity
 
-Research date: December 4, 2026. This is research and a proposed product slice, not shipped behavior or a request to change a server. It builds on the [proposal](./INTENDANT_PROPOSAL.md), [administrative pilot](./INTENDANT_ADMIN_PILOT.md), and [administration expansion](./INTENDANT_ADMIN_EXPANSION.md). Those briefs already cover role jobs, server isolation, broad configuration workflows and operational pause; this brief focuses on helping an owner understand and review the consequences of a permission change.
+Research date: December 4, 2026. This is research and a proposed product slice, not shipped behavior or a request to change a server. It builds on the [proposal](INTENDANT_PROPOSAL.md), [administrative pilot](INTENDANT_ADMIN_PILOT.md), and [administration expansion](INTENDANT_ADMIN_EXPANSION.md). Those briefs already cover role jobs, server isolation, broad configuration workflows and operational pause; this brief focuses on helping an owner understand and review the consequences of a permission change.
 
 ## The opportunity
 

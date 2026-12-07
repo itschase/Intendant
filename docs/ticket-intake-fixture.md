@@ -1,10 +1,10 @@
 # Ticket intake fixture
 
-**Release state:** Prototype in development. Verification for this wave is pending. The ticket workflow is fixture-only; it is not a production feature or a way to take actions in Discord. See the [operator release sequence](operator-release-waves.md) for verified release evidence.
+**Release state:** Prototype in development. Verification for this wave is pending. The ticket workflow is fixture-only; it is not a production feature or a way to take actions in Discord. See the [operator release sequence](archive/releases/operator-release-waves.md) for verified release evidence.
 
 ## Fixture contract
 
-Use the [local fixture](operator-release-waves.md#live-read-only-moderation-review) and confirm its fixture banner. With an allowed fixture server selected, open **Example ticket queue**. The queue starts with one synthetic example and is capped at 12 examples per guild view. Choose **Open sample ticket** to add an **Open** ticket. Choose **Claim ticket** to assign it to the simulated operator and move it to **Claimed**, **Close ticket** to mark it **Closed**, or **Reopen ticket** to return it to **Open**. Reopening keeps the same synthetic reference; it is a transition, not a new ticket or a fourth status.
+Use the [local fixture](archive/releases/operator-release-waves.md#live-read-only-moderation-review) and confirm its fixture banner. With an allowed fixture server selected, open **Example ticket queue**. The queue starts with one synthetic example and is capped at 12 examples per guild view. Choose **Open sample ticket** to add an **Open** ticket. Choose **Claim ticket** to assign it to the simulated operator and move it to **Claimed**, **Close ticket** to mark it **Closed**, or **Reopen ticket** to return it to **Open**. Reopening keeps the same synthetic reference; it is a transition, not a new ticket or a fourth status.
 
 Ticket data is limited to the selected fixture server and allowed fixture persona. Server changes must not carry over another server's ticket selection, authored draft, or action. A denied or unavailable workspace must not expose ticket records. The prototype has no real requester records, transcripts, attachments, messages, notifications, new Discord permissions, HTTP ticket endpoint, or durable storage. Changes are in memory only; a browser reload restores the fixtures. Do not put previews, private content or references into the route, logs, or browser storage.
 
