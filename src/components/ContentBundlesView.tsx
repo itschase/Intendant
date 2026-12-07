@@ -1,3 +1,4 @@
+import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useState } from 'react';
 import {
   buildContentBundleDraft, CONTENT_BUNDLE_PLATFORM_LABELS, parseContentBundleDraft,
@@ -277,12 +278,9 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
               .map((link) => <li key={link.id}><a href={link.url} target="_blank" rel="noreferrer" className="underline">
                 {CONTENT_BUNDLE_PLATFORM_LABELS[link.platform]} · {link.label}</a>{link.id === review.primaryId ? ' (primary)' : ''}</li>)}</ul>
           </div>
-          <div className="space-y-1.5"><Label htmlFor="bundle-channel">Discord channel</Label>
-            <Select value={channelId} disabled={busy || !destinations?.length || !!attempt?.uncertain || completedDelivery} onValueChange={setChannelId}>
-              <SelectTrigger id="bundle-channel" className="w-full"><SelectValue placeholder={
-                destinations ? destinations.length ? 'Select a channel' : 'No available channels' : 'Loading channels…'} /></SelectTrigger>
-              <SelectContent>{destinations?.map((channel) => <SelectItem key={channel.id} value={channel.id}>#{channel.name}</SelectItem>)}</SelectContent>
-            </Select></div>
+          <DiscordChannelPicker id="bundle-channel" label="Discord channel" value={channelId} choices={destinations ?? []}
+            disabled={busy || !!attempt?.uncertain || completedDelivery} onChange={setChannelId}
+            placeholder={destinations ? destinations.length ? 'Choose a channel' : 'No writable channels' : 'Loading channels'} />
           {attempt?.uncertain && <p className="text-sm text-muted-foreground">Check the channel first. Resuming never repeats a recorded send, but can post if the original never reached Intendant.</p>}
           {delivery && <p role="status" className="text-sm">{delivery}</p>}
           {receipt && <a href={receipt} target="_blank" rel="noreferrer" className="text-sm underline">Open Discord message</a>}

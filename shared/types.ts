@@ -55,7 +55,8 @@ export type NavTab =
   | 'content-bundles'
   | 'blueprints'
   | 'member-perks'
-  | 'multi-server-publish';
+  | 'multi-server-publish'
+  | 'creator-teams';
 
 export interface PermissionDiagnosticItem {
   key: string;

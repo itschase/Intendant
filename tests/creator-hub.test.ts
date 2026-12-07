@@ -38,6 +38,23 @@ describe('creator hub Discord presentation', () => {
     expect(draft.componentsV2[1]).toMatchObject({ blocks: [{ content: expect.stringContaining('TikTok') }, {}, {}, {}, {}] });
   });
 
+  it('renders four automatic sections with current titles, avatars and thumbnails within Discord limits', () => {
+    const fixture = hubFixture();
+    fixture.sections = fixture.sections.map((section, index) => ({
+      ...section, mode: 'automatic', platform: 'YouTube', profileUrl: 'https://www.youtube.com/@creator' + index,
+      displayName: 'Creator ' + index, avatarUrl: 'https://yt3.googleusercontent.com/profile.jpg',
+      cards: section.cards.map(card => ({ ...card, imageUrl: 'https://i.ytimg.com/vi/cg8F68vxWjk/hqdefault.jpg' })),
+    }));
+    const draft = createCreatorHubDraft(validateCreatorHub(fixture));
+    const preview = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+    expect(preview.errors).toEqual([]);
+    expect(draft.componentsV2).toHaveLength(4);
+    expect(draft.componentsV2[0]).toMatchObject({ blocks: [
+      { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('YouTube post 3')] },
+      { type: 'media_gallery', items: [{}, {}, {}] }, { type: 'action_row', buttons: [{ label: 'Profile' }] },
+    ] });
+  });
+
   it('rejects impossible counts, unsafe links, and empty handles before storage', () => {
     const fixture = hubFixture();
     expect(() => validateCreatorHub({ ...fixture, sections: [...fixture.sections, fixture.sections[0]] })).toThrow(/at most 4/);

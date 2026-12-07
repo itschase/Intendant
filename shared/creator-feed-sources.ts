@@ -1,0 +1,60 @@
+export type CreatorFeedPlatform = 'YouTube' | 'TikTok' | 'Instagram';
+
+export interface CreatorFeedSource {
+  platform: CreatorFeedPlatform;
+  url: string;
+  handle: string;
+  automatic: boolean;
+}
+
+const youtubeId = /^UC[A-Za-z0-9_-]{22}$/;
+const youtubeName = /^[\p{L}\p{N}\p{M}._\u00B7-]{1,60}$/u;
+const youtubeTabs = new Set(['featured', 'videos', 'shorts', 'streams', 'playlists', 'community', 'posts', 'about', 'releases', 'live', 'channels']);
+const InstagramReserved = new Set(['about', 'accounts', 'api', 'challenge', 'developer', 'direct', 'explore', 'legal', 'p', 'privacy', 'reel', 'reels', 'stories', 'tv']);
+
+export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null {
+  if (typeof input !== 'string' || input.length > 500 || /[\p{Cc}\s\\]/u.test(input.trim())) return null;
+  try {
+    const trimmed = input.trim();
+    const domainOnlyUrl = /^(?:www\.|m\.)?(?:youtube\.com|tiktok\.com|instagram\.com)\//i.test(trimmed);
+    const url = new URL(domainOnlyUrl ? 'https://' + trimmed : trimmed);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    const path = url.pathname.replace(/\/$/, '');
+    if (/^(?:www\.|m\.)?youtube\.com$/.test(url.hostname)) {
+      const segments = path.split('/');
+      const suffix = (segments[1]?.startsWith('@') ? segments.length === 3 : segments.length === 4)
+        && youtubeTabs.has(segments.at(-1) ?? '');
+      const profilePath = suffix ? segments.slice(0, -1).join('/') : path;
+      const id = /^\/channel\/([^/]+)$/.exec(profilePath)?.[1];
+      if (id && youtubeId.test(id)) {
+        return { platform: 'YouTube', url: 'https://www.youtube.com/channel/' + id, handle: id, automatic: true };
+      }
+      const legacy = /^\/(user|c)\/([^/]+)$/.exec(profilePath);
+      if (legacy) {
+        const name = decodeURIComponent(legacy[2]);
+        if (!youtubeName.test(name)) return null;
+        return { platform: 'YouTube', url: 'https://www.youtube.com/' + legacy[1] + '/' + encodeURIComponent(name), handle: name, automatic: true };
+      }
+      const handle = decodeURIComponent(/^\/@([^/]+)$/.exec(profilePath)?.[1] ?? '');
+      if (!youtubeName.test(handle)) return null;
+      return { platform: 'YouTube', url: 'https://www.youtube.com/@' + encodeURIComponent(handle), handle, automatic: true };
+    }
+    if (/^(?:www\.|m\.)?tiktok\.com$/.test(url.hostname)) {
+      const handle = /^\/@([A-Za-z0-9._]{1,24})$/.exec(path)?.[1];
+      if (!handle || handle.endsWith('.')) return null;
+      return { platform: 'TikTok', url: 'https://www.tiktok.com/@' + handle.toLowerCase(), handle, automatic: false };
+    }
+    if (/^(?:www\.)?instagram\.com$/.test(url.hostname)) {
+      const handle = /^\/([A-Za-z0-9._]{1,30})$/.exec(path)?.[1];
+      if (!handle || InstagramReserved.has(handle.toLowerCase()) || !/[A-Za-z0-9_]/.test(handle)) return null;
+      return { platform: 'Instagram', url: 'https://www.instagram.com/' + handle.toLowerCase() + '/', handle, automatic: false };
+    }
+  } catch { /* Reject malformed or invalid profile URLs. */ }
+  return null;
+}
+
+export function creatorFeedProviderHint(platform: Exclude<CreatorFeedPlatform, 'YouTube'>): string {
+  return platform === 'TikTok'
+    ? 'TikTok recent videos require an approved TikTok app and permission from the creator. You can still link this profile.'
+    : 'Instagram recent posts require a supported professional account and authorized Meta access. You can still link this profile.';
+}

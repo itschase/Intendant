@@ -1,10 +1,12 @@
+import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
   createCreatorHubDraft, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
   MAX_CREATOR_SECTIONS, moveCreatorItem, validateCreatorHub,
-  type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorSection,
+  type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
+import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { EmbedPublicationRecord } from '../../shared/types';
 import { EmbedPreview } from '@/components/EmbedPreview';
@@ -36,6 +38,8 @@ function OrderActions({ label, index, count, disabled, onMove, onRemove }: {
 }
 
 
+import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
+
 export function CreatorHubView(props: { guildId: string; csrfToken: string | null; isFixture?: boolean }) {
   return <CreatorHubWorkspace key={`${props.guildId}:${!!props.isFixture}`} {...props} />;
 }
@@ -52,8 +56,12 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   const [status, setStatus] = useState('');
   const [copiedTemplateId, setCopiedTemplateId] = useState<string | null>(null);
   const [previewWidth, setPreviewWidth] = useState<'desktop' | 'mobile'>('desktop');
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [refresh, setRefresh] = useState<CreatorHubRefreshState | null>(fixture?.refresh ?? null);
   const [channelId, setChannelId] = useState('');
   const [showPublish, setShowPublish] = useState(false);
+  const [destinations, setDestinations] = useState<DiscordChannelChoice[]>([]);
+  const [destinationState, setDestinationState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const base = `/api/guilds/${encodeURIComponent(guildId)}`;
 
@@ -67,6 +75,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
         setHub(response.hub);
         setSaved(response.hub);
         setVersion(response.version);
+        setRefresh(response.refresh ?? null);
       })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted) setError(getError(reason));
@@ -74,6 +83,19 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [base, isFixture, loadAttempt]);
+
+  useEffect(() => {
+    if (!showPublish || isFixture) return;
+    const controller = new AbortController();
+    fetch(base + '/discord-destinations', { signal: controller.signal }).then(async response => {
+      if (!response.ok) throw new Error('Discord channels unavailable');
+      const data = await response.json() as { destinations: Array<DiscordChannelChoice & { botCanEmbed: boolean }> };
+      if (controller.signal.aborted) return;
+      setDestinations(data.destinations.filter(channel => channel.botCanEmbed));
+      setDestinationState('ready');
+    }).catch(() => { if (!controller.signal.aborted) setDestinationState('failed'); });
+    return () => controller.abort();
+  }, [base, isFixture, showPublish]);
 
   const preview = useMemo(() => {
     if (!hub?.sections.length) return null;
@@ -100,9 +122,52 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   const dirty = JSON.stringify(hub) !== JSON.stringify(saved);
   const canPublish = !isFixture && !!csrfToken && version > 0 && !!preview?.valid && !dirty;
 
+  async function hubAction<T>(body: object): Promise<T> {
+    const response = await fetch(base + '/creator-hub', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw await parseError(response);
+    return response.json() as Promise<T>;
+  }
+
+  async function addProfile() {
+    if (!hub || busy || hub.sections.length >= MAX_CREATOR_SECTIONS) return;
+    const parsed = parseCreatorFeedSource(sourceUrl.trim());
+    if (!parsed) { setError('Enter a YouTube, TikTok, or Instagram profile URL.'); return; }
+    if (hub.sections.some(section => parseCreatorFeedSource(section.profileUrl)?.url === parsed.url)) {
+      setError('That profile is already in this hub.'); return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const result = isFixture ? { section: { ...emptyCreatorSection(), platform: parsed.platform, handle: parsed.handle, profileUrl: parsed.url,
+        mode: parsed.automatic ? 'automatic' as const : 'links' as const, cards: parsed.automatic ? sampleHub.hub.sections[0].cards : [] } }
+        : await hubAction<{ section: CreatorSection }>({ action: 'resolve', url: parsed.url });
+      draftChange((current) => ({ ...current, sections: [...current.sections, result.section] }));
+      setSourceUrl('');
+      setStatus(parsed.automatic ? 'Latest posts loaded. Save to keep this profile up to date.' : 'Profile added as a link. Automatic posts are not available for this platform.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function toggleRefresh() {
+    if (busy || !saved?.sections.some(section => section.mode === 'automatic')) return;
+    const enabled = !refresh?.enabled;
+    setBusy(true);
+    setError('');
+    try {
+      if (isFixture) setRefresh({ enabled, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null });
+      else setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'set-refresh', enabled })).refresh);
+      setStatus(enabled ? 'Daily refresh is on.' : 'Daily refresh paused. Existing posts stay visible.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
   async function publish() {
     const destination = channelId.trim();
-    if (!hub || !canPublish || busy || !/^\d{17,20}$/.test(destination)) return;
+    if (!hub || !canPublish || busy || destinationState !== 'ready' || !destinations.some(channel => channel.id === destination)) return;
     setBusy(true);
     setError('');
     setStatus('');
@@ -127,6 +192,15 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
         setReceiptUrl(`https://discord.com/channels/${guildId}/${destination}/${messageId}`);
       }
       setStatus(result.deduplicated ? 'This saved version was already sent to that channel.' : 'Creator Hub sent to Discord.');
+      if (messageId && hub.sections.some(section => section.mode === 'automatic')) {
+        try {
+          const binding = await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'bind-publication', publicationId: result.publication.id });
+          setRefresh(binding.refresh);
+          setStatus(binding.refresh.enabled ? 'Creator Hub sent and linked for daily updates.' : 'Creator Hub sent. Daily updates are paused.');
+        } catch {
+          setError('The message was sent, but automatic updates could not be linked.');
+        }
+      }
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
@@ -141,10 +215,13 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
       if (copy && (!preview?.valid || dirty)) throw new Error('Save a hub with a valid Discord preview first.');
       if (isFixture) {
         if (!copy) {
-          fixtureHubs.set(guildId, { hub: clean, version: version + 1 });
+          const nextRefresh = refresh ?? (clean.sections.some(section => section.mode === 'automatic')
+            ? { enabled: true, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null } : null);
+          fixtureHubs.set(guildId, { hub: clean, version: version + 1, refresh: nextRefresh });
           setHub(clean);
           setSaved(clean);
           setVersion(version + 1);
+          setRefresh(nextRefresh);
           setStatus('Fixture saved locally.');
         }
         return;
@@ -168,6 +245,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
         setHub(result.hub);
         setSaved(result.hub);
         setVersion(result.version);
+        setRefresh(result.refresh ?? null);
         setStatus('Creator Hub saved.');
       }
     } catch (reason) { setError(getError(reason)); }
@@ -177,7 +255,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   return <section aria-labelledby="creator-hub-title" className="space-y-5">
     <header className="space-y-1">
       <h1 id="creator-hub-title" className="text-2xl font-semibold tracking-tight">Creator Hub</h1>
-      <p className="text-sm text-muted-foreground">One Discord message for your social accounts. Choose and order up to three posts per account.</p>
+      <p className="text-sm text-muted-foreground">Add profile links to build one Discord message for your social accounts.</p>
       {isFixture && <p className="text-sm text-muted-foreground">Fixture preview. Discord and Embed Studio actions are off.</p>}
     </header>
     {loading ? <div aria-label="Loading Creator Hub" aria-busy="true" className="grid gap-4 lg:grid-cols-2">
@@ -195,6 +273,26 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
       <fieldset disabled={busy} className="order-2 min-w-0 space-y-4 xl:order-1">
         <legend className="sr-only">Creator Hub settings</legend>
         <Field label="Hub title" value={hub.title} onChange={(title) => draftChange((current) => ({ ...current, title }))} max={80} />
+        <BrandKitApplyButton guildId={guildId} surface="creator-hub" target="main" isFixture={isFixture} disabled={busy || !hub.sections.length}
+          onApply={(style) => draftChange((current) => ({ ...current, sections: current.sections.map(section => ({ ...section, accent: style.colors.accent })) }))} />
+        <div className="space-y-3 rounded-lg border bg-card p-4">
+          <h2 className="text-base font-semibold">Add a social profile</h2>
+          <Field label="Social profile URL" value={sourceUrl} placeholder="https://www.youtube.com/@creator" max={500} onChange={setSourceUrl} />
+          <div className="flex flex-wrap items-center gap-3">
+            <Button disabled={!sourceUrl.trim() || hub.sections.length >= MAX_CREATOR_SECTIONS || (!csrfToken && !isFixture)} onClick={() => void addProfile()}>Add profile</Button>
+            <p className="text-sm text-muted-foreground">YouTube loads recent uploads. TikTok and Instagram add profile links.</p>
+          </div>
+        </div>
+        {saved?.sections.some(section => section.mode === 'automatic') && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold">Daily updates {refresh?.enabled ? 'on' : 'paused'}</h2>
+            <p className="text-sm text-muted-foreground">{refresh?.lastSuccessAt ? 'Last synced ' + new Date(refresh.lastSuccessAt).toLocaleString() : 'No daily check has run yet.'}</p>
+            {refresh?.status === 'source_unavailable' && <p className="text-sm text-muted-foreground">The source was unavailable. Your last posts stayed visible.</p>}
+            {refresh?.status === 'republish_required' && <p className="text-sm text-muted-foreground">Saved layout changes need to be published before Discord updates resume.</p>}
+            {refresh?.status === 'delivery_failed' && <p className="text-sm text-muted-foreground">Discord could not update the linked message. Check its channel and permissions.</p>}
+          </div>
+          <Button variant="outline" onClick={() => void toggleRefresh()}>{refresh?.enabled ? 'Pause updates' : 'Resume updates'}</Button>
+        </div>}
         {hub.sections.map((section, index) => <div key={index} className="space-y-3 rounded-lg border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold">{section.platform || `Account ${index + 1}`}</h2>
@@ -202,14 +300,17 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
               onMove={(direction) => draftChange((current) => ({ ...current, sections: moveCreatorItem(current.sections, index, direction) }))}
               onRemove={() => draftChange((current) => ({ ...current, sections: current.sections.filter((_, i) => i !== index) }))} />
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          {section.mode ? <div className="space-y-1">
+            <p className="text-sm font-medium">{section.displayName || section.handle} {'\u00b7'} {section.mode === 'automatic' ? 'Automatic feed' : 'Profile link'}</p>
+            <a className="break-all text-sm text-muted-foreground underline" href={section.profileUrl} target="_blank" rel="noreferrer">{section.profileUrl}</a>
+          </div> : <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Platform" placeholder="YouTube" value={section.platform} max={28} onChange={(platform) => updateSection(index, (current) => ({ ...current, platform }))} />
             <Field label="Handle" placeholder="@creator" value={section.handle} max={61} onChange={(handle) => updateSection(index, (current) => ({ ...current, handle }))} />
             <Field label="Profile link (optional)" value={section.profileUrl} max={500} onChange={(profileUrl) => updateSection(index, (current) => ({ ...current, profileUrl }))} />
-            <Field label="Accent color" value={section.accent} max={7} onChange={(accent) => updateSection(index, (current) => ({ ...current, accent }))} />
-          </div>
+          </div>}
+          <Field label="Accent color" value={section.accent} max={7} onChange={(accent) => updateSection(index, (current) => ({ ...current, accent }))} />
           <Field label="Account caption (optional)" value={section.subtitle} max={120} onChange={(subtitle) => updateSection(index, (current) => ({ ...current, subtitle }))} />
-          <div className="space-y-2">
+          {section.mode === 'automatic' ? <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New uploads replace older ones automatically.</p> : !section.mode && <div className="space-y-2">
             {section.cards.map((card, cardIndex) => <div key={cardIndex} className="space-y-3 rounded-md border bg-background p-3">
               <div className="flex flex-wrap items-center justify-between">
                 <h3 className="text-sm font-medium">Post {cardIndex + 1}</h3>
@@ -226,21 +327,25 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
             </div>)}
             <Button variant="outline" size="sm" disabled={section.cards.length >= MAX_CREATOR_CARDS}
               onClick={() => updateSection(index, (current) => ({ ...current, cards: [...current.cards, emptyCreatorCard()] }))}>Add post</Button>
-          </div>
+          </div>}
         </div>)}
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" disabled={hub.sections.length >= MAX_CREATOR_SECTIONS}
-            onClick={() => draftChange((current) => ({ ...current, sections: [...current.sections, emptyCreatorSection()] }))}>Add account</Button>
+            onClick={() => draftChange((current) => ({ ...current, sections: [...current.sections, emptyCreatorSection()] }))}>Add manual account</Button>
           <Button disabled={!dirty || (!csrfToken && !isFixture)} onClick={() => void mutate(false)}>Save</Button>
           <Button variant="secondary" disabled={isFixture || dirty || !preview?.valid || !!copiedTemplateId || !csrfToken} onClick={() => void mutate(true)}>Copy to Embed Studio</Button>
           {copiedTemplateId && <Button variant="link" asChild><a href={buildDashboardPath({ guildId, tab: 'embeds', templateId: copiedTemplateId })}>Open Embed Studio</a></Button>}
-          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => setShowPublish((open) => !open)}>Publish to Discord</Button>}
+          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>Publish to Discord</Button>}
         </div>
         {showPublish && <div className="space-y-3 rounded-lg border bg-card p-4">
-          <p className="text-sm text-muted-foreground">{canPublish ? 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>
-          <Field label="Discord text channel ID" value={channelId} max={20} onChange={(next) => { setChannelId(next); setReceiptUrl(null); }} />
+          <p className="text-sm text-muted-foreground">{canPublish ? hub.sections.some(section => section.mode === 'automatic') ? 'The linked Discord message updates in place on future checks.' : 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>
+          <DiscordChannelPicker label="Discord channel" choices={destinations} value={channelId}
+            placeholder={destinationState === 'loading' ? 'Loading channels' : destinationState === 'failed' ? 'Channels unavailable' : destinations.length ? 'Choose a channel' : 'No writable channels'}
+            unavailableLabel="Previously selected channel (unavailable)"
+            onChange={(next) => { setChannelId(next); setReceiptUrl(null); }} />
+          {destinationState === 'failed' && <p role="status" className="text-sm text-muted-foreground">Could not verify channels. Reopen publishing to try again.</p>}
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={!canPublish || !/^\d{17,20}$/.test(channelId.trim()) || !!receiptUrl} onClick={() => void publish()}>Send new message</Button>
+            <Button disabled={!canPublish || destinationState !== 'ready' || !destinations.some(channel => channel.id === channelId) || !!receiptUrl} onClick={() => void publish()}>Send new message</Button>
             {receiptUrl && <Button variant="link" asChild><a href={receiptUrl} target="_blank" rel="noreferrer">Open Discord message</a></Button>}
           </div>
         </div>}

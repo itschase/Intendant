@@ -16,3 +16,5 @@ Start with [what is live](status.md) or the [product implementation log](product
 | Find plans, comparisons, or older evidence | [Research and roadmap](research/README.md), [release and handoff archive](archive/README.md) |
 
 When updating docs, edit the owning guide instead of copying its setup or status into a second file. Update [current status](status.md) when verification or activation changes. Keep dated evidence in the archive and proposals in research. Do not record credentials, private Discord records, or unsanitized provider responses.
+
+Creator tools: [daily Creator Hub refresh and supported profiles](creator-hub-refresh.md), [Creator Teams](creator-teams.md).

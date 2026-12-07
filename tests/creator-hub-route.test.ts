@@ -3,8 +3,10 @@ import { handleCreatorHub } from '../worker/routes/creator-hub';
 import type { Env } from '../worker/types';
 
 const mocks = vi.hoisted(() => ({
-  auth: vi.fn(), authorize: vi.fn(), csrf: vi.fn(), sameOrigin: vi.fn(), parent: vi.fn(),
+  refreshRead: vi.fn(), refreshSet: vi.fn(), refreshBind: vi.fn(), fetchFeed: vi.fn(), auth: vi.fn(), authorize: vi.fn(), csrf: vi.fn(), sameOrigin: vi.fn(), parent: vi.fn(),
 }));
+vi.mock('../worker/lib/creator-hub-refresh', () => ({ readCreatorHubRefresh: mocks.refreshRead, setCreatorHubRefresh: mocks.refreshSet, bindCreatorHubPublication: mocks.refreshBind }));
+vi.mock('../worker/lib/creator-feed-provider', () => ({ refreshCreatorFeed: mocks.fetchFeed }));
 vi.mock('../worker/routes/auth', () => ({ resolveAuthenticatedSession: mocks.auth }));
 vi.mock('../worker/routes/guilds', () => ({ authorizeGuildLive: mocks.authorize }));
 vi.mock('../worker/lib/embeds-store', () => ({ ensureGuildParentRow: mocks.parent }));
@@ -46,6 +48,7 @@ function call(id: string, method = 'GET', body?: unknown) {
 beforeEach(() => {
   vi.resetAllMocks();
   rows.clear();
+  mocks.refreshRead.mockResolvedValue(null);
   mocks.auth.mockResolvedValue({ session: { user_id: staff } });
   mocks.authorize.mockResolvedValue({ ok: true, guild: { name: 'Synthetic', icon: null } });
   mocks.csrf.mockResolvedValue(true);
@@ -56,12 +59,36 @@ describe('creator hub storage', () => {
   it('scopes saved presentation to its guild and rejects stale revisions', async () => {
     const hub = { title: 'Creator profile', sections: [] };
     expect(await (await call(guildId)).json()).toMatchObject({ version: 0 });
-    expect(await (await call(guildId, 'PUT', { hub, version: 0 })).json()).toEqual({ hub, version: 1 });
-    expect(await (await call(guildId)).json()).toEqual({ hub, version: 1 });
+    expect(await (await call(guildId, 'PUT', { hub, version: 0 })).json()).toEqual({ hub, version: 1, refresh: null });
+    expect(await (await call(guildId)).json()).toEqual({ hub, version: 1, refresh: null });
     expect(await (await call(otherGuild)).json()).toMatchObject({ version: 0 });
     expect((await call(guildId, 'PUT', { hub, version: 0 })).status).toBe(409);
     expect(await (await call(guildId, 'PUT', { hub, version: 1 })).json()).toMatchObject({ version: 2 });
     expect((await call(guildId, 'PUT', { hub, version: 1 })).status).toBe(409);
+  });
+
+  it('resolves public YouTube profiles and preserves non-automated providers as links', async () => {
+    mocks.fetchFeed.mockResolvedValue({ status: 'ok', profile: { label: 'Example creator', avatarUrl: 'https://yt3.googleusercontent.com/profile.jpg' },
+      posts: [{ title: 'Latest video', url: 'https://www.youtube.com/watch?v=cg8F68vxWjk', imageUrl: 'https://i.ytimg.com/vi/cg8F68vxWjk/hqdefault.jpg' }] });
+    const result = await call(guildId, 'POST', { action: 'resolve', url: 'https://www.youtube.com/@ExampleCreator' });
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ section: { mode: 'automatic', platform: 'YouTube', displayName: 'Example creator', cards: [{ title: 'Latest video', imageUrl: expect.stringContaining('i.ytimg.com') }] } });
+    const link = await call(guildId, 'POST', { action: 'resolve', url: 'https://www.tiktok.com/@examplecreator' });
+    expect(await link.json()).toMatchObject({ section: { mode: 'links', platform: 'TikTok', cards: [] } });
+    expect((await call(guildId, 'POST', { action: 'resolve', url: 'https://example.com/any-address' })).status).toBe(400);
+    expect(mocks.fetchFeed).toHaveBeenCalledTimes(1);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it('enables the daily refresh when a new automatic feed is saved', async () => {
+    const first = { enabled: true, status: 'pending' };
+    mocks.refreshSet.mockResolvedValue(first);
+    const hub = { title: 'Creator links', sections: [{ mode: 'automatic', platform: 'YouTube', handle: '@creator',
+      profileUrl: 'https://www.youtube.com/@creator', accent: '#667788', subtitle: '', cards: [] }] };
+    const saved = await call(guildId, 'PUT', { hub, version: 0 });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ version: 1, refresh: first });
+    expect(mocks.refreshSet).toHaveBeenCalledWith(env.DB, guildId, true);
   });
 
   it('does not touch the database for denied guilds, origin/CSRF failures, or oversize bodies', async () => {

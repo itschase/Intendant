@@ -1,7 +1,10 @@
+import { handleCreatorTeams } from './routes/creator-teams';
 import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
+import { handleDiscordDestinations } from './routes/discord-destinations';
 import { handleContentBundleCollection, handleDeleteContentBundle } from './routes/content-bundles';
 import { handleNetworkRoleSync } from './routes/network-role-sync';
 import { handleCreatorHub } from './routes/creator-hub';
+import { creatorHubRefreshCron, runCreatorHubRefresh } from './lib/creator-hub-refresh';
 import { handleNetworkConsole } from './routes/network-console';
 import { handleRolePanels } from './routes/role-panels';
 import { handleBrandKits } from './routes/brand-kits';
@@ -107,7 +110,11 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
   const fetcher = deps.fetcher ?? fetch;
 
   return {
-    async scheduled(event: Pick<ScheduledController, 'cron'>, env: Env): Promise<void> {
+    async scheduled(event: Pick<ScheduledController, 'cron'> & Partial<Pick<ScheduledController, 'scheduledTime'>>, env: Env): Promise<void> {
+      if (event.cron === creatorHubRefreshCron) {
+        await runCreatorHubRefresh(env, fetcher, event.scheduledTime ?? deps.nowMs, deps.nowMs);
+        return;
+      }
       if (event.cron === communityAnnouncementCron) {
         await runAnnouncementTick(env, fetcher, deps.nowMs);
         await runAutoRoleTick(env, fetcher, deps.nowMs);
@@ -148,6 +155,11 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         });
       }
 
+      const discordDestinations = /^\/api\/guilds\/([^/]+)\/discord-destinations$/.exec(pathname);
+      if (discordDestinations) return handleDiscordDestinations(request, env, discordDestinations[1], fetcher);
+
+      const creatorTeams = /^\/api\/guilds\/([^/]+)\/creator-teams(?:\/([^/]+))?$/.exec(pathname);
+      if (creatorTeams) return handleCreatorTeams(request, env, creatorTeams[1], creatorTeams[2] ?? null, fetcher);
       const creatorHub = /^\/api\/guilds\/([^/]+)\/creator-hub$/.exec(pathname);
       if (creatorHub) return handleCreatorHub(request, env, creatorHub[1], fetcher);
       const networks = /^\/api\/guilds\/([^/]+)\/network$/.exec(pathname);

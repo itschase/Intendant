@@ -1,4 +1,7 @@
-import { emptyCreatorHub, validateCreatorHub } from '../../shared/creator-hub';
+import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
+import { refreshCreatorFeed } from '../lib/creator-feed-provider';
+import { bindCreatorHubPublication, readCreatorHubRefresh, setCreatorHubRefresh } from '../lib/creator-hub-refresh';
+import { emptyCreatorHub, emptyCreatorSection, MAX_CREATOR_CARDS, validateCreatorHub, type CreatorSection } from '../../shared/creator-hub';
 import type { FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
@@ -27,10 +30,10 @@ async function boundedJson(request: Request): Promise<unknown> {
 
 export async function handleCreatorHub(request: Request, env: Env, guildId: string, fetcher: FetchLike = fetch): Promise<Response> {
   if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
-  if (request.method !== 'GET' && request.method !== 'PUT') return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
+  if (!['GET', 'PUT', 'POST'].includes(request.method)) return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
   const auth = await resolveAuthenticatedSession(request, env);
   if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
-  if (request.method === 'PUT') {
+  if (request.method !== 'GET') {
     if (!verifySameOrigin(request, env)) return errorResponse(403, 'Cross-origin mutation rejected.', 'ORIGIN_MISMATCH');
     if (!(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
       return errorResponse(403, 'Invalid or missing CSRF token.', 'CSRF_INVALID');
@@ -40,10 +43,45 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
   if (!authz.ok) return authz.response;
 
   if (request.method === 'GET') {
-    const row = await env.DB.prepare('SELECT version, hub_json FROM creator_hubs WHERE guild_id = ?')
-      .bind(guildId).first<{ version: number; hub_json: string }>();
-    return jsonResponse(row ? { hub: validateCreatorHub(JSON.parse(row.hub_json)), version: row.version }
-      : { hub: emptyCreatorHub, version: 0 });
+    const [row, refresh] = await Promise.all([
+      env.DB.prepare('SELECT version, hub_json FROM creator_hubs WHERE guild_id = ?').bind(guildId).first<{ version: number; hub_json: string }>(),
+      readCreatorHubRefresh(env.DB, guildId),
+    ]);
+    return jsonResponse(row ? { hub: validateCreatorHub(JSON.parse(row.hub_json)), version: row.version, refresh }
+      : { hub: emptyCreatorHub, version: 0, refresh });
+  }
+
+  if (request.method === 'POST') {
+    let input: { action?: unknown; url?: unknown; enabled?: unknown; publicationId?: unknown } | null;
+    try { input = await boundedJson(request) as typeof input; } catch { input = null; }
+    if (input?.action === 'resolve' && typeof input.url === 'string') {
+      const source = parseCreatorFeedSource(input.url);
+      if (!source) return errorResponse(400, 'Enter a YouTube, TikTok, or Instagram profile URL (not a post URL).', 'CREATOR_SOURCE_INVALID');
+      const section: CreatorSection = { ...emptyCreatorSection(), platform: source.platform, handle: source.handle, profileUrl: source.url, mode: source.automatic ? 'automatic' : 'links' };
+      if (!source.automatic) return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [section] }).sections[0] });
+      const result = await refreshCreatorFeed(source.url, fetcher);
+      if (result.status !== 'ok') return errorResponse(502, result.message, 'CREATOR_SOURCE_UNAVAILABLE');
+      const normal = (value: string, max: number) => Array.from(value, c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? ' ' : c).join('').trim().slice(0, max);
+      const resolved: CreatorSection = { ...section, displayName: normal(result.profile.label, 80), ...(result.profile.avatarUrl && { avatarUrl: result.profile.avatarUrl }),
+        cards: result.posts.slice(0, MAX_CREATOR_CARDS).map(post => ({ title: normal(post.title, 80) || 'New video', description: '', url: post.url, buttonLabel: 'Watch', ...(post.imageUrl && { imageUrl: post.imageUrl }) })) };
+      return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [resolved] }).sections[0] });
+    }
+    if (input?.action === 'set-refresh' && typeof input.enabled === 'boolean') {
+      if (input.enabled) {
+        const saved = await env.DB.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(guildId).first<{ hub_json: string }>();
+        if (!saved || !validateCreatorHub(JSON.parse(saved.hub_json)).sections.some(section => section.mode === 'automatic')) {
+          return errorResponse(400, 'Save at least one automatic profile before turning on daily updates.', 'CREATOR_SOURCE_REQUIRED');
+        }
+      }
+      const refresh = await setCreatorHubRefresh(env.DB, guildId, input.enabled);
+      return refresh ? jsonResponse({ refresh }) : errorResponse(409, 'A refresh is already running. Try again shortly.', 'CREATOR_REFRESH_BUSY');
+    }
+    if (input?.action === 'bind-publication' && typeof input.publicationId === 'string' && input.publicationId.length <= 120) {
+      const bound = await bindCreatorHubPublication(env.DB, guildId, input.publicationId, auth.session.user_id);
+      if (!bound) return errorResponse(409, 'This message could not be linked for automatic updates.', 'CREATOR_PUBLICATION_NOT_BOUND');
+      return jsonResponse({ refresh: await readCreatorHubRefresh(env.DB, guildId) });
+    }
+    return errorResponse(400, 'This Creator Hub action is not available.', 'INVALID_CREATOR_ACTION');
   }
 
   let hub;
@@ -73,5 +111,7 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
     : await env.DB.prepare('UPDATE creator_hubs SET hub_json = ?, version = version + 1, updated_by_user_id = ?, updated_at = ? WHERE guild_id = ? AND version = ?')
         .bind(serialized, actor, now, guildId, version).run();
   if (result.meta.changes !== 1) return errorResponse(409, 'This hub changed in another tab. Reload before saving.', 'CREATOR_HUB_CONFLICT');
-  return jsonResponse({ hub, version: version + 1 });
+  let refresh = await readCreatorHubRefresh(env.DB, guildId);
+  if (!refresh && hub.sections.some(section => section.mode === 'automatic')) refresh = await setCreatorHubRefresh(env.DB, guildId, true);
+  return jsonResponse({ hub, version: version + 1, refresh });
 }

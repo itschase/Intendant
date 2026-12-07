@@ -1,3 +1,4 @@
+import { DiscordChannelPicker } from './DiscordChannelPicker';
 import type { AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, encodeAnnouncementHistoryCursor, type AnnouncementReceipt } from '../../shared/announcement-history';
 import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
@@ -668,11 +669,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             {dirty ? <p className="text-xs text-muted-foreground">Unsaved settings · Saved: {baseline.enabled?'On':'Off'}</p> : <span />}
             <Button type="button" variant="ghost" size="sm" onClick={reviewCurrentEventHistory}>Review {eventInfo[kind].label} history</Button>
           </div>
-          <StudioSelect className="max-w-xl" label="Destination" disabled={!resources||resources.channelsStatus!=='available'||working}
+          <DiscordChannelPicker className="max-w-xl" label="Destination" disabled={!resources||resources.channelsStatus!=='available'||working}
             value={channelId} onChange={channelId=>update({channelId})}
             placeholder={resources?.channelsStatus==='available'?(destinations.length?'Choose a channel':kind==='ban'?'No eligible private channels':'No writable channels'):resources?'Channels unavailable':'Loading channels'}
-            options={[...(channelId&&!channel?[{value:channelId,label:'Previously selected channel (unavailable)',disabled:true}]:[]),
-              ...destinations.map(c=>({value:c.id,label:'#'+c.name}))]}/>
+            unavailableLabel="Previously selected channel (unavailable)" choices={destinations}/>
           {resources && resources.channelsStatus!=='available' && <p className="text-xs text-muted-foreground">{resources.channelsNote || 'Discord channels are not available.'}</p>}
           {kind==='ban' && <p className="text-xs text-muted-foreground">Choose a private moderation channel that hides messages from @everyone.</p>}
           {(kind==='join' || kind==='ban') && <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2">

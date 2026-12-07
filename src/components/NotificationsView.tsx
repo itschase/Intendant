@@ -1,3 +1,4 @@
+import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useState } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
@@ -44,13 +45,6 @@ import {
 } from '@/components/ui/empty';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
@@ -534,31 +528,13 @@ function NotificationsViewBody({
               </div>
 
               <div className="space-y-2 max-w-md">
-                <label
-                  htmlFor="staff-channel-select"
-                  className="text-sm font-medium text-foreground"
-                >
-                  Target staff channel
-                </label>
-                <Select
-                  value={draftChannelId || '__none__'}
-                  onValueChange={(value) =>
-                    setDraftChannelId(value === '__none__' ? '' : value)
-                  }
-                >
-                  <SelectTrigger id="staff-channel-select" className="w-full">
-                    <SelectValue placeholder="Select a text channel" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">No channel selected</SelectItem>
-                    {workspace.availableChannels.map((ch) => (
-                      <SelectItem key={ch.id} value={ch.id}>
-                        #{ch.name}
-                        {!ch.botCanSend ? ' (missing send permission)' : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <DiscordChannelPicker id="staff-channel-select" label="Target staff channel" value={draftChannelId}
+                  choices={workspace.availableChannels.map(channel => ({
+                    ...channel, detail: channel.botCanSend ? undefined : 'missing send permission',
+                  }))}
+                  placeholder="No channel selected" unavailableLabel="Previously selected channel (unavailable)"
+                  onChange={setDraftChannelId} />
+                {draftChannelId && <Button type="button" variant="ghost" size="sm" onClick={() => setDraftChannelId('')}>Clear channel</Button>}
                 {activeChannelBlocked ? (
                   <p className="text-sm text-destructive">
                     Intendant does not currently have View Channel and Send Messages permissions in #{selectedChannelOption?.name}.

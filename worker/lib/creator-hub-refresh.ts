@@ -1,0 +1,246 @@
+import { createCreatorHubDraft, validateCreatorHub, type CreatorHub, type CreatorSection } from '../../shared/creator-hub';
+import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
+import { editDiscordBotMessage, type FetchLike } from './discord-api';
+import { isValidSnowflake } from './http';
+import { refreshCreatorFeed, type VerifiedYouTubeFeedProfile } from './creator-feed-provider';
+import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
+import type { Env } from '../types';
+
+export const creatorHubRefreshCron = '25 6 * * *';
+const dayMs = 24 * 60 * 60 * 1000;
+const leaseMs = 90_000;
+const hubLimit = 4;
+const outboundLimit = 24;
+type Status = 'pending' | 'updated' | 'unchanged' | 'source_unavailable' | 'republish_required' | 'delivery_failed' | 'no_sources';
+export interface CreatorHubRefreshState {
+  enabled: boolean;
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+  nextCheckAt: string | null;
+  status: Status;
+  publicationId: string | null;
+}
+interface RefreshRow {
+  guild_id: string;
+  enabled: number;
+  next_check_ms: number;
+  last_checked_ms: number | null;
+  last_success_ms: number | null;
+  status: Status;
+  publication_id: string | null;
+  publication_version: number | null;
+  publication_snapshot: string | null;
+  cache_json: string;
+  lease_id: string | null;
+  lease_until_ms: number;
+}
+interface HubRow { version: number; hub_json: string }
+interface PublicationRow {
+  channel_id: string;
+  discord_message_id: string;
+  payload_snapshot_json: string;
+}
+const date = (ms: number | null) => ms === null ? null : new Date(ms).toISOString();
+
+export async function readCreatorHubRefresh(db: D1Database, guildId: string): Promise<CreatorHubRefreshState | null> {
+  const row = await db.prepare('SELECT * FROM creator_hub_refresh WHERE guild_id = ?').bind(guildId).first<RefreshRow>();
+  return row ? {
+    enabled: row.enabled === 1,
+    lastCheckedAt: date(row.last_checked_ms),
+    lastSuccessAt: date(row.last_success_ms),
+    nextCheckAt: row.enabled === 1 ? date(row.next_check_ms) : null,
+    status: row.status,
+    publicationId: row.publication_id,
+  } : null;
+}
+
+function nextDailyRun(now: number): number {
+  const today = new Date(now);
+  today.setUTCHours(6, 25, 0, 0);
+  return today.getTime() > now ? today.getTime() : today.getTime() + dayMs;
+}
+
+export async function setCreatorHubRefresh(db: D1Database, guildId: string, enabled: boolean, now = Date.now()) {
+  const result = await db.prepare(
+    "INSERT INTO creator_hub_refresh (guild_id, enabled, next_check_ms, status) SELECT guild_id, ?, ?, 'pending' FROM creator_hubs WHERE guild_id = ? " +
+    'ON CONFLICT(guild_id) DO UPDATE SET next_check_ms = CASE WHEN enabled = 0 AND excluded.enabled = 1 THEN excluded.next_check_ms ELSE next_check_ms END, ' +
+    "status = CASE WHEN enabled = 0 AND excluded.enabled = 1 AND status = 'no_sources' THEN 'pending' ELSE status END, " +
+    'enabled = excluded.enabled WHERE lease_until_ms <= ?',
+  ).bind(Number(enabled), nextDailyRun(now), guildId, now).run();
+  return result.meta.changes === 1 ? readCreatorHubRefresh(db, guildId) : null;
+}
+
+function renderHub(hub: CreatorHub): Record<string, unknown> | null {
+  const rendered = validateAndRenderEmbedDraft({
+    messageMode: 'components_v2', draft: createCreatorHubDraft(hub), variables: {}, senderMode: 'bot',
+  });
+  return rendered.valid ? rendered.discordPayload : null;
+}
+
+function snapshot(payload: Record<string, unknown>) {
+  return JSON.stringify({ discordPayload: payload, senderMode: 'bot', messageMode: 'components_v2' });
+}
+
+function publicationMatches(p: PublicationRow, payload: Record<string, unknown>): boolean {
+  try {
+    return JSON.stringify(JSON.parse(p.payload_snapshot_json).discordPayload) === JSON.stringify(payload);
+  } catch { return false; }
+}
+
+export async function bindCreatorHubPublication(db: D1Database, guildId: string, publicationId: string, actorUserId: string, now = Date.now()): Promise<boolean> {
+  const [hub, receipt] = await Promise.all([
+    db.prepare('SELECT version, hub_json FROM creator_hubs WHERE guild_id = ?').bind(guildId).first<HubRow>(),
+    db.prepare("SELECT channel_id, discord_message_id, payload_snapshot_json FROM embed_publications WHERE guild_id = ? AND id = ? AND actor_user_id = ? AND status = 'sent' AND message_mode = 'components_v2' AND sender_mode = 'bot' AND is_test = 0 AND thread_id IS NULL")
+      .bind(guildId, publicationId, actorUserId).first<PublicationRow>(),
+  ]);
+  if (!hub || !receipt || !isValidSnowflake(receipt.channel_id) || !isValidSnowflake(receipt.discord_message_id)) return false;
+  try {
+    const payload = renderHub(validateCreatorHub(JSON.parse(hub.hub_json)));
+    if (!payload || !publicationMatches(receipt, payload)) return false;
+  } catch { return false; }
+  const result = await db.prepare(
+    "INSERT INTO creator_hub_refresh (guild_id, enabled, next_check_ms, status, publication_id, publication_version, publication_snapshot) SELECT guild_id, 0, ?, 'pending', ?, version, ? FROM creator_hubs " +
+    'WHERE guild_id = ? AND version = ? ' +
+    "AND EXISTS (SELECT 1 FROM embed_publications WHERE guild_id = ? AND id = ? AND status = 'sent' AND payload_snapshot_json = ?) " +
+    'ON CONFLICT(guild_id) DO UPDATE SET publication_id = excluded.publication_id, publication_version = excluded.publication_version, publication_snapshot = excluded.publication_snapshot ' +
+    'WHERE lease_until_ms <= ?',
+  ).bind(nextDailyRun(now), publicationId, receipt.payload_snapshot_json, guildId, hub.version, guildId, publicationId, receipt.payload_snapshot_json, now).run();
+  return result.meta.changes === 1;
+}
+
+const oneLine = (input: string, max: number): string => input.replace(/\p{Cc}+/gu, ' ').trim().slice(0, max);
+
+interface FeedCacheEntry { sourceUrl: string; profile: VerifiedYouTubeFeedProfile; resolvedAt: number }
+
+async function refreshSection(section: CreatorSection, fetcher: FetchLike, cache: FeedCacheEntry[], nextCache: FeedCacheEntry[], now: number): Promise<CreatorSection | null> {
+  try {
+    const parsed = parseCreatorFeedSource(section.profileUrl);
+    if (!parsed?.automatic) return null;
+    const previous = cache.find(entry => entry.sourceUrl === parsed.url && entry.resolvedAt >= now - 7 * dayMs);
+    const result = await refreshCreatorFeed(section.profileUrl, fetcher, previous);
+    if (result.status !== 'ok') {
+      if (previous) nextCache.push(previous);
+      return null;
+    }
+    const profile = result.profile;
+    nextCache.push({ sourceUrl: parsed.url, profile, resolvedAt: previous?.resolvedAt ?? now });
+    return {
+      ...section,
+      displayName: oneLine(profile.label, 80) || section.displayName,
+      avatarUrl: profile.avatarUrl || section.avatarUrl,
+      cards: result.posts.slice(0, 3).map(post => ({
+        title: oneLine(post.title, 80) || 'New post', description: '',
+        url: post.url, buttonLabel: 'Open post', imageUrl: post.imageUrl,
+      })),
+    };
+  } catch { return null; }
+}
+
+interface TickReport { examined: number; checked: number; edited: number; failed: number }
+export async function runCreatorHubRefresh(
+  env: Env, fetcher: FetchLike = fetch, scheduledTime = Date.now(), now = Date.now(),
+): Promise<TickReport> {
+  const startedAt = Date.now();
+  const clock = () => now + Math.max(0, Date.now() - startedAt);
+  const report: TickReport = { examined: 0, checked: 0, edited: 0, failed: 0 };
+  // Budget counts attempted outbound requests, including rejected and redirected attempts.
+  let outbound = 0;
+  const boundedFetch: FetchLike = (input, init) => {
+    if (++outbound > outboundLimit) return Promise.reject(new Error('Creator Hub daily request cap reached'));
+    return fetcher(input, init);
+  };
+  // Skip stale replays. Retry ownership is enforced separately by next_check_ms and a short lease.
+  if (!Number.isFinite(scheduledTime) || now - scheduledTime > 60 * 60 * 1000 || scheduledTime > now + 60_000) return report;
+  const rows = await env.DB.prepare(
+    'SELECT r.*, h.version, h.hub_json FROM creator_hub_refresh AS r JOIN creator_hubs AS h ON h.guild_id = r.guild_id ' +
+    'WHERE r.enabled = 1 AND r.next_check_ms <= ? AND r.lease_until_ms <= ? ORDER BY r.next_check_ms, r.guild_id LIMIT ?',
+  ).bind(scheduledTime, now, hubLimit).all<RefreshRow & HubRow>();
+
+  for (const row of rows.results) {
+    if (outbound >= outboundLimit) break;
+    report.examined++;
+    const lease = crypto.randomUUID();
+    const leaseUntil = clock() + leaseMs;
+    const take = await env.DB.prepare(
+      'UPDATE creator_hub_refresh SET lease_id = ?, lease_until_ms = ? WHERE guild_id = ? AND enabled = 1 AND next_check_ms <= ? AND lease_until_ms <= ? ' +
+      'AND EXISTS (SELECT 1 FROM creator_hubs WHERE guild_id = ? AND version = ?)',
+    ).bind(lease, leaseUntil, row.guild_id, scheduledTime, clock(), row.guild_id, row.version).run();
+    if (take.meta.changes !== 1) continue;
+    let status: Status = 'source_unavailable';
+    let refreshSucceeded = false;
+    let cache: FeedCacheEntry[];
+    try { cache = JSON.parse(row.cache_json) as FeedCacheEntry[]; }
+    catch { cache = []; }
+    const nextCache: FeedCacheEntry[] = [];
+    let patch: PublicationRow & { publicationId: string; payload: Record<string, unknown> } | null = null;
+    try {
+      const hub = validateCreatorHub(JSON.parse(row.hub_json));
+      const accounts = hub.sections.filter(section => section.mode === 'automatic').length;
+      if (!accounts) status = 'no_sources';
+      else {
+        let failures = 0;
+        const sections: CreatorSection[] = [];
+        for (const section of hub.sections) {
+          if (section.mode !== 'automatic') { sections.push(section); continue; }
+          const refreshed = await refreshSection(section, boundedFetch, cache, nextCache, now);
+          if (!refreshed) failures++;
+          sections.push(refreshed ?? section);
+        }
+        const next = validateCreatorHub({ ...hub, sections });
+        const payload = renderHub(next);
+        if (!payload) throw new Error('Creator Hub rendered beyond Discord limits');
+        refreshSucceeded = failures === 0;
+        const changed = JSON.stringify(hub) !== JSON.stringify(next);
+        let version = row.version;
+        const samePublicationVersion = row.publication_version === row.version;
+        if (changed) {
+          const saved = await env.DB.batch([
+            env.DB.prepare('UPDATE creator_hubs SET hub_json = ?, version = version + 1, updated_at = ? WHERE guild_id = ? AND version = ? ' +
+              'AND EXISTS (SELECT 1 FROM creator_hub_refresh WHERE guild_id = ? AND enabled = 1 AND lease_id = ?)')
+              .bind(JSON.stringify(next), new Date(now).toISOString(), row.guild_id, row.version, row.guild_id, lease),
+            env.DB.prepare('UPDATE creator_hub_refresh SET publication_version = ? WHERE guild_id = ? AND lease_id = ? AND publication_version = ? AND changes() = 1')
+              .bind(row.version + 1, row.guild_id, lease, row.version),
+          ]);
+          if (saved[0].meta.changes !== 1) { status = 'republish_required'; continue; }
+          version++;
+        }
+        status = failures ? 'source_unavailable' : changed ? 'updated' : 'unchanged';
+        if (row.publication_id && samePublicationVersion && failures < accounts) {
+          const receipt = await env.DB.prepare(
+            "SELECT p.channel_id, p.discord_message_id, p.payload_snapshot_json FROM embed_publications p JOIN creator_hub_refresh r ON r.publication_id = p.id AND r.guild_id = p.guild_id " +
+            "JOIN creator_hubs h ON h.guild_id = p.guild_id WHERE p.guild_id = ? AND p.id = ? AND p.status IN ('sent', 'edited') AND p.sender_mode = 'bot' AND p.message_mode = 'components_v2' " +
+            'AND p.is_test = 0 AND p.thread_id IS NULL AND r.lease_id = ? AND r.enabled = 1 AND r.lease_until_ms > ? AND h.version = ? AND r.publication_version = ?',
+          ).bind(row.guild_id, row.publication_id, lease, clock(), version, version).first<PublicationRow>();
+          if (!receipt || receipt.payload_snapshot_json !== row.publication_snapshot || !isValidSnowflake(receipt.channel_id) || !isValidSnowflake(receipt.discord_message_id)) {
+            status = 'republish_required';
+          } else if (!publicationMatches(receipt, payload)) {
+            const outcome = await editDiscordBotMessage(env, {
+              targetChannelOrThreadId: receipt.channel_id, messageId: receipt.discord_message_id, payload, allowedRoleIds: [],
+            }, boundedFetch);
+            if (outcome.ok && outcome.messageId === receipt.discord_message_id) {
+              patch = { ...receipt, publicationId: row.publication_id, payload };
+              report.edited++;
+              if (!failures) status = 'updated';
+            } else status = 'delivery_failed';
+          }
+        } else if (row.publication_id && !samePublicationVersion) status = 'republish_required';
+      }
+    } catch {
+      report.failed++;
+    } finally {
+      const statements = [env.DB.prepare(
+        'UPDATE creator_hub_refresh SET next_check_ms = ?, last_checked_ms = ?, last_success_ms = CASE WHEN ? THEN ? ELSE last_success_ms END, ' +
+        'enabled = CASE WHEN ? AND EXISTS(SELECT 1 FROM creator_hubs WHERE guild_id = ? AND version = ?) THEN 0 ELSE enabled END, ' +
+        'status = ?, cache_json = ?, publication_snapshot = COALESCE(?, publication_snapshot), lease_id = NULL, lease_until_ms = 0 WHERE guild_id = ? AND lease_id = ?',
+      ).bind(nextDailyRun(scheduledTime), now, Number(refreshSucceeded), now, Number(status === 'no_sources'), row.guild_id, row.version, status, JSON.stringify(nextCache), patch ? snapshot(patch.payload) : null, row.guild_id, lease)];
+      if (patch) statements.unshift(env.DB.prepare(
+        "UPDATE embed_publications SET status = 'edited', payload_snapshot_json = ?, updated_at = ? WHERE guild_id = ? AND id = ? AND discord_message_id = ? " +
+        "AND status IN ('sent', 'edited') AND payload_snapshot_json = ? AND EXISTS (SELECT 1 FROM creator_hub_refresh WHERE guild_id = ? AND lease_id = ? AND publication_id = ?)",
+      ).bind(snapshot(patch.payload), new Date(now).toISOString(), row.guild_id, patch.publicationId, patch.discord_message_id,
+        patch.payload_snapshot_json, row.guild_id, lease, patch.publicationId));
+      await env.DB.batch(statements);
+      report.checked++;
+    }
+  }
+  return report;
+}

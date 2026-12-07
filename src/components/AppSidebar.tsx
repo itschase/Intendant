@@ -70,6 +70,7 @@ const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: strin
     { id: 'social', label: 'Social Alerts', icon: Broadcast },
   ] },
   { label: 'Creators', items: [
+    { id: 'creator-teams', label: 'Creator Teams', icon: Users },
     { id: 'creator-hub', label: 'Creator Hub', icon: Broadcast },
     { id: 'content-bundles', label: 'Content Bundles', icon: MessageCode },
   ] },
