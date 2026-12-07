@@ -1,9 +1,9 @@
 import { useRef, useState } from 'react';
 import type { BrandKitRevision } from '../../shared/brand-kits';
 import type { CreatorHub } from '../../shared/creator-hub';
-import { BLUEPRINT_LIMIT, makeBrandBlueprint, makeCreatorBlueprint, parsePortableBlueprint,
+import { BLUEPRINT_LIMIT, makeBrandBlueprint, makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub,
   type PortableBlueprint } from '../../shared/portable-blueprints';
-import { applyBlueprint, loadBlueprintHub, makeBlueprintPreview, prepareBlueprintHub, type BlueprintReview } from '@/lib/blueprint-workspace';
+import { applyBlueprint, loadBlueprintHub, makeBlueprintPreview, type BlueprintReview } from '@/lib/blueprint-workspace';
 import { loadBrandWorkspace } from '@/lib/brand-kits-workspace';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
