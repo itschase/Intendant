@@ -80,7 +80,7 @@ export function parseContentBundleDraft(value: unknown): ContentBundleDraft | nu
 }
 
 function safeMarkdown(value: string): string {
-  return value.replace(/[\\*_~`|<>\[\]{}#]/g, '\\$&');
+  return value.replace(/[\\*_~`|<>[\]{}#]/g, '\\$&');
 }
 
 /** Preserves explicitly reviewed alternates; does not infer equivalence by title or call providers. */
