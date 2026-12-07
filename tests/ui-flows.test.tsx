@@ -1590,11 +1590,19 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByRole('heading', { name: 'Campaign Briefs' })).toBeInTheDocument();
     const url = '/app/servers/100000000000000001/campaign-briefs';
     expect(window.location.pathname).toBe(url);
+    fireEvent.change(screen.getByLabelText('Campaign title'), { target: { value: 'Summer launch' } });
+    fireEvent.click(within(sidebar).getByRole('button', { name: 'Creator Hub' }));
+    const leave = await screen.findByRole('alertdialog', { name: 'Leave Campaign Briefs?' });
+    fireEvent.click(within(leave).getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByLabelText('Campaign title')).toHaveValue('Summer launch');
+    expect(window.location.pathname).toBe(url);
+    fireEvent.click(screen.getByRole('button', { name: 'Save brief' }));
+    expect(await screen.findByText('Brief saved in this browser.')).toBeInTheDocument();
     view.unmount();
     window.history.replaceState({}, '', url);
     render(<FixtureAppRoot />);
     expect(await screen.findByRole('heading', { name: 'Campaign Briefs' })).toBeInTheDocument();
     expect(window.location.pathname).toBe(url);
+    expect(screen.getByRole('button', { name: /Summer launch/ })).toBeInTheDocument();
   });
-
 });

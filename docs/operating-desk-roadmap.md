@@ -13,6 +13,16 @@ Use the [product audit](product-direction.md) and [workflow acceptance checklist
 | Studio Template Library | Find the saved version you need and reuse it in Compose without altering the original. | Search respects actual filters; replacing nonempty Compose requires confirmation; no network write. |
 | Fan Subscriptions | Let members choose specific interests explicitly using the existing guarded role flow. | Verify an actual signed interaction; opt-out must not remove roles the system cannot prove it granted. Selecting a role to notify remains an owner decision. |
 
+## Local workflow review checkpoint
+
+This stack follows `review/intendant-product-expansion`; it is not a release.
+
+- **Campaigns → Content Bundles:** Plan a launch, series or event, save it in the current browser, review the content, then prepare a separate bundle draft. See [Campaign Briefs](campaign-briefs.md).
+- **Creator Hub → Blueprints:** Pins and editorial changes survive feed rotation. Review what will change in the selected destination and import a snapshot without enabling automatic refresh. See [Creator Hub refresh](creator-hub-refresh.md) and [Portable Blueprints](portable-blueprints.md).
+- **Studio → Diagnostics:** Search recent Studio receipts locally. Look up an older receipt by exact ID on demand, including from Diagnostics. This does not inspect all historical records or retry delivery.
+- **Destination picker:** Paste a Discord channel mention, ID or message link to filter the server’s existing eligible choices. When an option exposes additional context, name and context can be searched together. Nothing is selected until confirmed.
+- **Announcements:** The signed Goodbye/Welcome fixture uses separate channel settings and confirms duplicate deliveries are suppressed. Real Discord delivery and the external receiver remain separate release gates.
+
 ## Next substantial directions
 
 - **Create once, publish on purpose:** turn an approved creator draft or an imported clip into a preview of a Hub post, a Content Bundle, an Alert, or a saved Studio template. Show provenance and prevent silent global changes.

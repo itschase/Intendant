@@ -19,4 +19,4 @@ When updating docs, edit the owning guide instead of copying its setup or status
 
 Product planning and release audit: [Intendant product direction](product-direction.md), [workflow parity and release evidence](workflow-parity-checklist.md), [operating desk roadmap](operating-desk-roadmap.md).
 
-Creator tools: [daily Creator Hub refresh and supported profiles](creator-hub-refresh.md), [Creator Teams](creator-teams.md).
+Creator tools: [daily Creator Hub refresh and supported profiles](creator-hub-refresh.md), [Creator Teams](creator-teams.md), [Campaign Briefs](campaign-briefs.md).
