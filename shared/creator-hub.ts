@@ -1,3 +1,4 @@
+import { parseCreatorFeedSource } from './creator-feed-sources';
 import type { ComponentsV2Block, EmbedMessageDraft } from './types';
 
 export const MAX_CREATOR_SECTIONS = 4;
@@ -7,8 +8,12 @@ export interface CreatorCard {
   description: string;
   url: string;
   buttonLabel: string;
+  imageUrl?: string;
 }
 export interface CreatorSection {
+  mode?: 'automatic' | 'links';
+  displayName?: string;
+  avatarUrl?: string;
   platform: string;
   handle: string;
   profileUrl: string;
@@ -20,9 +25,18 @@ export interface CreatorHub {
   title: string;
   sections: CreatorSection[];
 }
+export interface CreatorHubRefreshState {
+  enabled: boolean;
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+  nextCheckAt: string | null;
+  status: string;
+  publicationId: string | null;
+}
 export interface CreatorHubResponse {
   hub: CreatorHub;
   version: number;
+  refresh?: CreatorHubRefreshState | null;
 }
 export const emptyCreatorHub: CreatorHub = { title: 'Find me online', sections: [] };
 export const emptyCreatorSection = (): CreatorSection => ({
@@ -80,10 +94,19 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
     if (!Array.isArray(section.cards) || section.cards.length > MAX_CREATOR_CARDS) {
       throw new Error(`${label} can show at most ${MAX_CREATOR_CARDS} posts.`);
     }
+    const mode = section.mode === 'automatic' || section.mode === 'links' ? section.mode : undefined;
+    const profileUrl = safeLink(section.profileUrl, label + ' profile', !!mode);
+    const source = mode && parseCreatorFeedSource(profileUrl);
+    if (mode && (!source || (mode === 'automatic' && !source.automatic))) throw new Error(label + ' needs a supported profile URL.');
+    const displayName = section.displayName === undefined ? '' : line(section.displayName, 80, label + ' display name', false);
+    const avatarUrl = section.avatarUrl === undefined ? '' : safeLink(section.avatarUrl, label + ' avatar', false);
     return {
+      ...(mode && { mode }),
+      ...(displayName && { displayName }),
+      ...(avatarUrl && { avatarUrl }),
       platform: line(section.platform, 28, `${label} platform`),
       handle: '@' + handle,
-      profileUrl: safeLink(section.profileUrl, `${label} profile`, false),
+      profileUrl,
       accent,
       subtitle: line(section.subtitle, 120, `${label} subtitle`, false),
       cards: section.cards.map((rawCard, cardIndex): CreatorCard => {
@@ -94,6 +117,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
           description: line(card.description, 140, `${cardLabel} caption`, false),
           url: safeLink(card.url, `${cardLabel} link`),
           buttonLabel: line(card.buttonLabel, 24, `${cardLabel} button label`),
+          ...(card.imageUrl ? { imageUrl: safeLink(card.imageUrl, cardLabel + ' image') } : {}),
         };
       }),
     };
@@ -103,7 +127,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
 
 const literal = (text: string) => text.replace(/[\\*_~`|<>]/g, '\\$&').replace(/\{\{/g, '\uFF5B\uFF5B');
 
-/** One Discord message, never fetches a social URL. Every supplied post is manually curated. */
+/** Render the saved snapshot without doing any provider lookup. */
 export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
   return {
     content: '',
@@ -113,18 +137,25 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     componentsV2: [
       ...hub.sections.map((section, i): ComponentsV2Block => {
         const id = `hub-${i}`;
-        const buttons = section.cards.map((card, c) => ({ id: `${id}-link-${c}`, label: `${c + 1}. ${card.buttonLabel}`, url: card.url }));
+        const isAutomatic = section.mode === 'automatic';
+        const images = isAutomatic ? section.cards.filter(card => !!card.imageUrl) : [];
+        const buttons = (!isAutomatic ? section.cards : []).map((card, c) => ({ id: `${id}-link-${c}`, label: `${c + 1}. ${card.buttonLabel}`, url: card.url }));
         if (section.profileUrl) buttons.unshift({ id: `${id}-profile`, label: 'Profile', url: section.profileUrl });
+        const sectionTitle = `${i === 0 ? `# ${literal(hub.title)}\n` : ''}## ${literal(section.platform)} \u00b7 ${literal(section.handle)}${section.displayName && section.displayName !== section.handle ? `\n${literal(section.displayName)}` : ''}${section.subtitle ? `\n${literal(section.subtitle)}` : ''}`;
         return {
           id,
           type: 'container',
           accentColorHex: section.accent,
           blocks: [
-            { id: `${id}-heading`, type: 'text_display', content: `${i === 0 ? `# ${literal(hub.title)}\n` : ''}## ${literal(section.platform)} \u00b7 ${literal(section.handle)}${section.subtitle ? `\n${literal(section.subtitle)}` : ''}` },
+            isAutomatic && section.avatarUrl
+              ? { id: id + '-heading', type: 'section', texts: [sectionTitle], accessory: { type: 'thumbnail', url: section.avatarUrl } }
+              : { id: id + '-heading', type: 'text_display', content: sectionTitle },
             ...section.cards.map((card, c): ComponentsV2Block => ({
               id: `${id}-post-${c}`, type: 'text_display',
-              content: `**${c + 1}. ${literal(card.title)}**${card.description ? `\n${literal(card.description)}` : ''}`,
+              content: isAutomatic ? '[' + literal(card.title).replace(/[\[\]]/g, '\\$&') + '](<' + card.url + '>)'
+                : `**${c + 1}. ${literal(card.title)}**${card.description ? `\n${literal(card.description)}` : ''}`,
             })),
+            ...(images.length ? [{ id: id + '-media', type: 'media_gallery' as const, items: images.map((card, c) => ({ id: id + '-image-' + c, url: card.imageUrl!, description: card.title })) }] : []),
             ...(buttons.length > 0 ? [{ id: `${id}-buttons`, type: 'action_row' as const, buttons }] : []),
           ],
         };
