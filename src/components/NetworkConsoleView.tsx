@@ -57,6 +57,7 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
     if (fixture || working || !csrfToken) return;
     setWorking(true);
     setError('');
+    setCheckResult('');
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -82,7 +83,9 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
     try {
       const response = await fetch(endpoint + '?verifyPeer=' + encodeURIComponent(peerGuildId));
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || 'Could not verify installations.');
+      if (!response.ok || result?.ready !== true || (result.mode !== 'connect' && result.mode !== 'invite')) {
+        throw new Error(result?.error || 'Could not verify installations.');
+      }
       setCheckResult(result.mode === 'connect' ? 'Both installations and your ownership are verified.'
         : 'Both installations are verified. The other server owner must approve.');
     } catch (cause) {
@@ -145,7 +148,7 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
             {selected && !fixture && <Button type="button" variant="ghost" disabled={working}
               onClick={() => void checkInstallations(selected.id)}>Check installations</Button>}
           </div>
-          {checkResult && <p role="status" className="text-sm text-muted-foreground">{checkResult}</p>}
+          {selected && checkResult && <p role="status" className="text-sm text-muted-foreground">{checkResult}</p>}
         </form>}
       </section>
       <section className="space-y-3">
