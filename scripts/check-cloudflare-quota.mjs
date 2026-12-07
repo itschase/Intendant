@@ -54,10 +54,20 @@ export function quotaViolations(config, workerSources) {
   if (tokens(workerSources.get('lib/announcement-gateway.ts') ?? '') !== tokens(retiredSource)) {
     errors.push('The retired Gateway may only report unavailable, no-op, and clear a legacy alarm. Keep the live Discord connection outside Durable Objects.');
   }
+  const flags = config.compatibility_flags ?? [];
+  const permitsRedirectError = !flags.includes('no_fetch_redirect_error') &&
+    (flags.includes('fetch_redirect_error') ||
+      (typeof config.compatibility_date === 'string' && config.compatibility_date >= '2026-12-22'));
   for (const [path, source] of workerSources) {
     const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
     let blockedReference = false;
+    let incompatibleRedirect = false;
     function visit(node) {
+      if (!permitsRedirectError && ts.isPropertyAssignment(node) &&
+          (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) && node.name.text === 'redirect' &&
+          ts.isStringLiteralLike(node.initializer) && node.initializer.text === 'error') {
+        incompatibleRedirect = true;
+      }
       if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
         (node.text === 'ANNOUNCEMENT_GATEWAY' || node.text === 'AnnouncementGateway')) {
         const declaredBinding = path === 'types.ts' && ts.isPropertySignature(node.parent) && node.parent.name === node;
@@ -72,6 +82,7 @@ export function quotaViolations(config, workerSources) {
     }
     visit(file);
     if (blockedReference) errors.push(path + ': do not call or rewire the retired Gateway binding.');
+    if (incompatibleRedirect) errors.push(path + ': redirect error mode is unavailable on this Workers compatibility date. Use manual and reject non-OK responses.');
   }
   return errors;
 }

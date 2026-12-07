@@ -40,3 +40,13 @@ test('blocks scheduler, default activation, migration, entry point, and extra en
     [{ env: { other: {} } }, /additional Wrangler environment/],
   ]) assert.match(quotaViolations({ ...config, ...override }, sources).join('\n'), reason);
 });
+
+test('blocks fetch redirect error mode until the runtime compatibility supports it', () => {
+  const changed = new Map(sources).set('routes/provider.ts', "fetch(url, { 'redirect': 'error' })");
+  assert.match(quotaViolations(config, changed).join('\n'), /routes\/provider.ts: redirect error mode is unavailable/);
+  assert.deepEqual(quotaViolations({ ...config, compatibility_flags: ['fetch_redirect_error'] }, changed), []);
+  assert.deepEqual(quotaViolations({ ...config, compatibility_date: '2026-12-22' }, changed), []);
+  assert.match(quotaViolations({ ...config, compatibility_date: '2026-12-22', compatibility_flags: ['no_fetch_redirect_error'] }, changed).join('\n'), /unavailable/);
+  changed.set('routes/provider.ts', "fetch(url, { redirect: 'manual' })");
+  assert.deepEqual(quotaViolations(config, changed), []);
+});
