@@ -1,10 +1,12 @@
 import { brandAssets, parseBrandKit, type BrandKitInput } from './brand-kits';
+import { parseContentBundleDraft, type ContentBundleDraft } from './content-bundles';
 import { validateCreatorHub, visibleCreatorCards, type CreatorHub } from './creator-hub';
 
 export const BLUEPRINT_LIMIT = 24 * 1024;
 export type PortableBlueprint =
   | { schema: 'intendant-blueprint'; version: 1; kind: 'brand-kit'; data: BrandKitInput }
-  | { schema: 'intendant-blueprint'; version: 1; kind: 'creator-hub'; data: CreatorHub };
+  | { schema: 'intendant-blueprint'; version: 1; kind: 'creator-hub'; data: CreatorHub }
+  | { schema: 'intendant-blueprint'; version: 1; kind: 'content-bundle'; data: ContentBundleDraft };
 
 const schema = 'intendant-blueprint';
 const badLink = () => new Error('Blueprints need public links without credentials, invite, webhook or private server references.');
@@ -17,13 +19,14 @@ function portableLink(raw: string): string {
       /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || /\.(local|internal|localhost|test|invalid)$/.test(host) ||
       segments.some(segment => ['webhook', 'webhooks', 'token', 'secret', 'secrets'].includes(segment)) ||
       (discord && !(['cdn.discordapp.com', 'media.discordapp.net'].includes(host) && url.pathname.startsWith('/emojis/')))) throw badLink();
-  const youtube = /(^|\.)youtube\.com$/.test(host);
-  // Only known public YouTube selectors belong in a portable file. Never carry
+  const selectors = /(^|\.)youtube\.com$/.test(host) ? ['v', 't', 'start', 'list', 'index']
+    : /(^|\.)facebook\.com$/.test(host) ? ['v', 'story_fbid', 'id', 'fbid'] : [];
+  // Only known public content selectors belong in a portable file. Never carry
   // bearer/signed URLs or transfer arbitrary source-server query parameters.
   if ([...url.searchParams.keys()].some(key => /(?:token|secret|session|signature|expires?|credential|^key$|^sig$|^hm$|^ex$)/i.test(key)))
     throw badLink();
   for (const key of [...url.searchParams.keys()]) {
-    if (!youtube || !['v', 't', 'start', 'list', 'index'].includes(key)) url.searchParams.delete(key);
+    if (!selectors.includes(key)) url.searchParams.delete(key);
     else if (!url.searchParams.getAll(key).every(value => /^[A-Za-z0-9_-]{1,128}$/.test(value))) throw badLink();
   }
   url.hash = '';
@@ -83,6 +86,16 @@ export function makeCreatorBlueprint(hub: CreatorHub): PortableBlueprint {
   return { schema, version: 1, kind: 'creator-hub', data: portableHub(hub) };
 }
 
+export function makeBundleBlueprint(raw: unknown): Extract<PortableBlueprint, { kind: 'content-bundle' }> {
+  const draft = parseContentBundleDraft(raw);
+  if (!draft) throw new Error('The Content Bundle is incomplete or invalid.');
+  const primaryIndex = draft.links.findIndex(link => link.id === draft.primaryId);
+  const links = draft.links.map((link, index) => ({ ...link, id: 'link-' + (index + 1), url: portableLink(link.url) }));
+  const data = parseContentBundleDraft({ ...draft, primaryId: links[primaryIndex].id, links });
+  if (!data) throw new Error('Blueprint links must stay distinct after removing tracking parameters.');
+  return { schema, version: 1, kind: 'content-bundle', data };
+}
+
 export function parsePortableBlueprint(json: string): PortableBlueprint {
   if (new TextEncoder().encode(json).byteLength > BLUEPRINT_LIMIT) throw new Error('Blueprint must be 24 KB or smaller.');
   let raw: unknown;
@@ -93,5 +106,6 @@ export function parsePortableBlueprint(json: string): PortableBlueprint {
   if (format !== schema || version !== 1) throw new Error('This blueprint version is not supported.');
   if (kind === 'brand-kit') return { schema, version, kind, data: portableBrand(data) };
   if (kind === 'creator-hub') return { schema, version, kind, data: portableHub(data) };
+  if (kind === 'content-bundle') return makeBundleBlueprint(data);
   throw new Error('This blueprint type is not supported.');
 }

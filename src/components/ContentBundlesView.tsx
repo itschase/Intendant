@@ -1,5 +1,6 @@
 import { clearCreatorBundle, readCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { clearCampaignBundle, readCampaignBundle } from '@/lib/campaign-briefs';
+import { readFixtureContentBundles, writeFixtureContentBundles } from '@/lib/content-bundles-fixture';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useState } from 'react';
 import {
@@ -36,7 +37,7 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
   const campaignScope = { guildId, accountId, isFixture };
   const [incomingCampaign, setIncomingCampaign] = useState(() => readCampaignBundle(campaignScope));
   const endpoint = '/api/guilds/' + encodeURIComponent(guildId) + '/content-bundles';
-  const [bundles, setBundles] = useState<ContentBundle[]>([]);
+  const [bundles, setBundles] = useState<ContentBundle[]>(() => isFixture ? readFixtureContentBundles(guildId) : []);
   const [edit, setEdit] = useState<Edit>(blankBundle);
   const [incomingPost, setIncomingPost] = useState(() => readCreatorBundle(guildId, isFixture));
   const [loadError, setLoadError] = useState(false);
@@ -143,7 +144,9 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
         if (!response.ok || !data.bundle) throw new Error(data.error ?? 'Could not save the bundle.');
         bundle = data.bundle;
       }
-      setBundles((current) => [bundle, ...current.filter((item) => item.id !== bundle.id)]);
+      const next = [bundle, ...bundles.filter(item => item.id !== bundle.id)];
+      if (isFixture) writeFixtureContentBundles(guildId, next);
+      setBundles(next);
       setEdit(bundle);
       setStatus('Bundle saved.');
     } catch (error) {
@@ -167,7 +170,9 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
           throw new Error(data.error ?? 'Could not delete the bundle.');
         }
       }
-      setBundles((current) => current.filter((item) => item.id !== remove.id));
+      const next = bundles.filter(item => item.id !== remove.id);
+      if (isFixture) writeFixtureContentBundles(guildId, next);
+      setBundles(next);
       if (remove.id === edit.id) start(blankBundle());
       setRemove(null);
       setStatus('Bundle deleted.');

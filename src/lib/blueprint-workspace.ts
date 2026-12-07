@@ -1,8 +1,10 @@
 import type { CreatorHub, CreatorHubResponse } from '../../shared/creator-hub';
-import { makeBrandBlueprint, prepareBlueprintHub, type PortableBlueprint } from '../../shared/portable-blueprints';
+import type { ContentBundle } from '../../shared/content-bundles';
+import { makeBrandBlueprint, makeBundleBlueprint, prepareBlueprintHub, type PortableBlueprint } from '../../shared/portable-blueprints';
 import { loadBrandWorkspace, writeBrandAction } from './brand-kits-workspace';
 import { parseError } from './guild-read-retry';
 import { fixtureHubs, sampleHub } from './creator-hub-fixture';
+import { readFixtureContentBundles, writeFixtureContentBundles } from './content-bundles-fixture';
 
 const hubPath = (guild: string) => '/api/guilds/' + encodeURIComponent(guild) + '/creator-hub';
 
@@ -11,6 +13,16 @@ export async function loadBlueprintHub(guild: string, fixture: boolean, signal?:
   const response = await fetch(hubPath(guild), { credentials: 'same-origin', signal });
   if (!response.ok) throw await parseError(response);
   return await response.json() as CreatorHubResponse;
+}
+
+const bundlesPath = (guild: string) => '/api/guilds/' + encodeURIComponent(guild) + '/content-bundles';
+
+export async function loadBlueprintBundles(guild: string, fixture: boolean): Promise<ContentBundle[]> {
+  if (fixture) return readFixtureContentBundles(guild);
+  const response = await fetch(bundlesPath(guild), { credentials: 'same-origin', cache: 'no-store' });
+  if (!response.ok) throw await parseError(response);
+  const { bundles } = await response.json() as { bundles: ContentBundle[] };
+  return bundles;
 }
 
 export type BlueprintChange = { label: string; now: string; after: string };
@@ -43,6 +55,28 @@ export async function makeBlueprintPreview(guild: string, fixture: boolean, blue
       excluded: ['Existing kits and placements', 'Discord channels, roles, and permissions'],
     };
   }
+  if (blueprint.kind === 'content-bundle') {
+    const bundles = await loadBlueprintBundles(guild, fixture);
+    const incoming = JSON.stringify(blueprint.data);
+    const identical = bundles.some(bundle => {
+      try { return JSON.stringify(makeBundleBlueprint(bundle).data) === incoming; }
+      catch { return false; }
+    });
+    const sameTitle = bundles.filter(bundle => bundle.title.toLowerCase() === blueprint.data.title.toLowerCase()).length;
+    const blocked = identical ? 'An identical Content Bundle already exists. Nothing to import.'
+      : bundles.length >= 50 ? 'This server already has 50 saved bundles.' : '';
+    const addition = blocked ? 0 : 1;
+    return {
+      canApply: !blocked,
+      detail: blocked || (sameTitle ? 'Save a separate bundle. Existing bundles with this title stay unchanged.'
+        : 'Save a new Content Bundle. Nothing is posted to Discord.'),
+      changes: [
+        { label: 'Saved bundles', now: tally(bundles.length, 'bundle'), after: tally(bundles.length + addition, 'bundle') },
+        { label: 'Bundles with this title', now: String(sameTitle), after: String(sameTitle + addition) },
+      ],
+      excluded: ['Source bundle version and send history', 'Discord destinations, roles, and permissions'],
+    };
+  }
   const { hub, version } = await loadBlueprintHub(guild, fixture);
   const exists = version > 0;
   const next = exists ? hub : prepareBlueprintHub(blueprint.data);
@@ -71,6 +105,29 @@ export async function applyBlueprint(guild: string, fixture: boolean, csrf: stri
     const result = await writeBrandAction(guild, fixture, csrf, { action: 'create', draft: blueprint.data });
     if (!result.kit) throw new Error('The Brand Kit was not confirmed. Check the library before retrying.');
     return 'New Brand Kit saved.';
+  }
+  if (blueprint.kind === 'content-bundle') {
+    const current = await makeBlueprintPreview(guild, fixture, blueprint);
+    if (!current.canApply) throw new Error(current.detail);
+    if (fixture) {
+      const bundle = { ...blueprint.data, id: 'bundle_' + crypto.randomUUID(), version: 1, updatedAt: new Date().toISOString() };
+      writeFixtureContentBundles(guild, [bundle, ...readFixtureContentBundles(guild)]);
+    } else {
+      const uncertain = () => new Error('The bundle save could not be confirmed. Check Content Bundles or preview again before retrying.');
+      let response: Response;
+      try {
+        response = await fetch(bundlesPath(guild), {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf ?? '' },
+          body: JSON.stringify(blueprint.data),
+        });
+      } catch { throw uncertain(); }
+      if (response.status >= 500) throw uncertain();
+      if (!response.ok) throw await parseError(response);
+      const result = await response.json().catch(() => null) as { bundle?: ContentBundle } | null;
+      if (!result?.bundle) throw uncertain();
+    }
+    return 'New Content Bundle saved.';
   }
   const hub = prepareBlueprintHub(blueprint.data);
   if (fixture) {

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { makeBrandBlueprint, makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub } from '../shared/portable-blueprints';
+import { makeBrandBlueprint, makeBundleBlueprint, makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub } from '../shared/portable-blueprints';
 import type { BrandKitRevision } from '../shared/brand-kits';
 import type { CreatorHub } from '../shared/creator-hub';
 
@@ -63,4 +63,28 @@ it('carries the visible pinned snapshot and captions, but no active feed, into a
   expect(() => makeCreatorBlueprint({ ...hub, sections: [{ ...section, pinnedCards: [
     { ...pin, imageUrl: 'https://images.example.com/private.webp?signature=temporary' },
   ] }] })).toThrow(/public links/);
+});
+
+it('exports the bundle itself with portable link IDs and known content selectors only', () => {
+  const source = {
+    id: 'bundle_source', version: 4, guildId: 'source-guild', channelId: 'source-channel', title: 'Release',
+    description: 'Cross-platform release', primaryId: 'custom-id2',
+    links: [
+      { id: 'custom-id1', platform: 'youtube', label: 'Full video', url: 'https://www.youtube.com/watch?v=abc123&utm_campaign=test' },
+      { id: 'custom-id2', platform: 'facebook', label: 'Clip', url: 'https://www.facebook.com/watch/?v=2471&tracking=strip' },
+    ],
+  };
+  const portable = makeBundleBlueprint(source);
+  expect(portable.data).toEqual({
+    title: source.title, description: source.description, primaryId: 'link-2',
+    links: [
+      { id: 'link-1', platform: 'youtube', label: 'Full video', url: 'https://www.youtube.com/watch?v=abc123' },
+      { id: 'link-2', platform: 'facebook', label: 'Clip', url: 'https://www.facebook.com/watch/?v=2471' },
+    ],
+  });
+  expect(parsePortableBlueprint(JSON.stringify(portable))).toEqual(portable);
+  expect(() => makeBundleBlueprint({ ...source, links: [source.links[0],
+    { ...source.links[1], platform: 'other', url: 'https://discord.com/channels/1234/5678' }] })).toThrow(/public links/);
+  expect(() => makeBundleBlueprint({ ...source, links: [source.links[0],
+    { ...source.links[1], platform: 'youtube', url: 'https://www.youtube.com/watch?v=abc123&utm_campaign=other' }] })).toThrow(/distinct/);
 });
