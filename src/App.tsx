@@ -2741,6 +2741,7 @@ export default function App({
         <Suspense fallback={<DashboardLoadingSkeleton />}>
           <IssuesView
             detail={guildDetail}
+            accountId={session?.user?.id}
             isFixture={isFixture}
             isRefreshing={refreshing}
             actionError={actionError}

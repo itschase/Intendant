@@ -20,11 +20,13 @@ const providerLabels: Record<DeliveryDiagnosticsResponse['providers'][number]['s
   'manual-poll-available': 'Can check manually',
 };
 
-export function DeliveryDesk(props: { guildId: string; fixture: boolean }) {
-  return <GuildDeliveryDesk key={props.guildId + ':' + props.fixture} {...props} />;
+type DeliveryDeskProps = { guildId: string; accountId?: string; fixture: boolean };
+
+export function DeliveryDesk(props: DeliveryDeskProps) {
+  return <GuildDeliveryDesk key={props.accountId + ':' + props.guildId + ':' + props.fixture} {...props} />;
 }
 
-function GuildDeliveryDesk({ guildId, fixture }: { guildId: string; fixture: boolean }) {
+function GuildDeliveryDesk({ guildId, accountId, fixture }: DeliveryDeskProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   const active = useRef<AbortController | null>(null);
   const [data, setData] = useState<DeliveryDiagnosticsResponse>();
@@ -106,6 +108,6 @@ function GuildDeliveryDesk({ guildId, fixture }: { guildId: string; fixture: boo
           : 'Scheduled delivery is inactive. Saved schedules do not send.'} <a className="underline underline-offset-4" href={to('embeds', 'scheduled')}>Open Scheduled</a></p>
       </section>
     </div>}
-    {snapshot && <StudioDeliveryTriage guildId={guildId} records={snapshot.studio.publications} sentPath={to('embeds', 'sent')} />}
+    {snapshot && <StudioDeliveryTriage guildId={guildId} accountId={accountId} records={snapshot.studio.publications} sentPath={to('embeds', 'sent')} />}
   </section>;
 }

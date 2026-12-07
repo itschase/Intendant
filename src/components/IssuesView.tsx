@@ -59,6 +59,7 @@ const LIFECYCLE_LABELS: Record<IssueLifecycleStatus, string> = {
 
 interface IssuesViewProps {
   detail: GuildDetail;
+  accountId?: string;
   isFixture: boolean;
   isRefreshing: boolean;
   actionError: string | null;
@@ -110,6 +111,7 @@ function noticeToSyntheticIssue(notice: AttentionNotice, detail: GuildDetail): G
 
 export default function IssuesView({
   detail,
+  accountId,
   isFixture,
   isRefreshing,
   actionError,
@@ -245,7 +247,7 @@ export default function IssuesView({
         </div>
       </header>
 
-      <DeliveryDesk key={detail.guild.id} guildId={detail.guild.id} fixture={isFixture} />
+      <DeliveryDesk key={detail.guild.id} guildId={detail.guild.id} accountId={accountId} fixture={isFixture} />
 
       {actionError && (
         <Alert variant="destructive">

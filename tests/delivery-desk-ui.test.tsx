@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DeliveryDesk } from '../src/components/DeliveryDesk';
 
 const guildId = '100000000000000001';
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); window.localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it('does not load on mount, and separates configuration and uncertain attempts from actual receipts', async () => {
   const id = 'pub_11111111-1111-4111-8111-111111111111';
@@ -57,6 +57,11 @@ const snapshotFor = (guild: string) => ({
   })) },
 });
 const triage = () => within(screen.getByRole('region', { name: 'Studio delivery review' }));
+const noteFirst = (choice = 'Check later') => {
+  const row = triage().getAllByText('Add review note')[0];
+  fireEvent.click(row);
+  fireEvent.click(within(row.parentElement!).getByRole('button', { name: choice }));
+};
 
 it('triages only the loaded attempts, requires verification before resending, and never sends from the review queue', async () => {
   const fetcher = vi.fn(async () => Response.json(snapshotFor(guildId)));
@@ -72,13 +77,14 @@ it('triages only the loaded attempts, requires verification before resending, an
   expect(triage().getAllByRole('link', { name: 'Check Discord destination' })[0]).toHaveAttribute('href', 'https://discord.com/channels/' + guildId + '/' + threadId);
   expect(triage().queryByRole('link', { name: 'Open Discord receipt' })).not.toBeInTheDocument();
 
-  fireEvent.click(triage().getAllByRole('button', { name: 'Mark reviewed here' })[0]);
-  expect(summary).toHaveFocus();
-  expect(triage().queryByText('#uncertain')).not.toBeInTheDocument();
-  fireEvent.click(triage().getByRole('button', { name: 'Reviewed here 1' }));
+  noteFirst('Found in Discord');
+  expect(triage().getByText('#uncertain')).toBeVisible();
+  expect(triage().getByText('Operator found a message')).toBeVisible();
+  expect(triage().queryByRole('link', { name: 'Open Discord receipt' })).not.toBeInTheDocument();
+  fireEvent.click(triage().getByRole('button', { name: 'Notes on this check 1' }));
   expect(triage().getByText('#uncertain')).toBeVisible();
   expect(triage().getByText('Delivery unconfirmed')).toBeVisible();
-  fireEvent.click(triage().getByRole('button', { name: 'Undo review mark' }));
+  fireEvent.click(triage().getByRole('button', { name: 'Remove note' }));
   expect(triage().getByText('No recent attempts match these filters.')).toBeVisible();
   fireEvent.click(triage().getByRole('button', { name: 'Clear filters' }));
   expect(summary).toHaveFocus();
@@ -105,17 +111,17 @@ it('resets local review marks on an explicit refresh and does not keep them acro
   const { rerender } = render(<DeliveryDesk guildId={guildId} fixture={false} />);
   fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' }));
   await screen.findByRole('region', { name: 'Studio delivery review' });
-  fireEvent.click(triage().getAllByRole('button', { name: 'Mark reviewed here' })[0]);
-  expect(triage().getByRole('button', { name: 'Reviewed here 1' })).toBeVisible();
+  noteFirst();
+  expect(triage().getByRole('button', { name: 'Notes on this check 1' })).toBeVisible();
 
   fireEvent.click(screen.getByRole('button', { name: 'Refresh checklist' }));
-  expect(await screen.findByRole('button', { name: 'Reviewed here 0' })).toBeVisible();
-  fireEvent.click(triage().getAllByRole('button', { name: 'Mark reviewed here' })[0]);
+  expect(await screen.findByRole('button', { name: 'Notes on this check 0' })).toBeVisible();
+  noteFirst();
   rerender(<DeliveryDesk guildId={otherGuild} fixture={false} />);
   expect(screen.queryByRole('region', { name: 'Studio delivery review' })).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(2);
   fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' }));
-  expect(await screen.findByRole('button', { name: 'Reviewed here 0' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Notes on this check 0' })).toBeVisible();
   expect(fetcher).toHaveBeenLastCalledWith('/api/guilds/' + otherGuild + '/delivery-diagnostics', expect.objectContaining({ method: 'GET' }));
   expect(triage().getByRole('link', { name: 'Open Studio Sent' })).toHaveAttribute('href', '/app/servers/' + otherGuild + '/embeds?studio=sent');
 });
@@ -136,4 +142,63 @@ it('aborts a previous server check and ignores an eventual response when the ope
   await screen.findByRole('region', { name: 'Studio delivery review' });
   await act(async () => resolveFirst(Response.json(snapshotFor(guildId))));
   expect(triage().getByRole('link', { name: 'Open Studio Sent' })).toHaveAttribute('href', '/app/servers/' + otherGuild + '/embeds?studio=sent');
+});
+
+it('restores only this account and server’s notes after reload, without treating a note as a receipt', async () => {
+  const accountId = '100000000000000010';
+  const otherAccountId = '100000000000000011';
+  const fetcher = vi.fn(async () => Response.json(snapshotFor(guildId)));
+  vi.stubGlobal('fetch', fetcher);
+  const first = render(<DeliveryDesk guildId={guildId} accountId={accountId} fixture={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' }));
+  await screen.findByRole('region', { name: 'Studio delivery review' });
+  noteFirst('Found in Discord');
+  expect(fetcher).toHaveBeenCalledOnce();
+  first.unmount();
+
+  const second = render(<DeliveryDesk guildId={guildId} accountId={accountId} fixture={false} />);
+  expect(fetcher).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' }));
+  expect(await screen.findByText('Operator found a message')).toBeVisible();
+  fireEvent.click(triage().getByRole('button', { name: 'Verify first 2' }));
+  expect(triage().getByText('Operator found a message')).toBeVisible();
+  expect(triage().getByText('Delivery unconfirmed')).toBeVisible();
+  expect(triage().queryByRole('link', { name: 'Open Discord receipt' })).not.toBeInTheDocument();
+  second.rerender(<DeliveryDesk guildId={guildId} accountId={otherAccountId} fixture={false} />);
+  expect(screen.queryByText('Operator found a message')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' }));
+  expect(await screen.findByRole('button', { name: 'Notes on this check 0' })).toBeVisible();
+  expect(screen.queryByText('Operator found a message')).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('retains notes outside the recent window but does not apply a previous observation to changed evidence', async () => {
+  const accountId = '100000000000000010';
+  const first = snapshotFor(guildId);
+  const changed = snapshotFor(guildId);
+  changed.studio.publications[0].status = 'pending';
+  const newer = snapshotFor(guildId);
+  newer.studio.publications = newer.studio.publications.slice(1);
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json(first))
+    .mockResolvedValueOnce(Response.json(changed))
+    .mockResolvedValueOnce(Response.json(newer));
+  vi.stubGlobal('fetch', fetcher);
+  render(<DeliveryDesk guildId={guildId} accountId={accountId} fixture={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load delivery checklist' }));
+  await screen.findByRole('region', { name: 'Studio delivery review' });
+  noteFirst('No message found');
+  expect(triage().getByText('Operator did not find a message')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh checklist' }));
+  expect(await screen.findByText('Recorded outcome changed')).toBeVisible();
+  expect(triage().queryByText('Operator did not find a message')).not.toBeInTheDocument();
+  expect(triage().getByRole('button', { name: 'Verify first 2' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh checklist' }));
+  fireEvent.click(await screen.findByText('Older investigations (1)'));
+  expect(triage().getByRole('link', { name: 'Open exact Studio record' })).toHaveAttribute('href',
+    '/app/servers/' + guildId + '/embeds?studio=sent#studio-record=' + first.studio.publications[0].id);
+  expect(triage().getByText(/Current delivery outcomes are not checked/)).toBeVisible();
+  fireEvent.click(triage().getByRole('button', { name: 'Remove note' }));
+  expect(triage().queryByText('Older investigations (1)')).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(3);
 });
