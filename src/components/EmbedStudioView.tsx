@@ -62,7 +62,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { StudioTemplateCollections } from '@/components/StudioTemplateCollections';
-import { readStudioCollections, studioCollectionsKey, writeStudioCollections, type StudioTemplateCollection } from '@/lib/studio-template-collections';
+import { readStudioCollections, studioCollectionsKey, writeStudioCollections, type StudioCollectionStorage, type StudioTemplateCollection } from '@/lib/studio-template-collections';
 import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
@@ -558,7 +558,12 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   const [scheduleRevisions, setScheduleRevisions] = useState<Record<string, string>>({});
   const { workspace, loading, error, onRefresh } = props;
   const collectionKey = studioCollectionsKey(props.accountId, workspace?.guild.id, props.isFixture);
-  const initialCollections = useMemo(() => readStudioCollections(collectionKey), [collectionKey]);
+  const collectionStorage = useMemo<StudioCollectionStorage>(() => ({
+    getItem: key => window.localStorage.getItem(key),
+    setItem: (key, value) => window.localStorage.setItem(key, value),
+    removeItem: key => window.localStorage.removeItem(key),
+  }), []);
+  const initialCollections = useMemo(() => readStudioCollections(collectionStorage, collectionKey), [collectionStorage, collectionKey]);
   const [collectionState, setCollectionState] = useState<{ key: string | null; list: StudioTemplateCollection[]; active: string } | null>(null);
   const scopedCollections = collectionState?.key === collectionKey ? collectionState : null;
   const collections = scopedCollections?.list ?? initialCollections;
@@ -567,8 +572,8 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     setCollectionState(prev => ({ key: collectionKey, list: prev?.key === collectionKey ? prev.list : collections, active: id }));
   }
   function saveCollections(update: (fresh: StudioTemplateCollection[]) => StudioTemplateCollection[] | null) {
-    const next = update(readStudioCollections(collectionKey));
-    if (!next || !writeStudioCollections(collectionKey, next)) return false;
+    const next = update(readStudioCollections(collectionStorage, collectionKey));
+    if (!next || !writeStudioCollections(collectionStorage, collectionKey, next)) return false;
     setCollectionState(prev => ({ key: collectionKey, list: next, active: prev?.key === collectionKey ? prev.active : 'all' }));
     return true;
   }

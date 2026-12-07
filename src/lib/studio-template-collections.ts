@@ -8,6 +8,12 @@ export interface StudioTemplateCollection {
   templateIds: string[];
 }
 
+export type StudioCollectionStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+};
+
 const safeCollectionId = /^[a-f0-9-]{36}$/;
 const safeTemplateId = /^[A-Za-z0-9_:-]{1,128}$/;
 
@@ -24,9 +30,9 @@ export function matchesStudioCollectionName(left: string, right: string) {
   return left.normalize('NFKC').toLowerCase() === right.normalize('NFKC').toLowerCase();
 }
 
-export function readStudioCollections(key: string | null): StudioTemplateCollection[] {
+export function readStudioCollections(storage: StudioCollectionStorage, key: string | null): StudioTemplateCollection[] {
   try {
-    const stored = key && window.localStorage.getItem(key);
+    const stored = key && storage.getItem(key);
     if (!stored || stored.length > 100_000) return [];
     const raw: unknown = JSON.parse(stored);
     if (!Array.isArray(raw)) return [];
@@ -49,11 +55,11 @@ export function readStudioCollections(key: string | null): StudioTemplateCollect
   }
 }
 
-export function writeStudioCollections(key: string | null, collections: readonly StudioTemplateCollection[]) {
+export function writeStudioCollections(storage: StudioCollectionStorage, key: string | null, collections: readonly StudioTemplateCollection[]) {
   if (!key) return false;
   try {
-    if (collections.length) window.localStorage.setItem(key, JSON.stringify(collections));
-    else window.localStorage.removeItem(key);
+    if (collections.length) storage.setItem(key, JSON.stringify(collections));
+    else storage.removeItem(key);
     return true;
   } catch {
     return false;
