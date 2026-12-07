@@ -6,9 +6,10 @@ import { WorkspaceFinder } from '../src/components/WorkspaceFinder';
 import App from '../src/App';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 import { FIXTURE_GUILDS } from '../src/fixture/fixture-data';
+import { changeWorkspaceShortcut, readWorkspaceShortcuts } from '../src/lib/workspace-shortcuts';
 import type { NavTab } from '../shared/types';
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); });
+afterEach(() => { cleanup(); window.localStorage.clear(); vi.unstubAllGlobals(); window.history.replaceState({}, '', '/'); });
 const labels = { overview: 'Overview', announcements: 'Announcements', embeds: 'Embed Studio', issues: 'Diagnostics' } as Record<NavTab, string>;
 function open(guildId: string | null = FIXTURE_GUILDS[0].id) {
   const tab = vi.fn();
@@ -67,4 +68,56 @@ it('keeps an unsaved Studio draft when the operator cancels a jump in the dashbo
   fireEvent.click(within(guard).getByRole('button', { name: 'Keep editing' }));
   expect(editor).toHaveValue('Do not lose this draft');
   expect(window.location.pathname).toContain('/embeds');
+});
+
+it('pins the current workspace for this account and server, without changing navigation', () => {
+  const tab = vi.fn();
+  const guild = vi.fn();
+  const accountId = '100000000000000101';
+  const base = { labels, guilds: FIXTURE_GUILDS, accountId, onSelectTab: tab, onSelectGuild: guild, activeTab: 'embeds' as const };
+  const view = render(<WorkspaceFinder {...base} guildId={FIXTURE_GUILDS[0].id} />);
+  const reveal = () => fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+  reveal();
+  fireEvent.click(screen.getByRole('button', { name: 'Pin this workspace' }));
+  expect(screen.getAllByRole('option')[0]).toHaveTextContent('Embed Studio');
+  expect(screen.getAllByRole('option')[0]).toHaveTextContent('Pinned');
+  expect(tab).not.toHaveBeenCalled();
+  expect(guild).not.toHaveBeenCalled();
+  view.rerender(<WorkspaceFinder {...base} guildId={FIXTURE_GUILDS[1].id} />);
+  reveal();
+  expect(screen.getByRole('button', { name: 'Pin this workspace' })).toBeInTheDocument();
+  expect(screen.getAllByRole('option')[0]).toHaveTextContent('Overview');
+  view.rerender(<WorkspaceFinder {...base} guildId={FIXTURE_GUILDS[0].id} />);
+  reveal();
+  expect(screen.getByRole('button', { name: 'Unpin this workspace' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Unpin this workspace' }));
+  expect(screen.getAllByRole('option')[0]).toHaveTextContent('Overview');
+});
+
+it('does not leak shortcuts between logins or fixture and live mode', () => {
+  const base = { labels, guilds: FIXTURE_GUILDS, guildId: FIXTURE_GUILDS[0].id, onSelectTab: vi.fn(), onSelectGuild: vi.fn(), activeTab: 'issues' as const };
+  const accountId = '100000000000000101';
+  const view = render(<WorkspaceFinder {...base} accountId={accountId} fixture />);
+  const reveal = () => fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+  reveal();
+  fireEvent.click(screen.getByRole('button', { name: 'Pin this workspace' }));
+  view.rerender(<WorkspaceFinder {...base} accountId={accountId} />);
+  reveal();
+  expect(screen.getByRole('button', { name: 'Pin this workspace' })).toBeInTheDocument();
+  view.rerender(<WorkspaceFinder {...base} accountId="100000000000000102" fixture />);
+  reveal();
+  expect(screen.getByRole('button', { name: 'Pin this workspace' })).toBeInTheDocument();
+});
+
+it('keeps the five pinned workspaces and does not overwrite unreadable preferences', () => {
+  const keys = { ...labels, social: 'Social Alerts', members: 'Members' } as Record<NavTab, string>;
+  const key = 'workspace-shortcut-test';
+  for (const id of ['overview', 'announcements', 'embeds', 'issues', 'social'] as const) {
+    expect(changeWorkspaceShortcut(key, keys, id)).toContain(id);
+  }
+  expect(changeWorkspaceShortcut(key, keys, 'members')).toBe('full');
+  expect(readWorkspaceShortcuts(key, keys)).toEqual(['social', 'issues', 'embeds', 'announcements', 'overview']);
+  window.localStorage.setItem(key, '{unknown-preferences');
+  expect(changeWorkspaceShortcut(key, keys, 'members')).toBeNull();
+  expect(window.localStorage.getItem(key)).toBe('{unknown-preferences');
 });

@@ -4,6 +4,7 @@ This is a local development stack after [the live release](status.md), not anoth
 
 | Workspace | Improvement | Acceptance check |
 | --- | --- | --- |
+| Header > Find | Pin the current workspace for fast access from an empty search. | Open Find in a different server or browser account. Pins stay local to the original server/account; opening a result still uses the existing draft guard. |
 | Operations > Review Queue | Pick up the selected server’s already loaded Diagnostics and local Campaign Briefs without polling. | Move a finding to Later, reopen the exact Diagnostics record, and switch server. Later is personal and does not acknowledge an issue. A reopened finding returns to Review. |
 | Operations > Diagnostics > Delivery Desk | Filter the existing snapshot and work through unconfirmed delivery separately from confirmed failures and receipts. | Review an ambiguous send without issuing another one. Confirm that moving filters or marking a row never calls Discord. |
 | Operations > Setup | Return to the same goal and personal checklist. | Reload, then switch account or server. Saved progress is not readiness, and failed authority hides controls. |

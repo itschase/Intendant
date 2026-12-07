@@ -3,6 +3,7 @@ import { IconSearch } from '@tabler/icons-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { changeWorkspaceShortcut, readWorkspaceShortcuts, workspaceShortcutKey } from '@/lib/workspace-shortcuts';
 import type { GuildSummary, NavTab } from '../../shared/types';
 
 type Option =
@@ -44,14 +45,23 @@ type Props = {
   labels: Record<NavTab, string>;
   guilds: readonly GuildSummary[];
   guildId: string | null;
+  accountId?: string;
+  fixture?: boolean;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab, trigger?: HTMLElement) => void;
   onSelectGuild: (id: string, trigger?: HTMLElement) => void;
 };
 
-export function WorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab, onSelectGuild }: Props) {
+export function WorkspaceFinder(props: Props) {
+  const storageKey = workspaceShortcutKey(props);
+  return <ScopedWorkspaceFinder key={storageKey ?? 'unscoped'} {...props} storageKey={storageKey} />;
+}
+
+function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab, onSelectGuild, storageKey }: Props & { storageKey: string | null }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [shortcuts, setShortcuts] = useState<NavTab[]>([]);
+  const [shortcutMessage, setShortcutMessage] = useState('');
   const [selected, setSelected] = useState(0);
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -66,15 +76,33 @@ export function WorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTa
       kind: 'guild' as const, id: guild.id, label: guild.name, section: 'Server', keywords: 'switch discord server',
     })),
   ];
-  const matches = options.map(option => ({ option, rank: matchRank(option, normalized) }))
+  const matching = options.map(option => ({ option, rank: matchRank(option, normalized) }))
     .filter(row => row.rank >= 0).sort((left, right) => right.rank - left.rank).map(row => row.option);
+  const pinned = shortcuts.flatMap(tab => matching.filter(option => option.kind === 'tab' && option.id === tab));
+  const matches = normalized ? matching : [...pinned, ...matching.filter(option => !pinned.includes(option))];
+  const currentPinned = shortcuts.includes(activeTab);
   const focused = Math.min(selected, matches.length - 1);
 
   function openChange(value: boolean) {
     setOpen(value);
     setQuery('');
     setSelected(0);
+    setShortcutMessage('');
+    if (value && storageKey) setShortcuts(readWorkspaceShortcuts(storageKey, labels) ?? []);
   }
+
+  function toggleShortcut() {
+    if (!storageKey) return;
+    const next = changeWorkspaceShortcut(storageKey, labels, activeTab);
+    if (next === 'full') setShortcutMessage('Five shortcuts saved. Open a pinned workspace and remove it to make room.');
+    else if (!next) setShortcutMessage('Could not save shortcuts in this browser.');
+    else {
+      setShortcuts(next);
+      setSelected(0);
+      setShortcutMessage(next.includes(activeTab) ? 'Workspace pinned.' : 'Workspace unpinned.');
+    }
+  }
+
   useEffect(() => {
     if (open && focused >= 0) results.current?.children[focused]?.scrollIntoView?.({ block: 'nearest' });
   }, [focused, open]);
@@ -109,12 +137,18 @@ export function WorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTa
         onKeyDown={navigate} placeholder="Try welcome, message templates, or a server name" role="combobox"
         aria-label="Search workspaces and servers" aria-expanded="true" aria-controls={id} aria-autocomplete="list"
         aria-activedescendant={focused >= 0 ? id + '-' + focused : undefined} />
+      {storageKey && Object.hasOwn(labels, activeTab) && <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={toggleShortcut}>
+          {currentPinned ? 'Unpin this workspace' : 'Pin this workspace'}
+        </Button>
+        {shortcutMessage && <span role="status" className="text-xs text-muted-foreground">{shortcutMessage}</span>}
+      </div>}
       <ul id={id} ref={results} role="listbox" aria-label="Matching workspaces and servers" className="max-h-[min(40dvh,20rem)] overflow-y-auto">
         {matches.map((option, index) => <li role="option" id={id + '-' + index} key={option.kind + ':' + option.id}
           aria-selected={index === focused} onMouseDown={event => event.preventDefault()} onClick={() => pick(option)}
           className={'flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 ' + (index === focused ? 'bg-accent text-accent-foreground' : '')}>
           <span className="min-w-0 flex-1 truncate">{option.label}</span>
-          <span className="shrink-0 text-xs text-muted-foreground">{option.kind === 'tab' && option.id === activeTab ? 'Current' : option.section}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{option.kind === 'tab' && shortcuts.includes(option.id) ? 'Pinned' : option.kind === 'tab' && option.id === activeTab ? 'Current' : option.section}</span>
         </li>)}
       </ul>
       {!matches.length && <p role="status" className="text-muted-foreground">No matching workspaces or servers.</p>}
