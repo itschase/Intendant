@@ -66,7 +66,7 @@ export function OperatorReviewView(props: Props) {
         {filter === 'all' ? 'All sources' : filter === 'diagnostic' ? 'Diagnostics' : 'Campaign briefs'}
       </Button>)}
     </div>}
-    <p role="status" className="sr-only">{status || (scopeItems.length > 0 ? visible.length + ' items shown' : '')}</p>
+    <p role="status" className="sr-only">{status || (scopeItems.length > 0 ? visible.length + (visible.length === 1 ? ' item shown' : ' items shown') : '')}</p>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {visible.length ? <div className="space-y-4">
       {(Object.entries(reviewGroups) as [ReviewGroup, string][]).map(([group, label]) => {

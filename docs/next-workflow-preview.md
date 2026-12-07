@@ -21,3 +21,13 @@ The added reviews are on demand or browser-local. They do not introduce a cron, 
 - Campaign Briefs: duplicating a saved brief copied the message text, cleared the private note, left one original in the saved list, and enabled Save for the unsaved copy.
 - Review Queue: Later kept a Diagnostics finding visible in the deferred list; Open navigated to the exact issue instead of acknowledging it or jumping to a generic view.
 - Role Panels: selecting a synthetic role in rehearsal produced a named “Would add” result before a destination was selected. Nothing was saved or posted.
+
+## Operator Workbench follow-up
+
+The `review/intendant-operator-workbench` fixture starts at port 4180. The five changes below use existing authorized workspace state or browser-only preferences. None enables delivery, changes Discord, or adds polling.
+
+- **Find:** Pin up to five workspaces per account and server. An empty search places those shortcuts first. Unpin from the same toolbar; the normal draft guard still applies when opening a result.
+- **Review Queue:** Filter by Diagnostics or Campaign Briefs. Due work is grouped using the operator's local calendar; stale findings ask for verification. Switching filters never changes what is parked.
+- **Creator Hub:** In Curate posts, select the exact rows, then preview and apply hide/show, unpin, or reset. Review the visible before and after; undo affects the draft only, until it is saved separately.
+- **Studio Templates:** Organize existing templates into personal collections. Removing a template from a collection leaves that template and open drafts alone.
+- **Delivery Desk:** Record a structured personal observation and return to the exact record after refresh. A note does not confirm delivery, remove an uncertain item from Verify first, or authorize another send.
