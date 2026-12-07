@@ -1,3 +1,4 @@
+import { WorkspaceFinder } from '@/components/WorkspaceFinder';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell as Bell,
@@ -2908,6 +2909,9 @@ export default function App({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
+                <WorkspaceFinder labels={SECTION_LABELS} guilds={guilds} guildId={selectedGuildId} activeTab={activeTab}
+                  onSelectTab={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)}
+                  onSelectGuild={(guildId, trigger) => requestStudioNavigation({ kind: 'guild', guildId }, trigger)} />
                 {selectedGuildSummary && (
                   <Tooltip>
                     <TooltipTrigger asChild>

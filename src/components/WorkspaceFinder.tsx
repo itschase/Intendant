@@ -1,0 +1,131 @@
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { IconSearch } from '@tabler/icons-react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import type { GuildSummary, NavTab } from '../../shared/types';
+
+type Option =
+  | { kind: 'tab'; id: NavTab; label: string; section: string; keywords: string }
+  | { kind: 'guild'; id: string; label: string; section: string; keywords: string };
+
+const keywords: Partial<Record<NavTab, string>> = {
+  setup: 'install bot onboarding configure add server',
+  announcements: 'welcome goodbye leave join boost bans greeting',
+  embeds: 'compose message draft template publish scheduled receipt',
+  issues: 'errors recovery permissions readiness failures health diagnostics delivery desk',
+  social: 'twitch youtube livestream notifications creator channels',
+  'creator-hub': 'creator profile cover banner refresh fetch recent video uploads',
+  'creator-teams': 'contributors staff approve review creative',
+  'content-bundles': 'links crosspost release',
+  networks: 'network console link another server peer owners connection approval',
+  'multi-server-publish': 'broadcast across servers rollout draft plan fanout',
+  roles: 'moderation role security hierarchy discord',
+  'role-panels': 'self service assign picks roles opt in',
+  'member-perks': 'rewards redeem eligibility claims',
+  stats: 'metrics analytics counts',
+  'brand-kits': 'style presets color assets',
+  blueprints: 'clone export import configuration',
+};
+
+function matchRank(option: Option, query: string): number {
+  const label = option.label.toLowerCase();
+  const words = query.split(/\s+/).filter(Boolean);
+  const searchable = (label + ' ' + option.keywords + ' ' + option.section).toLowerCase();
+  if (!words.every(word => searchable.includes(word))) return -1;
+  return label === query ? 3 : label.startsWith(query) ? 2 : label.includes(query) ? 1 : 0;
+}
+
+type Props = {
+  labels: Record<NavTab, string>;
+  guilds: readonly GuildSummary[];
+  guildId: string | null;
+  activeTab: NavTab;
+  onSelectTab: (tab: NavTab, trigger?: HTMLElement) => void;
+  onSelectGuild: (id: string, trigger?: HTMLElement) => void;
+};
+
+export function WorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab, onSelectGuild }: Props) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [selected, setSelected] = useState(0);
+  const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const results = useRef<HTMLUListElement>(null);
+  const normalized = query.trim().toLowerCase();
+  const options: Option[] = [
+    ...(guildId ? (Object.entries(labels) as [NavTab, string][]).map(([id, label]) => ({
+      kind: 'tab' as const, id, label, section: 'Workspace', keywords: keywords[id] ?? '',
+    })) : []),
+    ...guilds.filter(guild => guild.id !== guildId).map(guild => ({
+      kind: 'guild' as const, id: guild.id, label: guild.name, section: 'Server', keywords: 'switch discord server',
+    })),
+  ];
+  const matches = options.map(option => ({ option, rank: matchRank(option, normalized) }))
+    .filter(row => row.rank >= 0).sort((left, right) => right.rank - left.rank).map(row => row.option);
+  const focused = Math.min(selected, matches.length - 1);
+
+  function openChange(value: boolean) {
+    setOpen(value);
+    setQuery('');
+    setSelected(0);
+  }
+  useEffect(() => {
+    function shortcut(event: globalThis.KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.shiftKey ||
+          (!event.metaKey && !event.ctrlKey) || event.key.toLowerCase() !== 'k' || !trigger.current?.isConnected) return;
+      const field = event.target;
+      if (field instanceof HTMLElement && (field.closest('input,textarea,select,[contenteditable=true],[role=dialog],[role=alertdialog]'))) return;
+      event.preventDefault();
+      openChange(true);
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, []);
+  useEffect(() => {
+    if (open && focused >= 0) results.current?.children[focused]?.scrollIntoView?.({ block: 'nearest' });
+  }, [focused, open]);
+
+  function pick(option: Option) {
+    openChange(false);
+    if (option.kind === 'guild') onSelectGuild(option.id, trigger.current ?? undefined);
+    else if (option.id !== activeTab) onSelectTab(option.id, trigger.current ?? undefined);
+  }
+
+  function navigate(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || focused < 0) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      setSelected((focused + (event.key === 'ArrowDown' ? 1 : matches.length - 1)) % matches.length);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      pick(matches[focused]);
+    }
+  }
+
+  return <Dialog open={open} onOpenChange={openChange}>
+    <DialogTrigger asChild>
+      <Button ref={trigger} type="button" variant="ghost" size="icon" aria-label="Find workspace or server" aria-keyshortcuts="Control+K Meta+K">
+        <IconSearch className="size-4" aria-hidden="true" />
+      </Button>
+    </DialogTrigger>
+    <DialogContent className="gap-3 sm:max-w-lg" onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}>
+      <DialogTitle>Find a workspace or server</DialogTitle>
+      <DialogDescription>Search by name or task. Use the arrow keys and Enter to open a result.</DialogDescription>
+      <Input ref={input} value={query} onChange={event => { setQuery(event.target.value); setSelected(0); }}
+        onKeyDown={navigate} placeholder="Try welcome, message templates, or a server name" role="combobox"
+        aria-label="Search workspaces and servers" aria-expanded="true" aria-controls={id} aria-autocomplete="list"
+        aria-activedescendant={focused >= 0 ? id + '-' + focused : undefined} />
+      <ul id={id} ref={results} role="listbox" aria-label="Matching workspaces and servers" className="max-h-[min(40dvh,20rem)] overflow-y-auto">
+        {matches.map((option, index) => <li role="option" id={id + '-' + index} key={option.kind + ':' + option.id}
+          aria-selected={index === focused} onMouseDown={event => event.preventDefault()} onClick={() => pick(option)}
+          className={'flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 ' + (index === focused ? 'bg-accent text-accent-foreground' : '')}>
+          <span className="min-w-0 flex-1 truncate">{option.label}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{option.kind === 'tab' && option.id === activeTab ? 'Current' : option.section}</span>
+        </li>)}
+      </ul>
+      {!matches.length && <p role="status" className="text-muted-foreground">No matching workspaces or servers.</p>}
+    </DialogContent>
+  </Dialog>;
+}

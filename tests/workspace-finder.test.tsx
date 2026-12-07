@@ -1,0 +1,48 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { WorkspaceFinder } from '../src/components/WorkspaceFinder';
+import { FIXTURE_GUILDS } from '../src/fixture/fixture-data';
+import type { NavTab } from '../shared/types';
+
+afterEach(cleanup);
+const labels = { overview: 'Overview', announcements: 'Announcements', embeds: 'Embed Studio', issues: 'Diagnostics' } as Record<NavTab, string>;
+function open(guildId: string | null = FIXTURE_GUILDS[0].id) {
+  const tab = vi.fn();
+  const guild = vi.fn();
+  render(<WorkspaceFinder labels={labels} guilds={FIXTURE_GUILDS} guildId={guildId} activeTab="overview" onSelectTab={tab} onSelectGuild={guild} />);
+  const trigger = screen.getByRole('button', { name: 'Find workspace or server' });
+  return { tab, guild, trigger };
+}
+
+it('finds task aliases, selects through the existing navigation guard and exposes no results for an unrelated query', async () => {
+  const { tab, guild, trigger } = open();
+  fireEvent.click(trigger);
+  const input = screen.getByRole('combobox');
+  expect(input).toHaveFocus();
+  fireEvent.change(input, { target: { value: 'zzz miss' } });
+  expect(screen.getByRole('status')).toHaveTextContent('No matching');
+  fireEvent.change(input, { target: { value: 'welcome' } });
+  expect(screen.getByRole('option', { name: /announcements/i })).toHaveAttribute('aria-selected', 'true');
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(tab).toHaveBeenCalledOnce();
+  expect(tab).toHaveBeenCalledWith('announcements', trigger);
+  expect(guild).not.toHaveBeenCalled();
+});
+it('opens by keyboard, never captures the shortcut inside an editor and can switch a known server', async () => {
+  const { tab, guild, trigger } = open(null);
+  const outside = document.createElement('textarea');
+  document.body.appendChild(outside);
+  fireEvent.keyDown(outside, { key: 'k', ctrlKey: true });
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  outside.remove();
+  await act(async () => { fireEvent.keyDown(window, { key: 'k', ctrlKey: true }); });
+  const input = screen.getByRole('combobox');
+  expect(screen.queryByRole('option', { name: /overview/i })).not.toBeInTheDocument();
+  const target = FIXTURE_GUILDS[1];
+  fireEvent.change(input, { target: { value: target.name } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(guild).toHaveBeenCalledWith(target.id, trigger);
+  expect(tab).not.toHaveBeenCalled();
+});
