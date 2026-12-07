@@ -53,7 +53,7 @@ it('reopens the workspace after a render failure without reloading the app shell
 
 it('stops offering local retries after a repeated render failure', () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  function Broken() { throw new Error('Still broken'); }
+  function Broken(): never { throw new Error('Still broken'); }
   render(<DashboardRouteBoundary label="Announcements"><Broken /></DashboardRouteBoundary>);
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(screen.getByRole('button', { name: 'Refresh page' })).toBeVisible();
