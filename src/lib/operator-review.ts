@@ -10,9 +10,13 @@ export type ReviewItem = {
 export function reviewItems(guildId: string, issues: readonly GuildIssue[] | undefined, briefs: CampaignBrief[] | null): ReviewItem[] {
   const diagnostics = (issues ?? [])
     .filter(issue => issue.guildId === guildId && issue.status !== 'resolved' && /^[a-z0-9_-]{1,80}$/i.test(issue.id))
-    .map((issue): ReviewItem => ({ id: 'issue:' + issue.id, kind: 'diagnostic', title: issue.title,
-      detail: issue.stale ? 'Last known finding · verification may be stale' : issue.severity === 'error' ? 'Needs attention' : 'Review in Diagnostics',
-      destination: 'issues', issueId: issue.id, priority: issue.severity === 'error' ? 0 : 2 }))
+    .map((issue): ReviewItem => {
+      const reopenedAt = Date.parse(issue.reopenedAt ?? '');
+      const occurrence = Number.isSafeInteger(reopenedAt) && reopenedAt > 0 ? ':' + reopenedAt : '';
+      return { id: 'issue:' + issue.id + occurrence, kind: 'diagnostic', title: issue.title,
+        detail: issue.stale ? 'Last known finding · verification may be stale' : issue.severity === 'error' ? 'Needs attention' : 'Review in Diagnostics',
+        destination: 'issues', issueId: issue.id, priority: issue.severity === 'error' ? 0 : 2 };
+    })
     .sort((a, b) => a.priority - b.priority).slice(0, 6);
   const campaigns = (briefs ?? []).filter(brief => !brief.archived).map((brief): ReviewItem => ({
     id: 'campaign:' + brief.id, kind: 'campaign', title: brief.bundle.title, destination: 'campaign-briefs', date: brief.launchDate || undefined,
@@ -23,7 +27,7 @@ export function reviewItems(guildId: string, issues: readonly GuildIssue[] | und
   return [...diagnostics, ...campaigns].sort((a, b) => a.priority - b.priority || (a.date ?? '').localeCompare(b.date ?? '') || a.title.localeCompare(b.title));
 }
 
-const validKey = /^(?:issue|campaign):[a-z0-9_-]{1,80}$/i;
+const validKey = /^(?:issue:[a-z0-9_-]{1,80}(?::[0-9]{1,16})?|campaign:[a-z0-9_-]{1,48})$/i;
 export function operatorReviewKey(guildId: string, accountId: string | undefined, fixture: boolean) {
   if (!accountId || !/^\d{17,20}$/.test(accountId) || !/^\d{17,20}$/.test(guildId)) return null;
   return 'intendant:operator-review:v1:' + (fixture ? 'demo:' : 'live:') + accountId + ':' + guildId;

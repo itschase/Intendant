@@ -60,3 +60,11 @@ it('parks work only for this account and server, restores it and distinguishes u
   expect(screen.queryByText('Winter event')).not.toBeInTheDocument();
   expect(screen.getByText('Diagnostics have not been loaded for this server.')).toBeVisible();
 });
+
+it('does not keep a newly reopened finding parked', () => {
+  const owner = render(draw());
+  fireEvent.click(screen.getByRole('button', { name: 'Park Missing permission' }));
+  expect(screen.queryByText('Missing permission')).not.toBeInTheDocument();
+  owner.rerender(draw({ issues: [{ ...issue(), status: 'reopened', reopenedAt: '2027-01-03T00:00:00.000Z' }] }));
+  expect(screen.getByText('Missing permission')).toBeVisible();
+});
