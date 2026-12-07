@@ -64,6 +64,7 @@ export async function setCreatorHubRefresh(db: D1Database, guildId: string, enab
   const result = await db.prepare(
     "INSERT INTO creator_hub_refresh (guild_id, enabled, next_check_ms, status) SELECT guild_id, ?, ?, 'pending' FROM creator_hubs WHERE guild_id = ? " +
     'ON CONFLICT(guild_id) DO UPDATE SET next_check_ms = CASE WHEN enabled = 0 AND excluded.enabled = 1 THEN excluded.next_check_ms ELSE next_check_ms END, ' +
+    "status = CASE WHEN enabled = 0 AND excluded.enabled = 1 AND status = 'no_sources' THEN 'pending' ELSE status END, " +
     'enabled = excluded.enabled WHERE lease_until_ms <= ?',
   ).bind(Number(enabled), nextDailyRun(now), guildId, now).run();
   return result.meta.changes === 1 ? readCreatorHubRefresh(db, guildId) : null;
@@ -229,8 +230,9 @@ export async function runCreatorHubRefresh(
     } finally {
       const statements = [env.DB.prepare(
         'UPDATE creator_hub_refresh SET next_check_ms = ?, last_checked_ms = ?, last_success_ms = CASE WHEN ? THEN ? ELSE last_success_ms END, ' +
+        'enabled = CASE WHEN ? AND EXISTS(SELECT 1 FROM creator_hubs WHERE guild_id = ? AND version = ?) THEN 0 ELSE enabled END, ' +
         'status = ?, cache_json = ?, publication_snapshot = COALESCE(?, publication_snapshot), lease_id = NULL, lease_until_ms = 0 WHERE guild_id = ? AND lease_id = ?',
-      ).bind(nextDailyRun(scheduledTime), now, Number(refreshSucceeded), now, status, JSON.stringify(nextCache), patch ? snapshot(patch.payload) : null, row.guild_id, lease)];
+      ).bind(nextDailyRun(scheduledTime), now, Number(refreshSucceeded), now, Number(status === 'no_sources'), row.guild_id, row.version, status, JSON.stringify(nextCache), patch ? snapshot(patch.payload) : null, row.guild_id, lease)];
       if (patch) statements.unshift(env.DB.prepare(
         "UPDATE embed_publications SET status = 'edited', payload_snapshot_json = ?, updated_at = ? WHERE guild_id = ? AND id = ? AND discord_message_id = ? " +
         "AND status IN ('sent', 'edited') AND payload_snapshot_json = ? AND EXISTS (SELECT 1 FROM creator_hub_refresh WHERE guild_id = ? AND lease_id = ? AND publication_id = ?)",

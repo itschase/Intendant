@@ -1,6 +1,6 @@
 # Creator Hub daily refresh
 
-The Creator Hub checks opted-in automatic sources at 06:25 UTC. Link-only and manually curated sections are not fetched. The dashboard shows when the last source check and last successful refresh occurred. Opt out from the Creator Hub instead of removing a channel message to stop source checks.
+The Creator Hub checks opted-in automatic sources at 06:25 UTC. Link-only and manually curated sections are not fetched. The dashboard shows when the last source check and last successful refresh occurred. Opt out from the Creator Hub instead of removing a channel message to stop source checks. Removing every automatic source also pauses future checks; add a supported source and explicitly resume to restart them.
 
 After explicitly publishing a saved hub, its exact bot message receipt is bound to that hub. Routine refreshes update that message in place, with mentions disabled. A removed message, a message edited outside this workflow, or a changed draft needs a new explicit publication. An incomplete provider check preserves that source's existing cards. The daily worker cannot create a message or update an unverified receipt.
 

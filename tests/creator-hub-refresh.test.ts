@@ -96,4 +96,14 @@ it('refreshes only opted-in sources, claims once, and edits the exact prior bot 
   await runCreatorHubRefresh(env, fetcher, scheduled + 3 * day, scheduled + 3 * day);
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(await readCreatorHubRefresh(db, guild)).toMatchObject({ status: 'republish_required' });
+
+  await db.prepare('UPDATE creator_hubs SET version = version + 1, hub_json = ? WHERE guild_id = ?')
+    .bind(JSON.stringify({ ...draft, sections: [manual] }), guild).run();
+  const noSources = provider.mock.calls.length;
+  await runCreatorHubRefresh(env, fetcher, scheduled + 4 * day, scheduled + 4 * day);
+  expect(await readCreatorHubRefresh(db, guild)).toMatchObject({ enabled: false, status: 'no_sources', nextCheckAt: null });
+  await runCreatorHubRefresh(env, fetcher, scheduled + 5 * day, scheduled + 5 * day);
+  expect(provider).toHaveBeenCalledTimes(noSources);
+  await db.prepare('UPDATE creator_hubs SET version = version + 1, hub_json = ? WHERE guild_id = ?').bind(JSON.stringify(draft), guild).run();
+  expect(await setCreatorHubRefresh(db, guild, true, scheduled + 5 * day)).toMatchObject({ enabled: true });
 });
