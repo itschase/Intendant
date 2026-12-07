@@ -8,6 +8,10 @@ The server owner can save a draft, pick a Discord text or announcement channel, 
 - Configure the Discord applications interaction endpoint to the Worker's `/interactions` and configure its public key. No Gateway, alarm, cron, or Durable Object is required.
 - Give Intendant Send Messages and Embed Links in the destination, and Manage Roles and View Audit Log in the server. Keep its highest role above the roles in the panel and participating members. For existing message edits it must also be able to read its own posted message.
 
+## Rehearse a panel
+
+In **Message preview**, try the draft’s buttons or dropdown before posting. Use **Set example member** to test the required role and whether each role is absent, held with a verified grant from this panel, or held without a verified panel grant. The preview describes roles the selection would add, remove or preserve, or why it would be blocked. The draft can be rehearsed without a channel. It uses the current role inventory and example holdings only; the actual interaction still rechecks the current member, channel, hierarchy and Discord audit log. The rehearsal makes no Discord or storage changes.
+
 ## Safety and limits
 
 - Only ordinary non-managed roles are offered. Intendant rechecks role hierarchy, permissions, panel revision, message, guild, member, and prerequisite immediately before handling selections. It uses individual role operations, not a full member role overwrite.

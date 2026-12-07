@@ -1,0 +1,36 @@
+import { planRolePanelSelection, type RolePanelSettings } from '../../shared/role-panels';
+
+export type RehearsalHolding = 'none' | 'panel' | 'external';
+export type RehearsalOutcome =
+  | { status: 'blocked'; reason: 'required-role' | 'invalid' | 'external-conflict' | 'unverified' | 'unavailable' }
+  | { status: 'planned'; add: string[]; remove: string[]; keep: string[] };
+
+export function rehearseRolePanel({
+  settings, choice, values, holding, eligible, assignable,
+}: {
+  settings: RolePanelSettings;
+  choice: string;
+  values?: string[];
+  holding: Record<string, RehearsalHolding>;
+  eligible: boolean;
+  assignable: ReadonlySet<string> | null;
+}): RehearsalOutcome {
+  const current = settings.options.filter(({ roleId }) => holding[roleId] === 'panel' || holding[roleId] === 'external')
+    .map(({ roleId }) => roleId);
+  if (settings.prerequisiteRoleId) {
+    if (!eligible) return { status: 'blocked', reason: 'required-role' };
+    current.push(settings.prerequisiteRoleId);
+  }
+  const plan = planRolePanelSelection(settings, choice, values, current);
+  if (!plan) return { status: 'blocked', reason: 'invalid' };
+  const remove = plan.remove.filter(id => holding[id] === 'panel');
+  const keep = plan.remove.filter(id => holding[id] !== 'panel');
+  if (keep.length && plan.add.length && settings.mode === 'one') {
+    return { status: 'blocked', reason: 'external-conflict' };
+  }
+  if (plan.add.length || remove.length) {
+    if (!assignable) return { status: 'blocked', reason: 'unverified' };
+    if ([...plan.add, ...remove].some(id => !assignable.has(id))) return { status: 'blocked', reason: 'unavailable' };
+  }
+  return { status: 'planned', add: plan.add, remove, keep };
+}

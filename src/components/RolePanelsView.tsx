@@ -1,5 +1,6 @@
 import { buildDashboardPath } from '@/lib/routing';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
+import { RolePanelRehearsal } from './RolePanelRehearsal';
 import { useEffect, useState } from 'react';
 import { parseRolePanelSettings, type RolePanel, type RolePanelSettings } from '../../shared/role-panels';
 import type { AutoRoleOption } from './AutoRolesCard';
@@ -136,6 +137,9 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
 
   const inventory = state?.inventory;
   const valid = Boolean(parseRolePanelSettings(draft));
+  // The renderer needs valid options, but rehearsal does not require a destination.
+  const rehearsal = parseRolePanelSettings({ ...draft, channelId: draft.channelId || '100000000000000000' });
+  const rehearsalRoles = inventory ? new Map(inventory.roles.map(role => [role.id, role.name])) : null;
   const max = draft.layout === 'buttons' ? 5 : 10;
   const editable = fixture || Boolean(csrfToken);
   const canSave = editable && valid && !busy && Boolean(inventory);
@@ -162,11 +166,13 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
           </Button>) : <p className="text-sm text-muted-foreground">No saved panels.</p>}
         </CardContent></Card>
         <Card><CardHeader><CardTitle>Message preview</CardTitle></CardHeader><CardContent className="space-y-3">
-          <p className="break-words font-medium">{draft.title || 'Choose your roles'}</p>
-          {draft.description && <p className="whitespace-pre-wrap break-words text-sm">{draft.description}</p>}
-          {draft.layout === 'select' ? <div className="rounded-md border px-3 py-2 text-sm">Choose {draft.mode === 'one' ? 'one role' : 'roles'}</div>
-            : <div className="flex flex-wrap gap-2">{draft.options.map((option, i) =>
-              <Badge key={i} variant="secondary">{option.label || 'Role ' + (i + 1)}</Badge>)}</div>}
+          {rehearsal ? <RolePanelRehearsal key={selected?.id ?? 'new'} settings={rehearsal} roleNames={rehearsalRoles}
+            prerequisiteName={inventory?.prerequisites.find(role => role.id === draft.prerequisiteRoleId)?.name} />
+            : <div className="space-y-2">
+              <p className="break-words font-medium">{draft.title || 'Choose your roles'}</p>
+              {draft.description && <p className="whitespace-pre-wrap break-words text-sm">{draft.description}</p>}
+              <p className="text-pretty text-sm text-muted-foreground">Name this panel and set a role and label for each option to try it.</p>
+            </div>}
           {selected?.messageId && !fixture && <a className="inline-block text-sm underline underline-offset-4" href={`https://discord.com/channels/${guildId}/${selected.channelId}/${selected.messageId}`}
             target="_blank" rel="noreferrer">Open Discord message</a>}
         </CardContent></Card>
