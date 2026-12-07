@@ -55,7 +55,7 @@ it('prefills and consumes a scoped Hub draft without writing or calling any live
   render(<CreatorHubView guildId={guildId} csrfToken={null} isFixture />);
   expect(screen.getByRole('textbox', { name: 'Social profile URL' })).toHaveValue('https://www.twitch.tv/alderstreamer');
   expect(readCreatorSourceDraft(guildId, 'creator-hub')).toBeNull();
-  expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /^Save$/ })).toBeDisabled();
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -69,7 +69,7 @@ it('prefills the actual alert composer and still requires a new explicit destina
   const workspace = await adapter.getSocialWorkspace(guildId);
   render(<SocialAlertsView workspace={workspace} loading={false} error={null} actionError={null} isFixture mutating={false}
     selectedRuleId={null} onRefresh={() => {}} onProviderFilterChange={() => {}} onSelectRule={() => {}}
-    onCreateRule={onCreateRule} onUpdateRule={vi.fn()} onDeleteRule={vi.fn()} onTestRule={vi.fn()} />);
+    onCreateRule={onCreateRule} onUpdateRule={vi.fn()} onDeleteRule={vi.fn()} onTestRule={vi.fn()} onCheckRuleNow={async () => null} />);
   const dialog = await screen.findByRole('dialog', { name: 'Create social alert' });
   expect(within(dialog).getByRole('textbox', { name: 'Profile or feed URL' })).toHaveValue('https://www.youtube.com/@brand');
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save alert' }));

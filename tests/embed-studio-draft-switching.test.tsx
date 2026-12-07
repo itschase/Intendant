@@ -198,7 +198,7 @@ it('copies saved content into Compose and requires permission before replacing e
   fireEvent.click(screen.getByRole('button',{name:'Use saved template in Compose'}));
   const confirm=await screen.findByRole('alertdialog',{name:'Replace the current Compose draft?'});
   fireEvent.click(within(confirm).getByRole('button',{name:'Keep editing'}));
-  fireEvent.click(screen.getByRole('button',{name:'Compose',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:/^Compose$/}));
   expect(content()).toHaveValue('Compose copy I am editing');
   fireEvent.click(screen.getByRole('button',{name:'Browse saved templates'}));
   fireEvent.click(screen.getByRole('button',{name:'Use saved template in Compose'}));
