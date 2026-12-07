@@ -17,6 +17,6 @@ Start with [what is live](status.md) or the [product implementation log](product
 
 When updating docs, edit the owning guide instead of copying its setup or status into a second file. Update [current status](status.md) when verification or activation changes. Keep dated evidence in the archive and proposals in research. Do not record credentials, private Discord records, or unsanitized provider responses.
 
-Product planning and release audit: [Intendant product direction](product-direction.md).
+Product planning and release audit: [Intendant product direction](product-direction.md), [workflow parity and release evidence](workflow-parity-checklist.md).
 
 Creator tools: [daily Creator Hub refresh and supported profiles](creator-hub-refresh.md), [Creator Teams](creator-teams.md).
