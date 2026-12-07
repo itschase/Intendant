@@ -1,3 +1,4 @@
+import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
@@ -178,7 +179,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
         try {
           const binding = await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'bind-publication', publicationId: result.publication.id });
           setRefresh(binding.refresh);
-          setStatus('Creator Hub sent and linked for daily updates.');
+          setStatus(binding.refresh.enabled ? 'Creator Hub sent and linked for daily updates.' : 'Creator Hub sent. Daily updates are paused.');
         } catch {
           setError('The message was sent, but automatic updates could not be linked.');
         }
@@ -253,6 +254,8 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
       <fieldset disabled={busy} className="order-2 min-w-0 space-y-4 xl:order-1">
         <legend className="sr-only">Creator Hub settings</legend>
         <Field label="Hub title" value={hub.title} onChange={(title) => draftChange((current) => ({ ...current, title }))} max={80} />
+        <BrandKitApplyButton guildId={guildId} surface="creator-hub" target="main" isFixture={isFixture} disabled={busy || !hub.sections.length}
+          onApply={(style) => draftChange((current) => ({ ...current, sections: current.sections.map(section => ({ ...section, accent: style.colors.accent })) }))} />
         <div className="space-y-3 rounded-lg border bg-card p-4">
           <h2 className="text-base font-semibold">Add a social profile</h2>
           <Field label="Social profile URL" value={sourceUrl} placeholder="https://www.youtube.com/@creator" max={500} onChange={setSourceUrl} />
