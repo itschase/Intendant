@@ -1,0 +1,88 @@
+import type { NetworkChange, NetworkLink, NetworkPeerState, NetworkWorkspace } from '../../shared/network-console';
+
+interface PeerRow {
+  owner_guild_id: string;
+  peer_guild_id: string;
+  name: string;
+  state: NetworkPeerState;
+  owner_directory: number;
+  peer_directory: number;
+}
+
+const selection = `SELECT p.owner_guild_id, p.peer_guild_id, p.state, p.owner_directory,
+  p.peer_directory, n.name FROM server_network_peers p JOIN server_networks n ON n.owner_guild_id = p.owner_guild_id`;
+const maxPeers = 20;
+
+export async function loadNetworkWorkspace(db: D1Database, guildId: string): Promise<NetworkWorkspace> {
+  const [network, outbound, inbound, directory] = await db.batch([
+    db.prepare('SELECT name FROM server_networks WHERE owner_guild_id = ?').bind(guildId),
+    db.prepare(`${selection} WHERE p.owner_guild_id = ? ORDER BY p.peer_guild_id LIMIT ?`).bind(guildId, maxPeers),
+    db.prepare(`${selection} WHERE p.peer_guild_id = ? ORDER BY p.owner_guild_id LIMIT ?`).bind(guildId, maxPeers),
+    db.prepare(`WITH visible_networks(owner_guild_id) AS (
+      SELECT owner_guild_id FROM server_networks WHERE owner_guild_id = ?1
+      UNION ALL
+      SELECT owner_guild_id FROM server_network_peers
+      WHERE peer_guild_id = ?1 AND state = 'active' AND owner_directory = 1 AND peer_directory = 1
+    )
+    SELECT p.owner_guild_id, p.peer_guild_id, p.directory_label
+    FROM visible_networks v JOIN server_network_peers p ON p.owner_guild_id = v.owner_guild_id
+    WHERE p.state = 'active' AND p.owner_directory = 1 AND p.peer_directory = 1 AND p.directory_label IS NOT NULL
+    ORDER BY p.owner_guild_id, p.peer_guild_id LIMIT 420`).bind(guildId),
+  ]);
+  const links = [...outbound.results, ...inbound.results].map((raw): NetworkLink => {
+    const row = raw as unknown as PeerRow;
+    return {
+      ownerGuildId: row.owner_guild_id,
+      peerGuildId: row.peer_guild_id,
+      networkName: row.name,
+      state: row.state,
+      ownDirectory: Boolean(row.owner_guild_id === guildId ? row.owner_directory : row.peer_directory),
+      mutualDirectory: row.state === 'active' && Boolean(row.owner_directory && row.peer_directory),
+    };
+  });
+  const groups = new Map<string, NetworkWorkspace['directories'][number]>();
+  for (const raw of directory.results) {
+    const row = raw as { owner_guild_id: string; peer_guild_id: string; directory_label: string };
+    const group = groups.get(row.owner_guild_id) ?? { ownerGuildId: row.owner_guild_id, members: [] };
+    group.members.push({ guildId: row.peer_guild_id, label: row.directory_label });
+    groups.set(row.owner_guild_id, group);
+  }
+  return { ownedName: (network.results[0]?.name as string | undefined) ?? null, links, directories: [...groups.values()] };
+}
+
+export async function applyNetworkChange(
+  db: D1Database, guildId: string, actorGuildName: string, input: NetworkChange,
+): Promise<boolean> {
+  let query: D1PreparedStatement;
+  if (input.action === 'save') {
+    query = db.prepare(`INSERT INTO server_networks(owner_guild_id, name) VALUES (?, ?)
+      ON CONFLICT(owner_guild_id) DO UPDATE SET name = excluded.name`).bind(guildId, input.name);
+  } else if (input.action === 'invite') {
+    query = db.prepare(`INSERT INTO server_network_peers(owner_guild_id, peer_guild_id, state)
+      SELECT ?1, ?2, 'pending' WHERE
+        EXISTS (SELECT 1 FROM server_networks WHERE owner_guild_id = ?1)
+        AND (SELECT count(*) FROM server_network_peers WHERE owner_guild_id = ?1) < ?3
+        AND (SELECT count(*) FROM server_network_peers WHERE peer_guild_id = ?2) < ?3
+      ON CONFLICT DO NOTHING`).bind(guildId, input.peerGuildId, maxPeers);
+  } else {
+    const outbound = input.direction === 'outbound';
+    const pair = outbound ? [guildId, input.otherGuildId] : [input.otherGuildId, guildId];
+    const match = 'WHERE owner_guild_id = ? AND peer_guild_id = ?';
+    if (input.action === 'accept' && !outbound) {
+      query = db.prepare(`UPDATE server_network_peers SET state = 'active' ${match} AND state = 'pending'`).bind(...pair);
+    } else if (input.action === 'pause') {
+      query = db.prepare(`UPDATE server_network_peers SET state = 'paused', owner_directory = 0, peer_directory = 0, directory_label = NULL ${match} AND state = 'active'`).bind(...pair);
+    } else if (input.action === 'resume' && outbound) {
+      query = db.prepare(`UPDATE server_network_peers SET state = 'pending' ${match} AND state = 'paused'`).bind(...pair);
+    } else if (input.action === 'disconnect') {
+      query = db.prepare(`DELETE FROM server_network_peers ${match}`).bind(...pair);
+    } else if (input.action === 'directory') {
+      const set = outbound ? 'owner_directory = ?' : 'peer_directory = ?, directory_label = ?';
+      const values = outbound ? [Number(input.enabled)] : [Number(input.enabled), input.enabled ? actorGuildName : null];
+      query = db.prepare(`UPDATE server_network_peers SET ${set} ${match} AND state = 'active'`).bind(...values, ...pair);
+    } else {
+      return false;
+    }
+  }
+  return (await query.run()).meta.changes > 0;
+}
