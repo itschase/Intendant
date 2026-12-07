@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { EmbedStudioView } from '../src/components/EmbedStudioView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 import type { EmbedsWorkspaceResponse } from '../shared/types';
@@ -11,6 +11,7 @@ const guildId='100000000000000001';
 const content=()=>screen.getByRole('textbox',{name:'Message content above embeds'});
 const title=()=>screen.getByRole('textbox',{name:'Template name'});
 const template=(name:string)=>screen.getByRole('button',{name:new RegExp("^"+name)});
+beforeAll(()=>{Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:()=>undefined});});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
 async function open() {
@@ -19,7 +20,10 @@ async function open() {
   const source=workspace.templates[0];
   const make=(id:string,name:string,content:string):typeof source=>({ ...source,id,name,messageMode:'classic',
     draftPayload:{content,embeds:[],linkButtons:[],attachments:[],componentsV2:[]},draftSampleVars:{} });
-  workspace.templates=[make('first','First template','Saved first'),make('second','Second template','Saved second')];
+  workspace.templates=[
+    {...make('first','First template','Saved first'),updatedAt:'2026-12-06T05:00:00Z',description:'Weekly creator roundup',category:'announcement'},
+    {...make('second','Second template','Saved second'),updatedAt:'2026-12-06T06:00:00Z',description:'Latest social posts',publishedVersion:0,category:'creator_activity'},
+  ];
   const onUpdateTemplate=vi.fn();
   const onPublishRevision=vi.fn(async()=>{});
   const onPublishToDiscord=vi.fn(async()=>({ok:true}));
@@ -28,10 +32,11 @@ async function open() {
   function Harness() {
     const [selectedTemplateId,setSelectedTemplateId]=useState<string|null>('first');
     const [query,setQuery]=useState('');
+    const [archived,setArchived]=useState(false);
     const [data,setData]=useState<EmbedsWorkspaceResponse>(workspace);
     return <EmbedStudioView workspace={data} selectedTemplateId={selectedTemplateId} onSelectTemplate={setSelectedTemplateId}
-      error={null} loading={false} mutating={false} searchQuery={query} showArchived={false} previewWidth="mobile" isFixture botHasAdministrator={true}
-      onSearchChange={setQuery} onShowArchivedChange={()=>{}} onPreviewWidthChange={()=>{}} onRefresh={()=>{
+      error={null} loading={false} mutating={false} searchQuery={query} showArchived={archived} previewWidth="mobile" isFixture botHasAdministrator={true}
+      onSearchChange={setQuery} onShowArchivedChange={setArchived} onPreviewWidthChange={()=>{}} onRefresh={()=>{
         setData(prev=>({ ...prev,templates:prev.templates.map(row=>row.id==='first'
           ?{ ...row,draftPayload:{ ...row.draftPayload,content:'Newer server draft' },updatedAt:'2026-12-06T08:00:00Z' }:row) }));
       }}
@@ -153,4 +158,51 @@ it('finds drafts hidden by a library filter and discards only the selected local
   fireEvent.click(template('Second template'));
   expect(content()).toHaveValue('Saved second');
   for(const call of [fetcher,onUpdateTemplate,onPublishRevision,onPublishToDiscord]) expect(call).not.toHaveBeenCalled();
+});
+it('finds and sorts saved templates while filters never switch the open draft',async()=>{
+  const {mount,fetcher,onUpdateTemplate,onPublishToDiscord}=await open();
+  mount();
+  const group=()=>within(screen.getByRole('group',{name:'Saved templates'}));
+  expect(group().getAllByRole('button')[0]).toHaveTextContent('Second template');
+  const sort=screen.getByRole('combobox',{name:'Sort templates'});
+  fireEvent.keyDown(sort,{key:'Enter'});
+  fireEvent.click(await screen.findByRole('option',{name:'Name A to Z'}));
+  expect(group().getAllByRole('button')[0]).toHaveTextContent('First template');
+  fireEvent.change(content(),{target:{value:'Keep the current draft'}});
+  const search=screen.getByRole('textbox',{name:'Search templates'});
+  fireEvent.change(search,{target:{value:'activity social'}});
+  expect(group().getAllByRole('button')).toHaveLength(1);
+  expect(group().getByRole('button',{name:/Second template/})).toBeVisible();
+  expect(screen.getByText(/Still editing First template/)).toBeVisible();
+  expect(content()).toHaveValue('Keep the current draft');
+  const publication=screen.getByRole('combobox',{name:'Filter templates by publication'});
+  fireEvent.keyDown(publication,{key:'Enter'});
+  fireEvent.click(await screen.findByRole('option',{name:'Published'}));
+  expect(screen.getByText(/No templates match/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'Clear filters'}));
+  expect(group().getAllByRole('button')).toHaveLength(2);
+  expect(content()).toHaveValue('Keep the current draft');
+  for (const call of [fetcher,onUpdateTemplate,onPublishToDiscord]) expect(call).not.toHaveBeenCalled();
+});
+
+it('copies saved content into Compose and requires permission before replacing existing work',async()=>{
+  const {mount,fetcher,onUpdateTemplate,onPublishToDiscord}=await open();
+  mount();
+  fireEvent.change(content(),{target:{value:'Local edit not copied'}});
+  fireEvent.click(screen.getByRole('button',{name:'Use saved template in Compose'}));
+  expect(content()).toHaveValue('Saved first');
+  fireEvent.change(content(),{target:{value:'Compose copy I am editing'}});
+  fireEvent.click(screen.getByRole('button',{name:'Browse saved templates'}));
+  expect(content()).toHaveValue('Local edit not copied');
+  fireEvent.click(template('Second template'));
+  fireEvent.click(screen.getByRole('button',{name:'Use saved template in Compose'}));
+  const confirm=await screen.findByRole('alertdialog',{name:'Replace the current Compose draft?'});
+  fireEvent.click(within(confirm).getByRole('button',{name:'Keep editing'}));
+  fireEvent.click(screen.getByRole('button',{name:'Compose',exact:true}));
+  expect(content()).toHaveValue('Compose copy I am editing');
+  fireEvent.click(screen.getByRole('button',{name:'Browse saved templates'}));
+  fireEvent.click(screen.getByRole('button',{name:'Use saved template in Compose'}));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button',{name:'Replace Compose draft'}));
+  expect(content()).toHaveValue('Saved second');
+  for (const call of [fetcher,onUpdateTemplate,onPublishToDiscord]) expect(call).not.toHaveBeenCalled();
 });

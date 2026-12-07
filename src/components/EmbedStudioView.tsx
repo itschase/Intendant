@@ -441,9 +441,23 @@ function storeDirectAttempt(storageKey: string | null, key: string | null) {
   } catch { /* In-memory recovery still works if storage is disabled. */ }
 }
 
+const studioCategories: Record<EmbedTemplateCategory, string> = {
+  announcement: 'Announcement', creator_activity: 'Creator Activity', custom: 'Custom',
+};
+
+type LibraryFilters = {
+  category: EmbedTemplateCategory | 'all';
+  status: 'all' | 'draft' | 'published';
+  format: EmbedMessageMode | 'all';
+  sort: 'newest' | 'oldest' | 'name';
+};
+const defaultLibraryFilters: LibraryFilters = { category: 'all', status: 'all', format: 'all', sort: 'newest' };
+
 export function EmbedStudioView(props: EmbedStudioViewProps) {
   // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
   const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
+  const [libraryFilters, setLibraryFilters] = useState(defaultLibraryFilters);
+  const [composeReplacement, setComposeReplacement] = useState<string | null>(null);
   const [publicationHistory, setPublicationHistory] = useState(defaultPublicationHistory);
   const [scheduleRevisions, setScheduleRevisions] = useState<Record<string, string>>({});
   const { workspace, loading, error, onRefresh } = props;
@@ -541,23 +555,25 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
 
   if (!workspace) return null;
 
-  const filteredTemplates = workspace.templates.filter((t) => {
-    const matchesArchive = props.showArchived ? Boolean(t.archivedAt) : !t.archivedAt;
-    if (!matchesArchive) return false;
-    const q = props.searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      t.name.toLowerCase().includes(q) ||
-      (t.description ?? '').toLowerCase().includes(q) ||
-      t.category.toLowerCase().includes(q)
-    );
+  const archiveTemplates = workspace.templates.filter(t => props.showArchived ? Boolean(t.archivedAt) : !t.archivedAt);
+  const filteredTemplates = archiveTemplates.filter((t) => {
+    if (libraryFilters.category !== 'all' && t.category !== libraryFilters.category) return false;
+    if (libraryFilters.status !== 'all' && (t.publishedVersion > 0 ? 'published' : 'draft') !== libraryFilters.status) return false;
+    if (libraryFilters.format !== 'all' && t.messageMode !== libraryFilters.format) return false;
+    const words = props.searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const haystack = [t.name, t.description, studioCategories[t.category], t.messageMode === 'components_v2' ? 'Components V2' : 'Classic'].join(' ').toLowerCase();
+    return words.every(word => haystack.includes(word));
+  }).sort((a, b) => {
+    if (libraryFilters.sort === 'name') return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+    if (libraryFilters.sort === 'oldest') return a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id);
+    return b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
   });
 
   const scheduleTemplates = workspace.templates.filter(template => !template.archivedAt);
   const selectedTemplate = workspace.templates.find(template => template.id === props.selectedTemplateId);
   const activeTemplate = section === 'compose' ? null : section === 'scheduled'
     ? scheduleTemplates.find(template => template.id === selectedTemplate?.id) ?? scheduleTemplates[0] ?? null
-    : selectedTemplate ?? filteredTemplates[0] ?? null;
+    : selectedTemplate ?? archiveTemplates[0] ?? null;
 
   const scope = section === 'compose' ? 'compose:' + workspace.guild.id : `${workspace.guild.id}:${activeTemplate?.id ?? 'none'}`;
   const version = activeTemplate?.updatedAt ?? '';
@@ -569,6 +585,13 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   };
   const local = localDrafts[scope];
   const editor = local?.version === version ? local.draft : savedEditor;
+  function useSavedInCompose(template: EmbedTemplateRecord) {
+    const composeScope = 'compose:' + workspace!.guild.id;
+    setLocalDrafts(current => ({ ...current, [composeScope]: { version: '', draft: savedStudioEditor(template) } }));
+    setComposeReplacement(null);
+    changeSection('compose');
+  }
+  const replacement = workspace.templates.find(template => template.id === composeReplacement && !template.archivedAt);
   function updateEditor(update: (draft: StudioEditorDraft) => StudioEditorDraft) {
     setLocalDrafts(current => {
       const entry = current[scope];
@@ -618,8 +641,26 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       rememberDirectSend={rememberDirectSend}
       workspace={workspace}
       filteredTemplates={filteredTemplates}
+      libraryFilters={libraryFilters}
+      onLibraryFiltersChange={setLibraryFilters}
+      onUseSavedInCompose={(template) => {
+        if (composeDirty) setComposeReplacement(template.id);
+        else useSavedInCompose(template);
+      }}
       activeTemplate={activeTemplate}
     />
+    <AlertDialog open={composeReplacement !== null} onOpenChange={open=>{if (!open) setComposeReplacement(null);}}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Replace the current Compose draft?</AlertDialogTitle>
+          <AlertDialogDescription>Use the saved template in Compose instead. This does not save, publish, or change either template.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep editing</AlertDialogCancel>
+          <AlertDialogAction disabled={!replacement} onClick={()=>{if (replacement) useSavedInCompose(replacement);}}>Replace Compose draft</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     <AlertDialog open={discardDraft !== null} onOpenChange={open=>{if (!open) setDiscardDraft(null);}}>
       <AlertDialogContent onCloseAutoFocus={event=>{
         event.preventDefault();
@@ -644,6 +685,9 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
 function EmbedStudioBody({
   workspace,
   filteredTemplates,
+  libraryFilters,
+  onLibraryFiltersChange,
+  onUseSavedInCompose,
   activeTemplate,
   section,
   onSectionChange,
@@ -692,6 +736,9 @@ function EmbedStudioBody({
 }: EmbedStudioViewProps & {
   workspace: EmbedsWorkspaceResponse;
   filteredTemplates: EmbedTemplateRecord[];
+  libraryFilters: LibraryFilters;
+  onLibraryFiltersChange: (filters: LibraryFilters) => void;
+  onUseSavedInCompose: (template: EmbedTemplateRecord) => void;
   activeTemplate: EmbedTemplateRecord | null;
   section: EmbedStudioSection;
   onSectionChange: (section: EmbedStudioSection) => void;
@@ -1546,7 +1593,7 @@ function EmbedStudioBody({
             <div>
               <CardTitle ref={draftTrayHeading} tabIndex={-1} role="heading" aria-level={2} className="text-[17px] font-semibold">Message library</CardTitle>
               <CardDescription className="text-sm">
-                {workspace.templates.length} templates stored for {workspace.guild.name}
+                {filteredTemplates.length} of {workspace.templates.length} saved templates
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1569,7 +1616,31 @@ function EmbedStudioBody({
             </div>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          <div role="group" aria-label="Template filters" className="grid gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center">
+            <Select value={libraryFilters.category} onValueChange={(category: LibraryFilters['category']) => onLibraryFiltersChange({ ...libraryFilters, category })}>
+              <SelectTrigger aria-label="Filter templates by category"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">Any category</SelectItem>
+                {Object.entries(studioCategories).map(([id,label]) => <SelectItem key={id} value={id}>{label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Select value={libraryFilters.status} onValueChange={(status: LibraryFilters['status']) => onLibraryFiltersChange({ ...libraryFilters, status })}>
+              <SelectTrigger aria-label="Filter templates by publication"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">Any publication state</SelectItem><SelectItem value="draft">Draft only</SelectItem><SelectItem value="published">Published</SelectItem></SelectContent>
+            </Select>
+            <Select value={libraryFilters.format} onValueChange={(format: LibraryFilters['format']) => onLibraryFiltersChange({ ...libraryFilters, format })}>
+              <SelectTrigger aria-label="Filter templates by format"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">Any format</SelectItem><SelectItem value="classic">Classic</SelectItem><SelectItem value="components_v2">Components V2</SelectItem></SelectContent>
+            </Select>
+            <Select value={libraryFilters.sort} onValueChange={(sort: LibraryFilters['sort']) => onLibraryFiltersChange({ ...libraryFilters, sort })}>
+              <SelectTrigger aria-label="Sort templates"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="newest">Recently updated</SelectItem><SelectItem value="name">Name A to Z</SelectItem><SelectItem value="oldest">Oldest updated</SelectItem></SelectContent>
+            </Select>
+            {(searchQuery || showArchived || Object.entries(defaultLibraryFilters).some(([key, value]) => libraryFilters[key as keyof LibraryFilters] !== value)) &&
+              <Button variant="ghost" size="sm" onClick={() => { onSearchChange(''); onShowArchivedChange(false); onLibraryFiltersChange(defaultLibraryFilters); }}>Clear filters</Button>}
+          </div>
+          {activeTemplate && !filteredTemplates.some(item => item.id === activeTemplate.id) &&
+            <p className="text-xs text-muted-foreground">Still editing {activeTemplate.name}. The open template is outside these filters.</p>}
           {unsavedDrafts.length > 0 && <section aria-label="Unsaved drafts" className="mb-4 grid gap-2 rounded-md border border-border bg-muted/20 p-3">
             <p role="status" className="text-sm font-medium">{unsavedDrafts.length} unsaved {unsavedDrafts.length===1?'draft':'drafts'} in this Studio</p>
             <p className="text-xs text-muted-foreground">These edits are only in this open Studio. Save before leaving. Your browser may warn you before a reload or close.</p>
@@ -1587,10 +1658,10 @@ function EmbedStudioBody({
           </section>}
           {filteredTemplates.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No templates match the current filter. Create a template or toggle archived view.
+              No templates match. Clear the filters or change what you are looking for.
             </p>
           ) : (
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div role="group" aria-label="Saved templates" className="grid grid-cols-[minmax(0,1fr)] gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {filteredTemplates.map((tpl) => {
                 const selected = activeTemplate?.id === tpl.id;
                 return (
@@ -1618,7 +1689,7 @@ function EmbedStudioBody({
                         {tpl.messageMode === 'components_v2' ? 'Components V2' : 'Classic'}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{tpl.category.replace('_', ' ')}</span>
+                      <span>{studioCategories[tpl.category]}</span>
                     </div>
                   </button>
                 );
@@ -1658,7 +1729,9 @@ function EmbedStudioBody({
                         : 'Unpublished draft'}
                     </CardDescription>}
                   </div>
+                  {composing && <Button variant="outline" size="sm" onClick={() => onSectionChange('templates')}>Browse saved templates</Button>}
                   {activeTemplate && <div className="flex flex-wrap items-center gap-1.5">
+                    {!activeTemplate.archivedAt && <Button type="button" variant="outline" size="sm" disabled={mutating} onClick={() => onUseSavedInCompose(activeTemplate)}>Use saved template in Compose</Button>}
                     <Button
                       type="button"
                       variant="outline"
