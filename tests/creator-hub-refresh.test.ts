@@ -134,7 +134,10 @@ it('uses the saved cadence and rate-limits one-server manual checks without resc
   expect(await runCreatorHubRefresh(env, fetcher, now, now, separate)).toMatchObject({ checked: 1 });
   expect(await runCreatorHubRefresh(env, fetcher, now + 1, now + 1, separate)).toMatchObject({ checked: 0 });
   expect(await readCreatorHubRefresh(db, separate)).toMatchObject({ nextCheckAt: new Date(now).toISOString() });
+  await setCreatorHubRefresh(db, guild, false, now);
+  const checksBeforeDaily = provider.mock.calls.length;
   await runCreatorHubRefresh(env, fetcher, now, now);
+  expect(provider).toHaveBeenCalledTimes(checksBeforeDaily);
   expect(await readCreatorHubRefresh(db, separate)).toMatchObject({ cadenceDays: 3, nextCheckAt: new Date(now + 3 * day).toISOString() });
   expect(fetcher).not.toHaveBeenCalled();
 });

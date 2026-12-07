@@ -212,6 +212,11 @@ export async function runCreatorHubRefresh(
   for (const row of rows.results) {
     if (outbound >= outboundLimit) break;
     report.examined++;
+    if (!onlyGuild && row.last_checked_ms !== null && row.last_success_ms === row.last_checked_ms && row.last_checked_ms >= scheduledTime - manualCooldownMs) {
+      await env.DB.prepare('UPDATE creator_hub_refresh SET next_check_ms = ? WHERE guild_id = ? AND enabled = 1 AND next_check_ms <= ? AND lease_until_ms <= ? AND last_checked_ms = ?')
+        .bind(nextDailyRun(scheduledTime) + (row.cadence_days - 1) * dayMs, row.guild_id, scheduledTime, clock(), row.last_checked_ms).run();
+      continue;
+    }
     const lease = crypto.randomUUID();
     const leaseUntil = clock() + leaseMs;
     const take = await env.DB.prepare(
