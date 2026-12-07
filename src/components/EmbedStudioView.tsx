@@ -414,6 +414,32 @@ function savedStudioEditor(template: EmbedTemplateRecord): StudioEditorDraft {
   };
 }
 
+async function directAttemptStorageKey(scope: string, fixture: boolean): Promise<string | null> {
+  try {
+    const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(scope));
+    const digest = Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
+    return 'intendant:studio:send:' + (fixture ? 'fixture:' : 'live:') + digest;
+  } catch {
+    return null;
+  }
+}
+
+function readDirectAttempt(storageKey: string | null): string | null {
+  if (!storageKey) return null;
+  try {
+    const key = sessionStorage.getItem(storageKey);
+    return key && /^[a-f0-9-]{36}$/.test(key) ? key : null;
+  } catch { return null; }
+}
+
+function storeDirectAttempt(storageKey: string | null, key: string | null) {
+  if (!storageKey) return;
+  try {
+    if (key) sessionStorage.setItem(storageKey, key);
+    else sessionStorage.removeItem(storageKey);
+  } catch { /* In-memory recovery still works if storage is disabled. */ }
+}
+
 export function EmbedStudioView(props: EmbedStudioViewProps) {
   // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
   const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
@@ -1070,19 +1096,25 @@ function EmbedStudioBody({
     const direct = input.draft !== undefined;
     // Reusing the key after an uncertain response prevents a second Discord write.
     const keyScope = direct ? attemptScope(review, isTest) : '';
-    if (direct) {
-      input.idempotencyKey = directSendKeys.get(keyScope) ?? crypto.randomUUID();
-      rememberDirectSend(keyScope, input.idempotencyKey);
-    }
     try {
+      const storageKey = direct ? await directAttemptStorageKey(keyScope, isFixture) : null;
+      if (direct) {
+        input.idempotencyKey = directSendKeys.get(keyScope) ?? readDirectAttempt(storageKey) ?? crypto.randomUUID();
+        rememberDirectSend(keyScope, input.idempotencyKey);
+        storeDirectAttempt(storageKey, input.idempotencyKey);
+      }
       const result = await onPublishToDiscord(input);
       if (!result.ok) {
         if (direct && (result.publicationStatus === 'failed' || result.publicationStatus === 'blocked_permissions')) {
           rememberDirectSend(keyScope, null);
+          storeDirectAttempt(storageKey, null);
         }
         setSendFeedback({ isTest, target: review.destination, version: review.version, code: result.code, error: result.error });
       } else {
-        if (direct) rememberDirectSend(keyScope, null);
+        if (direct) {
+          rememberDirectSend(keyScope, null);
+          storeDirectAttempt(storageKey, null);
+        }
         setSendSuccess({ message: isFixture ? 'Fixture send recorded.' : 'Discord send recorded.', next: 'sent' });
       }
     } catch {

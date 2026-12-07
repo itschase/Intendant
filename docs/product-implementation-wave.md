@@ -4,7 +4,7 @@ This is the implementation log for the agreed F01–F13 backlog. Routes are scop
 
 | Work order | Implemented in this wave | Still outside this wave |
 | --- | --- | --- |
-| F01 Embed Studio | Compose by default; direct sending without creating a template, Templates/Scheduled/Sent sections, deduplicated one-shot receipts, and existing template editing and schedule controls. | Editing one-shot receipts and live delivery verification. |
+| F01 Embed Studio | Compose by default; direct sending without creating a template, Templates/Scheduled/Sent sections, one-shot receipts with same-tab refresh recovery, and existing template editing and schedule controls. | Editing one-shot receipts and live delivery verification. |
 | F02 Creator Hub | Saved per-server hub, up to four ordered social accounts and three curated cards each, Discord previews, explicit publishing. | Provider refresh, richer layout variants, multiple hubs, linked overflow, and in-place hub revisions. |
 | F03 Role Panels | Buttons/dropdowns, single and multiple selection, prerequisites, owner draft/publish/update/disable, signed interactions and grant provenance. | Additional live Discord verification, richer grouping and presentation options. |
 | F04 Brand Kits | Versioned guild kits, pinned per-surface placements and explicit Studio draft application. | Full Hub and Directory application and placement rollout UI. |

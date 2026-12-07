@@ -5,6 +5,7 @@ import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { EmbedStudioView } from '../src/components/EmbedStudioView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 import type { ComponentProps } from 'react';
+import { webcrypto } from 'node:crypto';
 
 const guildId = '100000000000000001';
 const channelId = '100000000000000101';
@@ -21,7 +22,7 @@ beforeAll(() => {
   HTMLElement.prototype.hasPointerCapture ??= vi.fn(() => false);
   HTMLElement.prototype.releasePointerCapture ??= vi.fn();
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); sessionStorage.clear(); });
 
 async function open(send: Send = async () => ({ ok: true })) {
   const workspace = await new FixturePreviewAdapter('dual_operator', 'normal').getEmbedsWorkspace(guildId);
@@ -112,6 +113,41 @@ it('keeps unsent content across sections and uses the same key to recheck an unc
   expect(publish).toHaveBeenCalledTimes(2);
   expect(publish.mock.calls[0][0].idempotencyKey).toBe(publish.mock.calls[1][0].idempotencyKey);
   expect(save).not.toHaveBeenCalled();
+});
+
+it('reuses a lost send receipt after refreshing without keeping message text in storage', async () => {
+  const oldSubtle = Object.getOwnPropertyDescriptor(crypto, 'subtle');
+  Object.defineProperty(crypto, 'subtle', { configurable: true, value: webcrypto.subtle });
+  try {
+    const message = 'Discarded sensitive draft';
+    const writes = new Set<string>();
+    const first = await open(async (input) => {
+      writes.add(input.idempotencyKey!);
+      throw new Error('Response lost after receipt');
+    });
+    fireEvent.change(content(), { target: { value: message } });
+    await pick('Channel', '#general');
+    fireEvent.click((await review()).getByRole('button', { name: 'Send now' }));
+    expect(await screen.findByText('The send result could not be checked.')).toBeInTheDocument();
+    expect(sessionStorage.length).toBe(1);
+    expect(JSON.stringify(sessionStorage)).not.toContain(message);
+    cleanup();
+    const second = await open(async (input) => {
+      writes.add(input.idempotencyKey!);
+      return { ok: true };
+    });
+    fireEvent.change(content(), { target: { value: message } });
+    await pick('Channel', '#general');
+    fireEvent.click((await review()).getByRole('button', { name: 'Send now' }));
+    expect(await screen.findByText('Fixture send recorded.')).toBeInTheDocument();
+    expect(first.publish).toHaveBeenCalledTimes(1);
+    expect(second.publish).toHaveBeenCalledTimes(1);
+    expect(writes.size).toBe(1);
+    expect(sessionStorage.length).toBe(0);
+  } finally {
+    if (oldSubtle) Object.defineProperty(crypto, 'subtle', oldSubtle);
+    else Reflect.deleteProperty(crypto, 'subtle');
+  }
 });
 
 it('applies the pinned brand to an unsent fixture message without publishing or altering content', async () => {
