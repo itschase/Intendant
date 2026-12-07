@@ -14,6 +14,8 @@ Start with the [workflow parity checklist](workflow-parity-checklist.md), [opera
 
 The browser fixture passed the full Campaign Briefs-to-Content Bundles handoff, including keeping edited text after cancelling a sidebar navigation. It also showed the review dialog at a 390 × 844 viewport without horizontal page overflow. In the Member Perks fixture, the preview hid the private link, confirmation closed the perk, and reopening preserved its 25-claim limit. A two-link portable bundle preview named the destination in the browser; applying it added the bundle to that workspace without sending. No provider or Discord call was used to prove these workflows.
 
+The in-flight integration suite passed 632 tests across 125 files. It began before the portable-bundle and Member Perks commits; 39 tests across the final targeted suites, final build, strict lint, both lockfiles and the Cloudflare usage release check also passed. The built dashboard starts with 167,471 gzip bytes of JavaScript (494 bytes above the previous review), below its configured budget. No changes to the Cloudflare trigger or Durable Object configuration.
+
 ## Local feature commits
 
 | Lane | Branch | Tip |
