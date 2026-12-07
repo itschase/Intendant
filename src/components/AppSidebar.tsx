@@ -89,6 +89,7 @@ const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: strin
     { id: 'setup', label: 'Setup', icon: SlidersHorizontal },
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'brand-kits', label: 'Brand Kits', icon: Palette },
+    { id: 'blueprints', label: 'Blueprints', icon: SlidersHorizontal },
   ] },
 ];
 

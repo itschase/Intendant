@@ -15,7 +15,7 @@ This is the implementation log for the agreed F01–F13 backlog. Routes are scop
 | F09 Role Sync | Directional, jointly approved mappings and targeted add-only application; no background synchronizer or sweeps. | Authorized live role verification and automatic reconciliation. |
 | F10 Creator Teams | Not implemented in this wave. | Creator-specific review and publish delegation. |
 | F11 Member Perks | Not implemented in this wave. | Eligibility checks, atomic claim caps and publish controls. |
-| F12 Server Blueprints | Not part of this initial integration. | A separate import/export lane must provide portable data and a reviewed transfer. |
+| F12 Server Blueprints | Portable Brand Kit and Creator Hub exports, import preview, append-only Brand Kits and guarded initial Creator Hub apply. | Role/channel mapping, more template types and general undo. |
 | F13 Diagnostics | Existing Issues links now open Diagnostics; scoped check-area filters and the existing announcement delivery checks share the same workspace. | Broader issue producers and per-issue recovery across all new modules. |
 
 The sidebar groups Server, Messages, Creators, Community, Networks and Operations. Links stay server-scoped; activity and notification history remain separate. D1 changes are additive. The wave does not add a cron, Durable Object, Gateway process, billing dependency, or switch on member announcements. Keep actual Discord delivery and production smoke distinct from fixture checks.

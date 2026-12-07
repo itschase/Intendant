@@ -26,6 +26,7 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'role-panels',
   'brand-kits',
   'content-bundles',
+  'blueprints',
 ] as const;
 
 export type IssueStatusFilter = 'all' | IssueLifecycleStatus;
