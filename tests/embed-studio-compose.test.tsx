@@ -114,3 +114,27 @@ it('keeps unsent content across sections and uses the same key to recheck an unc
   expect(save).not.toHaveBeenCalled();
 });
 
+it('applies the pinned brand to an unsent fixture message without publishing or altering content', async () => {
+  const branding = { id: 'kit-id', version: 2, name: 'Video style', colors: { background: '#111111', foreground: '#ffffff', accent: '#987654' },
+    assets: { cover: 'https://example.org/cover.webp' }, cta: 'Watch', layout: 'stacked' };
+  const storageKey = 'intendant:fixture:brand-kits:' + guildId;
+  localStorage.setItem(storageKey, JSON.stringify({ versions: [branding], placements: [{
+    surface: 'studio', target: 'default', kitId: branding.id, version: 2, generation: 1, overrides: {}, kit: branding,
+  }] }));
+  try {
+    const { publish, save } = await open();
+    fireEvent.change(content(), { target: { value: 'Keep my message' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add embed' }));
+    fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Keep my embed' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply brand kit' }));
+    expect(await screen.findByText('Video style v2 applied.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Accent hex (#RRGGBB)')).toHaveValue('#987654');
+    expect(screen.getByLabelText('Main image URL')).toHaveValue('https://example.org/cover.webp');
+    expect(content()).toHaveValue('Keep my message');
+    expect(screen.getByLabelText('Title')).toHaveValue('Keep my embed');
+    expect(publish).not.toHaveBeenCalled();
+    expect(save).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem(storageKey);
+  }
+});

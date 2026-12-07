@@ -1,3 +1,5 @@
+import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
+import { applyBrandToStudioDraft, hasBrandableStudioDraft } from '../../shared/studio-draft-brand';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent, type SetStateAction } from 'react';
 import {
@@ -1763,6 +1765,9 @@ function EmbedStudioBody({
                   </TabsList>
 
                   <TabsContent value="builder" className="mt-4 space-y-5">
+                    {hasBrandableStudioDraft(draftPayload, messageMode) && <BrandKitApplyButton key={messageMode}
+                      guildId={workspace.guild.id} surface="studio" target={activeTemplate?.id ?? 'default'} isFixture={isFixture}
+                      disabled={mutating} onApply={style => setDraftPayload(draft => applyBrandToStudioDraft(draft, messageMode, style))} />}
                     {messageMode === 'classic' ? (
                       <>
                         <div className="min-w-0 space-y-1.5">
