@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { buildContentBundleDraft, parseContentBundleDraft } from '../shared/content-bundles';
@@ -81,7 +82,7 @@ describe('Content Bundles D1 routes', () => {
     });
     const db = await mf.getD1Database('DB') as unknown as D1Database;
     for (const name of ['0001_initial.sql', '0027_content_bundles.sql']) {
-      const sql = readFileSync(new URL('../migrations/' + name, import.meta.url), 'utf8');
+      const sql = readFileSync(resolve(import.meta.dirname, '../migrations', name), 'utf8');
       for (const statement of sql.split('\n').filter((line) => !line.trim().startsWith('--')).join('\n').split(';').map((s) => s.trim()).filter(Boolean)) {
         await db.prepare(statement).run();
       }
