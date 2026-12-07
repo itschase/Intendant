@@ -70,6 +70,7 @@ const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: strin
     { id: 'social', label: 'Social Alerts', icon: Broadcast },
   ] },
   { label: 'Creators', items: [
+    { id: 'creator-sources', label: 'Creator Sources', icon: Broadcast },
     { id: 'creator-teams', label: 'Creator Teams', icon: Users },
     { id: 'creator-hub', label: 'Creator Hub', icon: Broadcast },
     { id: 'content-bundles', label: 'Content Bundles', icon: MessageCode },
@@ -77,6 +78,7 @@ const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: strin
   { label: 'Community', items: [
     { id: 'roles', label: 'Roles & Permissions', icon: Shield },
     { id: 'role-panels', label: 'Role Panels', icon: Shield },
+    { id: 'fan-subscriptions', label: 'Fan Subscriptions', icon: Users },
     { id: 'member-perks', label: 'Member Perks', icon: Users },
     { id: 'members', label: 'Members', icon: Users },
     { id: 'moderation', label: 'Moderation', icon: Gavel },

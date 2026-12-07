@@ -107,6 +107,8 @@ const SECTION_LABELS: Record<NavTab, string> = {
   'member-perks': 'Member Perks',
   'multi-server-publish': 'Multi-Server Publishing',
   'creator-teams': 'Creator Teams',
+  'creator-sources': 'Creator Sources',
+  'fan-subscriptions': 'Fan Subscriptions',
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
@@ -157,6 +159,8 @@ const CreatorHubView = lazyDashboardRoute('Creator Hub', async () => (await impo
 const NetworkConsoleView = lazyDashboardRoute('Networks', async () => (await import('@/components/NetworkConsoleView')).default);
 const RolePanelsView = lazyDashboardRoute('Role Panels', async () => (await import('@/components/RolePanelsView')).RolePanelsView);
 const ContentBundlesView = lazyDashboardRoute('Content Bundles', async () => (await import('@/components/ContentBundlesView')).ContentBundlesView);
+const CreatorSourcesView = lazyDashboardRoute('Creator Sources', async () => (await import('@/components/CreatorSourcesView')).CreatorSourcesView);
+const FanSubscriptionsView = lazyDashboardRoute('Fan Subscriptions', async () => (await import('@/components/RolePanelsView')).FanSubscriptionsView);
 const CreatorTeamsView = lazyDashboardRoute('Creator Teams', async () => (await import('@/components/CreatorTeamsView')).CreatorTeamsView);
 const MemberPerksView = lazyDashboardRoute('Member Perks', async () => (await import('@/components/MemberPerksView')).MemberPerksView);
 const MultiServerPublishView = lazyDashboardRoute('Multi-Server Publishing', async () => (await import('@/components/MultiServerPublishView')).MultiServerPublishView);
@@ -1806,6 +1810,12 @@ export default function App({
       );
     }
 
+    if (activeTab === 'creator-sources') {
+      return <CreatorSourcesView key={selectedGuildId} guildId={selectedGuildId} isFixture={isFixture} adapter={adapter} />;
+    }
+    if (activeTab === 'fan-subscriptions') {
+      return <FanSubscriptionsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+    }
     if (activeTab === 'creator-teams') {
       return <CreatorTeamsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
     }
