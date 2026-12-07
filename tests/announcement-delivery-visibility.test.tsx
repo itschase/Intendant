@@ -43,7 +43,7 @@ async function open(workspace: unknown) {
 it('keeps status out of the editor and links to Issues without losing the draft', async () => {
   const { fetcher } = await open({ ...ready, dispatchEnabled: false, dispatchBlockReason: 'outside_managed_guild' });
   expect(screen.queryByRole('region',{name:'Delivery status'})).not.toBeInTheDocument();
-  const link=screen.getByRole('link',{name:'View delivery in Issues (new tab)'});
+  const link=screen.getByRole('link',{name:'View announcement delivery in Diagnostics (new tab)'});
   expect(link).toHaveAttribute('href', '/app/servers/'+guildId+'/issues#announcement-delivery');
   expect(link).toHaveAttribute('target','_blank');
   expect(screen.queryByText('Delivery not enabled for this server')).not.toBeInTheDocument();
@@ -106,7 +106,7 @@ it('keeps the fixture editor free of duplicate status',async()=>{
   render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
   expect(await screen.findByRole('switch',{name:'Welcome announcement'})).toBeInTheDocument();
   expect(screen.queryByText('Preview only')).not.toBeInTheDocument();
-  expect(screen.getByRole('link',{name:'View delivery in Issues (new tab)'})).toBeInTheDocument();
+  expect(screen.getByRole('link',{name:'View announcement delivery in Diagnostics (new tab)'})).toBeInTheDocument();
 });
 
 it('focuses the delivery heading when opened from a troubleshooting shortcut', () => {

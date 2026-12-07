@@ -2,6 +2,7 @@ import type {
   DiscordRolePermissionDelta,
   GuildRoleItem,
   GuildRolesResponse,
+  PermissionReviewChannel,
   RoleChannelOverwriteSummary,
   RoleHierarchyRelation,
   RoleManageabilityStatus,
@@ -406,6 +407,7 @@ export function buildGuildRolesInspection(params: {
   viewerGuildPermsFromOAuth: bigint;
   checkedAt: string;
   lastSuccessfulCheckAt: string | null;
+  inspectDeliveryChannel?: (channel: DiscordChannel, guildBits: bigint, assignedRoles: ReadonlySet<string>) => Omit<PermissionReviewChannel, 'id' | 'name' | 'type'>;
 }): GuildRolesResponse {
   const {
     guild,
@@ -419,6 +421,7 @@ export function buildGuildRolesInspection(params: {
     viewerGuildPermsFromOAuth,
     checkedAt,
     lastSuccessfulCheckAt,
+    inspectDeliveryChannel,
   } = params;
 
   const sortedRoles = [...guild.roles].sort(compareRolesHighestFirst);
@@ -457,6 +460,7 @@ export function buildGuildRolesInspection(params: {
   // Filter channels strictly to those the human viewer is verified allowed to see
   const visibleOverwritesByRole = new Map<string, RoleChannelOverwriteSummary[]>();
   let checkedVisibleChannels = 0;
+  const deliveryChannels: PermissionReviewChannel[] = [];
 
   const viewerIsVerifiedOwnerOrAdmin =
     viewerIsOwnerFromOAuth ||
@@ -479,6 +483,14 @@ export function buildGuildRolesInspection(params: {
       });
       if (!visible) continue;
       checkedVisibleChannels += 1;
+      if (inspectDeliveryChannel && (ch.type === 0 || ch.type === 5)) {
+        deliveryChannels.push({
+          id: ch.id,
+          name: ch.name ?? 'Channel ' + ch.id,
+          type: ch.type === 5 ? 'announcement' : 'text',
+          ...inspectDeliveryChannel(ch, botEffectiveBits, botRoleSet),
+        });
+      }
 
       for (const ow of ch.permission_overwrites ?? []) {
         if (ow.type !== 0) continue;
@@ -649,6 +661,7 @@ export function buildGuildRolesInspection(params: {
       botRoleIds: botMember.roles,
     },
     channelCoverage,
+    deliveryChannels: canEvaluateVisibleChannels && inspectDeliveryChannel ? deliveryChannels : undefined,
     roles,
   };
 }

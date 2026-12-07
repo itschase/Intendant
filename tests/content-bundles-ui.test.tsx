@@ -1,3 +1,4 @@
+import { queueCreatorBundle } from '../src/lib/creator-bundle-handoff';
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import type { ReactNode } from 'react';
@@ -25,7 +26,7 @@ vi.mock('../src/components/ui/select', () => {
   };
 });
 
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { sessionStorage.clear(); cleanup(); vi.unstubAllGlobals(); });
 
 const server = '450000000000000001';
 const channel = '450000000000000901';
@@ -86,5 +87,24 @@ it('does not call any live endpoints when the fixture opens', () => {
   vi.stubGlobal('fetch', fetcher);
   render(<ContentBundlesView guildId={server} csrfToken={null} isFixture />);
   expect(screen.getByText('No saved bundles.')).toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+it('uses a Creator Hub post only with explicit approval and does not overwrite a draft or post to Discord', () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  expect(queueCreatorBundle(server, true, { title: 'Creator upload', platform: 'YouTube', url: 'https://www.youtube.com/watch?v=gd123456789' })).toBe(true);
+  const other = render(<ContentBundlesView guildId="450000000000000002" csrfToken={null} isFixture />);
+  expect(screen.queryByText('Start a bundle from this post')).not.toBeInTheDocument();
+  other.unmount();
+  render(<ContentBundlesView guildId={server} csrfToken={null} isFixture />);
+  const take = screen.getByRole('button', { name: 'Use as primary link' });
+  expect(screen.getByLabelText('Title')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Existing draft' } });
+  expect(take).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: '' } });
+  fireEvent.click(take);
+  expect(screen.getByLabelText('Title')).toHaveValue('Creator upload');
+  expect(within(screen.getByRole('group', { name: 'Link 1' })).getByLabelText('Content URL')).toHaveValue('https://www.youtube.com/watch?v=gd123456789');
+  expect(screen.queryByText('Start a bundle from this post')).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });

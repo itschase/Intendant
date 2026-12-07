@@ -4,6 +4,8 @@ import { readFile, readdir } from 'node:fs/promises';
 import { URL as NodeURL } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createHostAnnouncementCoordinator } from '../scripts/community-gateway-host';
+import { createCommunityIntakeDelivery } from '../shared/community-gateway-adapters';
 import { bannerInlineTemplateId, bannerPlainDraft } from '../shared/announcement-design';
 import { departureCorrelationMs, type AnnouncementEventKind } from '../shared/announcement-events';
 import { deriveCommunityGuildKey, signCommunityEvent } from '../shared/community-ingest-auth';
@@ -122,7 +124,7 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       d: { guild_id: scope, user: { id: member(n), username: 'FixtureMember' + n }, ...fields },
     }, session, at);
     if (!event) throw new Error('Invalid fixture dispatch ' + type);
-    // This is the real scoped persistence called by the Gateway Durable Object.
+    // Persist via the same scoped helper used by signed HTTP intake.
     await persistCommunityMemberEvent(env, replayed ? { ...event, replayed: true } : event, at, true);
   }
 
@@ -748,6 +750,107 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     // Fire wake past both departure holds; neither Goodbye may post.
     await signedWake(banThenLeaveAt + departureCorrelationMs + 1_000, guild, intakeRoot, countingFetcher);
     expect(posts.map(p => p.content)).toEqual(['ban: FixtureMember2', 'ban: FixtureMember3']);
+  });
+
+
+  it('delivers Goodbye then Welcome through the signed host transport to separate configured channels exactly once', async () => {
+    const active = { ...env, COMMUNITY_INGEST_ROOT: intakeRoot };
+    await db.prepare("UPDATE announcement_rules SET channel_id=? WHERE guild_id=? AND kind='leave'")
+      .bind(privateChannel, guild).run();
+
+    const endpoint = 'https://fixture.example/api/internal/community/events';
+    const key = await deriveCommunityGuildKey(intakeRoot, guild);
+    const inbound: Array<{ status: number; scheduled: number; at: number }> = [];
+    let discordCalls = 0;
+    let at = start;
+    const clock = () => at;
+    const controller = new AbortController();
+    const signedTransport = createCommunityIntakeDelivery(endpoint, new Map([[guild, key]]), async (input, init) => {
+      expect(input).toBe(endpoint);
+      expect(init?.method).toBe('POST');
+      expect(init?.redirect).toBe('error');
+      const pending: Promise<unknown>[] = [];
+      const receivedAt = clock();
+      const response = await handleCommunityIngest(new Request(input, init), active, receivedAt, {
+        fetcher: (url, request) => { discordCalls++; return fetcher(url, request); },
+        waitUntil: task => pending.push(task),
+      });
+      inbound.push({ status: response.status, scheduled: pending.length, at: receivedAt });
+      await Promise.all(pending);
+      return response;
+    }, clock);
+    const requestedWakeTimes: number[] = [];
+    const coordinator = createHostAnnouncementCoordinator([guild], (wake, signal) => {
+      requestedWakeTimes.push(wake.observedAt);
+      return signedTransport(wake, signal);
+    }, controller.signal, clock);
+    const signedHostMemberEvent = async (event: CommunityEvent) => {
+      await signedTransport(event, controller.signal);
+      coordinator.observeEvent(event);
+    };
+    const event = (type: string, sequence: number, subject: number, fields: Record<string, unknown> = {}) => {
+      const result = normalizeCommunityDispatch({
+        op: 0, t: type, s: sequence,
+        d: { guild_id: guild, user: { id: member(subject), username: 'FixtureMember' + subject }, ...fields },
+      }, 'host-release-proof', clock());
+      if (!result) throw new Error('Invalid fixture dispatch ' + type);
+      return result;
+    };
+
+    try {
+      const leave = event('GUILD_MEMBER_REMOVE', 1, 71);
+      // Deliver before the scheduler is installed so the D1 fixture stays on real I/O timers.
+      await signedTransport(leave, controller.signal);
+      expect(inbound).toEqual([{ status: 204, scheduled: 0, at: start }]);
+      expect(posts).toEqual([]);
+      expect(discordCalls).toBe(0);
+
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      vi.setSystemTime(start);
+      coordinator.observeEvent(leave); // same accepted-event callback as the host
+      vi.advanceTimersByTime(departureCorrelationMs - 1);
+      // Flush the coordinator's own queue before checking for a too-early wake.
+      await Promise.resolve();
+      expect(requestedWakeTimes).toEqual([]);
+      expect(inbound).toHaveLength(1);
+      vi.advanceTimersByTime(101);
+      at = Date.now();
+      vi.useRealTimers();
+      await coordinator.drainWakes();
+      expect(requestedWakeTimes).toEqual([start + departureCorrelationMs + 100]);
+
+      expect(inbound).toEqual([
+        { status: 204, scheduled: 0, at: start },
+        { status: 204, scheduled: 1, at: start + departureCorrelationMs + 100 },
+      ]);
+      expect(posts.map(({ channel, content }) => ({ channel, content })))
+        .toEqual([{ channel: privateChannel, content: 'leave: FixtureMember71' }]);
+
+      const afterGoodbye = discordCalls;
+      await signedTransport({ version: 1, type: 'announcement_wake', guildId: guild, observedAt: at }, controller.signal);
+      expect(inbound.at(-1)).toMatchObject({ status: 204, scheduled: 0 });
+      expect(discordCalls).toBe(afterGoodbye);
+
+      at += 1_000;
+      const join = event('GUILD_MEMBER_ADD', 2, 72, { pending: false, joined_at: new Date(at).toISOString() });
+      await signedHostMemberEvent(join);
+      expect(inbound.at(-1)).toEqual({ status: 204, scheduled: 1, at });
+      expect(posts.map(({ channel, content }) => ({ channel, content }))).toEqual([
+        { channel: privateChannel, content: 'leave: FixtureMember71' },
+        { channel: welcomeChannel, content: 'join: FixtureMember72' },
+      ]);
+      await signedTransport(join, controller.signal);
+      expect(posts).toHaveLength(2);
+      expect(await receipts()).toEqual([
+        { ...accepted('leave', 71, start + departureCorrelationMs + 100), discord_message_id: '700000000000000001' },
+        { ...accepted('join', 72, at), discord_message_id: '700000000000000002' },
+      ]);
+      expect(unexpectedDiscordCalls).toEqual([]);
+    } finally {
+      controller.abort();
+      vi.useRealTimers();
+      await coordinator.drainWakes();
+    }
   });
 });
 

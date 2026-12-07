@@ -9,6 +9,10 @@ export const memberPerkPath = (guildId: string, id: string) => '/perks/' + guild
 export const memberPerksApiPath = (guildId: string, id?: string) => '/api/guilds/' + guildId + '/community/member-perks' + (id ? '/' + id : '');
 export const memberPerkLimit = 30;
 
+export function memberPerkStatus(perk: Pick<MemberPerk, 'closedAt' | 'claimCount' | 'claimCap'>): MemberPerkPreview['status'] {
+  return perk.closedAt !== null ? 'closed' : perk.claimCount >= perk.claimCap ? 'full' : 'open';
+}
+
 export function safeRewardUrl(value: unknown): string | null {
   if (typeof value !== 'string' || value.length > 1024) return null;
   try {

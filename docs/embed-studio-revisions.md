@@ -14,6 +14,17 @@ This is not browser storage or a successful save. Reloading or leaving the works
 
 Reproduce using two fixture templates: edit A without saving, edit B, return to A and then B. Check both values and verify no save or publish was called. Replace the server-side baseline for A in the mock and verify that the older local edit is not substituted.
 
+## Find and reuse a saved template
+
+The message library searches the loaded server's saved names, descriptions,
+categories, and formats. Filter by category, publication state, or format, and
+sort by update time or name. Search and filters do not switch the open editor.
+
+Choose **Use saved template in Compose** to copy the saved draft (not unsaved
+edits or a published revision) into a one-time Compose message. If Compose
+already contains a draft, Intendant asks before replacing it. The template is
+not changed, nothing is sent, and the usual destination review still applies.
+
 ## Destination preflight
 
 The Publish to Discord card describes the selected channel, the selected active

@@ -2,13 +2,14 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ContentBundlesView } from '../src/components/ContentBundlesView';
 import { BlueprintsView } from '../src/components/BlueprintsView';
-import { makeBrandBlueprint, makeCreatorBlueprint } from '../shared/portable-blueprints';
+import { makeBrandBlueprint, makeBundleBlueprint, makeCreatorBlueprint } from '../shared/portable-blueprints';
 import { fetchBrandPlacement } from '../src/lib/brand-kits-client';
 import { loadBrandWorkspace } from '../src/lib/brand-kits-workspace';
 import { fixtureHubs, sampleHub } from '../src/lib/creator-hub-fixture';
 
-afterEach(() => { cleanup(); localStorage.clear(); fixtureHubs.clear(); vi.unstubAllGlobals(); });
+afterEach(() => { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); cleanup(); localStorage.clear(); fixtureHubs.clear(); vi.unstubAllGlobals(); });
 const brand = makeBrandBlueprint({ name: 'Portable style', colors: { background: '#181818', foreground: '#fafafa', accent: '#4343ef' },
   assets: {}, layout: 'compact', cta: 'Follow' });
 function preview(value: unknown) {
@@ -62,4 +63,126 @@ it('uses version zero for live Creator Hub creation and never calls Discord send
   expect(fetcher.mock.calls[1][0]).toBe('/api/guilds/dest/creator-hub');
   expect(fetcher.mock.calls[1][1]).toMatchObject({ method: 'PUT', headers: { 'X-CSRF-Token': 'fixture-csrf' } });
   expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({ version: 0, hub: sampleHub.hub });
+});
+
+it('shows exact destination changes and blocks a stale preview on server switch', async () => {
+  const source = makeCreatorBlueprint({ ...sampleHub.hub, title: 'Source Creator' });
+  const { rerender } = render(<BlueprintsView guildId="first" guildName="First Server" isFixture />);
+  preview(source);
+  expect(await screen.findByRole('heading', { name: 'Review for First Server' })).toBeInTheDocument();
+  expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('No saved Hub');
+  expect(screen.getByRole('table')).toHaveTextContent('Source Creator');
+  expect(screen.getByText('Discord channel assignments, messages, roles, and permissions')).toBeInTheDocument();
+  rerender(<BlueprintsView guildId="second" guildName="Second Server" isFixture />);
+  expect(screen.queryByRole('table')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Apply to/ })).toBeNull();
+  expect(fixtureHubs.size).toBe(0);
+});
+
+it('imports automatic Creator Hub profiles as links with visible card overrides and no activation', async () => {
+  const [section] = sampleHub.hub.sections;
+  const [first, second] = section.cards;
+  const blueprint = makeCreatorBlueprint({ ...sampleHub.hub, sections: [{ ...section, profileUrl: 'https://www.youtube.com/@examplecreator', mode: 'automatic',
+    cardOverrides: [{ url: first.url, title: 'Preferred title' }, { url: second.url, hidden: true }] }] });
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ hub: sampleHub.hub, version: 0 }))
+    .mockResolvedValueOnce(Response.json({ hub: sampleHub.hub, version: 1 }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="dest" guildName="Destination" csrfToken="fixture-csrf" />);
+  preview(blueprint);
+  expect(await screen.findByText(/Automatic refresh stays off/)).toBeInTheDocument();
+  expect(screen.getByRole('table')).toHaveTextContent('2 posts');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Apply to Destination' }));
+  expect(await screen.findByText('Creator Hub draft saved.')).toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  const saved = JSON.parse(fetcher.mock.calls[1][1].body);
+  expect(saved.version).toBe(0);
+  expect(saved.hub.sections[0]).toMatchObject({ mode: 'links', cards: [{ title: 'Preferred title' }, { title: section.cards[2].title }] });
+  expect(saved.hub.sections[0]).not.toHaveProperty('cardOverrides');
+});
+
+it('shows owner-only Brand Kit imports as blocked without POSTing', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ canEdit: false, kits: [], placements: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="dest" guildName="Destination" />);
+  preview(brand);
+  expect(await screen.findByText('Only the server owner can create a Brand Kit.')).toBeInTheDocument();
+  expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('0 kits');
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+const portableBundle = makeBundleBlueprint({
+  title: 'Creator release', description: 'Watch the full video or clip', primaryId: 'clip',
+  links: [
+    { id: 'full', platform: 'youtube', label: 'Full video', url: 'https://youtu.be/abcd' },
+    { id: 'clip', platform: 'tiktok', label: 'Clip', url: 'https://www.tiktok.com/@creator/video/1' },
+  ],
+});
+
+it('reviews a Content Bundle for a named destination, saves once, and opens it in the fixture editor', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const props = { guildId: 'bundle-import-fixture', guildName: 'Creator Community', isFixture: true };
+  const { rerender } = render(<BlueprintsView {...props} />);
+  preview(portableBundle);
+  expect(await screen.findByText('Save a new Content Bundle. Nothing is posted to Discord.')).toBeInTheDocument();
+  expect(screen.getByRole('list', { name: 'Bundle links' })).toHaveTextContent('TikTok: Clip (primary)');
+  expect(screen.getByRole('table')).toHaveTextContent('1 bundle');
+  fireEvent.click(screen.getByRole('button', { name: 'Apply to Creator Community' }));
+  expect(await screen.findByText('New Content Bundle saved.')).toBeInTheDocument();
+  preview(portableBundle);
+  expect(await screen.findByText(/identical Content Bundle already exists/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Apply to Creator Community' })).toBeNull();
+  rerender(<ContentBundlesView {...props} csrfToken={null} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Creator release' }));
+  expect(screen.getByLabelText('Title')).toHaveValue('Creator release');
+  expect(screen.getByRole('button', { name: 'Review send' })).toBeEnabled();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('saves imported live bundles through the existing guild API without source IDs or publishing', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ bundles: [] }))
+    .mockResolvedValueOnce(Response.json({ bundles: [] }))
+    .mockResolvedValueOnce(Response.json({ bundle: { ...portableBundle.data, version: 1, id: 'bundle_new' } }, { status: 201 }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="bundle-destination" guildName="Creator Destination" csrfToken="fixture" />);
+  preview(portableBundle);
+  expect(await screen.findByRole('button', { name: 'Apply to Creator Destination' })).toBeEnabled();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Apply to Creator Destination' }));
+  expect(await screen.findByText('New Content Bundle saved.')).toBeInTheDocument();
+  expect(fetcher.mock.calls.map(call => call[0])).toEqual(Array(3).fill('/api/guilds/bundle-destination/content-bundles'));
+  const options = fetcher.mock.calls[2][1];
+  expect(options).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': 'fixture' } });
+  expect(JSON.parse(options.body)).toEqual(portableBundle.data);
+});
+it('rechecks for a duplicate that arrived after preview and makes no writes', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ bundles: [] }))
+    .mockResolvedValueOnce(Response.json({ bundles: [{ ...portableBundle.data, id: 'bundle_existing', version: 1 }] }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="dest" guildName="Destination" csrfToken="fixture" />);
+  preview(portableBundle);
+  fireEvent.click(await screen.findByRole('button', { name: 'Apply to Destination' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(/identical Content Bundle already exists/);
+  expect(fetcher.mock.calls).toHaveLength(2);
+  expect(fetcher.mock.calls.every(call => call[1].method === undefined)).toBe(true);
+});
+it('exports a saved Content Bundle from the existing Blueprints source selector', async () => {
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({
+    bundles: [{ ...portableBundle.data, id: 'bundle_source', version: 4 }],
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="source" guildName="Source server" />);
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Source' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Content Bundle' }));
+  expect(fetcher).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Load saved settings' }));
+  expect(await screen.findByRole('combobox', { name: 'Saved bundle' })).toHaveTextContent('Creator release');
+  fireEvent.click(screen.getByRole('button', { name: 'Prepare JSON' }));
+  expect(JSON.parse((screen.getByLabelText('Portable JSON') as HTMLTextAreaElement).value)).toEqual(portableBundle);
+  expect(screen.getByRole('link', { name: 'Download JSON' })).toHaveAttribute('download', 'intendant-content-bundle-v1.json');
+  expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher.mock.calls[0][0]).toBe('/api/guilds/source/content-bundles');
 });

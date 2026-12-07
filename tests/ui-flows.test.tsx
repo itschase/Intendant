@@ -1534,9 +1534,20 @@ describe('Intendant UI flows and state isolation', () => {
     // Open Create alert dialog and add a new alert
     fireEvent.click(screen.getByRole('button', { name: /Create alert/i }));
     const ruleDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(ruleDialog).getByLabelText(/Creator handle \/ ID \/ URL/i), {
-      target: { value: 'alder_qa_stream' },
-    });
+    const source = within(ruleDialog).getByLabelText('Profile or feed URL');
+    fireEvent.change(source, { target: { value: 'https://www.tiktok.com/@example' } });
+    expect(within(ruleDialog).getByText(/TikTok does not support automatic alerts here/)).toBeVisible();
+    expect(within(ruleDialog).getByRole('button', { name: 'Save alert' })).toBeDisabled();
+    fireEvent.change(source, { target: { value: 'https://youtu.be/abcdefghijk' } });
+    expect(within(ruleDialog).getByText(/not an individual video or clip/)).toBeVisible();
+    expect(within(ruleDialog).getByRole('button', { name: 'Save alert' })).toBeDisabled();
+    fireEvent.change(source, { target: { value: 'twitch.tv/alder_qa_stream' } });
+    expect(within(ruleDialog).getByLabelText('Provider')).toHaveTextContent('Twitch');
+    expect(within(ruleDialog).getByLabelText('Provider')).toBeDisabled();
+    fireEvent.click(within(ruleDialog).getByRole('button', { name: 'Save alert' }));
+    expect(within(ruleDialog).getByText('Select a Discord destination channel.')).toBeVisible();
+    fireEvent.keyDown(within(ruleDialog).getByLabelText('Discord destination channel'), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('option', { name: '#announcements' }));
     fireEvent.change(within(ruleDialog).getByLabelText(/Alert label/i), {
       target: { value: 'QA Stream Relay' },
     });
@@ -1568,5 +1579,30 @@ describe('Intendant UI flows and state isolation', () => {
     expect(screen.queryByRole('button', { name: /Copy link/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Share/i })).toBeNull();
     expect(screen.queryByText(/⌘K/)).toBeNull();
+  });
+
+  it('opens Campaign Briefs from the creator sidebar and a direct guild link', async () => {
+    openGuild();
+    const view = render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', { name: 'Campaign Briefs' }));
+    expect(await screen.findByRole('heading', { name: 'Campaign Briefs' })).toBeInTheDocument();
+    const url = '/app/servers/100000000000000001/campaign-briefs';
+    expect(window.location.pathname).toBe(url);
+    fireEvent.change(screen.getByLabelText('Campaign title'), { target: { value: 'Summer launch' } });
+    fireEvent.click(within(sidebar).getByRole('button', { name: 'Creator Hub' }));
+    const leave = await screen.findByRole('alertdialog', { name: 'Leave Campaign Briefs?' });
+    fireEvent.click(within(leave).getByRole('button', { name: 'Keep editing' }));
+    expect(screen.getByLabelText('Campaign title')).toHaveValue('Summer launch');
+    expect(window.location.pathname).toBe(url);
+    fireEvent.click(screen.getByRole('button', { name: 'Save brief' }));
+    expect(await screen.findByText('Brief saved in this browser.')).toBeInTheDocument();
+    view.unmount();
+    window.history.replaceState({}, '', url);
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Campaign Briefs' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe(url);
+    expect(screen.getByRole('button', { name: /Summer launch/ })).toBeInTheDocument();
   });
 });

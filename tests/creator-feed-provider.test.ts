@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseCreatorFeedSource } from '../shared/creator-feed-sources';
+import type { FetchLike } from '../worker/lib/discord-api';
 import { refreshCreatorFeed } from '../worker/lib/creator-feed-provider';
 
 const channel = 'UC1234567890abcdefghijkl';
@@ -90,4 +91,71 @@ it('reuses a server-verified YouTube identity for the same profile, not across d
   await expect(refreshCreatorFeed(origin + '/@NewOwner', fresh, { sourceUrl, profile })).resolves.toMatchObject({ status: 'unavailable' });
   expect(fresh).toHaveBeenCalledTimes(1);
   expect(fresh).toHaveBeenCalledWith(origin + '/@NewOwner', expect.anything());
+});
+
+describe('Twitch and Kick Creator Hub sources', () => {
+  const env = { TWITCH_CLIENT_ID: 'fixture-id', TWITCH_CLIENT_SECRET: 'fixture-secret' };
+  const login = 'example_creator';
+  const user = { id: '12345', login, display_name: 'Example Streamer', profile_image_url: 'https://static-cdn.jtvnw.net/profile.jpg' };
+  const thumbnail_url = 'https://static-cdn.jtvnw.net/video-%{width}x%{height}.jpg';
+  const endpoint = 'https://www.twitch.tv/' + login;
+  function fakeTwitch(responses: Response[]) {
+    return vi.fn<FetchLike>(async () => {
+      const response = responses.shift();
+      if (!response) throw new Error('Unexpected Twitch request');
+      return response;
+    });
+  }
+  it('recognizes canonical Twitch and Kick channels but rejects post paths and false hosts', () => {
+    expect(parseCreatorFeedSource('twitch.tv/Example_Creator/videos?tracking=x')).toEqual({
+      platform: 'Twitch', url: endpoint, handle: login, automatic: true,
+    });
+    expect(parseCreatorFeedSource('https://www.kick.com/EXAMPLE/about')).toEqual({
+      platform: 'Kick', url: 'https://kick.com/example', handle: 'example', automatic: false,
+    });
+    expect(parseCreatorFeedSource('https://www.twitch.tv/videos/123')).toBeNull();
+    expect(parseCreatorFeedSource('https://www.kick.com.evil.example/streamer')).toBeNull();
+  });
+
+  it('does not fetch or invent feeds for unconfigured Twitch or Kick', async () => {
+    const fetcher = vi.fn();
+    expect(await refreshCreatorFeed(endpoint, fetcher)).toMatchObject({ status: 'unsupported', platform: 'Twitch' });
+    expect(await refreshCreatorFeed('https://kick.com/example', fetcher, undefined, env)).toMatchObject({
+      status: 'unsupported', platform: 'Kick',
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it('uses only fixed official endpoints and returns verified broadcasts with normalized thumbnails', async () => {
+    const fetcher = fakeTwitch([
+      Response.json({ access_token: 'fixture-token' }), Response.json({ data: [user] }),
+      Response.json({ data: [
+        { id: '123456', user_id: user.id, created_at: '2026-12-02T14:00:00Z', title: 'Live archive', thumbnail_url },
+        { id: '555', user_id: '999', created_at: '2026-12-02T18:00:00Z', title: 'Wrong channel' },
+      ] }),
+    ]);
+    const result = await refreshCreatorFeed(endpoint, fetcher, undefined, env);
+    expect(result).toEqual({
+      status: 'ok', profile: { platform: 'Twitch', handle: login, url: endpoint, label: 'Example Streamer', avatarUrl: user.profile_image_url },
+      posts: [{ title: 'Live archive', url: 'https://www.twitch.tv/videos/123456', imageUrl: 'https://static-cdn.jtvnw.net/video-640x360.jpg', publishedAt: '2026-12-02T14:00:00.000Z' }],
+    });
+    expect(fetcher.mock.calls.map(([input]) => new URL(String(input)).pathname)).toEqual(['/oauth2/token', '/helix/users', '/helix/videos']);
+    expect(fetcher.mock.calls.every(([, opts]) => opts?.redirect === 'error')).toBe(true);
+    expect(fetcher.mock.calls[0][1]?.body).toBeInstanceOf(URLSearchParams);
+    expect(JSON.stringify(result)).not.toContain('fixture-token');
+  });
+
+  it('falls back to recent public clips, but preserves the old feed when Twitch is unavailable', async () => {
+    const fetcher = fakeTwitch([
+      Response.json({ access_token: 'fixture-token' }), Response.json({ data: [user] }), Response.json({ data: [] }),
+      Response.json({ data: [{ broadcaster_id: user.id, created_at: '2026-12-04T14:00:00Z', title: 'Good clip', url: 'https://clips.twitch.tv/ExampleSlug',
+        thumbnail_url: 'https://evil.example.fake/thumb.png' }] }),
+    ]);
+    const result = await refreshCreatorFeed(endpoint, fetcher, undefined, env);
+    expect(result).toMatchObject({ status: 'ok', posts: [{ title: 'Good clip', url: 'https://clips.twitch.tv/ExampleSlug' }] });
+    if (result.status === 'ok') expect(result.posts[0].imageUrl).toBeUndefined();
+    expect(await refreshCreatorFeed(endpoint, fakeTwitch([new Response('', { status: 429 })]), undefined, env)).toMatchObject({
+      status: 'unavailable', platform: 'Twitch',
+    });
+  });
 });

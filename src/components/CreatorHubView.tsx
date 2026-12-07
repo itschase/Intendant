@@ -1,10 +1,12 @@
+import { queueCreatorBundle } from '@/lib/creator-bundle-handoff';
+import { clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
-  createCreatorHubDraft, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
-  MAX_CREATOR_SECTIONS, moveCreatorItem, validateCreatorHub,
-  type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
+  createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
+  MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, moveCreatorItem, validateCreatorHub,
+  visibleCreatorCards, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
@@ -56,7 +58,9 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   const [status, setStatus] = useState('');
   const [copiedTemplateId, setCopiedTemplateId] = useState<string | null>(null);
   const [previewWidth, setPreviewWidth] = useState<'desktop' | 'mobile'>('desktop');
-  const [sourceUrl, setSourceUrl] = useState('');
+  const [sourceDraft] = useState(() => readCreatorSourceDraft(guildId, 'creator-hub'));
+  const [sourceUrl, setSourceUrl] = useState(sourceDraft?.url ?? '');
+  useEffect(() => { clearCreatorSourceDraft(guildId, 'creator-hub', sourceDraft); }, [guildId, sourceDraft]);
   const [refresh, setRefresh] = useState<CreatorHubRefreshState | null>(fixture?.refresh ?? null);
   const [channelId, setChannelId] = useState('');
   const [showPublish, setShowPublish] = useState(false);
@@ -97,14 +101,15 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
     return () => controller.abort();
   }, [base, isFixture, showPublish]);
 
-  const preview = useMemo(() => {
-    if (!hub?.sections.length) return null;
-    try {
-      return validateAndRenderEmbedDraft({
-        messageMode: 'components_v2', draft: createCreatorHubDraft(validateCreatorHub(hub)), variables: {}, mediaAssets: [],
-      });
-    } catch { return null; }
+  const cleanHub = useMemo(() => {
+    try { return hub && validateCreatorHub(hub); } catch { return null; }
   }, [hub]);
+  const preview = useMemo(() => {
+    if (!cleanHub?.sections.length) return null;
+    return validateAndRenderEmbedDraft({
+      messageMode: 'components_v2', draft: createCreatorHubDraft(cleanHub), variables: {}, mediaAssets: [],
+    });
+  }, [cleanHub]);
 
   function draftChange(update: (current: CreatorHub) => CreatorHub) {
     setStatus('');
@@ -117,6 +122,19 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   }
   function updateCard(sectionIndex: number, cardIndex: number, patch: Partial<CreatorCard>) {
     updateSection(sectionIndex, (section) => ({ ...section, cards: section.cards.map((card, i) => i === cardIndex ? { ...card, ...patch } : card) }));
+  }
+
+  function overrideCard(index: number, url: string, patch: Partial<Omit<CreatorCardOverride, 'url'>>) {
+    updateSection(index, section => {
+      const previous = section.cardOverrides?.find(entry => entry.url === url);
+      const updated = { ...previous, ...patch, url };
+      const rest = section.cardOverrides?.filter(entry => entry.url !== url) ?? [];
+      if (!previous && rest.length >= MAX_CREATOR_OVERRIDES) return section;
+      const keep = updated.title || updated.description || updated.imageUrl || updated.hidden;
+      return { ...section, cardOverrides: !keep ? rest : previous
+        ? section.cardOverrides?.map(entry => entry.url === url ? updated : entry)
+        : [...rest, updated] };
+    });
   }
 
   const dirty = JSON.stringify(hub) !== JSON.stringify(saved);
@@ -135,7 +153,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   async function addProfile() {
     if (!hub || busy || hub.sections.length >= MAX_CREATOR_SECTIONS) return;
     const parsed = parseCreatorFeedSource(sourceUrl.trim());
-    if (!parsed) { setError('Enter a YouTube, TikTok, or Instagram profile URL.'); return; }
+    if (!parsed) { setError('Enter a YouTube, Twitch, Kick, TikTok, or Instagram profile URL.'); return; }
     if (hub.sections.some(section => parseCreatorFeedSource(section.profileUrl)?.url === parsed.url)) {
       setError('That profile is already in this hub.'); return;
     }
@@ -147,20 +165,47 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
         : await hubAction<{ section: CreatorSection }>({ action: 'resolve', url: parsed.url });
       draftChange((current) => ({ ...current, sections: [...current.sections, result.section] }));
       setSourceUrl('');
-      setStatus(parsed.automatic ? 'Latest posts loaded. Save to keep this profile up to date.' : 'Profile added as a link. Automatic posts are not available for this platform.');
+      setStatus(result.section.mode === 'automatic' ? 'Latest posts loaded. Save to keep this profile up to date.' : parsed.platform === 'Twitch' ? 'Twitch profile added as a link. Connect Twitch to import broadcasts.' : 'Profile added as a link. Automatic posts are not connected for this platform.');
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
 
-  async function toggleRefresh() {
+  async function setRefreshSettings(enabled: boolean, cadenceDays?: 1 | 3 | 7) {
     if (busy || !saved?.sections.some(section => section.mode === 'automatic')) return;
-    const enabled = !refresh?.enabled;
     setBusy(true);
     setError('');
     try {
-      if (isFixture) setRefresh({ enabled, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null });
-      else setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'set-refresh', enabled })).refresh);
-      setStatus(enabled ? 'Daily refresh is on.' : 'Daily refresh paused. Existing posts stay visible.');
+      if (isFixture) setRefresh({ enabled, cadenceDays: cadenceDays ?? refresh?.cadenceDays, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null });
+      else setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'set-refresh', enabled, cadenceDays })).refresh);
+      setStatus(enabled ? 'Refresh settings saved.' : 'Refresh paused. Existing posts stay visible.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function refreshNow() {
+    if (busy || dirty || !refresh?.enabled || isFixture) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const result = await hubAction<CreatorHubResponse>({ action: 'refresh-now' });
+      setHub(result.hub);
+      setSaved(result.hub);
+      setVersion(result.version);
+      setRefresh(result.refresh ?? null);
+      setStatus(result.refresh?.status === 'source_unavailable' ? 'A source could not refresh. Its last good posts were kept.' : 'Source check finished.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function updateExisting() {
+    if (!canPublish || busy || !refresh?.messageUrl) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'update-publication', version })).refresh);
+      setStatus('Updated the linked Discord message. Nothing was reposted.');
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
@@ -192,11 +237,11 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
         setReceiptUrl(`https://discord.com/channels/${guildId}/${destination}/${messageId}`);
       }
       setStatus(result.deduplicated ? 'This saved version was already sent to that channel.' : 'Creator Hub sent to Discord.');
-      if (messageId && hub.sections.some(section => section.mode === 'automatic')) {
+      if (messageId && result.publication.id) {
         try {
           const binding = await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'bind-publication', publicationId: result.publication.id });
           setRefresh(binding.refresh);
-          setStatus(binding.refresh.enabled ? 'Creator Hub sent and linked for daily updates.' : 'Creator Hub sent. Daily updates are paused.');
+          setStatus(binding.refresh.enabled ? 'Creator Hub sent and linked for future updates.' : 'Creator Hub sent. You can edit this message from the Hub.');
         } catch {
           setError('The message was sent, but automatic updates could not be linked.');
         }
@@ -267,31 +312,62 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
     {hub && <div className="grid items-start gap-5 xl:grid-cols-2">
       <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
         <h2 className="text-base font-semibold">Discord preview</h2>
+        {cleanHub?.sections.some(section => visibleCreatorCards(section).some(card => card.imageUrl)) &&
+          <details className="rounded-md border px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium">Open content cards</summary>
+            <div className="mt-3 space-y-4">
+              {cleanHub.sections.filter(section => visibleCreatorCards(section).some(card => card.imageUrl)).map((section, index) =>
+                <section key={index} aria-label={section.platform + ' ' + creatorSectionHeading(section)} className="space-y-2">
+                  <h3 className="text-sm font-semibold">{section.platform} {'\u00b7'} {creatorSectionHeading(section)}</h3>
+                  <div className="grid gap-2 sm:grid-cols-3">
+                    {visibleCreatorCards(section).map((card, cardIndex) => <div key={cardIndex} className="overflow-hidden rounded-md border bg-muted/40">
+                      <a href={card.url} target="_blank" rel="noreferrer" className="block hover:bg-muted">
+                      {card.imageUrl && <img src={card.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer"
+                        onError={event => { event.currentTarget.hidden = true; }} className="aspect-video w-full object-cover" />}
+                      <span className="block p-2 text-sm font-medium">{card.title}</span>
+                      </a>
+                      <Button variant="ghost" size="sm" asChild><a href={buildDashboardPath({ guildId, tab: 'content-bundles' })}
+                        onClick={event => { if (!queueCreatorBundle(guildId, !!isFixture, { title: card.title, platform: section.platform, url: card.url })) { event.preventDefault(); setError('Could not carry this post into Content Bundles.'); } }}>Use in a bundle</a></Button>
+                    </div>)}
+                  </div>
+                </section>)}
+            </div>
+          </details>}
         {preview ? <EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
           onPreviewWidthChange={setPreviewWidth} /> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
       </div>
       <fieldset disabled={busy} className="order-2 min-w-0 space-y-4 xl:order-1">
         <legend className="sr-only">Creator Hub settings</legend>
         <Field label="Hub title" value={hub.title} onChange={(title) => draftChange((current) => ({ ...current, title }))} max={80} />
+        <Field label="Hub cover image URL" placeholder="https://..." value={hub.coverUrl ?? ''} max={500}
+          onChange={(coverUrl) => draftChange((current) => ({ ...current, coverUrl }))} />
         <BrandKitApplyButton guildId={guildId} surface="creator-hub" target="main" isFixture={isFixture} disabled={busy || !hub.sections.length}
-          onApply={(style) => draftChange((current) => ({ ...current, sections: current.sections.map(section => ({ ...section, accent: style.colors.accent })) }))} />
+          onApply={(style) => draftChange((current) => ({ ...current, coverUrl: style.assets.cover ?? current.coverUrl, sections: current.sections.map(section => ({ ...section, accent: style.colors.accent })) }))} />
         <div className="space-y-3 rounded-lg border bg-card p-4">
           <h2 className="text-base font-semibold">Add a social profile</h2>
           <Field label="Social profile URL" value={sourceUrl} placeholder="https://www.youtube.com/@creator" max={500} onChange={setSourceUrl} />
           <div className="flex flex-wrap items-center gap-3">
             <Button disabled={!sourceUrl.trim() || hub.sections.length >= MAX_CREATOR_SECTIONS || (!csrfToken && !isFixture)} onClick={() => void addProfile()}>Add profile</Button>
-            <p className="text-sm text-muted-foreground">YouTube loads recent uploads. TikTok and Instagram add profile links.</p>
+            <p className="text-sm text-muted-foreground">YouTube loads uploads. Twitch loads broadcasts when connected. Kick, TikTok and Instagram add profile links.</p>
           </div>
         </div>
         {saved?.sections.some(section => section.mode === 'automatic') && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
           <div className="space-y-1">
-            <h2 className="text-base font-semibold">Daily updates {refresh?.enabled ? 'on' : 'paused'}</h2>
+            <h2 className="text-base font-semibold">{refresh?.cadenceDays && refresh.cadenceDays !== 1 ? 'Automatic updates' : 'Daily updates'} {refresh?.enabled ? 'on' : 'paused'}</h2>
             <p className="text-sm text-muted-foreground">{refresh?.lastSuccessAt ? 'Last synced ' + new Date(refresh.lastSuccessAt).toLocaleString() : 'No daily check has run yet.'}</p>
             {refresh?.status === 'source_unavailable' && <p className="text-sm text-muted-foreground">The source was unavailable. Your last posts stayed visible.</p>}
-            {refresh?.status === 'republish_required' && <p className="text-sm text-muted-foreground">Saved layout changes need to be published before Discord updates resume.</p>}
+            {refresh?.status === 'republish_required' && <p className="text-sm text-muted-foreground">Use Update Discord message to apply your saved layout to the original post.</p>}
             {refresh?.status === 'delivery_failed' && <p className="text-sm text-muted-foreground">Discord could not update the linked message. Check its channel and permissions.</p>}
           </div>
-          <Button variant="outline" onClick={() => void toggleRefresh()}>{refresh?.enabled ? 'Pause updates' : 'Resume updates'}</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="text-sm">Refresh frequency <select className="rounded-md border bg-background p-1.5" aria-label="Refresh frequency" value={refresh?.cadenceDays ?? 1}
+              onChange={event => { const next = Number(event.target.value); if (next === 1 || next === 3 || next === 7) void setRefreshSettings(!!refresh?.enabled, next); }}>
+              <option value={1}>Daily</option><option value={3}>Every 3 days</option><option value={7}>Weekly</option>
+            </select></label>
+            <Button variant="outline" onClick={() => void setRefreshSettings(!refresh?.enabled)}>{refresh?.enabled ? 'Pause updates' : 'Resume updates'}</Button>
+            <Button variant="outline" disabled={!refresh?.enabled || dirty || isFixture} onClick={() => void refreshNow()}>Refresh now</Button>
+            {refresh?.nextCheckAt && <span className="text-xs text-muted-foreground">Next check {new Date(refresh.nextCheckAt).toLocaleString()}</span>}
+          </div>
         </div>}
         {hub.sections.map((section, index) => <div key={index} className="space-y-3 rounded-lg border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -309,8 +385,28 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
             <Field label="Profile link (optional)" value={section.profileUrl} max={500} onChange={(profileUrl) => updateSection(index, (current) => ({ ...current, profileUrl }))} />
           </div>}
           <Field label="Accent color" value={section.accent} max={7} onChange={(accent) => updateSection(index, (current) => ({ ...current, accent }))} />
+          <details className="rounded-md border px-3 py-2">
+            <summary className="cursor-pointer text-sm font-medium">Customize {section.platform || 'account'}</summary>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <Field label="Account cover image URL" placeholder="https://..." value={section.coverUrl ?? ''} max={500} onChange={(coverUrl) => updateSection(index, current => ({ ...current, coverUrl }))} />
+              <Field label="Display title override" value={section.titleOverride ?? ''} max={80} onChange={(titleOverride) => updateSection(index, current => ({ ...current, titleOverride }))} />
+              <Field label="Content heading" value={section.contentHeading ?? ''} placeholder={creatorSectionHeading(section)} max={60} onChange={(contentHeading) => updateSection(index, current => ({ ...current, contentHeading }))} />
+              <label className="grid gap-1.5 text-sm font-medium">Post layout
+                <select value={section.layout ?? 'rows'} onChange={event => { const layout = event.target.value === 'compact' ? 'compact' : 'rows'; updateSection(index, current => ({ ...current, layout })); }}
+                  className="h-9 rounded-md border border-input bg-background px-3 text-sm">
+                  <option value="rows">Inline cards when they fit</option>
+                  <option value="compact">Compact gallery</option>
+                </select>
+              </label>
+            </div>
+          </details>
           <Field label="Account caption (optional)" value={section.subtitle} max={120} onChange={(subtitle) => updateSection(index, (current) => ({ ...current, subtitle }))} />
-          {section.mode === 'automatic' ? <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New uploads replace older ones automatically.</p> : !section.mode && <div className="space-y-2">
+          {section.mode === 'automatic' ? <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New uploads replace older ones automatically.</p>
+            <CreatorEditorialControls section={section} busy={busy}
+              onSectionChange={change => updateSection(index, change)}
+              onOverride={(url, patch) => overrideCard(index, url, patch)} />
+          </div> : !section.mode && <div className="space-y-2">
             {section.cards.map((card, cardIndex) => <div key={cardIndex} className="space-y-3 rounded-md border bg-background p-3">
               <div className="flex flex-wrap items-center justify-between">
                 <h3 className="text-sm font-medium">Post {cardIndex + 1}</h3>
@@ -321,6 +417,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Post title" value={card.title} max={80} onChange={(title) => updateCard(index, cardIndex, { title })} />
                 <Field label="Post link" value={card.url} max={500} onChange={(url) => updateCard(index, cardIndex, { url })} />
+                <Field label="Post thumbnail URL" value={card.imageUrl ?? ''} max={500} onChange={(imageUrl) => updateCard(index, cardIndex, { imageUrl })} />
                 <Field label="Post caption (optional)" value={card.description} max={140} onChange={(description) => updateCard(index, cardIndex, { description })} />
                 <Field label="Link button label" value={card.buttonLabel} max={24} onChange={(buttonLabel) => updateCard(index, cardIndex, { buttonLabel })} />
               </div>
@@ -335,7 +432,9 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
           <Button disabled={!dirty || (!csrfToken && !isFixture)} onClick={() => void mutate(false)}>Save</Button>
           <Button variant="secondary" disabled={isFixture || dirty || !preview?.valid || !!copiedTemplateId || !csrfToken} onClick={() => void mutate(true)}>Copy to Embed Studio</Button>
           {copiedTemplateId && <Button variant="link" asChild><a href={buildDashboardPath({ guildId, tab: 'embeds', templateId: copiedTemplateId })}>Open Embed Studio</a></Button>}
-          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>Publish to Discord</Button>}
+          {refresh?.messageUrl && <><Button variant="outline" disabled={!canPublish} onClick={() => void updateExisting()}>Update Discord message</Button>
+            <Button variant="link" asChild><a href={refresh.messageUrl} target="_blank" rel="noreferrer">Open linked message</a></Button></>}
+          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>{refresh?.messageUrl ? 'Publish a new copy' : 'Publish to Discord'}</Button>}
         </div>
         {showPublish && <div className="space-y-3 rounded-lg border bg-card p-4">
           <p className="text-sm text-muted-foreground">{canPublish ? hub.sections.some(section => section.mode === 'automatic') ? 'The linked Discord message updates in place on future checks.' : 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>
@@ -356,4 +455,80 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
 
 function getError(reason: unknown) {
   return reason instanceof Error ? reason.message : 'Creator Hub could not be loaded.';
+}
+
+function CreatorEditorialControls({ section, busy, onSectionChange, onOverride }: {
+  section: CreatorSection; busy: boolean;
+  onSectionChange: (change: (current: CreatorSection) => CreatorSection) => void;
+  onOverride: (url: string, patch: Partial<Omit<CreatorCardOverride, 'url'>>) => void;
+}) {
+  const pins = section.pinnedCards ?? [];
+  const cards = creatorEditorialCards(section);
+  const editableUrls = new Set(cards.map(card => card.url));
+  const retired = section.cardOverrides?.filter(entry => !editableUrls.has(entry.url)) ?? [];
+  const atLimit = (section.cardOverrides?.length ?? 0) >= MAX_CREATOR_OVERRIDES;
+  if (!cards.length && !retired.length) return null;
+  return <details className="rounded-md border px-3 py-2">
+    <summary className="cursor-pointer text-sm font-medium">Curate posts</summary>
+    <div className="mt-3 space-y-3">
+      <p className="text-sm text-muted-foreground">Pins stay above recent posts, even after they leave the feed. {pins.length}/{MAX_CREATOR_PINS} pinned.</p>
+      {atLimit && <p className="text-sm text-muted-foreground">Post settings are full. Clear an existing customization to add another.</p>}
+      {cards.map((card, i) => {
+        const pinIndex = pins.findIndex(pin => pin.url === card.url);
+        const change = section.cardOverrides?.find(entry => entry.url === card.url);
+        const fromFeed = section.cards.some(post => post.url === card.url);
+        const movePin = (direction: -1 | 1) => onSectionChange(current =>
+          ({ ...current, pinnedCards: moveCreatorItem(current.pinnedCards ?? [], pinIndex, direction) }));
+        return <fieldset key={card.url} className="min-w-0 space-y-3 rounded-md border p-3" disabled={busy}>
+          <legend className="max-w-full truncate px-1 text-sm font-medium">{card.title}</legend>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="flex-1 text-sm text-muted-foreground">
+              {pinIndex >= 0 ? (fromFeed ? 'Pinned' : 'Pinned · no longer in recent feed') : 'Recent'}
+            </span>
+            <Button size="sm" variant="outline" aria-label={(pinIndex >= 0 ? 'Unpin ' : 'Pin ') + card.title}
+              disabled={pinIndex < 0 && pins.length >= MAX_CREATOR_PINS}
+              onClick={() => onSectionChange(current => {
+                const currentPins = current.pinnedCards ?? [];
+                if (currentPins.some(pin => pin.url === card.url)) {
+                  return { ...current, pinnedCards: currentPins.filter(pin => pin.url !== card.url) };
+                }
+                const fetched = current.cards.find(post => post.url === card.url);
+                return fetched && currentPins.length < MAX_CREATOR_PINS
+                  ? { ...current, pinnedCards: [...currentPins, fetched] } : current;
+              })}>{pinIndex >= 0 ? 'Unpin' : 'Pin'}</Button>
+            {pinIndex >= 0 && pins.length > 1 && <>
+              <Button size="sm" variant="ghost" aria-label={'Move pinned ' + card.title + ' up'}
+                disabled={pinIndex === 0} onClick={() => movePin(-1)}>Up</Button>
+              <Button size="sm" variant="ghost" aria-label={'Move pinned ' + card.title + ' down'}
+                disabled={pinIndex === pins.length - 1} onClick={() => movePin(1)}>Down</Button>
+            </>}
+          </div>
+          <fieldset className="grid min-w-0 gap-2" disabled={atLimit && !change} aria-label="Display settings">
+            <Field label={'Post ' + (i + 1) + ' title override'} placeholder={card.title} value={change?.title ?? ''} max={80}
+              onChange={title => onOverride(card.url, { title })} />
+            <Field label={'Post ' + (i + 1) + ' caption'} value={change?.description ?? ''} max={140}
+              onChange={description => onOverride(card.url, { description })} />
+            <Field label={'Post ' + (i + 1) + ' thumbnail URL override'} value={change?.imageUrl ?? ''} max={500}
+              onChange={imageUrl => onOverride(card.url, { imageUrl })} />
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex flex-1 items-center gap-2 text-sm"><input type="checkbox" checked={change?.hidden ?? false}
+                onChange={event => onOverride(card.url, { hidden: event.target.checked })} /> Hide this post</label>
+              {change && <Button size="sm" variant="ghost"
+                onClick={() => onOverride(card.url, { title: '', description: '', imageUrl: '', hidden: false })}>Reset display</Button>}
+            </div>
+          </fieldset>
+        </fieldset>;
+      })}
+      {!!retired.length && <details className="rounded-md border px-3 py-2">
+        <summary className="cursor-pointer text-sm font-medium">Past post settings ({retired.length})</summary>
+        <ul className="mt-2 space-y-2">
+          {retired.map(entry => <li key={entry.url} className="flex flex-wrap items-center gap-2">
+            <a href={entry.url} target="_blank" rel="noreferrer" className="min-w-0 flex-1 break-all text-sm underline">{entry.title || entry.url}</a>
+            <Button size="sm" variant="ghost" disabled={busy}
+              onClick={() => onOverride(entry.url, { title: '', description: '', imageUrl: '', hidden: false })}>Clear settings</Button>
+          </li>)}
+        </ul>
+      </details>}
+    </div>
+  </details>;
 }

@@ -1,3 +1,4 @@
+import { STUDIO_RECORD_ID, type StudioReceiptRecord } from '../../shared/studio-receipts';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { applyBrandToStudioDraft, hasBrandableStudioDraft } from '../../shared/studio-draft-brand';
@@ -245,9 +246,10 @@ const publicationOutcomeFilters = [
 type PublicationHistoryView = {
   kind: typeof publicationKindFilters[number]['value'];
   outcome: typeof publicationOutcomeFilters[number]['value'];
+  search: string;
   limit: number;
 };
-const defaultPublicationHistory: PublicationHistoryView = { kind: 'all', outcome: 'all', limit: PUBLICATION_BATCH_SIZE };
+const defaultPublicationHistory: PublicationHistoryView = { kind: 'all', outcome: 'all', search: '', limit: PUBLICATION_BATCH_SIZE };
 
 const publicationStatusLabel: Record<EmbedPublicationRecord['status'], string> = {
   pending: 'Awaiting confirmation',
@@ -260,7 +262,7 @@ const publicationStatusLabel: Record<EmbedPublicationRecord['status'], string> =
   blocked_permissions: 'Permission blocked',
 };
 
-function describePublication(pub: EmbedPublicationRecord, guildId: string, isFixture: boolean) {
+function describePublication(pub: StudioReceiptRecord, guildId: string, isFixture: boolean) {
   const confirmedStatus = pub.status === 'sent' || pub.status === 'edited';
   const targetId = pub.threadId ?? pub.channelId;
   const validId = (value: string | null) => typeof value === 'string' && /^\d{17,20}$/.test(value);
@@ -278,6 +280,97 @@ function describePublication(pub: EmbedPublicationRecord, guildId: string, isFix
     messageUrl: !isFixture && hasReceipt ? `${destinationUrl}/${pub.discordMessageId}` : null,
     reviewUrl: !isFixture && (pub.status === 'ambiguous' || missingReceipt) ? destinationUrl : null,
   };
+}
+
+function StudioRecordLookup({ guildId, fixture, loaded }: {
+  guildId: string; fixture: boolean; loaded: readonly EmbedPublicationRecord[];
+}) {
+  const [initialId] = useState(() => {
+    const prefix = '#studio-record=';
+    const hash = window.location.hash;
+    const id = hash.startsWith(prefix) ? hash.slice(prefix.length) : '';
+    return STUDIO_RECORD_ID.test(id) ? id : '';
+  });
+  const [input, setInput] = useState(initialId);
+  const [record, setRecord] = useState<StudioReceiptRecord | null>(null);
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState('');
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => active.current?.abort(), []);
+
+  async function lookup() {
+    if (active.current) return;
+    const id = input.trim().toLowerCase();
+    setRecord(null);
+    setNotice('');
+    if (!STUDIO_RECORD_ID.test(id)) {
+      setNotice('Paste a Studio record ID beginning with pub_.');
+      return;
+    }
+    const local = loaded.find(item => item.guildId === guildId && item.id === id);
+    if (local) {
+      setRecord(local);
+      return;
+    }
+    if (fixture) {
+      setNotice('No matching record in this fixture.');
+      return;
+    }
+    const controller = new AbortController();
+    active.current = controller;
+    setPending(true);
+    try {
+      const response = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/embeds/publications/' + encodeURIComponent(id), {
+        method: 'GET', credentials: 'same-origin', signal: controller.signal,
+      });
+      if (controller.signal.aborted) return;
+      if (response.status === 404) {
+        setNotice('No matching Studio record in this server.');
+        return;
+      }
+      if (response.status === 401 || response.status === 403) {
+        setNotice('Server access could not be verified. Sign in or check your Discord permissions.');
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const data = await response.json() as { record?: StudioReceiptRecord };
+      if (!data.record || data.record.guildId !== guildId || data.record.id !== id) throw new Error();
+      if (!controller.signal.aborted) setRecord(data.record);
+    } catch {
+      if (!controller.signal.aborted) setNotice('The Studio record could not be loaded. Try again.');
+    } finally {
+      if (active.current === controller) active.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }
+
+  // Recent rows can change in-place after explicit Studio edits or deletion.
+  const currentRecord = record && (loaded.find(item => item.guildId === guildId && item.id === record.id) ?? record);
+  const evidence = currentRecord && describePublication(currentRecord, guildId, fixture);
+  return <details open={Boolean(initialId) || undefined} className="space-y-2 rounded-md border border-border px-3 py-2">
+    <summary className="cursor-pointer text-sm font-medium">Find by Studio record ID</summary>
+    <form className="space-y-1.5" onSubmit={event => { event.preventDefault(); void lookup(); }}>
+      <Label htmlFor="studio-record-id">Studio record ID</Label>
+      <div className="flex flex-wrap gap-2">
+        <Input id="studio-record-id" className="min-w-0 flex-1" value={input} maxLength={64} disabled={pending}
+          placeholder="pub_..." onChange={event => { setInput(event.target.value); setRecord(null); setNotice(''); }} />
+        <Button type="submit" size="sm" variant="outline" disabled={pending || !input.trim()}>{pending ? 'Looking up...' : 'Find record'}</Button>
+      </div>
+    </form>
+    {notice && <p role="alert" className="text-xs text-muted-foreground">{notice}</p>}
+    {currentRecord && evidence && <div role="region" aria-label="Matched Studio record" className="space-y-2 py-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <StatusBadge tone={evidence.tone} label={evidence.label} />
+        <span className="break-all text-sm">#{currentRecord.channelName}{currentRecord.threadId ? ' / ' + (currentRecord.threadName || 'Thread') : ''}</span>
+        <Badge variant="outline">{currentRecord.isTest ? 'Test send' : 'Live publish'}</Badge>
+        <time dateTime={currentRecord.createdAt} className="text-xs text-muted-foreground">{formatLocalTime(currentRecord.createdAt)}</time>
+      </div>
+      <code className="block select-text break-all text-xs text-muted-foreground">{currentRecord.id}</code>
+      {currentRecord.errorCode && <p className="break-all text-xs text-muted-foreground">Code: {currentRecord.errorCode}</p>}
+      {evidence.messageUrl && <a href={evidence.messageUrl} target="_blank" rel="noreferrer" className="text-xs underline underline-offset-4">Open Discord message</a>}
+      {evidence.reviewUrl && <p className="text-xs text-muted-foreground"><a href={evidence.reviewUrl} target="_blank" rel="noreferrer" className="underline underline-offset-4">Check the Discord destination</a> before another send.</p>}
+    </div>}
+  </details>;
 }
 
 function pubStatusTone(status: EmbedPublicationRecord['status']): StatusTone {
@@ -441,9 +534,23 @@ function storeDirectAttempt(storageKey: string | null, key: string | null) {
   } catch { /* In-memory recovery still works if storage is disabled. */ }
 }
 
+const studioCategories: Record<EmbedTemplateCategory, string> = {
+  announcement: 'Announcement', creator_activity: 'Creator Activity', custom: 'Custom',
+};
+
+type LibraryFilters = {
+  category: EmbedTemplateCategory | 'all';
+  status: 'all' | 'draft' | 'published';
+  format: EmbedMessageMode | 'all';
+  sort: 'newest' | 'oldest' | 'name';
+};
+const defaultLibraryFilters: LibraryFilters = { category: 'all', status: 'all', format: 'all', sort: 'newest' };
+
 export function EmbedStudioView(props: EmbedStudioViewProps) {
   // Keep edits for this open Studio, scoped to the template and the saved version they were made from.
   const [localDrafts, setLocalDrafts] = useState<Record<string, { version: string; draft: StudioEditorDraft }>>({});
+  const [libraryFilters, setLibraryFilters] = useState(defaultLibraryFilters);
+  const [composeReplacement, setComposeReplacement] = useState<string | null>(null);
   const [publicationHistory, setPublicationHistory] = useState(defaultPublicationHistory);
   const [scheduleRevisions, setScheduleRevisions] = useState<Record<string, string>>({});
   const { workspace, loading, error, onRefresh } = props;
@@ -541,23 +648,25 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
 
   if (!workspace) return null;
 
-  const filteredTemplates = workspace.templates.filter((t) => {
-    const matchesArchive = props.showArchived ? Boolean(t.archivedAt) : !t.archivedAt;
-    if (!matchesArchive) return false;
-    const q = props.searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      t.name.toLowerCase().includes(q) ||
-      (t.description ?? '').toLowerCase().includes(q) ||
-      t.category.toLowerCase().includes(q)
-    );
+  const archiveTemplates = workspace.templates.filter(t => props.showArchived ? Boolean(t.archivedAt) : !t.archivedAt);
+  const filteredTemplates = archiveTemplates.filter((t) => {
+    if (libraryFilters.category !== 'all' && t.category !== libraryFilters.category) return false;
+    if (libraryFilters.status !== 'all' && (t.publishedVersion > 0 ? 'published' : 'draft') !== libraryFilters.status) return false;
+    if (libraryFilters.format !== 'all' && t.messageMode !== libraryFilters.format) return false;
+    const words = props.searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const haystack = [t.name, t.description, studioCategories[t.category], t.messageMode === 'components_v2' ? 'Components V2' : 'Classic'].join(' ').toLowerCase();
+    return words.every(word => haystack.includes(word));
+  }).sort((a, b) => {
+    if (libraryFilters.sort === 'name') return a.name.localeCompare(b.name) || a.id.localeCompare(b.id);
+    if (libraryFilters.sort === 'oldest') return a.updatedAt.localeCompare(b.updatedAt) || a.id.localeCompare(b.id);
+    return b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
   });
 
   const scheduleTemplates = workspace.templates.filter(template => !template.archivedAt);
   const selectedTemplate = workspace.templates.find(template => template.id === props.selectedTemplateId);
   const activeTemplate = section === 'compose' ? null : section === 'scheduled'
     ? scheduleTemplates.find(template => template.id === selectedTemplate?.id) ?? scheduleTemplates[0] ?? null
-    : selectedTemplate ?? filteredTemplates[0] ?? null;
+    : selectedTemplate ?? archiveTemplates[0] ?? null;
 
   const scope = section === 'compose' ? 'compose:' + workspace.guild.id : `${workspace.guild.id}:${activeTemplate?.id ?? 'none'}`;
   const version = activeTemplate?.updatedAt ?? '';
@@ -569,6 +678,13 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   };
   const local = localDrafts[scope];
   const editor = local?.version === version ? local.draft : savedEditor;
+  function loadSavedIntoCompose(template: EmbedTemplateRecord) {
+    const composeScope = 'compose:' + workspace!.guild.id;
+    setLocalDrafts(current => ({ ...current, [composeScope]: { version: '', draft: savedStudioEditor(template) } }));
+    setComposeReplacement(null);
+    changeSection('compose');
+  }
+  const replacement = workspace.templates.find(template => template.id === composeReplacement && !template.archivedAt);
   function updateEditor(update: (draft: StudioEditorDraft) => StudioEditorDraft) {
     setLocalDrafts(current => {
       const entry = current[scope];
@@ -618,8 +734,26 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       rememberDirectSend={rememberDirectSend}
       workspace={workspace}
       filteredTemplates={filteredTemplates}
+      libraryFilters={libraryFilters}
+      onLibraryFiltersChange={setLibraryFilters}
+      onUseSavedInCompose={(template) => {
+        if (composeDirty) setComposeReplacement(template.id);
+        else loadSavedIntoCompose(template);
+      }}
       activeTemplate={activeTemplate}
     />
+    <AlertDialog open={composeReplacement !== null} onOpenChange={open=>{if (!open) setComposeReplacement(null);}}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>Replace the current Compose draft?</AlertDialogTitle>
+          <AlertDialogDescription>Use the saved template in Compose instead. This does not save, publish, or change either template.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Keep editing</AlertDialogCancel>
+          <AlertDialogAction disabled={!replacement} onClick={()=>{if (replacement) loadSavedIntoCompose(replacement);}}>Replace Compose draft</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     <AlertDialog open={discardDraft !== null} onOpenChange={open=>{if (!open) setDiscardDraft(null);}}>
       <AlertDialogContent onCloseAutoFocus={event=>{
         event.preventDefault();
@@ -644,6 +778,9 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
 function EmbedStudioBody({
   workspace,
   filteredTemplates,
+  libraryFilters,
+  onLibraryFiltersChange,
+  onUseSavedInCompose,
   activeTemplate,
   section,
   onSectionChange,
@@ -692,6 +829,9 @@ function EmbedStudioBody({
 }: EmbedStudioViewProps & {
   workspace: EmbedsWorkspaceResponse;
   filteredTemplates: EmbedTemplateRecord[];
+  libraryFilters: LibraryFilters;
+  onLibraryFiltersChange: (filters: LibraryFilters) => void;
+  onUseSavedInCompose: (template: EmbedTemplateRecord) => void;
   activeTemplate: EmbedTemplateRecord | null;
   section: EmbedStudioSection;
   onSectionChange: (section: EmbedStudioSection) => void;
@@ -922,7 +1062,8 @@ function EmbedStudioBody({
         : senderMode !== 'bot' && selectedSenderProfileId !== 'none' && !selectedProfile
           ? 'Choose a loaded sender profile or select Webhook default.'
           : '';
-  const currentScheduleReview: ScheduleReview | null = activeTemplate && scheduledRevision && selectedChannelObj &&
+  const scheduleDeliveryActive = Boolean(isFixture || workspace.scheduleDelivery === 'active');
+  const currentScheduleReview: ScheduleReview | null = scheduleDeliveryActive && activeTemplate && scheduledRevision && selectedChannelObj &&
     !scheduleDestinationIssue && scheduleInstant?.ok && pickedTime ? {
       guildId: workspace.guild.id,
       input: {
@@ -1499,7 +1640,18 @@ function EmbedStudioBody({
     ? sendDiagnostics[sendFeedback.code] : confirmationUnclear;
   const allHistoryKinds = useRef<HTMLButtonElement>(null);
   const historyCount = useRef<HTMLParagraphElement>(null);
+  const searchWords = publicationHistory.search.toLowerCase().split(/\s+/).map(word => word.replace(/^#/, '')).filter(Boolean);
   const matchingPublications = section !== 'sent' ? [] : workspace.publications
+    .filter(pub => {
+      if (pub.guildId !== workspace.guild.id) return false;
+      if (!searchWords.length) return true;
+      const template = workspace.templates.find(item => item.id === pub.templateId);
+      const text = [
+        pub.channelName, pub.threadName, pub.senderNameSnapshot, template?.name, pub.renderedSummary,
+        pub.id, pub.channelId, pub.threadId, pub.discordMessageId, pub.errorCode,
+      ].filter(Boolean).join(' ').toLowerCase();
+      return searchWords.every(word => text.includes(word));
+    })
     .filter(pub => publicationHistory.kind === 'all' || pub.isTest === (publicationHistory.kind === 'test'))
     .map(pub => ({ pub, evidence: describePublication(pub, workspace.guild.id, isFixture) }))
     .filter(({ evidence }) => publicationHistory.outcome === 'all' ||
@@ -1545,7 +1697,7 @@ function EmbedStudioBody({
             <div>
               <CardTitle ref={draftTrayHeading} tabIndex={-1} role="heading" aria-level={2} className="text-[17px] font-semibold">Message library</CardTitle>
               <CardDescription className="text-sm">
-                {workspace.templates.length} templates stored for {workspace.guild.name}
+                {filteredTemplates.length} of {workspace.templates.length} saved templates
               </CardDescription>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -1568,7 +1720,31 @@ function EmbedStudioBody({
             </div>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent className="space-y-3">
+          <div role="group" aria-label="Template filters" className="grid gap-2 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-center">
+            <Select value={libraryFilters.category} onValueChange={(category: LibraryFilters['category']) => onLibraryFiltersChange({ ...libraryFilters, category })}>
+              <SelectTrigger aria-label="Filter templates by category"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">Any category</SelectItem>
+                {Object.entries(studioCategories).map(([id,label]) => <SelectItem key={id} value={id}>{label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Select value={libraryFilters.status} onValueChange={(status: LibraryFilters['status']) => onLibraryFiltersChange({ ...libraryFilters, status })}>
+              <SelectTrigger aria-label="Filter templates by publication"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">Any publication state</SelectItem><SelectItem value="draft">Draft only</SelectItem><SelectItem value="published">Published</SelectItem></SelectContent>
+            </Select>
+            <Select value={libraryFilters.format} onValueChange={(format: LibraryFilters['format']) => onLibraryFiltersChange({ ...libraryFilters, format })}>
+              <SelectTrigger aria-label="Filter templates by format"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="all">Any format</SelectItem><SelectItem value="classic">Classic</SelectItem><SelectItem value="components_v2">Components V2</SelectItem></SelectContent>
+            </Select>
+            <Select value={libraryFilters.sort} onValueChange={(sort: LibraryFilters['sort']) => onLibraryFiltersChange({ ...libraryFilters, sort })}>
+              <SelectTrigger aria-label="Sort templates"><SelectValue /></SelectTrigger>
+              <SelectContent><SelectItem value="newest">Recently updated</SelectItem><SelectItem value="name">Name A to Z</SelectItem><SelectItem value="oldest">Oldest updated</SelectItem></SelectContent>
+            </Select>
+            {(searchQuery || showArchived || Object.entries(defaultLibraryFilters).some(([key, value]) => libraryFilters[key as keyof LibraryFilters] !== value)) &&
+              <Button variant="ghost" size="sm" onClick={() => { onSearchChange(''); onShowArchivedChange(false); onLibraryFiltersChange(defaultLibraryFilters); }}>Clear filters</Button>}
+          </div>
+          {activeTemplate && !filteredTemplates.some(item => item.id === activeTemplate.id) &&
+            <p className="text-xs text-muted-foreground">Still editing {activeTemplate.name}. The open template is outside these filters.</p>}
           {unsavedDrafts.length > 0 && <section aria-label="Unsaved drafts" className="mb-4 grid gap-2 rounded-md border border-border bg-muted/20 p-3">
             <p role="status" className="text-sm font-medium">{unsavedDrafts.length} unsaved {unsavedDrafts.length===1?'draft':'drafts'} in this Studio</p>
             <p className="text-xs text-muted-foreground">These edits are only in this open Studio. Save before leaving. Your browser may warn you before a reload or close.</p>
@@ -1586,10 +1762,10 @@ function EmbedStudioBody({
           </section>}
           {filteredTemplates.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No templates match the current filter. Create a template or toggle archived view.
+              No templates match. Clear the filters or change what you are looking for.
             </p>
           ) : (
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div role="group" aria-label="Saved templates" className="grid grid-cols-[minmax(0,1fr)] gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
               {filteredTemplates.map((tpl) => {
                 const selected = activeTemplate?.id === tpl.id;
                 return (
@@ -1617,7 +1793,7 @@ function EmbedStudioBody({
                         {tpl.messageMode === 'components_v2' ? 'Components V2' : 'Classic'}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{tpl.category.replace('_', ' ')}</span>
+                      <span>{studioCategories[tpl.category]}</span>
                     </div>
                   </button>
                 );
@@ -1657,7 +1833,9 @@ function EmbedStudioBody({
                         : 'Unpublished draft'}
                     </CardDescription>}
                   </div>
+                  {composing && <Button variant="outline" size="sm" onClick={() => onSectionChange('templates')}>Browse saved templates</Button>}
                   {activeTemplate && <div className="flex flex-wrap items-center gap-1.5">
+                    {!activeTemplate.archivedAt && <Button type="button" variant="outline" size="sm" disabled={mutating} onClick={() => onUseSavedInCompose(activeTemplate)}>Use saved template in Compose</Button>}
                     <Button
                       type="button"
                       variant="outline"
@@ -2926,10 +3104,12 @@ function EmbedStudioBody({
                 <CardTitle className="text-[17px] font-semibold">
                   Schedule publication
                 </CardTitle>
-                {activeTemplate && <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>}
+                {!scheduleDeliveryActive ? <CardDescription>Scheduled delivery is off. Saved schedules won’t send. Use Templates to send a message now.</CardDescription>
+                  : isFixture ? <CardDescription>Fixture schedules are simulated. Nothing is sent to Discord.</CardDescription>
+                    : activeTemplate && <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>}
               </CardHeader>
               <CardContent className="space-y-3">
-                {activeTemplate && <>
+                {scheduleDeliveryActive && activeTemplate && <>
                 <div className="space-y-1.5">
                   <Label htmlFor="schedule-revision-select">Scheduled revision</Label>
                   <Select value={scheduleRevisionChoice} onValueChange={onScheduleRevisionChange} disabled={!availableScheduleRevisions.length || mutating}>
@@ -3018,7 +3198,7 @@ function EmbedStudioBody({
                       const destination = `#${job.channelName}${job.threadId ? ' / ' + threadLabel : ''}`;
                       const title = template?.name ?? 'Template not loaded';
                       const label = `${title} to ${destination}`;
-                      const statusLabel = { scheduled:'Scheduled', paused:'Paused', completed:'Completed', failed:'Failed', cancelled:'Cancelled' }[job.status];
+                      const statusLabel = { scheduled: scheduleDeliveryActive ? 'Scheduled' : 'Inactive', paused:'Paused', completed:'Completed', failed:'Failed', cancelled:'Cancelled' }[job.status];
                       const statusTone: StatusTone = job.status === 'failed' ? 'danger' : 'unknown';
                       const canToggle = job.status === 'scheduled' || job.status === 'paused';
                       return (
@@ -3031,7 +3211,7 @@ function EmbedStudioBody({
                             <StatusBadge tone={statusTone} label={statusLabel} />
                           </div>
                           {canToggle && <p className="text-muted-foreground tabular-nums">
-                            {job.status === 'paused' ? 'Saved run time' : 'Next planned run'} (your local time): <time dateTime={job.nextRunAt}>{formatLocalTime(job.nextRunAt, isFixture)}</time>.
+                            {job.status === 'paused' || !scheduleDeliveryActive ? 'Saved run time' : 'Next planned run'} (your local time): <time dateTime={job.nextRunAt}>{formatLocalTime(job.nextRunAt, isFixture)}</time>.
                             {' '}Timezone label: {job.timezone}.
                           </p>}
                           {job.lastRunAt ? <p className="text-muted-foreground tabular-nums">
@@ -3044,7 +3224,7 @@ function EmbedStudioBody({
                             {evidence.reviewUrl && <a className="underline underline-offset-4" href={evidence.reviewUrl} target="_blank" rel="noreferrer">Check last Discord destination</a>}
                           </p> : (job.lastPublicationId || job.lastRunAt) && <p className="text-muted-foreground">No receipt for the last run in loaded publication history.</p>}
                           <div className="flex flex-wrap gap-1">
-                            {canToggle && <Button type="button" variant="outline" size="sm" disabled={mutating} aria-label={`${job.status === 'paused' ? 'Resume' : 'Pause'} schedule for ${label}`}
+                            {canToggle && (job.status === 'scheduled' || scheduleDeliveryActive) && <Button type="button" variant="outline" size="sm" disabled={mutating} aria-label={`${job.status === 'paused' ? 'Resume' : 'Pause'} schedule for ${label}`}
                               onClick={() => void onToggleScheduledJob(job.id, job.status === 'paused' ? 'scheduled' : 'paused')}>
                               {job.status === 'paused' ? 'Resume' : 'Pause'}
                             </Button>}
@@ -3068,12 +3248,23 @@ function EmbedStudioBody({
                 <CardDescription>{isFixture ? 'Fixture records only. These entries are not live Discord receipts.' : 'Recent test and live attempts from this server.'}</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
+                <StudioRecordLookup key={workspace.guild.id} guildId={workspace.guild.id} fixture={isFixture} loaded={workspace.publications} />
                 {workspace.publications.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
                     No publication attempts are loaded.
                   </p>
                 ) : (
                   <>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="studio-history-search">Search loaded records</Label>
+                      <Input id="studio-history-search" type="search" maxLength={120}
+                        placeholder="Channel, thread, template, message, or ID"
+                        value={publicationHistory.search}
+                        onChange={event => {
+                          const search = event.target.value;
+                          setPublicationHistory(prev => ({ ...prev, search, limit: PUBLICATION_BATCH_SIZE }));
+                        }} />
+                    </div>
                     <div role="group" aria-label="Filter publications by send type" className="flex flex-wrap gap-1.5">
                       {publicationKindFilters.map(({ value, label }) => <Button key={value} ref={value === 'all' ? allHistoryKinds : undefined}
                         type="button" size="sm" variant={publicationHistory.kind === value ? 'secondary' : 'outline'} aria-pressed={publicationHistory.kind === value}
@@ -3121,6 +3312,10 @@ function EmbedStudioBody({
                       </div>
 
                       <p className="text-xs text-muted-foreground">{pub.renderedSummary}</p>
+                      {STUDIO_RECORD_ID.test(pub.id) && <details className="text-xs text-muted-foreground">
+                        <summary className="cursor-pointer">Studio record ID</summary>
+                        <code className="select-text break-all">{pub.id}</code>
+                      </details>}
 
                       {pub.errorMessage ? (
                         <p className="text-xs text-[var(--status-danger-fg)]">

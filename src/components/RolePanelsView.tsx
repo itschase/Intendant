@@ -1,3 +1,4 @@
+import { buildDashboardPath } from '@/lib/routing';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useState } from 'react';
 import { parseRolePanelSettings, type RolePanel, type RolePanelSettings } from '../../shared/role-panels';
@@ -15,15 +16,19 @@ import { Textarea } from '@/components/ui/textarea';
 type Choice = { id: string; name: string };
 type Inventory = { channels: Choice[]; roles: Choice[]; prerequisites: Choice[]; canReadAuditLog: boolean };
 type State = { panels: RolePanel[]; inventory: Inventory | null };
-type Props = { guildId: string; roles?: AutoRoleOption[]; channels?: (Choice & { type: number })[]; csrfToken: string | null; fixture: boolean };
+type Props = { purpose?: 'fan-subscriptions'; guildId: string; roles?: AutoRoleOption[]; channels?: (Choice & { type: number })[]; csrfToken: string | null; fixture: boolean };
 const fixtureOptions: Inventory = {
   channels: [{ id: '910000000000000001', name: 'choose-roles' }],
   roles: [{ id: '920000000000000001', name: 'Announcements' }, { id: '920000000000000002', name: 'Game nights' }],
   prerequisites: [{ id: '920000000000000003', name: 'Member' }],
   canReadAuditLog: true,
 };
-const blank = (): RolePanelSettings => ({
-  title: '', description: '', channelId: '', layout: 'buttons', mode: 'one', prerequisiteRoleId: null, options: [{ roleId: '', label: '' }],
+const blank = (purpose?: 'fan-subscriptions'): RolePanelSettings => ({
+  ...(purpose ? { purpose } : {}),
+  title: purpose ? 'Choose your creator alerts' : '',
+  description: purpose ? 'Choose the creator and platform alerts you want to follow. Use this panel again to change your choices.' : '',
+  channelId: '', layout: 'buttons', mode: purpose ? 'many' : 'one', prerequisiteRoleId: null,
+  options: [{ roleId: '', label: '' }],
 });
 const newKey = () => crypto.randomUUID().replaceAll('-', '');
 
@@ -43,15 +48,19 @@ function PanelSelect({ id, label, value, choices, onChange, disabled, className 
 }
 
 export function RolePanelsView(props: Props) {
-  return <RolePanelWorkspace key={props.guildId} {...props} />;
+  return <RolePanelWorkspace key={props.guildId + ':' + (props.purpose ?? '')} {...props} />;
 }
 
-function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture }: Props) {
+export function FanSubscriptionsView(props: Omit<Props, 'purpose'>) {
+  return <RolePanelsView {...props} purpose="fan-subscriptions" />;
+}
+
+function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purpose }: Props) {
   const endpoint = '/api/guilds/' + encodeURIComponent(guildId) + '/community/role-panels';
   const storage = 'intendant:fixture:role-panels:' + guildId;
   const [state, setState] = useState<State>();
   const [selected, setSelected] = useState<RolePanel | null>(null);
-  const [draft, setDraft] = useState(blank);
+  const [draft, setDraft] = useState(() => blank(purpose));
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -82,7 +91,7 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture }: Pr
 
   function open(panel: RolePanel | null) {
     setSelected(panel);
-    setDraft(panel ?? blank());
+    setDraft(panel ?? blank(purpose));
     setError('');
     setNotice('');
   }
@@ -132,11 +141,13 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture }: Pr
   const canSave = editable && valid && !busy && Boolean(inventory);
   const update = <K extends keyof RolePanelSettings>(key: K, value: RolePanelSettings[K]) =>
     setDraft(previous => ({ ...previous, [key]: value }));
+  const visiblePanels = state?.panels.filter(panel => panel.purpose === purpose) ?? [];
   return <section className="space-y-4" aria-labelledby="role-panels-heading">
     <header className="flex flex-wrap items-center justify-between gap-3">
-      <h2 id="role-panels-heading" className="text-xl font-semibold">Role Panels</h2>
-      <Button variant="outline" disabled={!state || busy} onClick={() => open(null)}>New panel</Button>
+      <h2 id="role-panels-heading" className="text-xl font-semibold">{purpose ? 'Fan Subscriptions' : 'Role Panels'}</h2>
+      <Button variant="outline" disabled={!state || busy} onClick={() => open(null)}>{purpose ? 'New subscription panel' : 'New panel'}</Button>
     </header>
+    {purpose && <p className="text-sm text-muted-foreground">Give members a choice of creator or platform alerts. Use dedicated roles, then explicitly select those same mention roles in <a className="underline underline-offset-4" href={buildDashboardPath({ guildId, tab: 'social' })}>Social Alerts</a>. Posting a panel alone does not send alerts.</p>}
     {error && <Alert variant="destructive"><AlertDescription>{error}{!state && <Button size="sm" variant="outline" className="mt-2"
       onClick={() => { setError(''); setRefresh(value => value + 1); }}>Retry</Button>}</AlertDescription></Alert>}
     {notice && <p role="status" className="text-sm text-muted-foreground">{notice}</p>}
@@ -144,7 +155,7 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture }: Pr
     {state && <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.9fr)]">
       <div className="space-y-4">
         <Card><CardHeader><CardTitle>Saved panels</CardTitle></CardHeader><CardContent className="grid gap-2">
-          {state.panels.length ? state.panels.map(panel => <Button key={panel.id} variant={selected?.id === panel.id ? 'secondary' : 'ghost'}
+          {visiblePanels.length ? visiblePanels.map(panel => <Button key={panel.id} variant={selected?.id === panel.id ? 'secondary' : 'ghost'}
             className="h-auto min-h-9 justify-between whitespace-normal text-left" disabled={busy} onClick={() => open(panel)}>
             <span className="min-w-0 break-words">{panel.title}</span>
             <Badge variant="outline">{panel.enabled ? 'Live' : panel.messageId ? 'Disabled' : 'Draft'}</Badge>
@@ -173,18 +184,18 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture }: Pr
             <PanelSelect id="rp-layout" label="Layout" value={draft.layout}
               choices={[{ id: 'buttons', name: 'Buttons' }, { id: 'select', name: 'Dropdown' }]}
               onChange={value => update('layout', value as RolePanelSettings['layout'])} />
-            <PanelSelect id="rp-mode" label="Selection" value={draft.mode}
+            {!purpose && <PanelSelect id="rp-mode" label="Selection" value={draft.mode}
               choices={[{ id: 'one', name: 'Pick one' }, { id: 'many', name: 'Pick many' }]}
-              onChange={value => update('mode', value as RolePanelSettings['mode'])} />
+              onChange={value => update('mode', value as RolePanelSettings['mode'])} />}
           </div>
           <PanelSelect id="rp-prerequisite" label="Required role" value={draft.prerequisiteRoleId ?? 'none'}
             choices={[{ id: 'none', name: 'None' }, ...inventory?.prerequisites ?? []]} onChange={value => update('prerequisiteRoleId', value === 'none' ? null : value)} />
-          <fieldset className="space-y-3"><legend className="text-sm font-medium">Role options</legend>
+          <fieldset className="space-y-3"><legend className="text-sm font-medium">{purpose ? 'Subscription topics' : 'Role options'}</legend>
             {draft.options.length > max && <p className="text-sm text-muted-foreground">Buttons support up to {max} options.</p>}
             {draft.options.map((option, i) => {
               const patch = (partial: Partial<typeof option>) => update('options', draft.options.map((entry, n) => i === n ? { ...entry, ...partial } : entry));
               return <div key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                <PanelSelect id={'rp-role-' + i} label={'Role ' + (i + 1)} value={option.roleId}
+                <PanelSelect id={'rp-role-' + i} label={(purpose ? 'Alert role ' : 'Role ') + (i + 1)} value={option.roleId}
                   choices={(inventory?.roles ?? []).filter(role => role.id !== draft.prerequisiteRoleId
                     && !draft.options.some((entry, n) => n !== i && entry.roleId === role.id))}
                   onChange={value => patch({ roleId: value, label: option.label || inventory?.roles.find(role => role.id === value)?.name.slice(0, 80) || '' })} />
@@ -195,7 +206,7 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture }: Pr
               </div>;
             })}
             <Button variant="outline" disabled={draft.options.length >= max}
-              onClick={() => update('options', [...draft.options, { roleId: '', label: '' }])}>Add role</Button>
+              onClick={() => update('options', [...draft.options, { roleId: '', label: '' }])}>{purpose ? 'Add topic' : 'Add role'}</Button>
           </fieldset>
           <div className="flex flex-wrap gap-2">
             {!selected?.messageId && <Button variant={selected ? 'outline' : 'default'} disabled={!canSave}

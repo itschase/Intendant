@@ -1,3 +1,4 @@
+import { WorkspaceFinder } from '@/components/WorkspaceFinder';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell as Bell,
@@ -106,6 +107,9 @@ const SECTION_LABELS: Record<NavTab, string> = {
   'member-perks': 'Member Perks',
   'multi-server-publish': 'Multi-Server Publishing',
   'creator-teams': 'Creator Teams',
+  'creator-sources': 'Creator Sources',
+  'campaign-briefs': 'Campaign Briefs',
+  'fan-subscriptions': 'Fan Subscriptions',
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
@@ -156,6 +160,9 @@ const CreatorHubView = lazyDashboardRoute('Creator Hub', async () => (await impo
 const NetworkConsoleView = lazyDashboardRoute('Networks', async () => (await import('@/components/NetworkConsoleView')).default);
 const RolePanelsView = lazyDashboardRoute('Role Panels', async () => (await import('@/components/RolePanelsView')).RolePanelsView);
 const ContentBundlesView = lazyDashboardRoute('Content Bundles', async () => (await import('@/components/ContentBundlesView')).ContentBundlesView);
+const CampaignBriefsView = lazyDashboardRoute('Campaign Briefs', async () => (await import('@/components/CampaignBriefsView')).CampaignBriefsView);
+const CreatorSourcesView = lazyDashboardRoute('Creator Sources', async () => (await import('@/components/CreatorSourcesView')).CreatorSourcesView);
+const FanSubscriptionsView = lazyDashboardRoute('Fan Subscriptions', async () => (await import('@/components/RolePanelsView')).FanSubscriptionsView);
 const CreatorTeamsView = lazyDashboardRoute('Creator Teams', async () => (await import('@/components/CreatorTeamsView')).CreatorTeamsView);
 const MemberPerksView = lazyDashboardRoute('Member Perks', async () => (await import('@/components/MemberPerksView')).MemberPerksView);
 const MultiServerPublishView = lazyDashboardRoute('Multi-Server Publishing', async () => (await import('@/components/MultiServerPublishView')).MultiServerPublishView);
@@ -267,8 +274,12 @@ export default function App({
   const [savingAppearance, setSavingAppearance] = useState(false);
   const [mutatingEmbeds, setMutatingEmbeds] = useState(false);
   const [studioDraftScope, setStudioDraftScope] = useState<{guildId:string;count:number} | null>(null);
+  const [campaignDraftGuild, setCampaignDraftGuild] = useState<string | null>(null);
+  const reportCampaignDraft = useCallback((guildId: string, dirty: boolean) => {
+    setCampaignDraftGuild(current => dirty ? guildId : current === guildId ? null : current);
+  }, []);
   const [pendingStudioLeave, setPendingStudioLeave] = useState<{
-    guildId:string; userId:string; intent: {kind:'home'} | {kind:'tab';tab:NavTab} | {kind:'guild';guildId:string};
+    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs'; intent: {kind:'home'} | {kind:'tab';tab:NavTab} | {kind:'guild';guildId:string};
   } | null>(null);
   const studioLeaveTrigger = useRef<HTMLElement | null>(null);
   const studioLeaveConfirmed = useRef(false);
@@ -474,6 +485,7 @@ export default function App({
     ) {
       setPendingStudioLeave(null);
       setStudioDraftScope(null);
+      setCampaignDraftGuild(null);
       setViewError(err);
       setGuildDetail(null);
       setRolesData(null);
@@ -1219,8 +1231,8 @@ export default function App({
     : studioLeaveIntent?.kind==='tab' ? SECTION_LABELS[studioLeaveIntent.tab]
     : studioLeaveIntent?.kind==='guild' ? guilds.find(guild=>guild.id===studioLeaveIntent.guildId)?.name : null;
   const canConfirmStudioLeave = Boolean(session?.authenticated && !viewError && selectedGuildId &&
-    activeTab==='embeds' && pendingStudioLeave?.guildId===selectedGuildId && pendingStudioLeave.userId===session.user?.id &&
-    studioDraftScope?.guildId===selectedGuildId);
+    pendingStudioLeave?.tab===activeTab && pendingStudioLeave.guildId===selectedGuildId && pendingStudioLeave.userId===session.user?.id &&
+    (activeTab==='embeds' ? studioDraftScope?.guildId===selectedGuildId : campaignDraftGuild===selectedGuildId));
 
   function applyStudioNavigation(intent: StudioLeaveIntent) {
     if (intent.kind==='home') returnToServerHome();
@@ -1229,22 +1241,23 @@ export default function App({
   }
 
   function requestStudioNavigation(intent: StudioLeaveIntent, trigger?: HTMLElement) {
-    const leavesEditor = intent.kind==='home' || (intent.kind==='tab' ? intent.tab!=='embeds' : intent.guildId!==selectedGuildId);
-    if (!leavesEditor || activeTab!=='embeds' || !session?.authenticated || !session.user || viewError || !selectedGuildId ||
-        studioDraftScope?.guildId!==selectedGuildId) {
+    const leavesEditor = intent.kind==='home' || (intent.kind==='tab' ? intent.tab!==activeTab : intent.guildId!==selectedGuildId);
+    const currentDraftGuild = activeTab==='embeds' ? studioDraftScope?.guildId : campaignDraftGuild;
+    if (!leavesEditor || (activeTab!=='embeds' && activeTab!=='campaign-briefs') ||
+        !session?.authenticated || !session.user || viewError || !selectedGuildId || currentDraftGuild!==selectedGuildId) {
       applyStudioNavigation(intent);
       return;
     }
     const focused=document.activeElement;
     studioLeaveTrigger.current=trigger ?? (focused instanceof HTMLElement && focused.closest('[data-sidebar]') ? focused : null);
     studioLeaveConfirmed.current=false;
-    setPendingStudioLeave({guildId:selectedGuildId,userId:session.user.id,intent});
+    setPendingStudioLeave({guildId:selectedGuildId,userId:session.user.id,tab:activeTab,intent});
   }
 
   function confirmStudioNavigation() {
     const pending=pendingStudioLeave;
     const intent=pending?.intent;
-    if (!canConfirmStudioLeave || !pending || routeStateRef.current.guildId!==pending.guildId || routeStateRef.current.tab!=='embeds' ||
+    if (!canConfirmStudioLeave || !pending || routeStateRef.current.guildId!==pending.guildId || routeStateRef.current.tab!==pending.tab ||
         (intent?.kind==='guild' && !guilds.some(guild=>guild.id===intent.guildId))) {
       setPendingStudioLeave(null);
       return;
@@ -1805,6 +1818,16 @@ export default function App({
       );
     }
 
+    if (activeTab === 'campaign-briefs') {
+      return <CampaignBriefsView key={`${session?.user?.id}:${selectedGuildId}`} guildId={selectedGuildId} accountId={session?.user?.id} isFixture={isFixture} onDirtyChange={reportCampaignDraft} />;
+    }
+
+    if (activeTab === 'creator-sources') {
+      return <CreatorSourcesView key={selectedGuildId} guildId={selectedGuildId} isFixture={isFixture} adapter={adapter} />;
+    }
+    if (activeTab === 'fan-subscriptions') {
+      return <FanSubscriptionsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+    }
     if (activeTab === 'creator-teams') {
       return <CreatorTeamsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
     }
@@ -1813,7 +1836,8 @@ export default function App({
     }
 
     if (activeTab === 'networks') {
-      return <NetworkConsoleView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+      return <NetworkConsoleView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture}
+        managedGuilds={guilds} onOpenPeer={guildId => requestStudioNavigation({ kind: 'guild', guildId })} />;
     }
 
     if (activeTab === 'role-panels') {
@@ -1821,13 +1845,14 @@ export default function App({
     }
 
     if (activeTab === 'content-bundles') {
-      return <ContentBundlesView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+      return <ContentBundlesView key={`${session?.user?.id}:${selectedGuildId}`} guildId={selectedGuildId} accountId={session?.user?.id} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
     }
     if (activeTab === 'member-perks') {
       return <MemberPerksView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
     }
     if (activeTab === 'multi-server-publish') {
       return <MultiServerPublishView key={selectedGuildId} guilds={guilds.filter((guild) => guild.installationStatus === 'installed')} isFixture={isFixture}
+        planScope={session?.user?.id ? session.user.id + ':' + selectedGuildId : undefined}
         onLoadDestinations={(guildId) => adapter.getEmbedsWorkspace(guildId)}
         onPublish={(guildId, input) => adapter.publishEmbedToDiscord(guildId, input)} />;
     }
@@ -2907,6 +2932,9 @@ export default function App({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
+                <WorkspaceFinder labels={SECTION_LABELS} guilds={guilds} guildId={selectedGuildId} activeTab={activeTab}
+                  onSelectTab={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)}
+                  onSelectGuild={(guildId, trigger) => requestStudioNavigation({ kind: 'guild', guildId }, trigger)} />
                 {selectedGuildSummary && (
                   <Tooltip>
                     <TooltipTrigger asChild>
@@ -3033,9 +3061,11 @@ export default function App({
             studioLeaveConfirmed.current=false;
           }}>
             <AlertDialogHeader>
-              <AlertDialogTitle>Leave Embed Studio?</AlertDialogTitle>
+              <AlertDialogTitle>{activeTab==='campaign-briefs' ? 'Leave Campaign Briefs?' : 'Leave Embed Studio?'}</AlertDialogTitle>
               <AlertDialogDescription>
-                {studioLeaveDestination ? `Going to ${studioLeaveDestination} discards ` : 'Leaving discards '}{studioDraftScope?.count===1 ? 'one unsaved draft' : `changes in ${studioDraftScope?.count ?? 0} unsaved drafts`} from this Studio. Saved drafts and published revisions stay unchanged.
+                {studioLeaveDestination ? `Going to ${studioLeaveDestination} discards ` : 'Leaving discards '}
+                {activeTab==='campaign-briefs' ? 'unsaved changes to this brief. Your saved briefs stay unchanged.'
+                  : `${studioDraftScope?.count===1 ? 'one unsaved draft' : `changes in ${studioDraftScope?.count ?? 0} unsaved drafts`} from this Studio. Saved drafts and published revisions stay unchanged.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

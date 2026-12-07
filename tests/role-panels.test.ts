@@ -30,7 +30,10 @@ vi.mock('../worker/routes/guilds', async importOriginal => ({
 }));
 
 it('bounds component IDs, allows an empty dropdown choice, and rejects duplicates and invalid inputs', () => {
-  const many = { ...settings, layout: 'select', mode: 'many' } as const;
+  const many = { ...settings, layout: 'select', mode: 'many', purpose: 'fan-subscriptions' } as const;
+  expect(parseRolePanelSettings({ ...many, mode: 'one' })).toBeNull();
+  expect(parseRolePanelSettings({ ...many, purpose: 'other' })).toBeNull();
+  expect(parseRolePanelSettings(many)).toEqual(many);
   expect(parseRolePanelSettings({ ...settings, options: [settings.options[0], settings.options[0]] })).toBeNull();
   expect(parseRolePanelSettings({ ...settings, prerequisiteRoleId: main })).toBeNull();
   expect(planRolePanelSelection({ ...settings, prerequisiteRoleId: unrelated }, '0', undefined, [])).toBeNull();
@@ -38,7 +41,7 @@ it('bounds component IDs, allows an empty dropdown choice, and rejects duplicate
   expect(planRolePanelSelection(many, 's', [], [main, unrelated])).toEqual({ add: [], remove: [main] });
   expect(planRolePanelSelection({ ...settings, mode: 'many' }, '1', undefined, [second])).toEqual({ add: [], remove: [second] });
   expect(buildRolePanelMessage(many, panelId, revision).components[0].components[0]).toMatchObject({
-    type: 3, min_values: 0, max_values: 2, custom_id: 'irp:' + panelId + ':' + revision + ':s',
+    type: 3, min_values: 0, max_values: 2, placeholder: 'Choose alerts to follow', custom_id: 'irp:' + panelId + ':' + revision + ':s',
   });
   expect(buildRolePanelMessage(settings, panelId, revision, true).components).toEqual([]);
 });
@@ -98,10 +101,11 @@ it('authenticates the exact signed callback, rejects mismatched messages, and pr
     throw new Error('Unexpected test request');
   });
   let sequence = 0n;
-  const callback = async (button: number, options: { id?: string; messageId?: string; valid?: boolean } = {}) => {
+  const callback = async (button: number | 's', options: { id?: string; panel?: string; values?: string[]; messageId?: string; valid?: boolean } = {}) => {
     const id = options.id ?? (BigInt(timestampSnowflake(now)) + (++sequence)).toString();
     const body = JSON.stringify({ id, type: 3, application_id: bot, guild_id: guild, channel_id: channel,
-      data: { custom_id: 'irp:' + panelId + ':' + revision + ':' + button, component_type: 2 }, token: 'synthetic-token',
+      data: { custom_id: 'irp:' + (options.panel ?? panelId) + ':' + revision + ':' + button,
+        component_type: button === 's' ? 3 : 2, ...(button === 's' && { values: options.values }) }, token: 'synthetic-token',
       message: { id: options.messageId ?? message, channel_id: channel, author: { id: bot } }, member: { user: { id: member } } });
     const timestamp = String(Math.floor(now / 1000));
     const signature = await crypto.subtle.sign('Ed25519', pair.privateKey, new TextEncoder().encode(timestamp + body));
@@ -133,6 +137,17 @@ it('authenticates the exact signed callback, rejects mismatched messages, and pr
   expect(responseText.at(-1)).toContain('not verified');
   expect(writes).toHaveLength(3);
   expect(memberRoles).toEqual([unrelated, second]);
+
+  const fanId = 'c'.repeat(32);
+  const fanSettings = { ...settings, mode: 'many', layout: 'select', purpose: 'fan-subscriptions' };
+  await db.prepare('INSERT INTO self_serve_role_panels(guild_id,id,channel_id,message_id,revision,settings_json,enabled) VALUES (?,?,?,?,?,?,1)')
+    .bind(guild, fanId, channel, message, revision, JSON.stringify(fanSettings)).run();
+  await callback('s', { panel: fanId, values: [main, second] });
+  expect(memberRoles).toEqual([unrelated, second, main]);
+  await callback('s', { panel: fanId, values: [] });
+  expect(memberRoles).toEqual([unrelated, second]);
+  expect(writes.slice(3)).toEqual([{ method: 'PUT', role: main }, { method: 'DELETE', role: main }]);
+  expect(responseText.at(-1)).toContain('not verified');
 });
 
 it('requires owner and CSRF, posts once, updates the original, and disables even if Discord is unavailable', async () => {
@@ -168,7 +183,8 @@ it('requires owner and CSRF, posts once, updates the original, and disables even
     `https://example.test/api/guilds/${guild}/community/role-panels`, !payload ? undefined : {
       method: 'POST', headers: { origin: 'https://example.test', 'x-csrf-token': token }, body: JSON.stringify(payload),
     }), env, guild, fetcher);
-  const save = { action: 'save', settings };
+  const fan = { ...settings, mode: 'many', purpose: 'fan-subscriptions' };
+  const save = { action: 'save', settings: fan };
   adminHarness.owner = false;
   expect((await run(save)).status).toBe(403);
   adminHarness.owner = true;
@@ -177,11 +193,12 @@ it('requires owner and CSRF, posts once, updates the original, and disables even
   const draft = await (await run(save)).json() as { panel: { id: string; revision: string; messageId: null } };
   expect(draft.panel.messageId).toBeNull();
   expect(effects).toEqual([]);
-  const request = { action: 'publish', id: draft.panel.id, revision: draft.panel.revision, settings };
+  expect((await run({ action: 'publish', id: draft.panel.id, revision: draft.panel.revision, settings })).status).toBe(400);
+  const request = { action: 'publish', id: draft.panel.id, revision: draft.panel.revision, settings: fan };
   const posted = await (await run(request)).json() as { panel: { id: string; revision: string; enabled: boolean; messageId: string } };
   expect(posted.panel).toMatchObject({ enabled: true, messageId: publishedMessage });
   expect((await run(request)).status).toBe(409);
-  const edited = await (await run({ ...request, revision: posted.panel.revision, settings: { ...settings, title: 'New title' } }))
+  const edited = await (await run({ ...request, revision: posted.panel.revision, settings: { ...fan, title: 'New title' } }))
     .json() as { panel: { id: string; revision: string; enabled: boolean; messageId: string } };
   expect(edited.panel).toMatchObject({ enabled: true, messageId: publishedMessage });
   expect(effects).toEqual(['POST ' + collection, 'PATCH ' + collection + '/' + publishedMessage]);

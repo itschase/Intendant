@@ -1,3 +1,4 @@
+import { isStudioScheduleDeliveryEnabled } from './studio-schedule-delivery';
 import { resolveYouTubeThumbnail, youtubeThumbnailUrl } from './youtube-thumbnail';
 import { resolveYouTubeChannel, safeYouTubeChannelAvatar } from './youtube-channel';
 import { readSocialAlertMessage } from '../../shared/social-alert-message';
@@ -1414,7 +1415,7 @@ export async function runScheduledTasks(
   let polledSources = 0;
 
   // 1. Execute due scheduled Embed Studio publications
-  const dueJobs = await env.DB.prepare(
+  const dueJobs = isStudioScheduleDeliveryEnabled(env) ? await env.DB.prepare(
     `SELECT j.*, g.name AS guild_name
      FROM scheduled_publications j
      LEFT JOIN guilds g ON g.id = j.guild_id
@@ -1438,7 +1439,7 @@ export async function runScheduledTasks(
       next_run_at: string;
       recurrence: 'once' | 'daily' | 'weekly';
       actor_user_id: string;
-    }>();
+    }>() : { results: [] };
 
   for (const job of dueJobs.results) {
     const out = await publishTemplateRevisionToDiscord({

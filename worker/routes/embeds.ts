@@ -1,3 +1,5 @@
+import { STUDIO_RECORD_ID, type StudioReceiptRecord } from '../../shared/studio-receipts';
+import { isStudioScheduleDeliveryEnabled } from '../lib/studio-schedule-delivery';
 import {
   detectDisallowedDiscordGeneratedFields,
   exportPortableTemplate,
@@ -176,6 +178,7 @@ export async function buildEmbedsWorkspace(params: {
     senderProfiles,
     publications,
     scheduledJobs,
+    scheduleDelivery: isStudioScheduleDeliveryEnabled(env) ? 'active' : 'inactive',
     availableChannels,
     channelsStatus,
     channelsNote,
@@ -803,6 +806,30 @@ export async function handlePublishEmbedToDiscord(
   });
 }
 
+export async function handleGetEmbedPublication(
+  request: Request, env: Env, guildId: string, publicationId: string, fetcher: FetchLike = fetch,
+): Promise<Response> {
+  if (request.method !== 'GET') return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
+  if (!isValidSnowflake(guildId) || !STUDIO_RECORD_ID.test(publicationId)) {
+    return errorResponse(400, 'Invalid server or Studio record ID.', 'INVALID_PUBLICATION_ID');
+  }
+  const auth = await resolveAuthenticatedSession(request, env);
+  if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+  const access = await authorizeGuildLive(auth, env, guildId, fetcher);
+  if (!access.ok) return access.response;
+  if (access.guild.id !== guildId) return errorResponse(403, 'Server access could not be verified.', 'GUILD_ACCESS_DENIED');
+
+  const row = await env.DB.prepare(
+    `SELECT id, guild_id AS guildId, status, is_test AS isTest, channel_id AS channelId,
+            channel_name AS channelName, thread_id AS threadId, thread_name AS threadName,
+            discord_message_id AS discordMessageId, created_at AS createdAt, error_code AS errorCode
+       FROM embed_publications WHERE id = ? AND guild_id = ?
+       AND template_id NOT GLOB 'alert_tpl_*' AND actor_user_id <> 'system_social' LIMIT 1`,
+  ).bind(publicationId, guildId).first<Omit<StudioReceiptRecord, 'isTest'> & { isTest: number }>();
+  if (!row) return errorResponse(404, 'Studio record not found in this server.', 'PUBLICATION_NOT_FOUND');
+  return jsonResponse({ record: { ...row, isTest: row.isTest === 1 } });
+}
+
 export async function handleEditEmbedPublication(
   request: Request,
   env: Env,
@@ -935,6 +962,10 @@ export async function handleReconcileEmbedPublication(
   });
 }
 
+function inactiveScheduleDelivery() {
+  return errorResponse(409, 'Scheduled delivery is off. Use Embed Studio to send the message now.', 'STUDIO_SCHEDULE_DELIVERY_INACTIVE');
+}
+
 export async function handleManageScheduledPublication(
   request: Request,
   env: Env,
@@ -972,6 +1003,7 @@ export async function handleManageScheduledPublication(
   if (request.method === 'PATCH' && jobId) {
     const nextStatus = body.status === 'paused' ? 'paused' : body.status === 'scheduled' ? 'scheduled' : null;
     if (!nextStatus) return errorResponse(400, 'Invalid schedule status.', 'INVALID_STATUS');
+    if (nextStatus === 'scheduled' && !isStudioScheduleDeliveryEnabled(env)) return inactiveScheduleDelivery();
     await env.DB.prepare(
       `UPDATE scheduled_publications SET status = ?, updated_at = ? WHERE guild_id = ? AND id = ?`,
     )
@@ -983,6 +1015,7 @@ export async function handleManageScheduledPublication(
   const templateId = typeof body.templateId === 'string' ? body.templateId : '';
   const channelId = typeof body.channelId === 'string' ? body.channelId : '';
   const channelName = typeof body.channelName === 'string' ? body.channelName.slice(0, 64) : channelId;
+  if (!isStudioScheduleDeliveryEnabled(env)) return inactiveScheduleDelivery();
   const nextRunRaw = typeof body.nextRunAt === 'string' ? body.nextRunAt : '';
   const recurrence = body.recurrence === 'daily' || body.recurrence === 'weekly' ? body.recurrence : 'once';
   const senderMode = VALID_SENDER_MODES.has(body.senderMode as PublishSenderMode)

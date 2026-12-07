@@ -1,3 +1,5 @@
+import { handleDeliveryDiagnostics } from './routes/delivery-diagnostics';
+import { scheduledTasksCron } from './lib/studio-schedule-delivery';
 import { handleCreatorTeams } from './routes/creator-teams';
 import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
 import { handleDiscordDestinations } from './routes/discord-destinations';
@@ -43,6 +45,7 @@ import {
   handleDeleteEmbedPublication,
   handleDuplicateEmbedTemplate,
   handleEditEmbedPublication,
+  handleGetEmbedPublication,
   handleExportEmbedTemplate,
   handleGetEmbedsWorkspace,
   handleManageScheduledPublication,
@@ -99,7 +102,7 @@ import type { Env } from './types';
 
 export const communityAnnouncementCron = '* * * * *';
 export const communityMaintenanceCron = '17 * * * *';
-export const scheduledTasksCron = '*/5 * * * *';
+export { scheduledTasksCron };
 
 export interface WorkerHandlerDeps {
   fetcher?: FetchLike;
@@ -127,7 +130,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         await runCommunityMaintenance(env, deps.nowMs);
         return;
       }
-      await runScheduledTasks(env, fetcher);
+      if (event.cron === scheduledTasksCron) await runScheduledTasks(env, fetcher);
     },
 
     async fetch(
@@ -402,6 +405,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       }
 
       const embedPubEditDeleteMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/embeds\/publications\/([^/]+)$/);
+      if (embedPubEditDeleteMatch && request.method === 'GET') {
+        // Studio IDs are URL-safe ASCII; validate the raw segment before any reads.
+        return handleGetEmbedPublication(request, env, embedPubEditDeleteMatch[1], embedPubEditDeleteMatch[2], fetcher);
+      }
       if (embedPubEditDeleteMatch && request.method === 'PATCH') {
         return handleEditEmbedPublication(request, env, embedPubEditDeleteMatch[1], decodeURIComponent(embedPubEditDeleteMatch[2]), fetcher);
       }
@@ -471,6 +478,9 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       }
 
       // --- Social Alerts ---
+      const deliveryDiagnosticsMatch = /^\/api\/guilds\/([^/]+)\/delivery-diagnostics$/.exec(pathname);
+      if (deliveryDiagnosticsMatch) return handleDeliveryDiagnostics(request, env, deliveryDiagnosticsMatch[1], fetcher);
+
       const socialWorkspaceMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social$/);
       if (socialWorkspaceMatch && request.method === 'GET') {
         return handleGetSocialWorkspace(request, env, socialWorkspaceMatch[1], fetcher);

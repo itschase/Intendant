@@ -30,3 +30,26 @@ it('filters channel names locally and does not select inaccessible results', asy
   expect(change).toHaveBeenCalledWith('3');
   expect(screen.queryByRole('combobox', { name: 'Search channels' })).not.toBeInTheDocument();
 });
+
+it('finds a channel by its pasted message link or by name and category', async () => {
+  const change = vi.fn();
+  render(<DiscordChannelPicker label="Destination" value="" onChange={change} choices={[
+    { id: '100000000000000001', name: 'updates', detail: 'Staff', disabled: true },
+    { id: '100000000000000002', name: 'updates', detail: 'Creators' },
+  ]} />);
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Destination' }), { key: 'Enter' });
+  const search = await screen.findByRole('combobox', { name: 'Search channels' });
+  fireEvent.change(search, { target: { value: '<#100000000000000001>' } });
+  expect(screen.getByRole('option')).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.change(search, { target: { value: 'https://discord.com/channels/100000000000000003/100000000000000004' } });
+  expect(screen.getByRole('status')).toHaveTextContent('No matching channels');
+  fireEvent.change(search, { target: { value: 'creators #updates' } });
+  expect(screen.getByRole('option', { name: /Creators/ })).toBeVisible();
+  fireEvent.change(search, { target: { value: 'https://discord.com/channels/100000000000000003/100000000000000002/100000000000000005' } });
+  expect(screen.getByRole('option', { name: /Creators/ })).toBeVisible();
+  expect(change).not.toHaveBeenCalled();
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(change).toHaveBeenCalledExactlyOnceWith('100000000000000002');
+});

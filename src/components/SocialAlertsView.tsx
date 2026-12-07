@@ -1,5 +1,7 @@
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import { alertProviderForProfile, clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
+import { buildDashboardPath } from '@/lib/routing';
 import { AdapterError } from '@/lib/data-adapter';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -127,6 +129,29 @@ interface SocialAlertsViewProps {
   onCheckRuleNow: (ruleId: string) => Promise<{ ok: boolean; message: string } | null>;
 }
 
+function inferAlertSource(raw: string):
+  { kind: 'alert'; provider: SocialProviderId; url: string } | { kind: 'hub-only'; label: string } | { kind: 'post-link' } | null {
+  const input = raw.trim();
+  if (!input || /\s/u.test(input)) return null;
+  try {
+    const url = new URL(/^[a-z]+:\/\//i.test(input) ? input : 'https://' + input);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+    const host = url.hostname.replace(/^www\./, '');
+    if (host === 'instagram.com' || host === 'tiktok.com') return { kind: 'hub-only', label: host === 'instagram.com' ? 'Instagram' : 'TikTok' };
+    const provider = new Map<string, SocialProviderId>([
+      ['twitch.tv', 'twitch'], ['youtube.com', 'youtube'], ['m.youtube.com', 'youtube'],
+      ['kick.com', 'kick'], ['github.com', 'github'], ['bsky.app', 'bluesky'],
+    ]).get(host);
+    if (host === 'youtu.be' || host === 'clips.twitch.tv' ||
+        (provider === 'youtube' && /^\/(?:watch|shorts|live)(?:\/|$)/.test(url.pathname)) ||
+        (provider === 'twitch' && /^\/(?:videos|clips)(?:\/|$)/.test(url.pathname))) return { kind: 'post-link' };
+    if (!provider) return null;
+    // Do not rewrite paths; the server still validates and resolves the source.
+    url.hash = '';
+    return { kind: 'alert', provider, url: url.toString() };
+  } catch { return null; }
+}
+
 export function SocialAlertsView(props: SocialAlertsViewProps) {
   const { workspace, loading, error, onRefresh } = props;
 
@@ -192,11 +217,13 @@ function SocialAlertsBody({
   onSendUpload,
   onCheckRuleNow,
 }: SocialAlertsViewProps & { workspace: SocialWorkspaceResponse }) {
-  const [createOpen, setCreateOpen] = useState(false);
+  const [sourceDraft] = useState(() => readCreatorSourceDraft(workspace.guild.id, 'social'));
+  const [createOpen, setCreateOpen] = useState(Boolean(sourceDraft));
+  useEffect(() => { clearCreatorSourceDraft(workspace.guild.id, 'social', sourceDraft); }, [workspace.guild.id, sourceDraft]);
   const [guide, setGuide] = useState<SocialProviderId | null>(null);
   const [uploadsRule, setUploadsRule] = useState<SocialAlertRuleRecord | null>(null);
   const providers = [...workspace.capabilities].sort((a, b) => Number(b.ready) - Number(a.ready));
-  const initialProvider = providers.find((item) => item.ready)?.provider ?? ('youtube' as const);
+  const initialProvider = (sourceDraft && alertProviderForProfile(sourceDraft.url)) ?? providers.find((item) => item.ready)?.provider ?? ('youtube' as const);
   const [confirmDeleteRule, setConfirmDeleteRule] = useState<SocialAlertRuleRecord | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
@@ -207,9 +234,9 @@ function SocialAlertsBody({
   const primaryChannels = workspace.availableChannels.filter((c) => !c.isThread);
 
   const [provider, setProvider] = useState<SocialProviderId>(initialProvider);
-  const [sourceInput, setSourceInput] = useState('');
+  const [sourceInput, setSourceInput] = useState(sourceDraft?.url ?? '');
   const [ruleName, setRuleName] = useState('');
-  const [channelId, setChannelId] = useState(primaryChannels[0]?.id ?? '');
+  const [channelId, setChannelId] = useState('');
   const [message, setMessage] = useState<SocialAlertMessage>(() => socialMessagePreset(initialProvider));
   const [webhookId, setWebhookId] = useState('bot');
   const [senderProfileId, setSenderProfileId] = useState('none');
@@ -222,6 +249,7 @@ function SocialAlertsBody({
   const [wizardError, setWizardError] = useState<string | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
 
+  const inferredSource = inferAlertSource(sourceInput);
   const selectedCapability = workspace.capabilities.find((c) => c.provider === provider);
   const wizardWebhooks = workspace.webhooks.filter((hook) => hook.status === 'active' && hook.channelId === channelId);
   const wizardWebhook = wizardWebhooks.find((hook) => hook.id === webhookId);
@@ -231,6 +259,13 @@ function SocialAlertsBody({
     ? workspace.rules.filter((r) => r.provider === providerFilter)
     : workspace.rules;
 
+  function chooseProvider(next: SocialProviderId) {
+    if (next === provider) return;
+    if (JSON.stringify(message) === JSON.stringify(socialMessagePreset(provider))) setMessage(socialMessagePreset(next));
+    setProvider(next);
+    setSourceError(null);
+  }
+
   const handleCreateSubmit = async () => {
     setWizardError(null);
     setSourceError(null);
@@ -239,7 +274,11 @@ function SocialAlertsBody({
       document.getElementById('rule-source')?.focus();
       return;
     }
-    if (!channelId) {
+    if ((inferredSource?.kind === 'hub-only' || inferredSource?.kind === 'post-link') || !selectedCapability?.ready) {
+      setSourceError('This source is not available for automatic alerts.');
+      return;
+    }
+    if (!primaryChannels.some(channel => channel.id === channelId)) {
       setWizardError('Select a Discord destination channel.');
       return;
     }
@@ -252,7 +291,7 @@ function SocialAlertsBody({
       const ch = workspace.availableChannels.find((c) => c.id === channelId);
       const created = await onCreateRule({
         provider,
-        sourceInput: sourceInput.trim(),
+        sourceInput: inferredSource?.kind === 'alert' ? inferredSource.url : sourceInput.trim(),
         name: ruleName.trim() || undefined,
         channelId,
         channelName: ch?.name,
@@ -273,6 +312,8 @@ function SocialAlertsBody({
       setCreateOpen(false);
       setSourceInput('');
       setRuleName('');
+      setChannelId('');
+      setWebhookId('bot');
       if (created) onSelectRule(created.id);
     } catch (err) {
       const error = err instanceof Error ? err.message : 'Could not create alert.';
@@ -295,7 +336,7 @@ function SocialAlertsBody({
           <p className="text-sm font-normal leading-relaxed text-muted-foreground">
             {isFixture
               ? `Creator & feed alerts for ${workspace.guild.name}, isolated per server (simulated).`
-              : `Follow creators and feeds, then design and send automatic Discord alerts in ${workspace.guild.name}.`}
+              : `Send a separate Discord message when a creator posts or goes live in ${workspace.guild.name}.`}
           </p>
         </div>
 
@@ -490,11 +531,12 @@ function SocialAlertsBody({
         onLoadMessage={onLoadDeliveryMessage} onSaveMessage={onSaveDeliveryMessage} onRefreshMessage={onRefreshDeliveryMessage} />
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Provider readiness</CardTitle>
-          <CardDescription>Setup status and instructions for each provider.</CardDescription>
-        </CardHeader>
-        <CardContent>
+        <details className="group">
+          <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-1 px-5 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <span className="text-sm font-medium">Provider readiness</span>
+            <span className="text-sm text-muted-foreground">{providers.filter(cap => cap.ready).length} of {providers.length} ready</span>
+          </summary>
+          <CardContent className="pt-2">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {providers.map((cap) => (
               <div key={cap.provider} className="min-w-0 space-y-2 rounded-md border border-border p-3">
@@ -507,7 +549,8 @@ function SocialAlertsBody({
               </div>
             ))}
           </div>
-        </CardContent>
+          </CardContent>
+        </details>
       </Card>
 
       {guide ? <ProviderHelp provider={guide} cap={providers.find((cap) => cap.provider === guide)} onClose={() => setGuide(null)} /> : null}
@@ -521,7 +564,8 @@ function SocialAlertsBody({
           <DialogHeader>
             <DialogTitle>Create social alert</DialogTitle>
             <DialogDescription>
-              Follow a creator or feed and publish matching updates to {workspace.guild.name}.
+              Sends new notifications to {workspace.guild.name}. To keep one message updated instead, open{' '}
+              <a className="underline" href={buildDashboardPath({ guildId: workspace.guild.id, tab: 'creator-hub' })}>Creator Hub</a>.
             </DialogDescription>
           </DialogHeader>
 
@@ -532,50 +576,49 @@ function SocialAlertsBody({
               </p>
             ) : null}
 
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="min-w-0 space-y-1">
-                <Label htmlFor="rule-provider">Provider</Label>
-                <Select
-                  value={provider}
-                  onValueChange={(v) => {
-                    const next = v as SocialProviderId;
-                    setProvider(next);
-                    setMessage(socialMessagePreset(next));
-                    setSourceError(null);
-                  }}
-                >
-                  <SelectTrigger className="w-full" id="rule-provider">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {providers.map((c) => (
-                      <SelectItem key={c.provider} value={c.provider} disabled={c.provider === 'kick' && !c.ready}>
-                        {c.label} {!c.ready ? '(setup required)' : ''}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+            <fieldset className="space-y-3 rounded-md border border-border p-3">
+              <legend className="px-1 text-sm font-medium">1. Source</legend>
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+                <div className="min-w-0 space-y-1">
+                  <Label htmlFor="rule-source">Profile or feed URL</Label>
+                  <Input id="rule-source" placeholder="https://twitch.tv/creator" value={sourceInput} maxLength={500}
+                    aria-invalid={Boolean(sourceError || inferredSource?.kind === 'hub-only' || inferredSource?.kind === 'post-link')}
+                    aria-describedby={sourceError ? 'rule-source-error' : 'rule-source-help'}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setSourceInput(value);
+                      setSourceError(null);
+                      const detected = inferAlertSource(value);
+                      if (detected?.kind === 'alert') chooseProvider(detected.provider);
+                    }} />
+                  {sourceError ? <p id="rule-source-error" role="alert" className="text-sm text-destructive">{sourceError}</p>
+                    : <p id="rule-source-help" className="text-xs text-muted-foreground">Paste a link to detect the provider. A handle also works when you choose its provider.</p>}
+                </div>
+                <div className="min-w-0 space-y-1">
+                  <Label htmlFor="rule-provider">Provider</Label>
+                  <Select value={provider} disabled={inferredSource?.kind === 'alert'} onValueChange={(value) => chooseProvider(value as SocialProviderId)}>
+                    <SelectTrigger className="w-full" id="rule-provider"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {providers.map((item) => <SelectItem key={item.provider} value={item.provider}>
+                        {item.label}{!item.ready ? ' (unavailable)' : ''}
+                      </SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
-              <div className="min-w-0 space-y-1">
-                <Label htmlFor="rule-source">{provider === 'youtube' ? 'YouTube channel link or @handle' : 'Creator handle / ID / URL'}</Label>
-                <Input
-                  id="rule-source"
-                  placeholder={selectedCapability?.sampleHandlePlaceholder}
-                  value={sourceInput}
-                  aria-invalid={Boolean(sourceError)}
-                  aria-describedby={sourceError ? 'rule-source-error' : provider === 'youtube' ? 'rule-source-help' : undefined}
-                  onChange={(e) => { setSourceInput(e.target.value); setSourceError(null); }}
-                />
-                {sourceError ? <p id="rule-source-error" role="alert" className="text-sm text-destructive">{sourceError}</p>
-                  : provider === 'youtube' ? <p id="rule-source-help" className="text-xs text-muted-foreground">Intendant finds the channel ID for you.</p> : null}
-              </div>
-            </div>
+              {inferredSource?.kind === 'hub-only' ? <p role="status" className="text-sm text-muted-foreground">
+                {inferredSource.label} does not support automatic alerts here. Add its profile in{' '}
+                <a className="underline" href={buildDashboardPath({ guildId: workspace.guild.id, tab: 'creator-hub' })}>Creator Hub</a> instead.
+              </p> : inferredSource?.kind === 'post-link' ? <p role="status" className="text-sm text-muted-foreground">
+                Paste the creator's channel URL, not an individual video or clip.
+              </p> : selectedCapability && !selectedCapability.ready ? <div className="flex flex-wrap items-center gap-2">
+                <p role="status" className="text-sm text-muted-foreground">{selectedCapability.label} alerts are not ready on this server.</p>
+                <Button variant="outline" size="sm" onClick={() => setGuide(selectedCapability.provider)}>View setup</Button>
+              </div> : null}
+            </fieldset>
 
-            {selectedCapability ? (
-              <p className="break-words text-xs text-muted-foreground">{selectedCapability.setupNote}</p>
-            ) : null}
-
-            <div className="grid gap-3 sm:grid-cols-2">
+            <fieldset className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2">
+              <legend className="px-1 text-sm font-medium">2. Destination</legend>
               <div className="min-w-0 space-y-1">
                 <Label htmlFor="rule-name">Alert label (optional)</Label>
                 <Input
@@ -587,7 +630,7 @@ function SocialAlertsBody({
               </div>
               <DiscordChannelPicker id="rule-channel" label="Discord destination channel" value={channelId} choices={primaryChannels}
                 onChange={(next) => { setChannelId(next); setWebhookId('bot'); }} />
-            </div>
+            </fieldset>
 
             <fieldset className="space-y-3 rounded-md border border-border p-3">
               <legend className="px-1 text-sm font-medium">Discord sender</legend>
@@ -677,7 +720,7 @@ function SocialAlertsBody({
             <Button variant="outline" onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={mutating} onClick={() => void handleCreateSubmit()}>
+            <Button disabled={mutating || (inferredSource?.kind === 'hub-only' || inferredSource?.kind === 'post-link') || !selectedCapability?.ready} onClick={() => void handleCreateSubmit()}>
               {mutating && provider === 'youtube' ? 'Finding channel…' : 'Save alert'}
             </Button>
           </DialogFooter>

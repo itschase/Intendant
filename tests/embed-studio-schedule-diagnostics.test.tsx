@@ -15,9 +15,10 @@ const nextRunAt='2026-12-07T07:00:00Z';
 beforeAll(()=>{Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:()=>undefined});});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();});
 
-async function open(isFixture=false, saveOverride?:()=>Promise<{ok:boolean;error?:string}>) {
+async function open(isFixture=false, saveOverride?:()=>Promise<{ok:boolean;error?:string}>, delivery: EmbedsWorkspaceResponse['scheduleDelivery'] = 'active') {
   const adapter=new FixturePreviewAdapter('dual_operator','normal');
   const workspace=await adapter.getEmbedsWorkspace(guildId);
+  workspace.scheduleDelivery = delivery;
   const original=workspace.templates.find(item=>item.revisions.length>0)!;
   const revision={...original.revisions[0],id:'old-revision',version:1};
   const latest={...revision,id:'latest-revision',version:2};
@@ -93,6 +94,18 @@ it('distinguishes recurring schedule state from the last attempt and labels the 
   expect(paused.queryByText(/Next planned run/)).not.toBeInTheDocument();
   expect(paused.getByRole('button',{name:/Resume schedule/})).toBeEnabled();
   for(const call of [schedule,toggle,remove,fetcher]) expect(call).not.toHaveBeenCalled();
+});
+
+it('shows inactive saved schedules without offering new scheduling or resume',async()=>{
+  const {pane,row,schedule,toggle}=await open(false, undefined, 'inactive');
+  expect(pane.getByText(/Scheduled delivery is off/)).toBeInTheDocument();
+  expect(pane.queryByRole('button',{name:'Review schedule'})).not.toBeInTheDocument();
+  expect(row('announcements').getByText('Inactive')).toBeInTheDocument();
+  expect(row('announcements').getByText(/Saved run time/)).toBeInTheDocument();
+  expect(row('announcements').getByRole('button',{name:/Pause schedule/})).toBeEnabled();
+  expect(row('paused').queryByRole('button',{name:/Resume schedule/})).not.toBeInTheDocument();
+  expect(schedule).not.toHaveBeenCalled();
+  expect(toggle).not.toHaveBeenCalled();
 });
 
 it('does not offer a next run or toggle for terminal jobs and only links actual loaded evidence',async()=>{

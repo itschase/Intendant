@@ -1,3 +1,6 @@
+import { clearCreatorBundle, readCreatorBundle } from '@/lib/creator-bundle-handoff';
+import { clearCampaignBundle, readCampaignBundle } from '@/lib/campaign-briefs';
+import { readFixtureContentBundles, writeFixtureContentBundles } from '@/lib/content-bundles-fixture';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useState } from 'react';
 import {
@@ -13,7 +16,7 @@ import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Textarea } from './ui/textarea';
 
-type Props = { guildId: string; csrfToken: string | null; isFixture: boolean };
+type Props = { guildId: string; accountId?: string; csrfToken: string | null; isFixture: boolean };
 type Edit = ContentBundleDraft & Partial<Pick<ContentBundle, 'id' | 'version'>>;
 const blankLink = () => ({ id: crypto.randomUUID(), platform: 'youtube' as const, label: '', url: '' });
 const blankBundle = (): Edit => {
@@ -27,13 +30,16 @@ type Destination = Pick<DestinationChannelOption, 'id' | 'name'>;
 type DeliveryResult = { ok?: boolean; error?: string; publication?: Pick<EmbedPublicationRecord, 'status' | 'discordMessageUrl'> };
 
 export function ContentBundlesView(props: Props) {
-  return <ContentBundlesWorkspace key={props.guildId} {...props} />;
+  return <ContentBundlesWorkspace key={props.guildId + ':' + (props.accountId ?? '') + ':' + props.isFixture} {...props} />;
 }
 
-function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
+function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: Props) {
+  const campaignScope = { guildId, accountId, isFixture };
+  const [incomingCampaign, setIncomingCampaign] = useState(() => readCampaignBundle(campaignScope));
   const endpoint = '/api/guilds/' + encodeURIComponent(guildId) + '/content-bundles';
-  const [bundles, setBundles] = useState<ContentBundle[]>([]);
+  const [bundles, setBundles] = useState<ContentBundle[]>(() => isFixture ? readFixtureContentBundles(guildId) : []);
   const [edit, setEdit] = useState<Edit>(blankBundle);
+  const [incomingPost, setIncomingPost] = useState(() => readCreatorBundle(guildId, isFixture));
   const [loadError, setLoadError] = useState(false);
   const [reload, setReload] = useState(0);
   const [ready, setReady] = useState(isFixture);
@@ -86,6 +92,33 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
     setStatus('');
   }
 
+  const hasDraft = !!(edit.id || edit.title || edit.description || edit.links.some(link => link.url || link.label));
+  function dismissCampaign() {
+    clearCampaignBundle(campaignScope);
+    setIncomingCampaign(null);
+  }
+  function acceptCampaign() {
+    if (!incomingCampaign || hasDraft || busy || !ready || attempt?.uncertain) return;
+    const pending = readCampaignBundle(campaignScope);
+    if (!pending || JSON.stringify(pending) !== JSON.stringify(incomingCampaign)) {
+      setIncomingCampaign(pending);
+      setError('The pending campaign draft changed. Review it before using it.');
+      return;
+    }
+    start(pending);
+    dismissCampaign();
+    setStatus('Campaign copied into a new bundle. Review and save it before sending.');
+  }
+
+  function acceptCreatorPost() {
+    if (!incomingPost || edit.title || edit.description || edit.links.some(link => link.url || link.label)) return;
+    const link = incomingPost.link;
+    start({ title: incomingPost.title, description: '', primaryId: link.id, links: [link, blankLink()] });
+    clearCreatorBundle(guildId, isFixture);
+    setIncomingPost(null);
+    setStatus('Post added as the primary link. Add another platform, then save.');
+  }
+
   async function save() {
     if (busy || !ready) return;
     setError('');
@@ -111,7 +144,9 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
         if (!response.ok || !data.bundle) throw new Error(data.error ?? 'Could not save the bundle.');
         bundle = data.bundle;
       }
-      setBundles((current) => [bundle, ...current.filter((item) => item.id !== bundle.id)]);
+      const next = [bundle, ...bundles.filter(item => item.id !== bundle.id)];
+      if (isFixture) writeFixtureContentBundles(guildId, next);
+      setBundles(next);
       setEdit(bundle);
       setStatus('Bundle saved.');
     } catch (error) {
@@ -135,7 +170,9 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
           throw new Error(data.error ?? 'Could not delete the bundle.');
         }
       }
-      setBundles((current) => current.filter((item) => item.id !== remove.id));
+      const next = bundles.filter(item => item.id !== remove.id);
+      if (isFixture) writeFixtureContentBundles(guildId, next);
+      setBundles(next);
       if (remove.id === edit.id) start(blankBundle());
       setRemove(null);
       setStatus('Bundle deleted.');
@@ -196,6 +233,24 @@ function ContentBundlesWorkspace({ guildId, csrfToken, isFixture }: Props) {
   };
 
   return <section className="space-y-5">
+    {incomingCampaign && <aside className="space-y-2 rounded-lg border bg-card p-4" aria-label="Incoming campaign brief">
+      <h2 className="font-semibold">Start a bundle from this campaign</h2>
+      <p className="break-words text-sm">{incomingCampaign.title} · {incomingCampaign.links.length} links</p>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={acceptCampaign} disabled={hasDraft || busy || !ready || !!attempt?.uncertain}>Use campaign draft</Button>
+        <Button variant="ghost" onClick={dismissCampaign}>Dismiss campaign</Button>
+      </div>
+      {hasDraft && <p className="text-xs text-muted-foreground">Start a blank bundle to use this campaign without replacing your current edits.</p>}
+    </aside>}
+    {incomingPost && <aside className="space-y-2 rounded-lg border bg-card p-4" aria-label="Incoming creator post">
+      <h2 className="font-semibold">Start a bundle from this post</h2>
+      <p className="text-sm">{incomingPost.title}</p>
+      <div className="flex gap-2">
+        <Button onClick={acceptCreatorPost} disabled={!!(edit.title || edit.description || edit.links.some(link => link.url || link.label))}>Use as primary link</Button>
+        <Button variant="ghost" onClick={() => { clearCreatorBundle(guildId, isFixture); setIncomingPost(null); }}>Dismiss</Button>
+      </div>
+      {(edit.title || edit.description || edit.links.some(link => link.url || link.label)) && <p className="text-xs text-muted-foreground">Start a blank bundle to use this post without replacing your current edits.</p>}
+    </aside>}
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h1 className="text-xl font-semibold">Content bundles</h1>
       <Button variant="outline" disabled={busy || !ready || !!attempt?.uncertain} onClick={() => start(blankBundle())}>New bundle</Button>

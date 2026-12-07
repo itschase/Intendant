@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useState, type ComponentProps, type ReactNode } from 'react';
 import {
   IconAlertCircle as AlertCircle,
   IconAlertTriangle as AlertTriangle,
@@ -20,7 +20,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
-function previewInline(text: string) {
+function previewInlineFormatting(text: string) {
   const markup = /(`[^`\n]+`|\*\*[^*\n]+\*\*|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_)/g;
   return text.split(markup).map((part, i) => {
     if (i % 2 === 0) return part;
@@ -29,6 +29,37 @@ function previewInline(text: string) {
     if (part.startsWith('~~')) return <s key={i}>{part.slice(2, -2)}</s>;
     return <em key={i}>{part.slice(1, -1)}</em>;
   });
+}
+
+function previewUrl(raw: string): string | undefined {
+  try {
+    const url = new URL(raw);
+    if ((url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password) return url.href;
+  } catch { /* Keep invalid or incomplete markup as plain text. */ }
+}
+
+const inlineLink = /\[((?:\\.|[^\]\\\n])+)\]\((?:<([^<>\s]+)>|([^()\s]+))\)/g;
+const unescapeLinkTitle = (title: string) => title.replace(/\\([\\[\]*_~`|<>])/g, '$1');
+
+function previewInline(text: string) {
+  const output: ReactNode[] = [];
+  let cursor = 0;
+  for (const match of text.matchAll(inlineLink)) {
+    const index = match.index;
+    const href = previewUrl(match[2] || match[3]);
+    if (!href) continue;
+    const label = unescapeLinkTitle(match[1]);
+    output.push(<Fragment key={'text-' + cursor}>{previewInlineFormatting(text.slice(cursor, index))}</Fragment>);
+    output.push(<a key={'link-' + index} href={href} target="_blank" rel="noreferrer" className="break-words text-sky-300 underline underline-offset-2">{label}</a>);
+    cursor = index + match[0].length;
+  }
+  output.push(<Fragment key={'text-' + cursor}>{previewInlineFormatting(text.slice(cursor))}</Fragment>);
+  return output;
+}
+
+function PreviewImage({ className, ...props }: ComponentProps<'img'>) {
+  const [failed, setFailed] = useState(false);
+  return failed ? null : <img {...props} className={className + ' text-transparent'} onError={() => setFailed(true)} />;
 }
 
 function DiscordPreviewText({ text }: { text: string }) {
@@ -97,7 +128,7 @@ function V2BlockPreview({
   if (block.type === 'text_display') {
     return (
       <div className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
-        {socialComposer ? <DiscordPreviewText text={block.content} /> : block.content}
+        <DiscordPreviewText text={block.content} />
       </div>
     );
   }
@@ -111,8 +142,9 @@ function V2BlockPreview({
     );
   }
   if (block.type === 'media_gallery') {
+    const wide = block.items.length === 1 && (socialComposer || /^hub(?:-\d+)?-cover$/.test(block.id));
     return (
-      <div className={block.items.length === 1 && socialComposer ? "grid gap-2" : "grid gap-2 sm:grid-cols-2"}>
+      <div className={wide ? "grid gap-2" : "grid gap-2 sm:grid-cols-2"}>
         {block.items.map((item) => {
           const src = resolveDisplayUrl(item.url, mediaAssets);
           return (
@@ -121,15 +153,13 @@ function V2BlockPreview({
               className="overflow-hidden rounded border border-zinc-700 bg-zinc-950"
             >
               {src ? (
-                <img
+                <PreviewImage
+                  key={src}
                   src={src}
-                  alt={item.description || (item.id === 'social-video-cover-image' ? '' : 'Gallery media')}
-                  className={socialComposer ? "aspect-video w-full object-contain" : "h-32 w-full object-cover"}
+                  alt={item.description || ''}
+                  className={socialComposer ? "aspect-video w-full object-contain" : wide ? "aspect-[3/1] w-full object-cover" : "h-32 w-full object-cover"}
                   referrerPolicy="no-referrer"
                 />
-              ) : null}
-              {item.description && !socialComposer ? (
-                <p className="px-2 py-1 text-xs text-zinc-400">{item.description}</p>
               ) : null}
             </div>
           );
@@ -142,23 +172,23 @@ function V2BlockPreview({
       block.accessory?.type === 'thumbnail'
         ? resolveDisplayUrl(block.accessory.url, mediaAssets)
         : undefined;
+    const links = /^hub-\d+-post-\d+$/.test(block.id) ? [...block.texts.join('\n').matchAll(inlineLink)] : [];
+    const thumbnailHref = links.length === 1 ? previewUrl(links[0][2] || links[0][3]) : undefined;
+    const thumbnail = block.accessory?.type === 'thumbnail' && thumbSrc ? (
+      <PreviewImage key={thumbSrc} src={thumbSrc} alt={block.accessory.description || ''}
+        className="size-16 shrink-0 rounded border border-zinc-700 object-cover" referrerPolicy="no-referrer" />
+    ) : null;
     return (
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           {block.texts.map((t, i) => (
-            <p key={i} className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
-              {t}
-            </p>
+            <DiscordPreviewText key={i} text={t} />
           ))}
         </div>
-        {block.accessory?.type === 'thumbnail' && thumbSrc ? (
-          <img
-            src={thumbSrc}
-            alt={block.accessory.description || 'Section thumbnail'}
-            className="size-16 shrink-0 rounded border border-zinc-700 object-cover"
-            referrerPolicy="no-referrer"
-          />
-        ) : null}
+        {thumbnailHref && thumbnail ? (
+          <a href={thumbnailHref} aria-label={unescapeLinkTitle(links[0][1])} tabIndex={-1}
+            target="_blank" rel="noreferrer" className="shrink-0">{thumbnail}</a>
+        ) : thumbnail}
         {block.accessory?.type === 'link_button' ? (
           <span className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-600 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100">
             <span>{block.accessory.label}</span>
@@ -319,9 +349,10 @@ export function EmbedPreview({
       >
         <div className="flex items-start gap-3">
           {resolvedAvatar ? (
-            <img
+            <PreviewImage
+              key={resolvedAvatar}
               src={resolvedAvatar}
-              alt={senderName}
+              alt=""
               className="size-10 shrink-0 rounded-full border border-zinc-700 object-cover"
               referrerPolicy="no-referrer"
             />
@@ -376,7 +407,8 @@ export function EmbedPreview({
                           {embed.authorName ? (
                             <div className="flex items-center gap-2 text-xs font-medium text-zinc-200">
                               {authorIcon ? (
-                                <img
+                                <PreviewImage
+                                  key={authorIcon}
                                   src={authorIcon}
                                   alt=""
                                   className="size-4 rounded-full object-cover"
@@ -419,9 +451,10 @@ export function EmbedPreview({
                         </div>
 
                         {thumb ? (
-                          <img
+                          <PreviewImage
+                            key={thumb}
                             src={thumb}
-                            alt="Embed thumbnail"
+                            alt=""
                             className="size-16 shrink-0 rounded border border-zinc-700 object-cover"
                             referrerPolicy="no-referrer"
                           />
@@ -429,9 +462,10 @@ export function EmbedPreview({
                       </div>
 
                       {img ? (
-                        <img
+                        <PreviewImage
+                          key={img}
                           src={img}
-                          alt="Embed main artwork"
+                          alt=""
                           className="max-h-64 w-full rounded border border-zinc-700 object-cover"
                           referrerPolicy="no-referrer"
                         />
@@ -440,7 +474,8 @@ export function EmbedPreview({
                       {embed.footerText || ts ? (
                         <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-zinc-400">
                           {footerIcon ? (
-                            <img
+                            <PreviewImage
+                              key={footerIcon}
                               src={footerIcon}
                               alt=""
                               className="size-4 rounded-full object-cover"

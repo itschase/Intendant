@@ -30,6 +30,9 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'member-perks',
   'multi-server-publish',
   'creator-teams',
+  'creator-sources',
+  'campaign-briefs',
+  'fan-subscriptions',
 ] as const;
 
 export type IssueStatusFilter = 'all' | IssueLifecycleStatus;

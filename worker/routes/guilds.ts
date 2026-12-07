@@ -163,9 +163,9 @@ export async function authorizeGuildLive(
   env: Env,
   guildId: string,
   fetcher: FetchLike,
-  options?: { recoverWhenGuildListUnavailable?: boolean },
+  options?: { recoverWhenGuildListUnavailable?: boolean; includeLiveGuilds?: boolean },
 ): Promise<
-  | { ok: true; guild: DiscordPartialGuild; reason: UserAuthorityReason }
+  | { ok: true; guild: DiscordPartialGuild; reason: UserAuthorityReason; liveGuilds?: readonly DiscordPartialGuild[] }
   | { ok: false; response: Response }
 > {
   let userGuilds: DiscordPartialGuild[];
@@ -227,7 +227,7 @@ export async function authorizeGuildLive(
     };
   }
 
-  return { ok: true, guild: matched, reason: authority.reason };
+  return { ok: true, guild: matched, reason: authority.reason, ...(options?.includeLiveGuilds ? { liveGuilds: userGuilds } : {}) };
 }
 
 export async function handleListGuilds(

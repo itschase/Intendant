@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CreatorHubView } from '../src/components/CreatorHubView';
 
@@ -85,4 +85,70 @@ it('starts with a URL and saves an automatic profile without manual post entry',
   render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
   expect(screen.getByRole('heading', { name: 'Daily updates on' })).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('pastes independent cover URLs and pairs a post thumbnail with its destination without visible alt text', async () => {
+  const fixtureGuild = '523456789012345678';
+  render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Hub cover image URL' }), { target: { value: 'https://cdn.example.com/hub.png' } });
+  const customize = screen.getByText('Customize YouTube');
+  fireEvent.click(customize);
+  fireEvent.change(screen.getByLabelText('Account cover image URL'), { target: { value: 'https://cdn.example.com/account.png' } });
+  fireEvent.change(screen.getByLabelText('Content heading'), { target: { value: 'Featured uploads' } });
+  fireEvent.change(screen.getAllByLabelText('Post thumbnail URL')[0], { target: { value: 'https://cdn.example.com/thumbnail.png' } });
+  fireEvent.click(screen.getByText('Open content cards'));
+  const card = within(screen.getByRole('region', { name: 'YouTube Featured uploads' })).getByRole('link', { name: 'Latest video' });
+  expect(card).toHaveAttribute('href', 'https://example.com/post/1');
+  expect(card.querySelector('img')).toHaveAttribute('alt', '');
+  expect(card.querySelector('img')).toHaveAttribute('src', 'https://cdn.example.com/thumbnail.png');
+  expect(document.querySelector('img[src="https://cdn.example.com/hub.png"]')).not.toBeNull();
+  expect(document.querySelector('img[src="https://cdn.example.com/account.png"]')).not.toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Fixture saved locally.')).toBeVisible();
+});
+
+it('pins real feed rows, orders them, and keeps a rotated-out post editable after refresh', async () => {
+  const pinned = { title: 'Launch video', description: '', url: 'https://www.youtube.com/watch?v=launch12345', buttonLabel: 'Watch', imageUrl: 'https://cdn.example.com/launch.webp' };
+  const second = { ...pinned, title: 'Teaser', url: 'https://www.youtube.com/watch?v=teaser12345' };
+  const third = { ...pinned, title: 'Trailer', url: 'https://www.youtube.com/watch?v=trailer1234' };
+  const hub = { title: 'Editorial fixture', sections: [{
+    mode: 'automatic', platform: 'YouTube', handle: '@creator', profileUrl: 'https://www.youtube.com/@creator',
+    accent: '#5865F2', subtitle: '', cards: [pinned, second, third],
+  }] };
+  let saved = hub;
+  const refresh = { enabled: true, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null, status: 'updated', publicationId: null };
+  const fetcher = vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') {
+      saved = JSON.parse(String(init.body)).hub;
+      return Response.json({ hub: saved, version: 2, refresh });
+    }
+    if (init?.method === 'POST') return Response.json({
+      hub: { ...saved, sections: [{ ...saved.sections[0], cards: [third] }] },
+      version: 3, refresh,
+    });
+    return Response.json({ hub, version: 1, refresh });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  fireEvent.click(await screen.findByText('Curate posts'));
+  fireEvent.click(screen.getByRole('button', { name: 'Pin Launch video' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Pin Teaser' }));
+  expect(screen.getByRole('button', { name: 'Pin Trailer' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Move pinned Teaser up' }));
+  fireEvent.change(screen.getByLabelText('Post 2 caption'), { target: { value: 'Watch before the premiere' } });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
+  expect(saved.sections[0]).toMatchObject({
+    pinnedCards: [second, pinned], cards: [pinned, second, third],
+    cardOverrides: [{ url: pinned.url, description: 'Watch before the premiere' }],
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh now' }));
+  await screen.findByText('Source check finished.');
+  expect(screen.getAllByText('Pinned · no longer in recent feed')).toHaveLength(2);
+  expect(screen.getByLabelText('Post 2 caption')).toHaveValue('Watch before the premiere');
+  fireEvent.click(screen.getByRole('button', { name: 'Unpin Launch video' }));
+  expect(screen.queryByRole('button', { name: 'Unpin Launch video' })).not.toBeInTheDocument();
+  expect(screen.getByText('Past post settings (1)')).toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(3);
 });

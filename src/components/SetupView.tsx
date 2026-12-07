@@ -10,6 +10,7 @@ import type {
   GuildDetail,
   InstallPermissionMode,
   PermissionCheckStatus,
+  NavTab,
 } from '../../shared/types';
 import { isSafeDiscordAuthorizeUrl } from '@/lib/discord-urls';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -41,6 +42,19 @@ interface SetupViewProps {
   onInviteOpened?: (mode: InstallPermissionMode, guildId: string) => void;
   onRoleSetupOpened: () => void;
 }
+
+const setupGoals = [
+  { key: 'announcements', title: 'Welcome and goodbye', tab: 'announcements', action: 'Open Announcements', ownerOnly: true,
+    next: 'Draft a message and choose its channel. Check delivery before relying on member events.' },
+  { key: 'creator', title: 'Creator Hub', tab: 'creator-hub', action: 'Open Creator Hub', ownerOnly: false,
+    next: 'Add creator profiles and preview the hub. Posting it needs a Discord channel Intendant can write to.' },
+  { key: 'network', title: 'Server Network', tab: 'networks', action: 'Open Server Network', ownerOnly: true,
+    next: 'Choose another installed server you manage. If you do not own it, its owner must approve the connection.' },
+  { key: 'roles', title: 'Role Panels', tab: 'role-panels', action: 'Open Role Panels', ownerOnly: true,
+    next: 'Choose the roles members can claim. Intendant needs Manage Roles, and those roles must be below its highest role.' },
+] as const satisfies readonly { key: string; title: string; tab: NavTab; action: string; ownerOnly: boolean; next: string }[];
+
+type SetupGoalKey = typeof setupGoals[number]['key'];
 
 function permissionTone(status: PermissionCheckStatus): {
   tone: StatusTone;
@@ -88,6 +102,8 @@ export function SetupView({
   onInviteOpened,
   onRoleSetupOpened,
 }: SetupViewProps) {
+  const [goalKey, setGoalKey] = useState<SetupGoalKey>('announcements');
+  const goal = setupGoals.find(item => item.key === goalKey) ?? setupGoals[0];
   const [inviteOpenedGuildId, setInviteOpenedGuildId] = useState<string | null>(
     null,
   );
@@ -119,6 +135,12 @@ export function SetupView({
   const rolesAboveBot = hierarchy?.rolesAboveBot;
   const authorityUnavailable = detail.userAuthority.reason === 'unavailable';
   const hasAuthority = !authorityUnavailable && detail.userAuthority.authorized;
+  const canOpenGoal = hasAuthority && (!goal.ownerOnly || detail.userAuthority.reason === 'owner');
+  const goalPrerequisite = !hasAuthority
+    ? authorityUnavailable ? 'Confirm your access before opening this setup.' : 'You need permission to manage this server.'
+    : !canOpenGoal ? 'Only this server’s owner can configure this feature.'
+    : !isInstalled ? 'You can open the workspace, but bot-driven actions need a verified installation.'
+    : null;
   const cannotEnableDiagnostics = !detail.module.enabled && !isPermissionsHealthy;
 
   return (
@@ -203,6 +225,25 @@ export function SetupView({
           </AlertDescription>
         </Alert>
       ) : null}
+
+      <section aria-labelledby="setup-goals-heading" className="space-y-3 rounded-lg border border-border bg-card p-4 sm:p-5">
+        <h2 id="setup-goals-heading" className="text-[17px] font-semibold">What are you setting up?</h2>
+        <div role="group" aria-label="Setup goals" className="flex flex-wrap gap-2">
+          {setupGoals.map(item => (
+            <Button key={item.key} type="button" size="sm" variant={item.key === goalKey ? 'secondary' : 'outline'}
+              aria-pressed={item.key === goalKey} onClick={() => setGoalKey(item.key)}>
+              {item.title}
+            </Button>
+          ))}
+        </div>
+        <div aria-live="polite" className="space-y-1 text-sm text-muted-foreground">
+          <p>{goalPrerequisite ?? goal.next}</p>
+          {canOpenGoal && goalPrerequisite && <p>{goal.next}</p>}
+        </div>
+        {canOpenGoal && <Button size="sm" asChild>
+          <a href={buildDashboardPath({ guildId: detail.guild.id, tab: goal.tab })}>{goal.action}</a>
+        </Button>}
+      </section>
 
       <section
         aria-labelledby="setup-checklist-heading"

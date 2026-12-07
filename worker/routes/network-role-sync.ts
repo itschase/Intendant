@@ -38,6 +38,43 @@ async function list(db: D1Database, guildId: string) {
   return jsonResponse({ mappings });
 }
 
+
+type RoleChoice = { id: string; name: string };
+
+async function roleChoices(env: Env, guildId: string, ownerId: string, fetcher: FetchLike): Promise<RoleChoice[] | null> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return null;
+  try {
+    const response = await fetcher('https://discord.com/api/v10/guilds/' + guildId, {
+      headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN },
+      redirect: 'error', signal: AbortSignal.timeout(4000),
+    });
+    if (!response.ok) return null;
+    const guild = await response.json() as DiscordGuild;
+    if (guild.id !== guildId || guild.owner_id !== ownerId || !Array.isArray(guild.roles)) return null;
+    return guild.roles.filter(role => role && typeof role.id === 'string' && isValidSnowflake(role.id)
+      && role.id !== guildId && !role.managed && !Object.keys(role.tags ?? {}).length
+      && typeof role.name === 'string' && role.name.length <= 100)
+      .slice(0, 250).map(({id, name}) => ({id, name}));
+  } catch { return null; }
+}
+
+async function connectionRoleChoices(request: Request, env: Env, guildId: string, actor: string, fetcher: FetchLike) {
+  const query = new URL(request.url).searchParams;
+  const first = query.get('ownerGuildId');
+  const second = query.get('peerGuildId');
+  if (!first || !second || !isValidSnowflake(first) || !isValidSnowflake(second) || first === second || (guildId !== first && guildId !== second)) {
+    return errorResponse(404, 'Active network connection not found.', 'NETWORK_LINK_UNAVAILABLE');
+  }
+  const activeLink = await env.DB.prepare("SELECT 1 FROM server_network_peers WHERE owner_guild_id = ? AND peer_guild_id = ? AND state = 'active'").bind(first, second).first();
+  if (!activeLink) return errorResponse(404, 'Active network connection not found.', 'NETWORK_LINK_UNAVAILABLE');
+  const [source, target] = await Promise.all([
+    roleChoices(env, guildId, actor, fetcher),
+    roleChoices(env, guildId === first ? second : first, actor, fetcher),
+  ]);
+  if (!source) return errorResponse(503, 'Could not verify your server roles with Discord.', 'NETWORK_ROLES_UNAVAILABLE');
+  return jsonResponse({ source, target });
+}
+
 async function sync(env: Env, guildId: string, userId: string, input: Extract<NetworkRoleChange, { action: 'sync' }>, fetcher: FetchLike): Promise<Response> {
   const row = await env.DB.prepare(`SELECT * FROM network_role_mappings WHERE id = ? AND target_guild_id = ?
     AND target_owner_id = ? AND ${active}`).bind(input.mappingId, guildId, userId).first<Mapping>();
@@ -115,7 +152,10 @@ export async function handleNetworkRoleSync(request: Request, env: Env, guildId:
   const authority = await authorizeGuildLive(auth, env, guildId, fetcher);
   if (!authority.ok) return authority.response;
   if (authority.reason !== 'owner') return errorResponse(403, 'Only the server owner can manage role sync.', 'OWNER_REQUIRED');
-  if (request.method === 'GET') return list(env.DB, guildId);
+  if (request.method === 'GET') {
+    if (new URL(request.url).searchParams.get('view') === 'roles') return connectionRoleChoices(request, env, guildId, auth.session.user_id, fetcher);
+    return list(env.DB, guildId);
+  }
   const input = parse(await request.json().catch(() => null));
   if (!input) return errorResponse(400, 'Check the role settings and try again.', 'INVALID_MAPPING');
   const userId = auth.session.user_id;

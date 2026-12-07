@@ -3,26 +3,32 @@ import { MAX_CREATOR_CARDS } from '../../shared/creator-hub';
 import type { FetchLike } from './discord-api';
 import { fetchYouTubeChannelAvatar, resolveYouTubeChannel, safeYouTubeChannelAvatar } from './youtube-channel';
 import { getYouTubeRecentUploads } from './youtube-uploads';
+import { fetchTwitchCreatorFeed, twitchFeedConfigured, type TwitchFeedCredentials } from './creator-feed-twitch';
 
 export const MAX_CREATOR_PROVIDER_REQUESTS = 6;
 
-export interface VerifiedYouTubeFeedProfile {
-  platform: 'YouTube';
+export interface VerifiedCreatorFeedProfile {
+  platform: 'YouTube' | 'Twitch';
   handle: string;
   label: string;
   url: string;
   avatarUrl?: string;
 }
 
+export type VerifiedYouTubeFeedProfile = VerifiedCreatorFeedProfile;
 export type CreatorFeedResult = {
   status: 'ok';
-  profile: VerifiedYouTubeFeedProfile;
+  profile: VerifiedCreatorFeedProfile;
   posts: Array<{ title: string; url: string; imageUrl?: string; publishedAt: string }>;
 } | {
   status: 'unsupported' | 'invalid' | 'unavailable';
   platform?: CreatorFeedPlatform;
   message: string;
 };
+
+export function creatorFeedConnectionReady(platform: CreatorFeedPlatform, env?: TwitchFeedCredentials): boolean {
+  return platform === 'YouTube' || (platform === 'Twitch' && twitchFeedConfigured(env));
+}
 
 function line(value: string, length: number): string {
   return value.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, length).trim();
@@ -32,18 +38,26 @@ function line(value: string, length: number): string {
 export async function refreshCreatorFeed(
   profileUrl: string,
   fetcher: FetchLike = fetch,
-  cache?: { sourceUrl: string; profile: VerifiedYouTubeFeedProfile },
+  cache?: { sourceUrl: string; profile: VerifiedCreatorFeedProfile },
+  env?: TwitchFeedCredentials,
 ): Promise<CreatorFeedResult> {
   const source = parseCreatorFeedSource(profileUrl);
-  if (!source) return { status: 'invalid', message: 'Enter a YouTube, TikTok or Instagram profile URL, not a post link.' };
-  if (source.platform !== 'YouTube') {
-    return { status: 'unsupported', platform: source.platform, message: creatorFeedProviderHint(source.platform) };
+  if (!source) return { status: 'invalid', message: 'Enter a YouTube, Twitch, Kick, TikTok or Instagram profile URL, not a post link.' };
+  if (!creatorFeedConnectionReady(source.platform, env)) {
+    return { status: 'unsupported', platform: source.platform, message: source.platform === 'YouTube' ? 'YouTube is unavailable.' : creatorFeedProviderHint(source.platform) };
   }
   let remaining = MAX_CREATOR_PROVIDER_REQUESTS;
   const bounded: FetchLike = (...args) => {
     if (remaining-- <= 0) return Promise.reject(new Error('Creator feed request budget reached'));
     return fetcher(...args);
   };
+  if (source.platform === 'Twitch' && twitchFeedConfigured(env)) {
+    try {
+      const result = await fetchTwitchCreatorFeed(source, bounded, env);
+      if (result) return { status: 'ok', profile: result.profile, posts: result.posts.slice(0, MAX_CREATOR_CARDS) };
+    } catch { /* Preserve saved cards after a provider failure. */ }
+    return { status: 'unavailable', platform: source.platform, message: 'Could not load recent Twitch content. Check the channel and Twitch app connection.' };
+  }
   try {
     // This cache is server-owned evidence from a previous successful import, never supplied by the client.
     const trusted = cache?.sourceUrl === source.url && cache.profile.platform === 'YouTube' ? cache.profile : undefined;

@@ -56,7 +56,10 @@ export type NavTab =
   | 'blueprints'
   | 'member-perks'
   | 'multi-server-publish'
-  | 'creator-teams';
+  | 'creator-teams'
+  | 'creator-sources'
+  | 'campaign-briefs'
+  | 'fan-subscriptions';
 
 export interface PermissionDiagnosticItem {
   key: string;
@@ -289,6 +292,16 @@ export type ChannelCoverageStatus =
   | 'unknown'
   | 'unavailable';
 
+export interface PermissionReviewChannel {
+  id: string;
+  name: string;
+  type: 'text' | 'announcement';
+  canSend: boolean;
+  canEmbed: boolean;
+  canAttach: boolean;
+  canManageWebhooks: boolean;
+}
+
 export interface GuildRolesResponse {
   guild: {
     id: string;
@@ -315,6 +328,8 @@ export interface GuildRolesResponse {
     botHighestRolePosition: number | null;
     botRoleIds: string[];
   };
+  /** Message channels visible to the current viewer in this Discord observation. */
+  deliveryChannels?: PermissionReviewChannel[];
   channelCoverage: {
     status: ChannelCoverageStatus;
     checkedVisibleChannels: number;
@@ -805,6 +820,7 @@ export interface EmbedsWorkspaceResponse {
   senderProfiles: SenderProfileRecord[];
   publications: EmbedPublicationRecord[];
   scheduledJobs: ScheduledPublicationRecord[];
+  scheduleDelivery?: 'active' | 'inactive';
   availableChannels: DestinationChannelOption[];
   channelsStatus: 'available' | 'unavailable' | 'not_installed';
   channelsNote: string;

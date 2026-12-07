@@ -41,7 +41,7 @@ it('keeps exactly four event tabs, an inline builder, and independent drafts and
   const {channel,open,id}=await setup();
   const app=open();
   await tabs();
-  expect(screen.getAllByRole('tab').slice(0,4).map(tab=>tab.textContent?.trim())).toEqual(['Welcome','Goodbye','Boost','Ban']);
+  expect(screen.getAllByRole('tab').slice(0,4).map(tab=>tab.getAttribute('aria-label'))).toEqual(['Welcome','Goodbye','Boost','Ban']);
   expect(screen.queryByRole('button',{name:/rule/i})).not.toBeInTheDocument();
   expect(screen.queryByRole('link',{name:/Embed Studio/i})).not.toBeInTheDocument();
   await waitFor(()=>expect(destination()).toBeEnabled());
@@ -63,6 +63,9 @@ it('keeps exactly four event tabs, an inline builder, and independent drafts and
   const state=JSON.parse(localStorage.getItem('intendant:fixture:announcements:'+id)!);
   expect(state.eventRules.map((row:{id:string;enabled:number})=>[row.id,row.enabled])).toEqual([['announcement-join',1],['announcement-leave',0]]);
   expect(state.recentDeliveries).toEqual([]);
+  expect(screen.getByRole('tab',{name:'Welcome'})).toHaveAccessibleDescription('Saved on');
+  expect(screen.getByRole('tab',{name:'Goodbye'})).toHaveAccessibleDescription('Saved off');
+  expect(screen.getByRole('tab',{name:'Ban'})).toHaveAccessibleDescription('Not set');
   app.unmount(); open(); await tabs();
   expect(text()).toHaveValue('Hi {member.name} from Welcome');
   expect(enabled('Welcome')).toBeChecked();
@@ -104,8 +107,17 @@ it('copies artwork without overwriting the destination, message, or enable state
   show('Boost');
   fireEvent.change(text(),{target:{value:'Thanks for your support!'}});
   fireEvent.click(banner());
-  await choose('Reuse a saved design','Welcome');
+  fireEvent.click(screen.getByText('Background colors and pattern'));
+  const gradient=screen.getByRole('switch',{name:'Gradient background'});
+  fireEvent.click(gradient);
+  expect(gradient).toBeChecked();
+  fireEvent.click(screen.getByText('Reuse a saved banner'));
+  await choose('Copy banner from','Welcome');
+  expect(screen.getByRole('spinbutton',{name:'Banner corner radius (px)'})).not.toHaveValue(24);
+  fireEvent.click(screen.getByRole('button',{name:'Copy to banner draft'}));
+  expect(screen.getByText(/Welcome banner copied to this draft/)).toBeInTheDocument();
   expect(screen.getByRole('combobox',{name:'Canvas preset'})).toHaveTextContent('560 x 560');
+  expect(gradient).not.toBeChecked();
   show('Canvas');
   expect(screen.getByRole('spinbutton',{name:'Banner corner radius (px)'})).toHaveValue(24);
   expect(screen.queryByText('Image format')).not.toBeInTheDocument();

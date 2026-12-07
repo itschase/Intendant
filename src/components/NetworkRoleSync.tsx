@@ -6,6 +6,27 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 
+
+type RoleChoice = { id: string; name: string };
+type RoleChoices = { source: RoleChoice[]; target: RoleChoice[] | null };
+
+function RoleSelect({ label, id, choices, value, onChange }: { label: string; id: string; choices: RoleChoice[]; value: string; onChange: (value: string) => void }) {
+  const [query, setQuery] = useState('');
+  const search = query.toLowerCase().trim().replace(/^@/, '');
+  const counts = new Map<string, number>();
+  for (const { name } of choices) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const displayed = choices.filter(choice => choice.id === value || choice.name.toLowerCase().includes(search));
+  return <div className="min-w-0 space-y-1.5">
+    <Label htmlFor={id}>{label}</Label>
+    <Input type="search" aria-label={'Search ' + label.toLowerCase() + 's'} placeholder="Search by role name" value={query} onChange={event => setQuery(event.target.value)} />
+    <select id={id} title={label} className="w-full rounded-md border bg-background p-2 text-sm" value={value} onChange={event => onChange(event.target.value)}>
+      <option value="" disabled>Choose a role</option>
+      {displayed.map(({ id: roleId, name }) => <option key={roleId} value={roleId}>{name}{(counts.get(name) ?? 0) > 1 ? ' (' + roleId.slice(-6) + ')' : ''}</option>)}
+    </select>
+    {!displayed.length && <p role="status" className="text-xs text-muted-foreground">No matching roles.</p>}
+  </div>;
+}
+
 const results: Record<NetworkRoleSyncResult, string> = {
   already_has_role: 'This member already has the target role.',
   applied: 'Discord added the target role.',
@@ -14,14 +35,16 @@ const results: Record<NetworkRoleSyncResult, string> = {
   limited: 'This check is paused because another attempt is pending or the server reached its hourly limit.',
 };
 
-export default function NetworkRoleSync({ guildId, csrfToken, links }: {
-  guildId: string; csrfToken: string | null; links: NetworkLink[];
+export default function NetworkRoleSync({ guildId, csrfToken, links, serverNames = {} }: {
+  guildId: string; csrfToken: string | null; links: NetworkLink[]; serverNames?: Readonly<Record<string,string>>;
 }) {
   const endpoint = `/api/guilds/${encodeURIComponent(guildId)}/network/role-sync`;
   const [mappings, setMappings] = useState<NetworkRoleMapping[] | null>(null);
   const [connection, setConnection] = useState('');
   const [sourceRoleId, setSourceRoleId] = useState('');
   const [targetRoleId, setTargetRoleId] = useState('');
+  const [roleLookup, setRoleLookup] = useState<{ connection: string; choices?: RoleChoices; error?: string } | null>(null);
+  const [lookupRetry, setLookupRetry] = useState(0);
   const [members, setMembers] = useState<Record<string, string>>({});
   const [working, setWorking] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -38,6 +61,26 @@ export default function NetworkRoleSync({ guildId, csrfToken, links }: {
     });
     return () => abort.abort();
   }, [endpoint, retry]);
+
+  useEffect(() => {
+    if (!connection) return;
+    const [ownerGuildId, peerGuildId] = connection.split(':');
+    const url = endpoint + '?' + new URLSearchParams({ view: 'roles', ownerGuildId, peerGuildId });
+    const abort = new AbortController();
+    void fetch(url, { signal: abort.signal }).then(async response => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Could not load Discord roles.');
+      if (!abort.signal.aborted) setRoleLookup({ connection, choices: data as RoleChoices });
+    }).catch((cause: unknown) => {
+      if (!abort.signal.aborted) setRoleLookup({ connection, error: cause instanceof Error ? cause.message : 'Could not load Discord roles.' });
+    });
+    return () => abort.abort();
+  }, [connection, endpoint, lookupRetry]);
+
+  const lookup = roleLookup?.connection === connection ? roleLookup : null;
+  const choices = lookup?.choices;
+  const selectedSource = choices?.source.some(role => role.id === sourceRoleId);
+  const selectedTarget = choices?.target ? choices.target.some(role => role.id === targetRoleId) : /^\d{17,20}$/.test(targetRoleId);
 
   async function act(change: NetworkRoleChange) {
     if (working || !csrfToken) return;
@@ -77,21 +120,29 @@ export default function NetworkRoleSync({ guildId, csrfToken, links }: {
       <form className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" onSubmit={(event) => {
         event.preventDefault();
         const link = links.find((entry) => `${entry.ownerGuildId}:${entry.peerGuildId}` === connection);
-        if (link) void act({ action: 'propose', ownerGuildId: link.ownerGuildId, peerGuildId: link.peerGuildId, sourceRoleId, targetRoleId });
+        if (link && selectedSource && selectedTarget) void act({ action: 'propose', ownerGuildId: link.ownerGuildId, peerGuildId: link.peerGuildId, sourceRoleId, targetRoleId });
       }}>
         <div className="space-y-2"><Label htmlFor="role-sync-peer">Target server</Label>
-          <Select value={connection} onValueChange={setConnection}>
+          <Select value={connection} onValueChange={next => { setConnection(next); setSourceRoleId(''); setTargetRoleId(''); }}>
             <SelectTrigger id="role-sync-peer"><SelectValue placeholder="Select connected server" /></SelectTrigger>
             <SelectContent>{links.map((entry) => {
               const key = `${entry.ownerGuildId}:${entry.peerGuildId}`;
               const other = entry.ownerGuildId === guildId ? entry.peerGuildId : entry.ownerGuildId;
-              return <SelectItem key={key} value={key}>{entry.networkName} · {other}</SelectItem>;
+              return <SelectItem key={key} value={key}>{serverNames[other] ?? (entry.networkName + ' (' + other + ')')}</SelectItem>;
             })}</SelectContent>
           </Select>
         </div>
-        <div className="space-y-2"><Label htmlFor="source-role-id">Source role ID</Label><Input id="source-role-id" value={sourceRoleId} onChange={(event) => setSourceRoleId(event.target.value)} inputMode="numeric" pattern="[0-9]{17,20}" maxLength={20} required /></div>
-        <div className="space-y-2"><Label htmlFor="target-role-id">Target role ID</Label><Input id="target-role-id" value={targetRoleId} onChange={(event) => setTargetRoleId(event.target.value)} inputMode="numeric" pattern="[0-9]{17,20}" maxLength={20} required /></div>
-        <Button className="justify-self-start" type="submit" disabled={blocked || !connection}>Propose mapping</Button>
+        {connection && !lookup && <p className="text-sm text-muted-foreground" role="status">Loading verified roles...</p>}
+        {lookup?.error && <div className="space-y-2"><p role="alert" className="text-sm text-destructive">{lookup.error}</p>
+          <Button type="button" variant="outline" onClick={() => { setRoleLookup(null); setLookupRetry(retry => retry + 1); }}>Retry role lookup</Button></div>}
+        {choices && <RoleSelect key={connection + '-source'} label="Source role" id="source-role-id" choices={choices.source} value={sourceRoleId} onChange={setSourceRoleId} />}
+        {choices?.target && <RoleSelect key={connection + '-target'} label="Target role" id="target-role-id" choices={choices.target} value={targetRoleId} onChange={setTargetRoleId} />}
+        {choices && !choices.target && <div className="space-y-1.5">
+          <Label htmlFor="target-role-id">Target role ID</Label><Input id="target-role-id" value={targetRoleId} onChange={event => setTargetRoleId(event.target.value)}
+            inputMode="numeric" pattern="[0-9]{17,20}" maxLength={20} required aria-describedby="target-role-help" />
+          <p id="target-role-help" className="text-xs text-muted-foreground">Intendant could not verify that you own the target server. Get the role ID from its owner, who must still approve this mapping.</p>
+        </div>}
+        <Button className="justify-self-start" type="submit" disabled={blocked || !selectedSource || !selectedTarget}>Propose mapping</Button>
       </form>
       {mappings.length === 0 && <p className="text-sm text-muted-foreground">No role mappings.</p>}
       {mappings.map((mapping) => {
@@ -99,7 +150,7 @@ export default function NetworkRoleSync({ guildId, csrfToken, links }: {
         const memberInputId = 'role-sync-member-' + mapping.id;
         return <article className="space-y-2 rounded-xl border p-3" key={mapping.id}>
           <p className="font-medium">{incoming ? 'Incoming mapping' : 'Outgoing mapping'} <span className="text-sm font-normal text-muted-foreground">· {mapping.approved ? 'Approved' : 'Awaiting target approval'}</span></p>
-          <p className="break-words text-sm text-muted-foreground">{mapping.sourceGuildId} / {mapping.sourceRoleId} → {mapping.targetGuildId} / {mapping.targetRoleId}</p>
+          <p className="break-words text-sm text-muted-foreground">{serverNames[mapping.sourceGuildId] ?? mapping.sourceGuildId} / {mapping.sourceRoleId} → {serverNames[mapping.targetGuildId] ?? mapping.targetGuildId} / {mapping.targetRoleId}</p>
           <div className="flex flex-wrap gap-2">
             {incoming && !mapping.approved && <Button disabled={blocked} onClick={() => void act({ action: 'approve', mappingId: mapping.id })}>Approve mapping</Button>}
             <Button disabled={blocked} variant="outline" onClick={() => void act({ action: 'remove', mappingId: mapping.id })}>{incoming && !mapping.approved ? 'Decline' : 'Remove mapping'}</Button>

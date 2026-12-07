@@ -76,6 +76,9 @@ export async function handleRolePanels(request: Request, env: Env, guildId: stri
 
   const settings = parseRolePanelSettings(body.settings);
   if (!settings) return errorResponse(400, 'Choose a channel, a title, and distinct roles with button or menu labels.', 'INVALID_PANEL_SETTINGS');
+  if (previous && panelFromRow(previous)?.purpose !== settings.purpose) {
+    return errorResponse(400, 'Start a new panel for this type of setup.', 'PANEL_PURPOSE_FIXED');
+  }
   if (previous?.message_id && previous.channel_id !== settings.channelId) {
     return errorResponse(400, 'Create another panel to use a different channel.', 'PANEL_CHANNEL_FIXED');
   }

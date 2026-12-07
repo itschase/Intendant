@@ -32,6 +32,10 @@ Run `npm run dev -- --host 127.0.0.1 --port 3000 --strictPort`. Confirm the fixt
 
 See the [release record](archive/releases/operator-release-waves.md) for the check results and [staff-case decision gates](staff-case-visibility.md) for what remains out of production.
 
+## Review workflow permissions
+
+In **Roles & Permissions**, open **Review workflow permissions**. Select a visible text or announcement channel to check posting, embeds, attachments and webhook management. Select a role separately to check the bot's guild permission and hierarchy prerequisites for assigning that role. A blocked check lists the smallest relevant Discord setting to inspect; Intendant changes nothing and sends no test message. A passing check does not verify the target member, workflow activation, thread access, or a specific webhook. Recheck explicitly if visibility or the observation is unknown. Changing a selection uses the existing server check rather than fetching Discord again.
+
 ## Compare two roles
 
 Open **Compare two roles** in Roles & Permissions and choose two roles from the loaded server. The comparison lists known direct grants unique to either role or shared by both. It is independent of role search, does not expand Administrator, and does not calculate effective member access or bot manageability. Previous observations are labeled and an unverified server shows no comparison. Selections do not follow you to another server. Neither selecting nor comparing roles refreshes Discord or changes any permissions.
