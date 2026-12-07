@@ -1,0 +1,72 @@
+import { brandAssets, parseBrandKit, type BrandKitInput } from './brand-kits';
+import { validateCreatorHub, type CreatorHub } from './creator-hub';
+
+export const BLUEPRINT_LIMIT = 24 * 1024;
+export type PortableBlueprint =
+  | { schema: 'intendant-blueprint'; version: 1; kind: 'brand-kit'; data: BrandKitInput }
+  | { schema: 'intendant-blueprint'; version: 1; kind: 'creator-hub'; data: CreatorHub };
+
+const schema = 'intendant-blueprint';
+const badLink = () => new Error('Blueprints need public links without credentials, invite, webhook or private server references.');
+function portableLink(raw: string): string {
+  const url = new URL(raw);
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  const segments = url.pathname.split('/').map(segment => decodeURIComponent(segment).toLowerCase());
+  const discord = /(^|\.)discord(?:app)?\.com$/.test(host) || /(^|\.)discord\.gg$/.test(host) || /(^|\.)discordapp\.net$/.test(host);
+  if (url.protocol !== 'https:' || url.username || url.password || url.port || !host.includes('.') ||
+      /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host) || /\.(local|internal|localhost|test|invalid)$/.test(host) ||
+      segments.some(segment => ['webhook', 'webhooks', 'token', 'secret', 'secrets'].includes(segment)) ||
+      (discord && !(['cdn.discordapp.com', 'media.discordapp.net'].includes(host) && url.pathname.startsWith('/emojis/')))) throw badLink();
+  const youtube = /(^|\.)youtube\.com$/.test(host);
+  // Only known public YouTube selectors belong in a portable file. Never carry
+  // bearer/signed URLs or transfer arbitrary source-server query parameters.
+  if ([...url.searchParams.keys()].some(key => /(?:token|secret|session|signature|expires?|credential|^key$|^sig$|^hm$|^ex$)/i.test(key)))
+    throw badLink();
+  for (const key of [...url.searchParams.keys()]) {
+    if (!youtube || !['v', 't', 'start', 'list', 'index'].includes(key)) url.searchParams.delete(key);
+    else if (!url.searchParams.getAll(key).every(value => /^[A-Za-z0-9_-]{1,128}$/.test(value))) throw badLink();
+  }
+  url.hash = '';
+  return url.href;
+}
+
+function portableBrand(raw: unknown): BrandKitInput {
+  const input = parseBrandKit(raw);
+  if (!input) throw new Error('The Brand Kit is incomplete or invalid.');
+  const assets: BrandKitInput['assets'] = {};
+  for (const key of brandAssets) {
+    const url = input.assets[key];
+    if (url) assets[key] = portableLink(url);
+  }
+  return { ...input, assets };
+}
+
+function portableHub(raw: unknown): CreatorHub {
+  const hub = validateCreatorHub(raw);
+  if (!hub.sections.length) throw new Error('The Creator Hub has no social accounts.');
+  return { ...hub, sections: hub.sections.map(section => ({
+    ...section, profileUrl: section.profileUrl ? portableLink(section.profileUrl) : '',
+    cards: section.cards.map(card => ({ ...card, url: portableLink(card.url) })),
+  })) };
+}
+
+export function makeBrandBlueprint({ name, colors, cta, layout, assets }: BrandKitInput): PortableBlueprint {
+  return { schema, version: 1, kind: 'brand-kit', data: portableBrand({ name, colors, cta, layout, assets }) };
+}
+
+export function makeCreatorBlueprint(hub: CreatorHub): PortableBlueprint {
+  return { schema, version: 1, kind: 'creator-hub', data: portableHub(hub) };
+}
+
+export function parsePortableBlueprint(json: string): PortableBlueprint {
+  if (new TextEncoder().encode(json).byteLength > BLUEPRINT_LIMIT) throw new Error('Blueprint must be 24 KB or smaller.');
+  let raw: unknown;
+  try { raw = JSON.parse(json); }
+  catch { throw new Error('Choose an Intendant blueprint JSON file.'); }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid blueprint.');
+  const { version, schema: format, kind, data } = raw as Record<string, unknown>;
+  if (format !== schema || version !== 1) throw new Error('This blueprint version is not supported.');
+  if (kind === 'brand-kit') return { schema, version, kind, data: portableBrand(data) };
+  if (kind === 'creator-hub') return { schema, version, kind, data: portableHub(data) };
+  throw new Error('This blueprint type is not supported.');
+}

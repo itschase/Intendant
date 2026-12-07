@@ -1,3 +1,4 @@
+import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useState } from 'react';
 import {
   createCreatorHubDraft, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
@@ -34,20 +35,6 @@ function OrderActions({ label, index, count, disabled, onMove, onRemove }: {
   </div>;
 }
 
-const fixtureHubs = new Map<string, CreatorHubResponse>();
-const sampleHub: CreatorHubResponse = {
-  version: 0,
-  hub: {
-    title: 'Find me online',
-    sections: [{
-      platform: 'YouTube', handle: '@examplecreator', profileUrl: 'https://example.com/creator', accent: '#5865F2',
-      subtitle: 'Videos, streams, and behind the scenes.',
-      cards: ['Latest video', 'Behind the scenes', 'Community Q&A'].map((title, index) => ({
-        title, description: '', url: `https://example.com/post/${index + 1}`, buttonLabel: 'Watch',
-      })),
-    }],
-  },
-};
 
 export function CreatorHubView(props: { guildId: string; csrfToken: string | null; isFixture?: boolean }) {
   return <CreatorHubWorkspace key={`${props.guildId}:${!!props.isFixture}`} {...props} />;
