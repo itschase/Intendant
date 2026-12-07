@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import {
   IconCircleCheck as CheckCircle2,
   IconExternalLink as ExternalLink,
@@ -15,6 +15,9 @@ import type {
 import { isSafeDiscordAuthorizeUrl } from '@/lib/discord-urls';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
+import { createSetupProgress, readSetupProgress, setupGoalItems, setupProgressKey, writeSetupProgress, type SetupGoalKey } from '@/lib/setup-progress';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -32,6 +35,7 @@ import { buildDashboardPath } from '@/lib/routing';
 interface SetupViewProps {
   detail: GuildDetail;
   isFixture: boolean;
+  accountId?: string;
   isRefreshing: boolean;
   isToggling: boolean;
   actionError: string | null;
@@ -53,8 +57,6 @@ const setupGoals = [
   { key: 'roles', title: 'Role Panels', tab: 'role-panels', action: 'Open Role Panels', ownerOnly: true,
     next: 'Choose the roles members can claim. Intendant needs Manage Roles, and those roles must be below its highest role.' },
 ] as const satisfies readonly { key: string; title: string; tab: NavTab; action: string; ownerOnly: boolean; next: string }[];
-
-type SetupGoalKey = typeof setupGoals[number]['key'];
 
 function permissionTone(status: PermissionCheckStatus): {
   tone: StatusTone;
@@ -92,6 +94,7 @@ function authorityLabel(reason: GuildDetail['userAuthority']['reason']): string 
 export function SetupView({
   detail,
   isFixture,
+  accountId,
   isRefreshing,
   isToggling,
   actionError,
@@ -102,8 +105,6 @@ export function SetupView({
   onInviteOpened,
   onRoleSetupOpened,
 }: SetupViewProps) {
-  const [goalKey, setGoalKey] = useState<SetupGoalKey>('announcements');
-  const goal = setupGoals.find(item => item.key === goalKey) ?? setupGoals[0];
   const [inviteOpenedGuildId, setInviteOpenedGuildId] = useState<string | null>(
     null,
   );
@@ -135,12 +136,6 @@ export function SetupView({
   const rolesAboveBot = hierarchy?.rolesAboveBot;
   const authorityUnavailable = detail.userAuthority.reason === 'unavailable';
   const hasAuthority = !authorityUnavailable && detail.userAuthority.authorized;
-  const canOpenGoal = hasAuthority && (!goal.ownerOnly || detail.userAuthority.reason === 'owner');
-  const goalPrerequisite = !hasAuthority
-    ? authorityUnavailable ? 'Confirm your access before opening this setup.' : 'You need permission to manage this server.'
-    : !canOpenGoal ? 'Only this server’s owner can configure this feature.'
-    : !isInstalled ? 'You can open the workspace, but bot-driven actions need a verified installation.'
-    : null;
   const cannotEnableDiagnostics = !detail.module.enabled && !isPermissionsHealthy;
 
   return (
@@ -226,24 +221,15 @@ export function SetupView({
         </Alert>
       ) : null}
 
-      <section aria-labelledby="setup-goals-heading" className="space-y-3 rounded-lg border border-border bg-card p-4 sm:p-5">
-        <h2 id="setup-goals-heading" className="text-[17px] font-semibold">What are you setting up?</h2>
-        <div role="group" aria-label="Setup goals" className="flex flex-wrap gap-2">
-          {setupGoals.map(item => (
-            <Button key={item.key} type="button" size="sm" variant={item.key === goalKey ? 'secondary' : 'outline'}
-              aria-pressed={item.key === goalKey} onClick={() => setGoalKey(item.key)}>
-              {item.title}
-            </Button>
-          ))}
-        </div>
-        <div aria-live="polite" className="space-y-1 text-sm text-muted-foreground">
-          <p>{goalPrerequisite ?? goal.next}</p>
-          {canOpenGoal && goalPrerequisite && <p>{goal.next}</p>}
-        </div>
-        {canOpenGoal && <Button size="sm" asChild>
-          <a href={buildDashboardPath({ guildId: detail.guild.id, tab: goal.tab })}>{goal.action}</a>
-        </Button>}
-      </section>
+      <SetupGoalChecklist
+        key={[isFixture, accountId, detail.guild.id, hasAuthority, detail.userAuthority.reason].join(':')}
+        guildId={detail.guild.id}
+        storageKey={hasAuthority ? setupProgressKey(detail.guild.id, accountId, isFixture) : null}
+        hasAuthority={hasAuthority}
+        authorityUnavailable={authorityUnavailable}
+        isOwner={detail.userAuthority.reason === 'owner'}
+        isInstalled={isInstalled}
+      />
 
       <section
         aria-labelledby="setup-checklist-heading"
@@ -670,5 +656,109 @@ export function SetupView({
         </AlertDescription>
       </Alert>
     </div>
+  );
+}
+
+function SetupGoalChecklist({
+  guildId, storageKey, hasAuthority, authorityUnavailable, isOwner, isInstalled,
+}: {
+  guildId: string;
+  storageKey: string | null;
+  hasAuthority: boolean;
+  authorityUnavailable: boolean;
+  isOwner: boolean;
+  isInstalled: boolean;
+}) {
+  const prefix = useId();
+  const defaultGoal = useRef<HTMLButtonElement>(null);
+  const clearConfirmed = useRef(false);
+  const [progress, setProgress] = useState(() => readSetupProgress(storageKey));
+  const [storageError, setStorageError] = useState(false);
+  const goal = setupGoals.find(item => item.key === progress.selected) ?? setupGoals[0];
+  const canOpenGoal = hasAuthority && (!goal.ownerOnly || isOwner);
+  const items = setupGoalItems[goal.key];
+  const checked = progress.checked[goal.key] ?? [];
+  const dirty = progress.selected !== 'announcements' || Object.values(progress.checked).some(entry => entry.length > 0);
+  const goalPrerequisite = !hasAuthority
+    ? authorityUnavailable ? 'Confirm your access before opening this setup.' : 'You need permission to manage this server.'
+    : !canOpenGoal ? "Only this server's owner can configure this feature."
+    : !isInstalled ? 'You can open the workspace, but bot-driven actions need a verified installation.'
+    : null;
+
+  function update(next: ReturnType<typeof createSetupProgress>, clear = false) {
+    setProgress(next);
+    if (hasAuthority && storageKey) {
+      setStorageError(!writeSetupProgress(storageKey, clear ? null : next));
+    }
+  }
+
+  return (
+    <section aria-labelledby="setup-goals-heading" className="space-y-3 rounded-lg border border-border bg-card p-4 sm:p-5">
+      <h2 id="setup-goals-heading" className="text-[17px] font-semibold text-balance">What are you setting up?</h2>
+      <div role="group" aria-label="Setup goals" className="flex flex-wrap gap-2">
+        {setupGoals.map(item => (
+          <Button key={item.key} type="button" size="sm" variant={item.key === goal.key ? 'secondary' : 'outline'}
+            ref={item.key === 'announcements' ? defaultGoal : undefined}
+            aria-pressed={item.key === goal.key} onClick={() => update({ ...progress, selected: item.key })}>
+            {item.title}
+          </Button>
+        ))}
+      </div>
+      <div aria-live="polite" className="space-y-1 text-sm text-pretty text-muted-foreground">
+        <p>{goalPrerequisite ?? goal.next}</p>
+        {canOpenGoal && goalPrerequisite && <p>{goal.next}</p>}
+      </div>
+      {canOpenGoal && (
+        <fieldset className="min-w-0 space-y-2 rounded-md border border-border p-3">
+          <legend className="px-1 text-sm font-medium">Your checklist <span className="tabular-nums text-muted-foreground">({checked.length}/{items.length})</span></legend>
+          <p className="text-xs text-pretty text-muted-foreground">
+            {storageKey && !storageError ? 'Saved in this browser.' : 'Kept for this visit only.'} These checks don’t verify Discord access or delivery.
+          </p>
+          {items.map((item, index) => {
+            const id = prefix + '-' + goal.key + '-' + index;
+            return <div key={item} className="flex min-w-0 items-center gap-3">
+              <Checkbox id={id} checked={checked.includes(index)} onCheckedChange={value => update({
+                ...progress,
+                checked: {
+                  ...progress.checked,
+                  [goal.key]: value === true ? [...checked, index] : checked.filter(previous => previous !== index),
+                },
+              })} />
+              <label htmlFor={id} className="min-w-0 cursor-pointer py-1 text-sm">{item}</label>
+            </div>;
+          })}
+        </fieldset>
+      )}
+      {storageError && <p role="alert" className="text-sm text-destructive">Couldn’t update saved progress. Browser storage may be blocked.</p>}
+      <div className="flex flex-wrap items-center gap-2">
+        {canOpenGoal && <Button size="sm" asChild>
+          <a href={buildDashboardPath({ guildId, tab: goal.tab })}>{goal.action}</a>
+        </Button>}
+        {hasAuthority && (
+          <AlertDialog>
+            {(dirty || storageError) && <AlertDialogTrigger asChild><Button type="button" size="sm" variant="ghost">Clear setup progress</Button></AlertDialogTrigger>}
+            <AlertDialogContent onCloseAutoFocus={event => {
+              if (clearConfirmed.current) {
+                event.preventDefault();
+                defaultGoal.current?.focus({ preventScroll: true });
+                clearConfirmed.current = false;
+              }
+            }}>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Clear setup progress?</AlertDialogTitle>
+                <AlertDialogDescription>This resets the selected goal and checklist for this server in this browser. It won’t change server settings.</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" onClick={() => {
+                  clearConfirmed.current = true;
+                  update(createSetupProgress(), true);
+                }}>Clear progress</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        )}
+      </div>
+    </section>
   );
 }

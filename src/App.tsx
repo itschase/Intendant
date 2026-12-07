@@ -2703,6 +2703,7 @@ export default function App({
             key={guildDetail.guild.id}
             detail={guildDetail}
             isFixture={isFixture}
+            accountId={session?.user?.id}
             isRefreshing={refreshing}
             isToggling={toggling}
             actionError={actionError}

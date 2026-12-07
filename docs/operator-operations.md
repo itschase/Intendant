@@ -2,6 +2,8 @@
 
 Start in the server workspace. In Setup, the bot permission breakdown describes server-wide grants and links to Roles & Permissions for the same server. A server-wide grant is not proof the bot can post in a specific channel. Each surface answers a different question: what Discord last let Intendant inspect, what Discord recorded, and what happened to an Intendant announcement.
 
+Choose a setup goal to resume the same workspace and your checklist later. Setup saves only the selected goal and your check marks in this browser, separately for each signed-in account and server. Use **Clear setup progress** to reset the checklist. These marks are personal reminders, not evidence that Discord permissions or message delivery were verified.
+
 | Where | What to look for | What it does not prove |
 | --- | --- | --- |
 | **Roles & Permissions** | The latest role observation, its time, and whether the channel check had full, partial, or unknown coverage. If a refresh is in flight or the bot lookup failed after human access was reconfirmed, any displayed role list is read-only last-known evidence. Refresh to verify again. | A past role list or partial coverage cannot authorize an edit or establish permissions in an unchecked channel. |
