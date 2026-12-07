@@ -16,7 +16,12 @@ import { readCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { buildDashboardPath } from '@/lib/routing';
 import { CONTENT_BUNDLE_PLATFORM_LABELS, parseContentBundleDraft, type ContentBundleLink, type ContentBundlePlatform } from '../../shared/content-bundles';
 
-type Props = { guildId: string; accountId?: string; isFixture?: boolean };
+type Props = {
+  guildId: string;
+  accountId?: string;
+  isFixture?: boolean;
+  onDirtyChange?: (guildId: string, dirty: boolean) => void;
+};
 const checks = Object.entries(CAMPAIGN_CHECKS) as [CampaignCheck, string][];
 const formats = Object.entries(CAMPAIGN_FORMATS) as [CampaignFormat, string][];
 const platforms = Object.entries(CONTENT_BUNDLE_PLATFORM_LABELS) as [ContentBundlePlatform, string][];
@@ -55,6 +60,25 @@ function BriefsWorkspace(scope: Props) {
   const parsed = parseCampaignBrief(edit);
   const canStage = parsed && !!parseContentBundleDraft(parsed.bundle);
   const scopeKey = campaignBriefsKey(scope);
+  const { guildId, onDirtyChange } = scope;
+
+  useEffect(() => {
+    onDirtyChange?.(guildId, dirty);
+  }, [dirty, guildId, onDirtyChange]);
+
+  useEffect(() => () => {
+    onDirtyChange?.(guildId, false);
+  }, [guildId, onDirtyChange]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {

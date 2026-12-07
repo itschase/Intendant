@@ -110,3 +110,21 @@ it('stages exactly the reviewed bundle and preserves receiving edits until the o
   expect(readCampaignBriefs(scope)).toEqual([fixture]);
   expect(network).not.toHaveBeenCalled();
 });
+
+it('reports dirty edits and warns before leaving until the brief is saved or unmounted', () => {
+  const onDirtyChange = vi.fn();
+  const view = render(<CampaignBriefsView {...scope} onDirtyChange={onDirtyChange} />);
+  expect(onDirtyChange).toHaveBeenLastCalledWith(scope.guildId, false);
+  fireEvent.change(screen.getByLabelText('Campaign title'), { target: { value: 'Pending' } });
+  expect(onDirtyChange).toHaveBeenLastCalledWith(scope.guildId, true);
+  const leaving = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+  expect(leaving()).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Save brief' }));
+  expect(onDirtyChange).toHaveBeenLastCalledWith(scope.guildId, false);
+  expect(leaving()).toBe(true);
+  fireEvent.change(screen.getByLabelText('Campaign title'), { target: { value: 'Still pending' } });
+  expect(onDirtyChange).toHaveBeenLastCalledWith(scope.guildId, true);
+  view.unmount();
+  expect(onDirtyChange).toHaveBeenLastCalledWith(scope.guildId, false);
+  expect(leaving()).toBe(true);
+});
