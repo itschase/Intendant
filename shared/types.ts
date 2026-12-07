@@ -292,6 +292,16 @@ export type ChannelCoverageStatus =
   | 'unknown'
   | 'unavailable';
 
+export interface PermissionReviewChannel {
+  id: string;
+  name: string;
+  type: 'text' | 'announcement';
+  canSend: boolean;
+  canEmbed: boolean;
+  canAttach: boolean;
+  canManageWebhooks: boolean;
+}
+
 export interface GuildRolesResponse {
   guild: {
     id: string;
@@ -318,6 +328,8 @@ export interface GuildRolesResponse {
     botHighestRolePosition: number | null;
     botRoleIds: string[];
   };
+  /** Message channels visible to the current viewer in this Discord observation. */
+  deliveryChannels?: PermissionReviewChannel[];
   channelCoverage: {
     status: ChannelCoverageStatus;
     checkedVisibleChannels: number;

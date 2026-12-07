@@ -263,6 +263,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       };
       return new Response(
         JSON.stringify({
+          user: { id: '111111111111111111', username: 'intendant' },
           roles: [`${guildId.slice(0, 15)}102`],
           permissions: String((1n << 10n) | (1n << 16n) | (1n << 28n)),
           nick: profile.nick,
@@ -1911,6 +1912,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const birchRolesJson = (await birchRolesResp.json()) as {
       installationStatus: string;
       channelCoverage: { status: string; checkedVisibleChannels: number };
+      deliveryChannels?: { name: string; canSend: boolean; canEmbed: boolean; canAttach: boolean; canManageWebhooks: boolean }[];
       roles: Array<{
         name: string;
         hierarchyRelation: string;
@@ -1921,6 +1923,9 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(birchRolesJson.installationStatus).toBe('installed');
     expect(birchRolesJson.channelCoverage.status).toBe('partial_verified');
     expect(birchRolesJson.channelCoverage.checkedVisibleChannels).toBe(1);
+    expect(birchRolesJson.deliveryChannels).toEqual([expect.objectContaining({
+      name: 'general', canSend: true, canEmbed: true, canAttach: true, canManageWebhooks: true,
+    })]);
     expect(birchRolesJson.roles.map((r) => r.name)).toEqual([
       'Community Admin',
       'Intendant',

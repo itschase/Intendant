@@ -856,6 +856,14 @@ export async function fetchGuildRolesInspection(
       viewerGuildPermsFromOAuth: viewerPermsFromOAuth,
       checkedAt,
       lastSuccessfulCheckAt: checkedAt,
+      inspectDeliveryChannel: botMember.user?.id === env.DISCORD_CLIENT_ID
+        ? (channel, guildBits, assignedRoles) => computeBotChannelCapabilities({
+          guild: discordGuild,
+          botMember,
+          channel,
+          observedGuildPermissions: { guildBits, assignedRoles },
+        })
+        : undefined,
     });
   } catch {
     return emptyUnavailable({
@@ -1336,6 +1344,8 @@ export function computeBotChannelCapabilities(params: {
   botMember: DiscordMember | null;
   channel: DiscordChannel;
   parentChannel?: DiscordChannel | null;
+  /** Reuse the same guild and bot's already computed permissions across checked channels. */
+  observedGuildPermissions?: { guildBits: bigint; assignedRoles: ReadonlySet<string> };
 }): {
   canSend: boolean;
   canEmbed: boolean;
@@ -1349,15 +1359,17 @@ export function computeBotChannelCapabilities(params: {
     return { canSend: false, canEmbed: false, canAttach: false, canManageWebhooks: false };
   }
 
-  const roleMap = new Map(guild.roles.map((r) => [r.id, r]));
-  let base = 0n;
-  const everyone = roleMap.get(guild.id);
-  if (everyone) base |= parsePermissionBits(everyone.permissions);
-  for (const rId of botMember.roles) {
-    const r = roleMap.get(rId);
-    if (r) base |= parsePermissionBits(r.permissions);
+  let base = params.observedGuildPermissions?.guildBits ?? 0n;
+  if (!params.observedGuildPermissions) {
+    const roleMap = new Map(guild.roles.map((r) => [r.id, r]));
+    const everyone = roleMap.get(guild.id);
+    if (everyone) base |= parsePermissionBits(everyone.permissions);
+    for (const rId of botMember.roles) {
+      const r = roleMap.get(rId);
+      if (r) base |= parsePermissionBits(r.permissions);
+    }
+    if (botMember.permissions) base |= parsePermissionBits(botMember.permissions);
   }
-  if (botMember.permissions) base |= parsePermissionBits(botMember.permissions);
 
   if ((base & DISCORD_PERMISSIONS.ADMINISTRATOR) !== 0n) {
     return { canSend: true, canEmbed: true, canAttach: true, canManageWebhooks: !isThread };
@@ -1375,7 +1387,7 @@ export function computeBotChannelCapabilities(params: {
   }
   let roleAllow = 0n;
   let roleDeny = 0n;
-  const botRoleSet = new Set(botMember.roles);
+  const botRoleSet = params.observedGuildPermissions?.assignedRoles ?? new Set(botMember.roles);
   for (const ow of targetOverwrites) {
     if (ow.type === 0 && ow.id !== guild.id && botRoleSet.has(ow.id)) {
       roleAllow |= parsePermissionBits(ow.allow);

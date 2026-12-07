@@ -38,6 +38,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
 import { RolePermissionComparison } from './RolePermissionComparison';
+import { RoleWorkflowPermissionReview } from './RoleWorkflowPermissionReview';
 import { formatLocalTime } from '@/lib/audit-format';
 
 type RoleFilter = 'all' | 'manageable' | 'above_bot' | 'managed' | 'elevated';
@@ -875,6 +876,8 @@ export function RolesPermissionsView({
           />
         </div>
       </div>
+
+      <RoleWorkflowPermissionReview key={'permission-review:' + rolesData.guild.id} data={rolesData} historical={Boolean(isHistorical || rolesData.rateLimited)} onRefresh={onRefresh} refreshing={isChecking} />
 
       {/* Master-detail layout */}
       {roles.length >= 2 && <RolePermissionComparison key={rolesData.guild.id} roles={roles} historical={Boolean(isHistorical || rolesData.rateLimited)} coverage={rolesData.channelCoverage} />}

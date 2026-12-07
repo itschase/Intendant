@@ -103,3 +103,58 @@ it('compares only named overwrites for the selected visible channel and hides th
   expect(screen.queryByRole('region',{name:'Observed channel overwrite comparison'})).not.toBeInTheDocument();
   expect(refresh).not.toHaveBeenCalled();
 });
+
+function permissionsReview() {
+  screen.getByText('Review workflow permissions').closest('details')!.open = true;
+  return within(screen.getByRole('region', { name: 'Workflow permission review' }));
+}
+
+it('checks a real selected channel and role independently, without refreshing or editing', async () => {
+  render(<RolesPermissionsView {...props} rolesData={{ ...alder, deliveryChannels: [
+    { id: '10', name: 'operations', type: 'text', canSend: true, canEmbed: false, canAttach: true, canManageWebhooks: false },
+    { id: '11', name: 'non-posting', type: 'text', canSend: false, canEmbed: false, canAttach: false, canManageWebhooks: false },
+  ] }} />);
+  const review = permissionsReview();
+  expect(review.queryByText('Permission met')).not.toBeInTheDocument();
+  fireEvent.keyDown(review.getByRole('combobox', { name: 'Delivery channel to review' }), { key: 'Enter' });
+  const channelSearch = await screen.findByRole('combobox', { name: 'Search channels' });
+  fireEvent.change(channelSearch, { target: { value: 'oper' } });
+  fireEvent.keyDown(channelSearch, { key: 'Enter' });
+  const observed = within(review.getByRole('list', { name: 'Observed delivery permissions' }));
+  expect(observed.getByText('Post a text message').closest('li')).toHaveTextContent('Permission met');
+  expect(observed.getByText('Post an embed').closest('li')).toHaveTextContent('Enable Embed Links');
+  expect(observed.getByText('Post a banner or attachment').closest('li')).toHaveTextContent('Permission met');
+  expect(observed.getByText('Create or manage a webhook').closest('li')).toHaveTextContent('Posting as the bot does not require Manage Webhooks');
+
+  await pick('Role to review', /Community Admin/);
+  expect(review.getByText('Assign Community Admin').closest('li')).toHaveTextContent('Blocked');
+  expect(review.getByText('Assign Community Admin').closest('li')).toHaveTextContent('Intendant must be above');
+  await pick('Role to review', /Event Crew/);
+  expect(review.getByText('Assign Event Crew').closest('li')).toHaveTextContent('Permission met');
+  expect(review.getByText('Assign Event Crew').closest('li')).toHaveTextContent('workflow still need their own checks');
+  expect(refresh).not.toHaveBeenCalled();
+  fireEvent.click(review.getByRole('button', { name: 'Recheck permissions' }));
+  expect(refresh).toHaveBeenCalledTimes(1);
+});
+
+it('does not present channel or role checks as current after refresh failure or server change', async () => {
+  const { rerender } = render(<RolesPermissionsView {...props} rolesData={alder} />);
+  permissionsReview();
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Delivery channel to review' }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('option', { name: /announcements/ }));
+  expect(permissionsReview().getByRole('list', { name: 'Observed delivery permissions' })).toBeVisible();
+
+  rerender(<RolesPermissionsView {...props} rolesData={alder} error="Discord unavailable" />);
+  const stale = permissionsReview();
+  expect(stale.getByText(/Current permissions are unknown/)).toBeVisible();
+  expect(stale.queryByRole('combobox')).not.toBeInTheDocument();
+
+  rerender(<RolesPermissionsView {...props} rolesData={birch} />);
+  expect(permissionsReview().getByText(/Channel permissions are unknown/)).toBeVisible();
+  expect(permissionsReview().queryByText('Permission met')).not.toBeInTheDocument();
+
+  rerender(<RolesPermissionsView {...props} rolesData={{ ...alder, userAuthority: {
+    ...alder.userAuthority, authorized: false, reason: 'unavailable',
+  } }} />);
+  expect(screen.queryByText('Review workflow permissions')).not.toBeInTheDocument();
+});
