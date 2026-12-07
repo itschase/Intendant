@@ -14,3 +14,9 @@ This is a local development stack after [the live release](status.md), not anoth
 | Community > Role Panels or Fan Subscriptions | Rehearse member-facing choices and see the planned role changes before publishing. | Simulate eligibility and prior grants. No Discord calls or role changes occur during rehearsal. |
 
 The added reviews are on demand or browser-local. They do not introduce a cron, migration, Durable Object, polling loop, provider connector, or automatic publication. See [workflow conventions](interface-conventions.md) for accessibility and error handling.
+
+## Browser fixture evidence
+
+- Campaign Briefs: duplicating a saved brief copied the message text, cleared the private note, left one original in the saved list, and enabled Save for the unsaved copy.
+- Review Queue: Later kept a Diagnostics finding visible in the deferred list; Open navigated to the exact issue instead of acknowledging it or jumping to a generic view.
+- Role Panels: selecting a synthetic role in rehearsal produced a named “Would add” result before a destination was selected. Nothing was saved or posted.
