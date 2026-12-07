@@ -105,6 +105,7 @@ const SECTION_LABELS: Record<NavTab, string> = {
   blueprints: 'Blueprints',
   'member-perks': 'Member Perks',
   'multi-server-publish': 'Multi-Server Publishing',
+  'creator-teams': 'Creator Teams',
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
@@ -155,6 +156,7 @@ const CreatorHubView = lazyDashboardRoute('Creator Hub', async () => (await impo
 const NetworkConsoleView = lazyDashboardRoute('Networks', async () => (await import('@/components/NetworkConsoleView')).default);
 const RolePanelsView = lazyDashboardRoute('Role Panels', async () => (await import('@/components/RolePanelsView')).RolePanelsView);
 const ContentBundlesView = lazyDashboardRoute('Content Bundles', async () => (await import('@/components/ContentBundlesView')).ContentBundlesView);
+const CreatorTeamsView = lazyDashboardRoute('Creator Teams', async () => (await import('@/components/CreatorTeamsView')).CreatorTeamsView);
 const MemberPerksView = lazyDashboardRoute('Member Perks', async () => (await import('@/components/MemberPerksView')).MemberPerksView);
 const MultiServerPublishView = lazyDashboardRoute('Multi-Server Publishing', async () => (await import('@/components/MultiServerPublishView')).MultiServerPublishView);
 const BlueprintsView = lazyDashboardRoute('Blueprints', async () => (await import('@/components/BlueprintsView')).BlueprintsView);
@@ -1803,6 +1805,9 @@ export default function App({
       );
     }
 
+    if (activeTab === 'creator-teams') {
+      return <CreatorTeamsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+    }
     if (activeTab === 'creator-hub') {
       return <CreatorHubView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
     }

@@ -50,8 +50,8 @@ describe('creator hub Discord presentation', () => {
     expect(preview.errors).toEqual([]);
     expect(draft.componentsV2).toHaveLength(4);
     expect(draft.componentsV2[0]).toMatchObject({ blocks: [
-      { type: 'section', accessory: { type: 'thumbnail' } }, { type: 'text_display' },
-      {}, {}, { type: 'media_gallery', items: [{}, {}, {}] }, { type: 'action_row', buttons: [{ label: 'Profile' }] },
+      { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('YouTube post 3')] },
+      { type: 'media_gallery', items: [{}, {}, {}] }, { type: 'action_row', buttons: [{ label: 'Profile' }] },
     ] });
   });
 

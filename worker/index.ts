@@ -1,3 +1,4 @@
+import { handleCreatorTeams } from './routes/creator-teams';
 import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
 import { handleDiscordDestinations } from './routes/discord-destinations';
 import { handleContentBundleCollection, handleDeleteContentBundle } from './routes/content-bundles';
@@ -152,6 +153,8 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const discordDestinations = /^\/api\/guilds\/([^/]+)\/discord-destinations$/.exec(pathname);
       if (discordDestinations) return handleDiscordDestinations(request, env, discordDestinations[1], fetcher);
 
+      const creatorTeams = /^\/api\/guilds\/([^/]+)\/creator-teams(?:\/([^/]+))?$/.exec(pathname);
+      if (creatorTeams) return handleCreatorTeams(request, env, creatorTeams[1], creatorTeams[2] ?? null, fetcher);
       const creatorHub = /^\/api\/guilds\/([^/]+)\/creator-hub$/.exec(pathname);
       if (creatorHub) return handleCreatorHub(request, env, creatorHub[1], fetcher);
       const networks = /^\/api\/guilds\/([^/]+)\/network$/.exec(pathname);

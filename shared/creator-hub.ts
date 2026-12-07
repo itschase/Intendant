@@ -142,18 +142,20 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
         const buttons = (!isAutomatic ? section.cards : []).map((card, c) => ({ id: `${id}-link-${c}`, label: `${c + 1}. ${card.buttonLabel}`, url: card.url }));
         if (section.profileUrl) buttons.unshift({ id: `${id}-profile`, label: 'Profile', url: section.profileUrl });
         const sectionTitle = `${i === 0 ? `# ${literal(hub.title)}\n` : ''}## ${literal(section.platform)} \u00b7 ${literal(section.handle)}${section.displayName && section.displayName !== section.handle ? `\n${literal(section.displayName)}` : ''}${section.subtitle ? `\n${literal(section.subtitle)}` : ''}`;
+        const recentLinks = isAutomatic ? section.cards.map(card =>
+          '[' + literal(card.title).replaceAll('[', '\\[').replaceAll(']', '\\]') + '](<' + card.url + '>)').join('\n') : '';
+        const headingText = recentLinks ? sectionTitle + '\n\n' + recentLinks : sectionTitle;
         return {
           id,
           type: 'container',
           accentColorHex: section.accent,
           blocks: [
             isAutomatic && section.avatarUrl
-              ? { id: id + '-heading', type: 'section', texts: [sectionTitle], accessory: { type: 'thumbnail', url: section.avatarUrl } }
-              : { id: id + '-heading', type: 'text_display', content: sectionTitle },
-            ...section.cards.map((card, c): ComponentsV2Block => ({
+              ? { id: id + '-heading', type: 'section', texts: [headingText], accessory: { type: 'thumbnail', url: section.avatarUrl } }
+              : { id: id + '-heading', type: 'text_display', content: headingText },
+            ...(!isAutomatic ? section.cards : []).map((card, c): ComponentsV2Block => ({
               id: `${id}-post-${c}`, type: 'text_display',
-              content: isAutomatic ? '[' + literal(card.title).replace(/[\[\]]/g, '\\$&') + '](<' + card.url + '>)'
-                : `**${c + 1}. ${literal(card.title)}**${card.description ? `\n${literal(card.description)}` : ''}`,
+              content: `**${c + 1}. ${literal(card.title)}**${card.description ? `\n${literal(card.description)}` : ''}`,
             })),
             ...(images.length ? [{ id: id + '-media', type: 'media_gallery' as const, items: images.map((card, c) => ({ id: id + '-image-' + c, url: card.imageUrl!, description: card.title })) }] : []),
             ...(buttons.length > 0 ? [{ id: `${id}-buttons`, type: 'action_row' as const, buttons }] : []),
