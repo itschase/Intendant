@@ -1,6 +1,6 @@
 # Intendant: next product bets and local review
 
-Start with the [workflow parity checklist](workflow-parity-checklist.md), [operating desk roadmap](operating-desk-roadmap.md) and [branch workflow](branch-workflow.md). The local review branch is `review/intendant-workflow-depth`, stacked on `review/intendant-product-expansion` (`f440113`). It is not a production release. Run `npm run dev -- --host 127.0.0.1 --port 4176 --strictPort` from the review checkout for a synthetic browser walkthrough.
+Start with the [workflow parity checklist](workflow-parity-checklist.md), [operating desk roadmap](operating-desk-roadmap.md) and [branch workflow](branch-workflow.md). The local review branch is `review/intendant-workflow-depth`, stacked on `review/intendant-product-expansion` (`f440113`). That stack has since shipped in [PR #23](https://github.com/itschase/Intendant/pull/23). [Current production status](status.md) is tracked separately. Run `npm run dev -- --host 127.0.0.1 --port 4176 --strictPort` from the review checkout for a synthetic browser walkthrough.
 
 | Workflow | What to prove |
 | --- | --- |
