@@ -24,9 +24,10 @@ it('offers current role names only on an active connection and only to their ver
   expect(fetcher).not.toHaveBeenCalled();
   mock.first.mockResolvedValue({ ok: true });
   const privatePeer = await (await handleNetworkRoleSync(req, env, source, fetcher)).json();
-  expect(privatePeer).toEqual({ source: [{ id: '200000000000000010', name: 'Creators' }], target: null });
+  const choices = [{ id: '200000000000000010', name: 'Creators' }];
+  expect(privatePeer).toEqual({ source: choices, target: null });
   ownsPeer = true;
   const both = await (await handleNetworkRoleSync(req, env, source, fetcher)).json();
-  expect(both).toEqual({ source: privatePeer.source, target: privatePeer.source });
+  expect(both).toEqual({ source: choices, target: choices });
   expect(fetcher).toHaveBeenCalledTimes(4);
 });
