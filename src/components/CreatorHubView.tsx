@@ -215,11 +215,13 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
       if (copy && (!preview?.valid || dirty)) throw new Error('Save a hub with a valid Discord preview first.');
       if (isFixture) {
         if (!copy) {
-          fixtureHubs.set(guildId, { hub: clean, version: version + 1 });
+          const nextRefresh = refresh ?? (clean.sections.some(section => section.mode === 'automatic')
+            ? { enabled: true, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null } : null);
+          fixtureHubs.set(guildId, { hub: clean, version: version + 1, refresh: nextRefresh });
           setHub(clean);
           setSaved(clean);
           setVersion(version + 1);
-          if (!refresh && clean.sections.some(section => section.mode === 'automatic')) setRefresh({ enabled: true, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null });
+          setRefresh(nextRefresh);
           setStatus('Fixture saved locally.');
         }
         return;

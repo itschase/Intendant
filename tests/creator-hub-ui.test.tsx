@@ -69,3 +69,20 @@ it('sends only an explicitly published saved Discord preview and shows its recei
     draft: { componentsV2: [{ type: 'container' }] },
   });
 });
+
+it('starts with a URL and saves an automatic profile without manual post entry', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const fixtureGuild = '423456789012345678';
+  const view = render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Social profile URL' }), { target: { value: 'https://www.youtube.com/@ExampleChannel' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+  expect(await screen.findByText('Latest posts loaded. Save to keep this profile up to date.')).toBeVisible();
+  expect(screen.getByText('3 recent posts. New uploads replace older ones automatically.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByRole('heading', { name: 'Daily updates on' })).toBeVisible();
+  view.unmount();
+  render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  expect(screen.getByRole('heading', { name: 'Daily updates on' })).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+});
