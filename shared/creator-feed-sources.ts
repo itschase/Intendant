@@ -1,4 +1,4 @@
-export type CreatorFeedPlatform = 'YouTube' | 'TikTok' | 'Instagram';
+export type CreatorFeedPlatform = 'YouTube' | 'TikTok' | 'Instagram' | 'Twitch' | 'Kick';
 
 export interface CreatorFeedSource {
   platform: CreatorFeedPlatform;
@@ -16,7 +16,7 @@ export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null
   if (typeof input !== 'string' || input.length > 500 || /[\p{Cc}\s\\]/u.test(input.trim())) return null;
   try {
     const trimmed = input.trim();
-    const domainOnlyUrl = /^(?:www\.|m\.)?(?:youtube\.com|tiktok\.com|instagram\.com)\//i.test(trimmed);
+    const domainOnlyUrl = /^(?:www\.|m\.)?(?:youtube\.com|tiktok\.com|instagram\.com|twitch\.tv|kick\.com)\//i.test(trimmed);
     const url = new URL(domainOnlyUrl ? 'https://' + trimmed : trimmed);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
     const path = url.pathname.replace(/\/$/, '');
@@ -49,12 +49,26 @@ export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null
       if (!handle || InstagramReserved.has(handle.toLowerCase()) || !/[A-Za-z0-9_]/.test(handle)) return null;
       return { platform: 'Instagram', url: 'https://www.instagram.com/' + handle.toLowerCase() + '/', handle, automatic: false };
     }
+
+    if (/^(?:www\.|m\.)?twitch\.tv$/.test(url.hostname)) {
+      const handle = /^\/([A-Za-z0-9_]{1,25})(?:\/(?:videos|clips|about|schedule))?$/.exec(path)?.[1]?.toLowerCase();
+      if (!handle || ['directory', 'downloads', 'drops', 'inventory', 'jobs', 'login', 'p', 'search', 'settings', 'signup', 'subscriptions', 'turbo', 'videos', 'wallet'].includes(handle)) return null;
+      return { platform: 'Twitch', url: 'https://www.twitch.tv/' + handle, handle, automatic: true };
+    }
+    if (/^(?:www\.)?kick\.com$/.test(url.hostname)) {
+      const handle = /^\/([A-Za-z0-9_]{1,32})(?:\/(?:videos|clips|about))?$/.exec(path)?.[1]?.toLowerCase();
+      if (!handle || ['api', 'browse', 'categories', 'category', 'clips', 'community', 'dashboard', 'following', 'search', 'settings', 'terms', 'video', 'videos'].includes(handle)) return null;
+      return { platform: 'Kick', url: 'https://kick.com/' + handle, handle, automatic: false };
+    }
   } catch { /* Reject malformed or invalid profile URLs. */ }
   return null;
 }
 
 export function creatorFeedProviderHint(platform: Exclude<CreatorFeedPlatform, 'YouTube'>): string {
-  return platform === 'TikTok'
-    ? 'TikTok recent videos require an approved TikTok app and permission from the creator. You can still link this profile.'
-    : 'Instagram recent posts require a supported professional account and authorized Meta access. You can still link this profile.';
+  switch (platform) {
+    case 'TikTok': return 'TikTok recent videos require an approved TikTok app and permission from the creator. You can still link this profile.';
+    case 'Instagram': return 'Instagram recent posts require a supported professional account and authorized Meta access. You can still link this profile.';
+    case 'Twitch': return 'Twitch recent broadcasts need Twitch app credentials configured in Intendant. You can still link this profile.';
+    case 'Kick': return 'Kick profile links are supported. Recent videos and clips are not connected.';
+  }
 }
