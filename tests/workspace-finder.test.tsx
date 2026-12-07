@@ -121,3 +121,26 @@ it('keeps the five pinned workspaces and does not overwrite unreadable preferenc
   expect(changeWorkspaceShortcut(key, keys, 'members')).toBeNull();
   expect(window.localStorage.getItem(key)).toBe('{unknown-preferences');
 });
+
+it('opens the exact Studio section by task without losing a composing draft', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: () => {}, removeEventListener: () => {} }));
+  window.history.replaceState({}, '', '/app/servers/' + FIXTURE_GUILDS[0].id + '/embeds');
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  render(<App adapter={adapter} />);
+  const editor = await screen.findByRole('textbox', { name: 'Message content above embeds' }, { timeout: 3500 });
+  fireEvent.change(editor, { target: { value: 'Keep this draft across Studio sections' } });
+  const openFinder = () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+    return screen.getByRole('combobox', { name: 'Search workspaces and servers' });
+  };
+  let finder = openFinder();
+  fireEvent.change(finder, { target: { value: 'sent receipts' } });
+  expect(screen.getByRole('option', { name: /sent receipts/i })).toHaveAttribute('aria-selected', 'true');
+  fireEvent.keyDown(finder, { key: 'Enter' });
+  expect(new URLSearchParams(window.location.search).get('studio')).toBe('sent');
+  expect(screen.queryByRole('alertdialog', { name: 'Leave Embed Studio?' })).not.toBeInTheDocument();
+  finder = openFinder();
+  fireEvent.change(finder, { target: { value: 'compose a message' } });
+  fireEvent.keyDown(finder, { key: 'Enter' });
+  expect(await screen.findByRole('textbox', { name: 'Message content above embeds' })).toHaveValue('Keep this draft across Studio sections');
+});

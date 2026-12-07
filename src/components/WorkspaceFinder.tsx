@@ -6,9 +6,20 @@ import { Input } from '@/components/ui/input';
 import { changeWorkspaceShortcut, readWorkspaceShortcuts, workspaceShortcutKey } from '@/lib/workspace-shortcuts';
 import type { GuildSummary, NavTab } from '../../shared/types';
 
+import type { RouteQueryState } from '@/lib/routing';
+
+export type StudioFinderSection = NonNullable<RouteQueryState['studio']>;
+const studioActions: ReadonlyArray<{ id: StudioFinderSection; label: string; keywords: string }> = [
+  { id: 'compose', label: 'Compose a message', keywords: 'write draft send new embed' },
+  { id: 'templates', label: 'Saved templates', keywords: 'template library saved drafts revisions' },
+  { id: 'scheduled', label: 'Scheduled messages', keywords: 'queued schedule send later' },
+  { id: 'sent', label: 'Sent receipts', keywords: 'sent history delivery receipt published attempts' },
+];
+
 type Option =
   | { kind: 'tab'; id: NavTab; label: string; section: string; keywords: string }
-  | { kind: 'guild'; id: string; label: string; section: string; keywords: string };
+  | { kind: 'guild'; id: string; label: string; section: string; keywords: string }
+  | { kind: 'studio'; id: StudioFinderSection; label: string; section: string; keywords: string };
 
 const keywords: Partial<Record<NavTab, string>> = {
   setup: 'install bot onboarding configure add server',
@@ -49,6 +60,7 @@ type Props = {
   fixture?: boolean;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab, trigger?: HTMLElement) => void;
+  onSelectStudioSection?: (section: StudioFinderSection, trigger?: HTMLElement) => void;
   onSelectGuild: (id: string, trigger?: HTMLElement) => void;
 };
 
@@ -57,7 +69,7 @@ export function WorkspaceFinder(props: Props) {
   return <ScopedWorkspaceFinder key={storageKey ?? 'unscoped'} {...props} storageKey={storageKey} />;
 }
 
-function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab, onSelectGuild, storageKey }: Props & { storageKey: string | null }) {
+function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab, onSelectStudioSection, onSelectGuild, storageKey }: Props & { storageKey: string | null }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [shortcuts, setShortcuts] = useState<NavTab[]>([]);
@@ -69,6 +81,8 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
   const results = useRef<HTMLUListElement>(null);
   const normalized = query.trim().toLowerCase();
   const options: Option[] = [
+    ...(normalized && guildId && onSelectStudioSection && Object.hasOwn(labels, 'embeds')
+      ? studioActions.map(action => ({ ...action, kind: 'studio' as const, section: labels.embeds })) : []),
     ...(guildId ? (Object.entries(labels) as [NavTab, string][]).map(([id, label]) => ({
       kind: 'tab' as const, id, label, section: 'Workspace', keywords: keywords[id] ?? '',
     })) : []),
@@ -110,6 +124,7 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
   function pick(option: Option) {
     openChange(false);
     if (option.kind === 'guild') onSelectGuild(option.id, trigger.current ?? undefined);
+    else if (option.kind === 'studio') onSelectStudioSection?.(option.id, trigger.current ?? undefined);
     else if (option.id !== activeTab) onSelectTab(option.id, trigger.current ?? undefined);
   }
 

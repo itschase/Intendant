@@ -281,7 +281,7 @@ export default function App({
     setCampaignDraftGuild(current => dirty ? guildId : current === guildId ? null : current);
   }, []);
   const [pendingStudioLeave, setPendingStudioLeave] = useState<{
-    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs'; intent: {kind:'home'} | {kind:'tab';tab:NavTab} | {kind:'guild';guildId:string};
+    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs'; intent: {kind:'home'} | {kind:'tab';tab:NavTab;studio?:RouteQueryState['studio']} | {kind:'guild';guildId:string};
   } | null>(null);
   const studioLeaveTrigger = useRef<HTMLElement | null>(null);
   const studioLeaveConfirmed = useRef(false);
@@ -1184,16 +1184,18 @@ export default function App({
     void loadGuildDetail(guildId);
   };
 
-  const handleSelectTab = (tab: NavTab) => {
+  const handleSelectTab = (tab: NavTab, studio?: RouteQueryState['studio']) => {
     if (!selectedGuildId) return;
-    const nextQuery = tab === activeTab ? routeQuery : {};
+    const lastQuery = tab === activeTab ? routeQuery : {};
+    const studioJump = tab === 'embeds' && studio !== undefined;
+    const nextQuery = studioJump ? { ...lastQuery, studio } : lastQuery;
     navigateToRoute({
       guildId: selectedGuildId,
       tab,
       issueId: null,
       auditId: null,
       memberId: null,
-      templateId: null,
+      templateId: studioJump && activeTab === 'embeds' ? selectedTemplateId : null,
       ruleId: null,
       query: nextQuery,
     });
@@ -1239,7 +1241,7 @@ export default function App({
   function applyStudioNavigation(intent: StudioLeaveIntent) {
     if (intent.kind==='home') returnToServerHome();
     else if (intent.kind==='guild') handleSelectGuild(intent.guildId);
-    else handleSelectTab(intent.tab);
+    else handleSelectTab(intent.tab, intent.studio);
   }
 
   function requestStudioNavigation(intent: StudioLeaveIntent, trigger?: HTMLElement) {
@@ -2953,6 +2955,7 @@ export default function App({
                 <WorkspaceFinder labels={SECTION_LABELS} guilds={guilds} guildId={selectedGuildId} activeTab={activeTab}
                   accountId={session?.user?.id} fixture={isFixture}
                   onSelectTab={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)}
+                  onSelectStudioSection={(studio, trigger) => requestStudioNavigation({ kind: 'tab', tab: 'embeds', studio }, trigger)}
                   onSelectGuild={(guildId, trigger) => requestStudioNavigation({ kind: 'guild', guildId }, trigger)} />
                 {selectedGuildSummary && (
                   <Tooltip>
