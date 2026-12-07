@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -55,6 +55,9 @@ function BriefsWorkspace(scope: Props) {
   const [preview, setPreview] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [switchTo, setSwitchTo] = useState<BriefAction | null>(null);
+  const moveControlPrefix = useId();
+  const pendingOrderFocus = useRef<string | null>(null);
+  const [orderAnnouncement, setOrderAnnouncement] = useState('');
   const [formBaseline, setFormBaseline] = useState(() => JSON.stringify(edit));
   const dirty = JSON.stringify(edit) !== formBaseline;
   const bundleUrl = buildDashboardPath({ guildId: scope.guildId, tab: 'content-bundles' });
@@ -96,6 +99,7 @@ function BriefsWorkspace(scope: Props) {
     setEdit(next);
     setSaved(brief === 'new' ? null : brief);
     setFormBaseline(JSON.stringify(next));
+    setOrderAnnouncement('');
     setSwitchTo(null);
     setError('');
     setStatus('');
@@ -120,6 +124,7 @@ function BriefsWorkspace(scope: Props) {
     setEdit(copy);
     setSaved(null);
     setFormBaseline('');
+    setOrderAnnouncement('');
     setShowArchived(false);
     setError('');
     setStatus('Copy created. Save it as a new brief when ready.');
@@ -163,6 +168,28 @@ function BriefsWorkspace(scope: Props) {
       event.preventDefault();
       setError('Could not prepare the draft. Reopen the saved brief and try again.');
     }
+  }
+
+  useLayoutEffect(() => {
+    if (pendingOrderFocus.current) {
+      document.getElementById(pendingOrderFocus.current)?.focus();
+      pendingOrderFocus.current = null;
+    }
+  }, [edit.bundle.links]);
+
+  function moveContent(id: string, direction: -1 | 1) {
+    if (edit.archived) return;
+    const oldIndex = edit.bundle.links.findIndex(link => link.id === id);
+    const nextIndex = oldIndex + direction;
+    if (oldIndex < 0 || nextIndex < 0 || nextIndex >= edit.bundle.links.length) return;
+    const reordered = [...edit.bundle.links];
+    const [item] = reordered.splice(oldIndex, 1);
+    reordered.splice(nextIndex, 0, item);
+    const atLimit = direction < 0 ? nextIndex === 0 : nextIndex === reordered.length - 1;
+    const nextControl = (atLimit ? -direction : direction) < 0 ? 'up' : 'down';
+    pendingOrderFocus.current = moveControlPrefix + id + '-' + nextControl;
+    setOrderAnnouncement((item.label.trim() || 'Content') + ' moved to position ' + (nextIndex + 1) + ' of ' + reordered.length + '.');
+    setEdit({ ...edit, bundle: { ...edit.bundle, links: reordered } });
   }
 
   function patchLink(id: string, next: Partial<ContentBundleLink>) {
@@ -234,6 +261,8 @@ function BriefsWorkspace(scope: Props) {
               <div className="space-y-1.5"><Label htmlFor="campaign-description">Message copy</Label>
                 <Textarea id="campaign-description" value={edit.bundle.description} maxLength={700}
                   onChange={event => setEdit({ ...edit, bundle: { ...edit.bundle, description: event.target.value } })} /></div>
+              <p className="text-xs text-muted-foreground text-pretty">Arrange links with Move up or Move down. Moving a link doesn’t change which one is primary.</p>
+              <span aria-live="polite" aria-atomic="true" className="sr-only">{orderAnnouncement}</span>
               {edit.bundle.links.map((link, index) => <fieldset key={link.id} className="min-w-0 space-y-2 rounded-lg border p-3">
                 <legend className="px-1 text-sm font-medium">Content {index + 1}{edit.bundle.primaryId === link.id ? ' (primary)' : ''}</legend>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -248,6 +277,10 @@ function BriefsWorkspace(scope: Props) {
                 <div className="space-y-1.5"><Label htmlFor={link.id + '-url'}>Content URL</Label>
                   <Input id={link.id + '-url'} type="url" maxLength={500} placeholder="https://" value={link.url} onChange={event => patchLink(link.id, { url: event.target.value })} /></div>
                 <div className="flex flex-wrap gap-2">
+                  <Button id={moveControlPrefix + link.id + '-up'} aria-label={'Move up: content ' + (index + 1)} type="button" size="sm" variant="outline"
+                    disabled={edit.archived || index === 0} onClick={() => moveContent(link.id, -1)}>Move up</Button>
+                  <Button id={moveControlPrefix + link.id + '-down'} aria-label={'Move down: content ' + (index + 1)} type="button" size="sm" variant="outline"
+                    disabled={edit.archived || index === edit.bundle.links.length - 1} onClick={() => moveContent(link.id, 1)}>Move down</Button>
                   {edit.bundle.primaryId !== link.id && <Button type="button" size="sm" variant="outline"
                     onClick={() => setEdit({ ...edit, bundle: { ...edit.bundle, primaryId: link.id } })}>Make primary</Button>}
                   {edit.bundle.links.length > 2 && <Button type="button" size="sm" variant="ghost" onClick={() => {
@@ -291,8 +324,7 @@ function BriefsWorkspace(scope: Props) {
           <p className="break-words font-semibold">{parsed.bundle.title}</p>
           {parsed.bundle.description && <p className="whitespace-pre-wrap break-words text-sm">{parsed.bundle.description}</p>}
           <ol className="space-y-1 text-sm">
-            {[...parsed.bundle.links].sort((a, b) => Number(b.id === parsed.bundle.primaryId) - Number(a.id === parsed.bundle.primaryId))
-              .map(link => <li key={link.id} className="break-words">{link.url ? <a href={link.url} target="_blank" rel="noreferrer" className="underline">{link.label || 'Unlabeled link'}</a> : (link.label || 'Unfilled content slot')}
+            {parsed.bundle.links.map(link => <li key={link.id} className="break-words">{link.url ? <a href={link.url} target="_blank" rel="noreferrer" className="underline">{link.label || 'Unlabeled link'}</a> : (link.label || 'Unfilled content slot')}
                 {' · ' + CONTENT_BUNDLE_PLATFORM_LABELS[link.platform] + (link.id === parsed.bundle.primaryId ? ' (primary)' : '')}</li>)}
           </ol>
           {!canStage && <p className="text-sm text-muted-foreground">Add a label and URL to each slot. Content Bundles needs two to six distinct links.</p>}

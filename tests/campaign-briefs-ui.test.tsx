@@ -207,3 +207,54 @@ it('preserves local edits if the selected source changes before discard confirma
   expect(screen.getByLabelText('Campaign title')).toHaveValue('Unsaved title');
   expect(readCampaignBriefs(scope)).toHaveLength(1);
 });
+
+it('moves content with explicit controls, keeps the primary identity, and preserves editor order through save and handoff', () => {
+  expect(writeCampaignBrief(scope, fixture, null).status).toBe('saved');
+  const onDirtyChange = vi.fn();
+  const first = render(<CampaignBriefsView {...scope} onDirtyChange={onDirtyChange} />);
+  const open = () => fireEvent.click(screen.getByRole('button', { name: /Launch Week/ }));
+  open();
+  const firstUp = screen.getByRole('button', { name: 'Move up: content 1' });
+  const down = screen.getByRole('button', { name: 'Move down: content 1' });
+  expect(firstUp).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Move down: content 2' })).toBeDisabled();
+  down.focus();
+  fireEvent.click(down);
+  const movedControl = screen.getByRole('button', { name: 'Move up: content 2' });
+  expect(movedControl).toHaveFocus();
+  expect(screen.getByText('Premiere moved to position 2 of 2.')).toBeInTheDocument();
+  expect(within(screen.getByRole('group', { name: 'Content 2 (primary)' })).getByLabelText('Link label')).toHaveValue('Premiere');
+  expect(onDirtyChange).toHaveBeenLastCalledWith(scope.guildId, true);
+  expect(readCampaignBriefs(scope)).toEqual([fixture]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Review draft' }));
+  let preview = within(screen.getByRole('dialog'));
+  expect(preview.getAllByRole('listitem').map(row => row.textContent)).toEqual([
+    expect.stringContaining('Teaser'), expect.stringMatching(/Premiere.*primary/),
+  ]);
+  expect(preview.queryByRole('link', { name: 'Prepare Content Bundle' })).not.toBeInTheDocument();
+  fireEvent.click(preview.getByRole('button', { name: 'Back to brief' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save brief' }));
+  const expected = { ...fixture.bundle, links: [fixture.bundle.links[1], fixture.bundle.links[0]] };
+  expect(readCampaignBriefs(scope)).toEqual([{ ...fixture, revision: 2, bundle: expected }]);
+  expect(onDirtyChange).toHaveBeenLastCalledWith(scope.guildId, false);
+  first.unmount();
+
+  const mounted = render(<CampaignBriefsView {...scope} />);
+  open();
+  expect(within(screen.getByRole('group', { name: 'Content 2 (primary)' })).getByLabelText('Link label')).toHaveValue('Premiere');
+  fireEvent.click(screen.getByRole('button', { name: 'Review draft' }));
+  preview = within(screen.getByRole('dialog'));
+  const link = preview.getByRole('link', { name: 'Prepare Content Bundle' });
+  const preventNavigation = (event: MouseEvent) => { if (event.target === link) event.preventDefault(); };
+  document.addEventListener('click', preventNavigation);
+  fireEvent.click(link);
+  document.removeEventListener('click', preventNavigation);
+  expect(readCampaignBundle(scope)).toEqual(expected);
+  mounted.unmount();
+
+  render(<ContentBundlesView {...scope} csrfToken={null} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Use campaign draft' }));
+  expect(within(screen.getByRole('group', { name: 'Link 1' })).getByLabelText('Content URL')).toHaveValue(fixture.bundle.links[1].url);
+  expect(within(screen.getByRole('group', { name: 'Link 2' })).getByLabelText('Content URL')).toHaveValue(fixture.bundle.links[0].url);
+});
