@@ -47,3 +47,18 @@ Run the fixture on port 4181 with `npm run dev -- --host 127.0.0.1 --port 4181 -
 The Network Console hotfix is tracked separately in [PR #25](https://github.com/itschase/Intendant/pull/25) and the [Workers compatibility repair](https://github.com/itschase/Intendant/pull/26). Use **Check installations** to verify access without creating a server link. Connecting servers remains a separate action.
 
 The release guard rejects unsupported Workers fetch redirect options. Authenticated requests using manual redirect handling still refuse redirects. This guard is local to the review stack.
+
+## Operations Reliability follow-up
+
+Use the same fixture on port 4182 to review the combined branch. No production writes are needed.
+
+| Workflow | Verify before release |
+| --- | --- |
+| Setup | Open the first unresolved step. It should focus the actual next control, and a failed recheck must not promote old permissions. |
+| Creator Hub | Preview replacing a profile or upgrading a link-only source. Do not apply until the preview matches the intended account; applying changes only the draft and saving remains separate. |
+| Content Bundles | Preview an incomplete draft, correct the highlighted fields, reorder alternate links, and confirm the outgoing order. Switching bundles must protect unsaved work. |
+| Campaign Briefs | Open Month, change months, and export an .ics with the visible active titles and all-day dates only. Export does not schedule anything. |
+| Delivery Desk | Run two manual checks and inspect what changed. An aged-out row is not a deleted Discord message, and a failed check must not be presented as current evidence. |
+| Workspace recovery | A render failure offers one local retry without reloading the whole dashboard. A failed module load asks for a manual refresh and warns about unsaved edits. |
+
+No new background jobs, Discord delivery actions, or Durable Object bindings were added.
