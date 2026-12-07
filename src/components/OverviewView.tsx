@@ -329,7 +329,7 @@ export function OverviewView({
             ) : null}
           </div>
           <p className="text-[13px] text-muted-foreground">
-            Manage alert rules, quiet hours, and staff-channel digests.
+            Manage alert settings, quiet hours, and staff-channel digests.
           </p>
         </button>
 

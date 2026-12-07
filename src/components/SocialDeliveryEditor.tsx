@@ -79,7 +79,7 @@ export function SocialDeliveryEditor({ deliveryId, eventTitle, onLoad, onSave, o
         <DialogHeader className="pr-8">
           <DialogTitle>Edit sent Discord message</DialogTitle>
           <DialogDescription>
-            Update this message in place. No new post, role ping, or alert rule change.
+            Update this message in place. No new post, role ping, or alert setting change.
           </DialogDescription>
         </DialogHeader>
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-y border-border py-3 text-sm">

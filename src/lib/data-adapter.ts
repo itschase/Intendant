@@ -1,4 +1,6 @@
 import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRefreshResult, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
+import type { CommunityStatsClient } from './community-stats-client';
+import type { ModerationClient } from './moderation-client';
 import type {
   AuditRecord,
   DiscordNativeAuditResponse,
@@ -75,6 +77,8 @@ export class AdapterError extends Error {
 export interface IntendantAdapter {
   readonly mode: 'live' | 'fixture';
   readonly signInUrl: string | null;
+  getStatsClient?(): CommunityStatsClient;
+  getModerationClient?(): ModerationClient;
   buildSignInUrl(returnTo?: string): string | null;
   getSession(): Promise<SessionResponse>;
   getInstallUrls(guildId?: string): Promise<InstallUrlsResponse>;

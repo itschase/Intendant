@@ -2,10 +2,12 @@ import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
-import { communityIntakePath } from '../shared/community-ingest-auth';
+import { createDepartureWakeScheduler } from '../worker/lib/announcement-departure-wake';
+import { communityIntakePath, type AnnouncementWakeEnvelope } from '../shared/community-ingest-auth';
 import { createCommunityIntakeDelivery, connectGatewayWebSocket } from '../shared/community-gateway-adapters';
 import { runGatewayCompanion } from '../shared/community-gateway-companion';
 import type { StatsMinuteEnvelope } from '../shared/community-stats';
+import type { CommunityEvent } from '../shared/community-events';
 import { createGatewayVoiceMinutes } from '../shared/gateway-voice-minutes';
 import { createGatewayMessageMinutes } from '../shared/gateway-message-minutes';
 import type { GatewayCheckpoint } from '../shared/community-gateway';
@@ -31,6 +33,51 @@ function decodeScopedKeys(raw: string) {
     }
     return [id, Uint8Array.from(Buffer.from(value, 'hex')).buffer];
   }));
+}
+
+export function createHostAnnouncementCoordinator(
+  guildIds: Iterable<string>,
+  deliverWake: (wake: AnnouncementWakeEnvelope, signal: AbortSignal) => Promise<void>,
+  signal: AbortSignal,
+  now = Date.now,
+) {
+  const scopedGuilds = [...guildIds];
+  const pendingGuilds = new Set<string>();
+  const inflight = new Set<Promise<void>>();
+
+  const triggerWakes = (targets: Iterable<string>) => {
+    if (signal.aborted) return;
+    for (const guildId of targets) pendingGuilds.add(guildId);
+    for (const guildId of pendingGuilds) {
+      pendingGuilds.delete(guildId);
+      const task = deliverWake({ version: 1, type: 'announcement_wake', guildId, observedAt: now() }, signal)
+        .catch(() => {})
+        .finally(() => { inflight.delete(task); });
+      inflight.add(task);
+    }
+  };
+
+  const departureGuilds = new Set<string>();
+  const scheduleDeparture = createDepartureWakeScheduler(() => {
+    const ready = [...departureGuilds];
+    departureGuilds.clear();
+    triggerWakes(ready);
+  }, signal);
+
+  return {
+    observeEvent(event: CommunityEvent) {
+      if (event.kind === 'member_leave' && !signal.aborted) {
+        departureGuilds.add(event.guildId);
+        scheduleDeparture(event.observedAt);
+      }
+    },
+    wakeAfterResume() {
+      triggerWakes(scopedGuilds);
+    },
+    async drainWakes() {
+      await Promise.allSettled([...inflight]);
+    },
+  };
 }
 
 export function readCommunityHostConfig(env: HostsEnv) {
@@ -127,6 +174,7 @@ async function main() {
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
   const state = await openSingleHostState(config.storage, config.intents);
   const deliver = createCommunityIntakeDelivery(config.endpoint, config.keys);
+  const announcements = createHostAnnouncementCoordinator(config.keys.keys(), deliver, controller.signal);
   const activity = [
     ...(config.messageStats.size ? [createGatewayMessageMinutes(config.messageStats)] : []),
     ...(config.voiceStats.size ? [createGatewayVoiceMinutes(config.voiceStats)] : []),
@@ -166,17 +214,22 @@ async function main() {
         lastIdentify = Date.now();
       },
       loadCheckpoint: () => state.load(), saveCheckpoint: checkpoint => state.save(checkpoint),
-      deliver,
+      deliver: async (event, signal) => {
+        await deliver(event, signal);
+        announcements.observeEvent(event);
+      },
       deliverReaction: config.reactionGuilds.size ? async (event, signal) => {
         if (config.reactionGuilds.has(event.guildId)) await deliver(event, signal);
       } : undefined,
       observeLiveDispatch: activity.length ? (type, data, at) => emit(activity.flatMap(collector => collector.observe(type, data, at))) : undefined,
+      onResumeDrained: () => announcements.wakeAfterResume(),
       onDisconnect: () => activity.forEach(collector => collector.disconnect()),
       report: (kind, reason) => console.error(JSON.stringify({ kind, reason })),
     }, controller.signal);
   } finally {
     if (timer) clearInterval(timer);
     controller.abort();
+    await announcements.drainWakes();
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
     await state.close();
   }

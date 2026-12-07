@@ -20,19 +20,19 @@ it('lets owners prepare a safe fixture rule without touching Discord', async () 
   expect(screen.queryByRole('option', { name: 'Admin' })).toBeNull();
   expect(screen.queryByRole('option', { name: 'Moderator' })).toBeNull();
   fireEvent.click(screen.getByLabelText('Enable for future joins'));
-  fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save setting' }));
   expect(await screen.findByText('Fixture settings saved. No roles changed.')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Member ID for safety preview'), { target: { value: '300000000000000001' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Preview saved rule' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Preview saved setting' }));
   expect(await screen.findByText('Fixture preview. No roles changed.')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Participation role'), { target: { value: roles[2].id } });
   fireEvent.click(screen.getByLabelText('Enable for future joins'));
-  fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save setting' }));
   expect(await screen.findByText('Regular: Enabled')).toBeInTheDocument();
   expect(screen.getByText('Member: Enabled')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Participation role'), { target: { value: roles[0].id } });
   fireEvent.click(screen.getByLabelText('Enable for future joins'));
-  fireEvent.click(screen.getByRole('button', { name: 'Save rule' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save setting' }));
   expect(await screen.findByText('Member: Disabled')).toBeInTheDocument();
   expect(screen.getByText('Regular: Enabled')).toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
@@ -80,17 +80,17 @@ it('configures a reaction binding from a same-server message link and remembers 
   });
   fireEvent.change(screen.getByLabelText('Emoji or custom emoji ID'), { target: { value: '🎨' } });
   fireEvent.change(screen.getByLabelText('Role to grant'), { target: { value: role } });
-  expect(screen.getByRole('button', { name: 'Save reaction rule' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save reaction setting' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Intendant message link'), {
     target: { value: 'https://discord.com/channels/' + guildId + '/' + channel + '/' + message },
   });
-  fireEvent.click(screen.getByRole('button', { name: 'Save reaction rule' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save reaction setting' }));
   expect(await screen.findByRole('link', { name: 'Open message ' + message })).toBeInTheDocument();
   view.unmount();
   render(<AutoRolesCard {...props} />);
-  const remove = await screen.findByRole('button', { name: 'Remove reaction rule 🎨 from ' + message });
+  const remove = await screen.findByRole('button', { name: 'Remove reaction setting 🎨 from ' + message });
   fireEvent.click(remove);
-  expect(await screen.findByText('Rule removed. Existing roles were not changed.')).toBeInTheDocument();
-  expect(await screen.findByText('No reaction rules on this page.')).toBeInTheDocument();
+  expect(await screen.findByText('Setting removed. Existing roles were not changed.')).toBeInTheDocument();
+  expect(await screen.findByText('No reaction settings on this page.')).toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });

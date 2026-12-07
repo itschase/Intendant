@@ -41,6 +41,7 @@ import {
   validateAndRenderEmbedDraft,
 } from '../../shared/embed-validation';
 import { AdapterError, type IntendantAdapter } from '@/lib/data-adapter';
+import { createFixtureCommunityStatsClient, createFixtureModerationClient } from './fixture-clients';
 import {
   evaluateFixtureMemberAccess,
   FIXTURE_APPEARANCE,
@@ -75,6 +76,10 @@ function emptyDraft(): EmbedMessageDraft {
 export class FixturePreviewAdapter implements IntendantAdapter {
   readonly mode = 'fixture' as const;
   readonly signInUrl = null;
+  private statsClient = createFixtureCommunityStatsClient();
+  private moderationClient = createFixtureModerationClient();
+  getStatsClient() { return this.statsClient; }
+  getModerationClient() { return this.moderationClient; }
   private personaId: FixturePersonaId;
   private reviewState: FixtureReviewState;
   private detailsByGuild: Record<string, GuildDetail>;

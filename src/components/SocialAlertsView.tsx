@@ -274,7 +274,7 @@ function SocialAlertsBody({
       setRuleName('');
       if (created) onSelectRule(created.id);
     } catch (err) {
-      const error = err instanceof Error ? err.message : 'Could not create alert rule.';
+      const error = err instanceof Error ? err.message : 'Could not create alert.';
       if (err instanceof AdapterError && ['INVALID_SOCIAL_SOURCE', 'SOCIAL_LOOKUP_UNAVAILABLE'].includes(err.code)) {
         setSourceError(error);
         document.getElementById('rule-source')?.focus();
@@ -293,7 +293,7 @@ function SocialAlertsBody({
           </h1>
           <p className="text-sm font-normal leading-relaxed text-muted-foreground">
             {isFixture
-              ? `Creator & feed alert rules for ${workspace.guild.name}, isolated per server (simulated).`
+              ? `Creator & feed alerts for ${workspace.guild.name}, isolated per server (simulated).`
               : `Follow creators and feeds, then design and send automatic Discord alerts in ${workspace.guild.name}.`}
           </p>
         </div>
@@ -301,7 +301,7 @@ function SocialAlertsBody({
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <Plus className="size-3.5" aria-hidden="true" />
-            <span>Create alert rule</span>
+            <span>Create alert</span>
           </Button>
           <Button variant="outline" size="sm" onClick={onRefresh}>
             <RefreshCw className="size-3.5" aria-hidden="true" />
@@ -324,12 +324,12 @@ function SocialAlertsBody({
         </Alert>
       ) : null}
 
-      {/* Active Server Rules */}
+      {/* Active Server Alerts */}
       <Card>
         <CardHeader className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
-            <CardTitle className="text-lg font-semibold">Server alert rules ({filteredRules.length})</CardTitle>
-            <CardDescription>Each rule has its own message and destination in {workspace.guild.name}.</CardDescription>
+            <CardTitle className="text-lg font-semibold">Server alerts ({filteredRules.length})</CardTitle>
+            <CardDescription>Each alert has its own message and destination in {workspace.guild.name}.</CardDescription>
           </div>
           <Select value={providerFilter ?? 'all'} onValueChange={(v) => onProviderFilterChange(v === 'all' ? undefined : v as SocialProviderId)}>
             <SelectTrigger aria-label="Filter by provider" className="max-w-full"><SelectValue /></SelectTrigger>
@@ -342,7 +342,7 @@ function SocialAlertsBody({
         <CardContent className="space-y-3">
           {filteredRules.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No alert rules configured for this filter yet.
+              No alerts configured for this filter yet.
             </p>
           ) : (
             filteredRules.map((rule) => {
@@ -456,7 +456,7 @@ function SocialAlertsBody({
                         </DropdownMenuItem>
                         <DropdownMenuItem disabled={mutating} onSelect={() => { void onUpdateRule(rule.id, { enabled: !rule.enabled }); }}>
                           {rule.enabled ? <PauseIcon aria-hidden="true" /> : <PlayIcon aria-hidden="true" />}
-                          {rule.enabled ? 'Pause rule' : 'Resume rule'}
+                          {rule.enabled ? 'Pause alert' : 'Resume alert'}
                         </DropdownMenuItem>
                         {isPollProvider ? (
                           <DropdownMenuItem disabled={mutating} onSelect={() => {
@@ -472,7 +472,7 @@ function SocialAlertsBody({
                         ) : null}
                         <DropdownMenuSeparator />
                         <DropdownMenuItem variant="destructive" disabled={mutating} onSelect={() => setConfirmDeleteRule(rule)}>
-                          <Trash2 aria-hidden="true" /> Delete rule
+                          <Trash2 aria-hidden="true" /> Delete alert
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -514,11 +514,11 @@ function SocialAlertsBody({
         <RecentYouTubeUploads rule={uploadsRule} onClose={() => setUploadsRule(null)} onLoad={onLoadUploads} onSend={onSendUpload} />
       ) : null}
 
-      {/* Create Alert Rule Wizard */}
+      {/* Create Alert Wizard */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="min-w-0 overflow-y-auto p-4 sm:p-6" style={{ width: "min(65rem, calc(100vw - 2rem))", maxWidth: "calc(100vw - 2rem)", maxHeight: "calc(100dvh - 2rem)" }}>
           <DialogHeader>
-            <DialogTitle>Create social alert rule</DialogTitle>
+            <DialogTitle>Create social alert</DialogTitle>
             <DialogDescription>
               Follow a creator or feed and publish matching updates to {workspace.guild.name}.
             </DialogDescription>
@@ -576,7 +576,7 @@ function SocialAlertsBody({
 
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="min-w-0 space-y-1">
-                <Label htmlFor="rule-name">Rule label (optional)</Label>
+                <Label htmlFor="rule-name">Alert label (optional)</Label>
                 <Input
                   id="rule-name"
                   placeholder="Creator live announcement"
@@ -690,7 +690,7 @@ function SocialAlertsBody({
               Cancel
             </Button>
             <Button disabled={mutating} onClick={() => void handleCreateSubmit()}>
-              {mutating && provider === 'youtube' ? 'Finding channel…' : 'Save alert rule'}
+              {mutating && provider === 'youtube' ? 'Finding channel…' : 'Save alert'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -744,7 +744,7 @@ function SocialAlertsBody({
       >
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete alert rule?</AlertDialogTitle>
+            <AlertDialogTitle>Delete alert?</AlertDialogTitle>
             <AlertDialogDescription>
               Stops delivering alerts for {confirmDeleteRule?.name} in {workspace.guild.name}. Other servers following the same creator are unaffected.
             </AlertDialogDescription>
@@ -758,7 +758,7 @@ function SocialAlertsBody({
                 if (target) void onDeleteRule(target.id);
               }}
             >
-              Delete rule
+              Delete alert
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -959,20 +959,20 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave, onCreat
 const providerSteps: Record<SocialProviderId, string[]> = {
   youtube: [
     'In Cloudflare, add YOUTUBE_PUBSUB_SECRET as a runtime secret on Intendant. No YouTube API key or Google login is needed for this feed.',
-    'Create a YouTube rule with the channel link or @handle, then choose a Discord channel. Save the rule before registering its feed.',
-    'For automatic push alerts, open the Google PubSubHubbub hub. On the saved rule, use More actions → Open YouTube feed to get the Topic URL, set Mode to Subscribe, and enter the same HMAC secret. Use the callback below.',
+    'Create a YouTube alert with the channel link or @handle, then choose a Discord channel. Save the alert before registering its feed.',
+    'For automatic push alerts, open the Google PubSubHubbub hub. On the saved alert, use More actions → Open YouTube feed to get the Topic URL, set Mode to Subscribe, and enter the same HMAC secret. Use the callback below.',
     'Use Subscriber Diagnostics in Google’s hub to confirm the subscription and check when it expires. Renew it before expiration.',
-    'Recent uploads can be tested or manually posted from a saved rule without waiting for push setup. Tests do not ping roles.',
+    'Recent uploads can be tested or manually posted from a saved alert without waiting for push setup. Tests do not ping roles.',
   ],
   twitch: [
     'Create a Confidential app in the Twitch Developer Console. Stream alerts do not use a Twitch login redirect.',
-    'Add TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, and TWITCH_EVENTSUB_SECRET to Intendant’s Worker. Create a rule for the broadcaster’s Twitch login.',
+    'Add TWITCH_CLIENT_ID, TWITCH_CLIENT_SECRET, and TWITCH_EVENTSUB_SECRET to Intendant’s Worker. Create an alert for the broadcaster’s Twitch login.',
     'Register stream.online using Twitch EventSub with webhook transport and the same signing secret. Add stream.offline too if you want the live message updated when the stream ends.',
   ],
   rss: ['Paste the public RSS or Atom feed URL and choose a Discord channel. No credentials needed.', 'Save, then use Send test to verify Discord or Check now to look for feed items. Check now can post matching real items.'],
-  github: ['Enter owner/repository or paste a public GitHub repository link. The rule watches published releases, not every commit.', 'Save and use Send test to check Discord. Check now can post matching releases.'],
+  github: ['Enter owner/repository or paste a public GitHub repository link. This alert watches published releases, not every commit.', 'Save and use Send test to check Discord. Check now can post matching releases.'],
   bluesky: ['Enter a public Bluesky handle, such as creator.bsky.social.', 'Save and use Send test to check Discord. Check now can post matching updates.'],
-  kick: ['Kick does not currently deliver alerts in Intendant. It is disabled for new rules until webhook delivery is implemented.'],
+  kick: ['Kick does not currently deliver alerts in Intendant. It is disabled for new alerts until webhook delivery is implemented.'],
 };
 
 function ProviderHelp({ provider, cap, onClose }: {
@@ -1093,7 +1093,7 @@ function RecentYouTubeUploads({ rule, onClose, onLoad, onSend }: {
                 {video.thumbnailUrl ? <img className="h-16 w-28 rounded object-cover" src={video.thumbnailUrl} alt="" loading="lazy" /> : null}
                 <div className="min-w-0 flex-1 text-sm">
                   <a href={video.url} target="_blank" rel="noreferrer" className="break-words font-medium underline">{video.title}</a>
-                  <p className="text-xs text-muted-foreground">Published {formatLocalTime(video.publishedAt)}{video.alreadyPosted ? ' · Already posted for this rule' : ''}</p>
+                  <p className="text-xs text-muted-foreground">Published {formatLocalTime(video.publishedAt)}{video.alreadyPosted ? ' · Already posted for this alert' : ''}</p>
                 </div>
               </div>
             ) : null}

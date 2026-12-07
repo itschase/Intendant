@@ -5,13 +5,21 @@ const correlationMarginMs = 100;
 
 // D1 owns the deadlines; this only wakes the scoped dispatcher soon after
 // each deadline. Coalesce near-simultaneous departures into one timer slot.
-export function createDepartureWakeScheduler(dispatch: () => void) {
+export function createDepartureWakeScheduler(dispatch: () => void, signal?: AbortSignal) {
   const deadlines = new Set<number>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let armedFor: number | undefined;
 
+  const clearPending = () => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    armedFor = undefined;
+    deadlines.clear();
+  };
+  signal?.addEventListener('abort', clearPending, { once: true });
+
   function arm() {
-    if (deadlines.size === 0) return;
+    if (signal?.aborted || deadlines.size === 0) return;
     const earliest = Math.min(...deadlines);
     if (armedFor === earliest) return;
     if (timer !== undefined) clearTimeout(timer);
@@ -27,12 +35,17 @@ export function createDepartureWakeScheduler(dispatch: () => void) {
       }
       timer = undefined;
       armedFor = undefined;
+      if (signal?.aborted) {
+        deadlines.clear();
+        return;
+      }
       arm();
       if (ready) dispatch();
     }, Math.max(0, earliest - Date.now()));
   }
 
   return (observedAt: number) => {
+    if (signal?.aborted) return;
     const now = Date.now();
     // The gateway stamps events locally. Ignore a non-finite or future stamp
     // for wake timing; it is not a reason to keep an unbounded timer window.

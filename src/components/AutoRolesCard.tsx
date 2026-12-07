@@ -93,7 +93,7 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
       </AlertDescription></Alert>}
       {!data && !error && <p role="status">Loading Auto Roles…</p>}
       {data && <>
-        {!data.active && <p className="text-sm text-muted-foreground">Automatic role delivery is paused. You can configure rules without assigning any roles.</p>}
+        {!data.active && <p className="text-sm text-muted-foreground">Automatic role delivery is paused. You can configure settings without assigning any roles.</p>}
         <label className="grid max-w-sm gap-1 text-sm">Participation role
           <select className="w-full min-w-0 rounded-md border bg-background px-2 py-1.5" value={selectedRole}
             disabled={busy} onChange={e => { setRole(e.target.value); setEnabled(undefined); setMessage(''); }}>
@@ -107,7 +107,7 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={activeDraft} disabled={busy}
           onChange={e => setEnabled(e.target.checked)} />Enable for future joins</label>
         <Button className="justify-self-start" disabled={busy || !selectedRole || (activeDraft && !selectionValid)}
-          onClick={() => void act('save')}>Save rule</Button>
+          onClick={() => void act('save')}>Save setting</Button>
         {!!data.rules.length && <ul aria-label="Saved Auto Roles" className="grid gap-1 text-sm">
           {data.rules.map(rule => <li key={rule.role_id} className="break-words">{roles.find(item => item.id === rule.role_id)?.name ?? rule.role_id}: {rule.enabled ? 'Enabled' : 'Disabled'}</li>)}
         </ul>}
@@ -115,7 +115,7 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
           <label className="grid gap-1 text-sm">Member ID for safety preview
             <Input inputMode="numeric" value={member} maxLength={20} onChange={e => setMember(e.target.value.trim())} />
           </label>
-          <Button variant="outline" disabled={busy || !/^\d{17,20}$/.test(member)} onClick={() => void act('preview')}>Preview saved rule</Button>
+          <Button variant="outline" disabled={busy || !/^\d{17,20}$/.test(member)} onClick={() => void act('preview')}>Preview saved setting</Button>
         </div>}
         {!!data.recent.length && <ul aria-label="Recent outcomes" className="grid gap-1 text-sm">
           {data.recent.map((item, i) => <li key={String(item.created_at) + ':' + i}>

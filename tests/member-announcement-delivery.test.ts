@@ -644,10 +644,106 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
       AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
       GROUP BY d.guild_id ORDER BY MIN(d.queued_at) LIMIT 3`)
       .bind(start + 11, start - 300_000, guild, start + 11).all();
-    const explainText = JSON.stringify([workPlan.results, pendingPlan.results]);
+    const wakeDuePlan = await db.prepare(`EXPLAIN QUERY PLAN SELECT (
+      EXISTS (SELECT 1 FROM announcement_work w JOIN community_event_intake i ON i.guild_id = w.guild_id AND i.enabled = 1 WHERE w.guild_id = ? AND w.due_at <= ? LIMIT 1)
+      OR EXISTS (
+        SELECT 1 FROM announcement_deliveries d
+        JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
+        JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1 AND r.id = 'announcement-' || r.kind
+        WHERE d.guild_id = ? AND d.status = 'pending' AND d.next_attempt_at <= ? AND d.queued_at >= ?
+          AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
+          AND NOT EXISTS (SELECT 1 FROM announcement_deliveries s WHERE s.guild_id = d.guild_id AND s.status = 'sending')
+        LIMIT 1
+      )
+    ) AS due`).bind(guild, start + 11, guild, start + 11, start - 300_000, start + 11).all();
+    const explainText = JSON.stringify([workPlan.results, pendingPlan.results, wakeDuePlan.results]);
     expect(explainText).toContain('USING');
     expect(explainText).not.toContain('SCAN w');
     expect(explainText).not.toContain('SCAN d');
+  });
+
+  it('delivers delayed Goodbye and ban-suppressed wakes via signed announcement_wake without cron or Discord churn', async () => {
+    const active = { ...env, COMMUNITY_INGEST_ROOT: intakeRoot };
+    const signedWake = async (at: number, targetGuild = guild, rootSecret = intakeRoot, dispatcher = fetcher) => {
+      const key = await deriveCommunityGuildKey(rootSecret, targetGuild);
+      const signed = await signCommunityEvent({ version: 1, type: 'announcement_wake', guildId: targetGuild, observedAt: at }, key, at);
+      const pending: Promise<unknown>[] = [];
+      const response = await handleCommunityIngest(new Request('https://fixture.example/api/internal/community/events', {
+        method: 'POST', ...signed,
+      }), active, at, { fetcher: dispatcher, waitUntil: (promise) => pending.push(promise) });
+      await Promise.all(pending);
+      return { status: response.status, scheduled: pending.length };
+    };
+
+    // Unrecognized signature must be rejected before any D1/Discord side effects.
+    expect((await signedWake(start, guild, 'wrong-root-secret-that-must-fail-32-chars')).status).toBe(401);
+
+    // Idle wake with no due work skips waitUntil dispatch and makes zero Discord calls.
+    let discordCalls = 0;
+    const countingFetcher: FetchLike = async (input, init) => {
+      discordCalls += 1;
+      return fetcher(input, init);
+    };
+    expect(await signedWake(start, guild, intakeRoot, countingFetcher)).toEqual({ status: 204, scheduled: 0 });
+    expect(discordCalls).toBe(0);
+
+    // Ordinary leave waits out the 30s departure correlation hold, then fires on signed announcement_wake.
+    const leaveAt = start + 1_000;
+    const leaveEvent = normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_MEMBER_REMOVE', s: 1,
+      d: { guild_id: guild, user: { id: member(1), username: 'FixtureMember1' } },
+    }, 'wake-fixture', leaveAt);
+    expect(leaveEvent).toBeTruthy();
+    await persistCommunityMemberEvent(active, leaveEvent!, leaveAt);
+    expect(await signedWake(leaveAt + 5_000, guild, intakeRoot, countingFetcher)).toEqual({ status: 204, scheduled: 0 });
+    expect(discordCalls).toBe(0);
+
+    const dueAt = leaveAt + departureCorrelationMs;
+    expect(await signedWake(dueAt, guild, intakeRoot, countingFetcher)).toEqual({ status: 204, scheduled: 1 });
+    expect(posts.map(p => p.content)).toEqual(['leave: FixtureMember1']);
+    const afterLeave = discordCalls;
+
+    // Duplicate wake produces zero extra Discord traffic.
+    expect(await signedWake(dueAt + 1_000, guild, intakeRoot, countingFetcher)).toEqual({ status: 204, scheduled: 0 });
+    expect(discordCalls).toBe(afterLeave);
+
+    // Both leave->ban and ban->leave suppress Goodbye while delivering Ban exactly once.
+    posts.length = 0;
+    const leaveThenBanAt = dueAt + 2_000;
+    await persistCommunityMemberEvent(active, normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_MEMBER_REMOVE', s: 2,
+      d: { guild_id: guild, user: { id: member(2), username: 'FixtureMember2' } },
+    }, 'wake-fixture', leaveThenBanAt)!, leaveThenBanAt);
+    const banKey = await deriveCommunityGuildKey(intakeRoot, guild);
+    const signedBan = await signCommunityEvent(normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_BAN_ADD', s: 3,
+      d: { guild_id: guild, user: { id: member(2), username: 'FixtureMember2' } },
+    }, 'wake-fixture', leaveThenBanAt + 500)!, banKey, leaveThenBanAt + 500);
+    const banPending: Promise<unknown>[] = [];
+    expect((await handleCommunityIngest(new Request('https://fixture.example/api/internal/community/events', {
+      method: 'POST', ...signedBan,
+    }), active, leaveThenBanAt + 500, { fetcher: countingFetcher, waitUntil: p => banPending.push(p) })).status).toBe(204);
+    await Promise.all(banPending);
+
+    // Reversed order (ban first, leave later) also suppresses Goodbye.
+    const banThenLeaveAt = leaveThenBanAt + 10_000;
+    const signedBan3 = await signCommunityEvent(normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_BAN_ADD', s: 4,
+      d: { guild_id: guild, user: { id: member(3), username: 'FixtureMember3' } },
+    }, 'wake-fixture', banThenLeaveAt)!, banKey, banThenLeaveAt);
+    const ban3Pending: Promise<unknown>[] = [];
+    await handleCommunityIngest(new Request('https://fixture.example/api/internal/community/events', {
+      method: 'POST', ...signedBan3,
+    }), active, banThenLeaveAt, { fetcher: countingFetcher, waitUntil: p => ban3Pending.push(p) });
+    await Promise.all(ban3Pending);
+    await persistCommunityMemberEvent(active, normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_MEMBER_REMOVE', s: 5,
+      d: { guild_id: guild, user: { id: member(3), username: 'FixtureMember3' } },
+    }, 'wake-fixture', banThenLeaveAt + 500)!, banThenLeaveAt + 500);
+
+    // Fire wake past both departure holds; neither Goodbye may post.
+    await signedWake(banThenLeaveAt + departureCorrelationMs + 1_000, guild, intakeRoot, countingFetcher);
+    expect(posts.map(p => p.content)).toEqual(['ban: FixtureMember2', 'ban: FixtureMember3']);
   });
 });
 

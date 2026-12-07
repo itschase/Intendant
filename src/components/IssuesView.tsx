@@ -490,7 +490,7 @@ export default function IssuesView({
                     </dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">Rule key</dt>
+                    <dt className="text-muted-foreground">Check key</dt>
                     <dd className="font-mono text-foreground">{selectedIssue.ruleKey}</dd>
                   </div>
                   <div>

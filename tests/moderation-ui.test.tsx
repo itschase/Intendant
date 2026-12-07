@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, describe, expect, it } from 'vitest';
 import { ModerationView } from '@/components/ModerationView';
 import { FIXTURE_GUILDS } from '@/fixture/fixture-data';
-import { createFixtureModerationClient } from '@/lib/moderation-client';
+import { createFixtureModerationClient } from '@/fixture/fixture-clients';
 
 afterEach(cleanup);
 

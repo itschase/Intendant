@@ -145,7 +145,7 @@ describe('Social alert delivery history', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit Discord message: Upload 6' }));
     const dialog = screen.getByRole('dialog', { name: 'Edit sent Discord message' });
     expect(await within(dialog).findByText('Destination: #video-alerts')).toBeTruthy();
-    expect(within(dialog).getByText(/No new post, role ping, or alert rule change/)).toBeTruthy();
+    expect(within(dialog).getByText(/No new post, role ping, or alert setting change/)).toBeTruthy();
     const originalLink = within(dialog).getByRole('link', { name: 'Open in Discord (new tab)' });
     expect(originalLink).toHaveAttribute('href', details.discordMessageUrl);
     expect(originalLink).toHaveAttribute('target', '_blank');

@@ -31,7 +31,30 @@ export async function verifyCommunitySignature(key: ArrayBuffer, guildId: string
   return crypto.subtle.verify('HMAC', await importKey(key, ['verify']), mac, signedBytes(guildId, timestamp, body));
 }
 
-export async function signCommunityEvent(event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent, key: ArrayBuffer, now: number) {
+export interface AnnouncementWakeEnvelope {
+  version: 1;
+  type: 'announcement_wake';
+  guildId: string;
+  observedAt: number;
+}
+
+export function isAnnouncementWakeEnvelope(value: unknown): value is AnnouncementWakeEnvelope {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as Record<string, unknown>;
+  return item.version === 1
+    && item.type === 'announcement_wake'
+    && typeof item.guildId === 'string'
+    && /^\d{17,20}$/.test(item.guildId)
+    && typeof item.observedAt === 'number'
+    && Number.isSafeInteger(item.observedAt)
+    && item.observedAt >= 0;
+}
+
+export async function signCommunityEvent(
+  event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent | AnnouncementWakeEnvelope,
+  key: ArrayBuffer,
+  now: number,
+) {
   if (key.byteLength !== 32) throw new Error('Invalid community guild key');
   const body = JSON.stringify(event);
   const timestamp = String(now);

@@ -25,8 +25,8 @@ import type {
   SessionResponse,
   SocialWorkspaceResponse,
 } from '../shared/types';
-import { createCommunityStatsClient, createFixtureCommunityStatsClient } from '@/lib/community-stats-client';
-import { createFixtureModerationClient, createModerationClient } from '@/lib/moderation-client';
+import { createCommunityStatsClient } from '@/lib/community-stats-client';
+import { createModerationClient } from '@/lib/moderation-client';
 import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
@@ -34,8 +34,6 @@ import { DiscordAccountAvatar, DiscordAccountProfile } from '@/components/Discor
 import { ServerHome } from '@/components/ServerHome';
 import { DashboardRouteBoundary } from '@/components/DashboardRouteBoundary';
 import { GuildAvatar } from '@/components/GuildAvatar';
-import { OverviewView } from '@/components/OverviewView';
-import { SetupView } from '@/components/SetupView';
 import {
   AccessDeniedState,
   DashboardLoadingSkeleton,
@@ -138,8 +136,12 @@ const ModerationView = lazyDashboardRoute('Moderation', async () =>
   (await import('@/components/ModerationView')).ModerationView);
 const NotificationsView = lazyDashboardRoute('Notifications', async () =>
   (await import('@/components/NotificationsView')).NotificationsView);
+const OverviewView = lazyDashboardRoute('Overview', async () =>
+  (await import('@/components/OverviewView')).OverviewView);
 const RolesPermissionsView = lazyDashboardRoute('Roles & Permissions', async () =>
   (await import('@/components/RolesPermissionsView')).RolesPermissionsView);
+const SetupView = lazyDashboardRoute('Setup', async () =>
+  (await import('@/components/SetupView')).SetupView);
 
 const IssuesView = lazy(() => import('@/components/IssuesView'));
 const EmbedStudioView = lazy(() => import('@/components/EmbedStudioView').then(module => ({ default: module.EmbedStudioView })));
@@ -192,10 +194,14 @@ export default function App({
   const [notFoundRoute, setNotFoundRoute] = useState<boolean>(initialRoute.kind === 'not_found');
 
   const [session, setSession] = useState<SessionResponse | null>(null);
-  const statsClient = useMemo(() => adapter.mode === 'fixture' ? createFixtureCommunityStatsClient()
-    : createCommunityStatsClient(() => session?.csrfToken ?? null), [adapter, session?.csrfToken]);
-  const moderationClient = useMemo(() => adapter.mode === 'fixture' ? createFixtureModerationClient()
-    : createModerationClient(() => session?.csrfToken ?? null), [adapter, session?.csrfToken]);
+  const statsClient = useMemo(
+    () => adapter.getStatsClient?.() ?? createCommunityStatsClient(() => session?.csrfToken ?? null),
+    [adapter, session?.csrfToken],
+  );
+  const moderationClient = useMemo(
+    () => adapter.getModerationClient?.() ?? createModerationClient(() => session?.csrfToken ?? null),
+    [adapter, session?.csrfToken],
+  );
   const [serverLookupError, setServerLookupError] = useState<string | null>(null);
   const recoveredServer = useRef<string | undefined>(undefined);
   const [guilds, setGuilds] = useState<GuildSummary[]>([]);
@@ -1814,7 +1820,7 @@ export default function App({
               {isRoleConfigurationPaused && (
                 <Alert className="mt-4">
                   <AlertTitle>Role editing paused</AlertTitle>
-                  <AlertDescription>Refresh Roles &amp; Permissions to verify current role access before editing rules. Saved rules have not changed.</AlertDescription>
+                  <AlertDescription>Refresh Roles &amp; Permissions to verify current role access before editing settings. Saved settings have not changed.</AlertDescription>
                 </Alert>
               )}
               <div inert={isRoleConfigurationPaused}>
@@ -2396,11 +2402,11 @@ export default function App({
                   ? { ...prev, rules: res.rules }
                   : prev,
               );
-              toast.success(`Created alert rule "${res.rule.name}"`);
+              toast.success(`Created alert "${res.rule.name}"`);
               return res.rule;
             } catch (err) {
               if (!handleGuildAuthError(err) && !(err instanceof AdapterError && ['INVALID_SOCIAL_SOURCE', 'SOCIAL_LOOKUP_UNAVAILABLE'].includes(err.code))) {
-                const msg = err instanceof Error ? err.message : 'Could not create alert rule.';
+                const msg = err instanceof Error ? err.message : 'Could not create alert.';
                 setActionError(msg);
                 toast.error(msg);
               }
@@ -2424,13 +2430,13 @@ export default function App({
                   ? 'Alert message saved'
                   : patch.enabled !== undefined
                     ? patch.enabled
-                      ? 'Alert rule resumed'
-                      : 'Alert rule paused'
-                    : 'Alert rule updated',
+                      ? 'Alert resumed'
+                      : 'Alert paused'
+                    : 'Alert updated',
               );
             } catch (err) {
               if (!handleGuildAuthError(err)) {
-                const msg = err instanceof Error ? err.message : 'Could not update rule.';
+                const msg = err instanceof Error ? err.message : 'Could not update alert.';
                 setActionError(msg);
                 toast.error(msg);
               }
@@ -2448,10 +2454,10 @@ export default function App({
                   ? { ...prev, rules: res.rules }
                   : prev,
               );
-              toast.success('Alert rule deleted');
+              toast.success('Alert deleted');
             } catch (err) {
               if (!handleGuildAuthError(err)) {
-                toast.error(err instanceof Error ? err.message : 'Could not delete rule.');
+                toast.error(err instanceof Error ? err.message : 'Could not delete alert.');
               }
             } finally {
               setMutatingSocial(false);
@@ -2574,50 +2580,54 @@ export default function App({
 
     if (activeTab === 'overview') {
       return (
-        <OverviewView
-          key={guildDetail.guild.id}
-          detail={guildDetail}
-          isFixture={isFixture}
-          isRefreshing={refreshing}
-          actionError={actionError}
-          onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
-          onNavigate={handleSelectTab}
-          onOpenIssue={(issueId) =>
-            navigateToRoute({
-              guildId: guildDetail.guild.id,
-              tab: 'issues',
-              issueId,
-            })
-          }
-          onSelectAudit={setSelectedAudit}
-          onInviteBot={() =>
-            openAddToDiscord({
-              id: guildDetail.guild.id,
-              name: guildDetail.guild.name,
-            })
-          }
-        />
+        <Suspense fallback={<DashboardLoadingSkeleton />}>
+          <OverviewView
+            key={guildDetail.guild.id}
+            detail={guildDetail}
+            isFixture={isFixture}
+            isRefreshing={refreshing}
+            actionError={actionError}
+            onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
+            onNavigate={handleSelectTab}
+            onOpenIssue={(issueId) =>
+              navigateToRoute({
+                guildId: guildDetail.guild.id,
+                tab: 'issues',
+                issueId,
+              })
+            }
+            onSelectAudit={setSelectedAudit}
+            onInviteBot={() =>
+              openAddToDiscord({
+                id: guildDetail.guild.id,
+                name: guildDetail.guild.name,
+              })
+            }
+          />
+        </Suspense>
       );
     }
 
     if (activeTab === 'setup') {
       return (
-        <SetupView
-          key={guildDetail.guild.id}
-          detail={guildDetail}
-          isFixture={isFixture}
-          isRefreshing={refreshing}
-          isToggling={toggling}
-          actionError={actionError}
-          refreshFeedback={refreshFeedback}
-          actionFeedback={actionFeedback}
-          onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
-          onToggleDiagnostics={(next) => void handleToggleDiagnostics(next)}
-          onInviteOpened={(mode, guildId) => handleInviteOpened(mode, guildId)}
-          onRoleSetupOpened={() => {
-            pendingRoleSetupGuildRef.current = guildDetail.guild.id;
-          }}
-        />
+        <Suspense fallback={<DashboardLoadingSkeleton />}>
+          <SetupView
+            key={guildDetail.guild.id}
+            detail={guildDetail}
+            isFixture={isFixture}
+            isRefreshing={refreshing}
+            isToggling={toggling}
+            actionError={actionError}
+            refreshFeedback={refreshFeedback}
+            actionFeedback={actionFeedback}
+            onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
+            onToggleDiagnostics={(next) => void handleToggleDiagnostics(next)}
+            onInviteOpened={(mode, guildId) => handleInviteOpened(mode, guildId)}
+            onRoleSetupOpened={() => {
+              pendingRoleSetupGuildRef.current = guildDetail.guild.id;
+            }}
+          />
+        </Suspense>
       );
     }
 
@@ -2776,8 +2786,6 @@ export default function App({
           Skip to main content
         </a>
 
-        {fixtureBanner}
-
         <SidebarProvider className="min-h-0 flex-1">
           <AppSidebar
             guilds={guilds}
@@ -2798,6 +2806,7 @@ export default function App({
           />
 
           <SidebarInset className="min-w-0 peer-data-[state=collapsed]:[&_[data-header-wordmark]]:inline-flex">
+            {fixtureBanner}
             <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/85">
               <div className="flex min-w-0 select-none items-center gap-2">
                 <SidebarTrigger className="-ml-1 shrink-0" />

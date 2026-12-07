@@ -1514,26 +1514,26 @@ describe('Intendant UI flows and state isolation', () => {
 
     const ruleActions = screen.getByRole('button', { name: 'More actions for AlderStreamer Twitch Live Alerts' });
     fireEvent.keyDown(ruleActions, { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pause rule' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Pause alert' }));
     expect(await within(screen.getByRole('article', { name: 'AlderStreamer Twitch Live Alerts' })).findByText('Paused')).toBeInTheDocument();
 
     fireEvent.keyDown(ruleActions, { key: 'Enter' });
-    expect(await screen.findByRole('menuitem', { name: 'Resume rule' })).toBeInTheDocument();
+    expect(await screen.findByRole('menuitem', { name: 'Resume alert' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Send test' }));
     await waitFor(() => {
       expect(screen.getAllByText(/Test event/i).length).toBeGreaterThan(0);
     });
 
-    // Open Create alert rule dialog and add a new rule
-    fireEvent.click(screen.getByRole('button', { name: /Create alert rule/i }));
+    // Open Create alert dialog and add a new alert
+    fireEvent.click(screen.getByRole('button', { name: /Create alert/i }));
     const ruleDialog = await screen.findByRole('dialog');
     fireEvent.change(within(ruleDialog).getByLabelText(/Creator handle \/ ID \/ URL/i), {
       target: { value: 'alder_qa_stream' },
     });
-    fireEvent.change(within(ruleDialog).getByLabelText(/Rule label/i), {
+    fireEvent.change(within(ruleDialog).getByLabelText(/Alert label/i), {
       target: { value: 'QA Stream Relay' },
     });
-    fireEvent.click(within(ruleDialog).getByRole('button', { name: /Save alert rule/i }));
+    fireEvent.click(within(ruleDialog).getByRole('button', { name: /Save alert/i }));
     expect(await screen.findByText('QA Stream Relay')).toBeInTheDocument();
 
     const card = screen.getByRole('article', { name: 'QA Stream Relay' });

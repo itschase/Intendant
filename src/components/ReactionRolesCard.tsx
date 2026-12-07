@@ -72,7 +72,7 @@ export function ReactionRolesCard({ guildId, roles, csrfToken, fixture }: Props)
         }
       }
       setCursor(''); setReload(value => value + 1);
-      setNotice(forget ? 'Rule removed. Existing roles were not changed.' : 'Reaction rule saved. It applies to new reactions only.');
+      setNotice(forget ? 'Setting removed. Existing roles were not changed.' : 'Reaction setting saved. It applies to new reactions only.');
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Reaction Roles request failed.'); }
     finally { setBusy(false); }
   }
@@ -84,11 +84,11 @@ export function ReactionRolesCard({ guildId, roles, csrfToken, fixture }: Props)
     </CardHeader>
     <CardContent className="grid gap-3">
       {error && <Alert variant="destructive"><AlertDescription>{error}
-        <Button size="sm" variant="outline" onClick={() => { setError(''); setReload(value => value + 1); }}>Reload reaction rules</Button>
+        <Button size="sm" variant="outline" onClick={() => { setError(''); setReload(value => value + 1); }}>Reload reaction settings</Button>
       </AlertDescription></Alert>}
       {!data && !error && <p role="status">Loading Reaction Roles…</p>}
       {data && <>
-        {!data.active && <p className="text-sm text-muted-foreground">Reaction grants are paused. Rules can still be saved or removed.</p>}
+        {!data.active && <p className="text-sm text-muted-foreground">Reaction grants are paused. Settings can still be saved or removed.</p>}
         <label className="grid min-w-0 gap-1 text-sm">Intendant message link
           <Input type="url" value={target} maxLength={140} disabled={busy} placeholder="https://discord.com/channels/…" onChange={e => setTarget(e.target.value)} />
         </label>
@@ -107,22 +107,22 @@ export function ReactionRolesCard({ guildId, roles, csrfToken, fixture }: Props)
         </div>
         <Button className="justify-self-start" disabled={busy || !location || !parsed || !options.some(role => role.id === roleId)}
           onClick={() => location && parsed && void save({ channel_id: location.channelId,
-            message_id: location.messageId, emoji_key: parsed, role_id: roleId }, false)}>Save reaction rule</Button>
+            message_id: location.messageId, emoji_key: parsed, role_id: roleId }, false)}>Save reaction setting</Button>
         <p className="text-xs text-muted-foreground">Members use a normal reaction, not a Super Reaction. A pending grant is cancelled if that reaction disappears before verification.</p>
-        {data.rules.length ? <ul aria-label="Saved reaction rules" className="grid gap-2 text-sm">
+        {data.rules.length ? <ul aria-label="Saved reaction settings" className="grid gap-2 text-sm">
           {data.rules.map(rule => <li key={ruleKey(rule)} className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-2">
             <span className="min-w-0 break-words">
               <code>{emojiDisplay(rule.emoji_key)}</code> · {roles.find(role => role.id === rule.role_id)?.name ?? rule.role_id}
               <a className="block text-xs underline" href={'https://discord.com/channels/' + guildId + '/' + rule.channel_id + '/' + rule.message_id}
                 target="_blank" rel="noreferrer">Open message {rule.message_id}</a>
             </span>
-            <Button size="sm" variant="outline" disabled={busy} aria-label={'Remove reaction rule ' + emojiDisplay(rule.emoji_key) + ' from ' + rule.message_id}
-              onClick={() => void save(rule, true)}>Remove rule</Button>
+            <Button size="sm" variant="outline" disabled={busy} aria-label={'Remove reaction setting ' + emojiDisplay(rule.emoji_key) + ' from ' + rule.message_id}
+              onClick={() => void save(rule, true)}>Remove setting</Button>
           </li>)}
-        </ul> : <p className="text-sm text-muted-foreground">No reaction rules on this page.</p>}
+        </ul> : <p className="text-sm text-muted-foreground">No reaction settings on this page.</p>}
         {(cursor || data.nextCursor) && <div className="flex flex-wrap gap-2">
-          {cursor && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setData(undefined); setCursor(''); }}>First reaction rules</Button>}
-          {data.nextCursor && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setData(undefined); setCursor(data.nextCursor!); }}>Next reaction rules</Button>}
+          {cursor && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setData(undefined); setCursor(''); }}>First reaction settings</Button>}
+          {data.nextCursor && <Button size="sm" variant="outline" disabled={busy} onClick={() => { setData(undefined); setCursor(data.nextCursor!); }}>Next reaction settings</Button>}
         </div>}
       </>}
       {notice && <p role="status" className="text-sm">{notice}</p>}

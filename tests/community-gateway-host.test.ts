@@ -1,8 +1,10 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it } from 'vitest';
-import { openSingleHostState, readCommunityHostConfig } from '../scripts/community-gateway-host';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createHostAnnouncementCoordinator, openSingleHostState, readCommunityHostConfig } from '../scripts/community-gateway-host';
+
+afterEach(() => { vi.useRealTimers(); });
 
 it('validates explicitly scoped keys without network access', () => {
   const env = {
@@ -38,4 +40,73 @@ it('locks one local owner and persists the resume checkpoint across restarts', a
       expect(await after.load()).toBeNull();
     } finally { await after?.close(); }
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('schedules 30s coalesced wakes for member_leave, fires resume wakes, and cleans timers on abort', async () => {
+  vi.useFakeTimers();
+  const base = 1_800_000_000_000;
+  vi.setSystemTime(base);
+  const wakes: Array<{ guildId: string; observedAt: number }> = [];
+  const controller = new AbortController();
+  const coordinator = createHostAnnouncementCoordinator(
+    ['100000000000000001', '100000000000000002'],
+    async (wake) => { wakes.push({ guildId: wake.guildId, observedAt: wake.observedAt }); },
+    controller.signal,
+    () => Date.now(),
+  );
+
+  coordinator.observeEvent({
+    version: 1,
+    kind: 'member_join',
+    guildId: '100000000000000001',
+    subjectId: '200000000000000001',
+    observedAt: base,
+    sessionId: 'fixture-session',
+    sequence: 1,
+    member: { bot: false, pending: false, joinedAt: null, premiumSince: null, boostKnown: true },
+  });
+  coordinator.observeEvent({
+    version: 1,
+    kind: 'member_leave',
+    guildId: '100000000000000001',
+    subjectId: '200000000000000001',
+    observedAt: base,
+    sessionId: 'fixture-session',
+    sequence: 2,
+    member: null,
+  });
+  coordinator.observeEvent({
+    version: 1,
+    kind: 'member_leave',
+    guildId: '100000000000000001',
+    subjectId: '200000000000000002',
+    observedAt: base + 20,
+    sessionId: 'fixture-session',
+    sequence: 3,
+    member: null,
+  });
+
+  await vi.advanceTimersByTimeAsync(29_900);
+  expect(wakes).toEqual([]);
+  await vi.advanceTimersByTimeAsync(400);
+  expect(wakes).toHaveLength(1);
+  expect(wakes[0]?.guildId).toBe('100000000000000001');
+
+  coordinator.wakeAfterResume();
+  await coordinator.drainWakes();
+  expect(wakes.slice(1).map(item => item.guildId)).toEqual(['100000000000000001', '100000000000000002']);
+
+  coordinator.observeEvent({
+    version: 1,
+    kind: 'member_leave',
+    guildId: '100000000000000002',
+    subjectId: '200000000000000003',
+    observedAt: Date.now(),
+    sessionId: 'fixture-session',
+    sequence: 4,
+    member: null,
+  });
+  controller.abort();
+  await vi.advanceTimersByTimeAsync(35_000);
+  expect(wakes).toHaveLength(3);
 });

@@ -799,10 +799,10 @@ function NotificationsViewBody({
           <Card>
             <CardHeader>
               <CardTitle className="text-[18px] leading-[1.35] font-semibold">
-                Severity &amp; rule filtering
+                Severity &amp; check filtering
               </CardTitle>
               <CardDescription className="text-sm">
-                Choose which diagnostic severities and rules generate manager notifications for this server.
+                Choose which diagnostic severities and checks generate manager notifications for this server.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-5">
@@ -829,7 +829,7 @@ function NotificationsViewBody({
               <Separator />
 
               <div className="space-y-2.5">
-                <p className="text-sm font-medium text-foreground">Muted rules</p>
+                <p className="text-sm font-medium text-foreground">Muted checks</p>
                 <div className="space-y-2">
                   {KNOWN_RULES.map((rule) => (
                     <label

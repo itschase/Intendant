@@ -1,10 +1,10 @@
 import { isReactionRoleEvent } from '../../shared/reaction-role-events';
 import { applyReactionRoleEvent, reactionRoleWindowMs } from '../lib/reaction-roles';
-import { departureCorrelationMs } from '../../shared/announcement-events';
+import { announcementFreshnessMs, departureCorrelationMs } from '../../shared/announcement-events';
 import { communityEventKey, isCommunityEvent, type CommunityEvent } from '../../shared/community-events';
 import {
   communityClockWindowMs as clockWindow, communityInboxRetentionMs as retention,
-  deriveCommunityGuildKey, verifyCommunitySignature,
+  deriveCommunityGuildKey, isAnnouncementWakeEnvelope, verifyCommunitySignature,
 } from '../../shared/community-ingest-auth';
 import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild } from '../lib/announcement-scope';
 import { createAnnouncementDispatchWake } from '../lib/announcement-dispatch-wake';
@@ -18,6 +18,43 @@ import type { Env } from '../types';
 export interface CommunityIngestOptions {
   waitUntil?: (promise: Promise<unknown>) => void;
   fetcher?: FetchLike;
+}
+
+function scheduleGuildAnnouncementWake(
+  env: Env,
+  guild: string,
+  now: number,
+  options: CommunityIngestOptions,
+) {
+  if (!options.waitUntil) return;
+  const wakeStartedAt = performance.now();
+  let passTime = now;
+  const requestDispatch = createAnnouncementDispatchWake(async () => {
+    const moreReady = await runGuildAnnouncementTick(env, guild, options.fetcher, passTime);
+    passTime = now + Math.ceil(Math.max(0, performance.now() - wakeStartedAt));
+    return moreReady;
+  });
+  options.waitUntil(requestDispatch().catch(() => {}));
+}
+
+async function hasDueAnnouncementWorkOrDelivery(db: D1Database, guild: string, now: number) {
+  const row = await db.prepare(`SELECT (
+    EXISTS (
+      SELECT 1 FROM announcement_work w
+      JOIN community_event_intake i ON i.guild_id = w.guild_id AND i.enabled = 1
+      WHERE w.guild_id = ? AND w.due_at <= ?
+      LIMIT 1
+    ) OR EXISTS (
+      SELECT 1 FROM announcement_deliveries d
+      JOIN community_event_intake i ON i.guild_id = d.guild_id AND i.enabled = 1
+      JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id AND r.enabled = 1 AND r.id = 'announcement-' || r.kind
+      WHERE d.guild_id = ? AND d.status = 'pending' AND d.next_attempt_at <= ? AND d.queued_at >= ?
+        AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
+        AND NOT EXISTS (SELECT 1 FROM announcement_deliveries s WHERE s.guild_id = d.guild_id AND s.status = 'sending')
+      LIMIT 1
+    )
+  ) AS due`).bind(guild, now, guild, now, now - announcementFreshnessMs, now).first<{ due: number }>();
+  return Number(row?.due ?? 0) === 1;
 }
 
 export async function handleCommunityIngest(
@@ -89,6 +126,22 @@ export async function handleCommunityIngest(
     await ingestActivityMinute(env.DB, event as ActivityMinute, now);
     return new Response(null, { status: 204 });
   }
+  if (event && typeof event === 'object' && 'type' in event && event.type === 'announcement_wake') {
+    if (!isAnnouncementWakeEnvelope(event) || event.guildId !== guild ||
+        event.observedAt > now + clockWindow || event.observedAt <= now - retention) {
+      return new Response(null, { status: 400 });
+    }
+    if (
+      options.waitUntil &&
+      env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' &&
+      hasExternalAnnouncementReceiver(env) &&
+      isManagedAnnouncementGuild(env, guild) &&
+      await hasDueAnnouncementWorkOrDelivery(env.DB, guild, now)
+    ) {
+      scheduleGuildAnnouncementWake(env, guild, now, options);
+    }
+    return new Response(null, { status: 204 });
+  }
   if (!isCommunityEvent(event) || event.guildId !== guild || event.observedAt > now + clockWindow ||
       event.observedAt <= now - retention) return new Response(null, { status: 400 });
 
@@ -101,14 +154,7 @@ export async function handleCommunityIngest(
     hasExternalAnnouncementReceiver(env) &&
     isManagedAnnouncementGuild(env, event.guildId)
   ) {
-    const wakeStartedAt = performance.now();
-    let passTime = now;
-    const requestDispatch = createAnnouncementDispatchWake(async () => {
-      const moreReady = await runGuildAnnouncementTick(env, guild, options.fetcher, passTime);
-      passTime = now + Math.ceil(Math.max(0, performance.now() - wakeStartedAt));
-      return moreReady;
-    });
-    options.waitUntil(requestDispatch().catch(() => {}));
+    scheduleGuildAnnouncementWake(env, guild, now, options);
   }
   return new Response(null, { status: 204 });
 }
