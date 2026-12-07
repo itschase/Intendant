@@ -92,6 +92,7 @@ const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: strin
     { id: 'multi-server-publish', label: 'Multi-Server Publishing', icon: Speakerphone },
   ] },
   { label: 'Operations', items: [
+    { id: 'operator-review', label: 'Review Queue', icon: ClipboardList },
     { id: 'issues', label: 'Diagnostics', icon: Bell },
     { id: 'activity', label: 'Activity', icon: Activity },
     { id: 'notifications', label: 'Notifications', icon: Inbox },

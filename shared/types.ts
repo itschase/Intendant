@@ -59,6 +59,7 @@ export type NavTab =
   | 'creator-teams'
   | 'creator-sources'
   | 'campaign-briefs'
+  | 'operator-review'
   | 'fan-subscriptions';
 
 export interface PermissionDiagnosticItem {

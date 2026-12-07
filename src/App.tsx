@@ -109,6 +109,7 @@ const SECTION_LABELS: Record<NavTab, string> = {
   'creator-teams': 'Creator Teams',
   'creator-sources': 'Creator Sources',
   'campaign-briefs': 'Campaign Briefs',
+  'operator-review': 'Review Queue',
   'fan-subscriptions': 'Fan Subscriptions',
   activity: 'Activity',
   notifications: 'Notifications',
@@ -160,6 +161,7 @@ const CreatorHubView = lazyDashboardRoute('Creator Hub', async () => (await impo
 const NetworkConsoleView = lazyDashboardRoute('Networks', async () => (await import('@/components/NetworkConsoleView')).default);
 const RolePanelsView = lazyDashboardRoute('Role Panels', async () => (await import('@/components/RolePanelsView')).RolePanelsView);
 const ContentBundlesView = lazyDashboardRoute('Content Bundles', async () => (await import('@/components/ContentBundlesView')).ContentBundlesView);
+const OperatorReviewView = lazyDashboardRoute('Review Queue', async () => (await import('@/components/OperatorReviewView')).OperatorReviewView);
 const CampaignBriefsView = lazyDashboardRoute('Campaign Briefs', async () => (await import('@/components/CampaignBriefsView')).CampaignBriefsView);
 const CreatorSourcesView = lazyDashboardRoute('Creator Sources', async () => (await import('@/components/CreatorSourcesView')).CreatorSourcesView);
 const FanSubscriptionsView = lazyDashboardRoute('Fan Subscriptions', async () => (await import('@/components/RolePanelsView')).FanSubscriptionsView);
@@ -2664,6 +2666,19 @@ export default function App({
           }
         />
       );
+    }
+
+    if (activeTab === 'operator-review') {
+      if (!guildDetail.userAuthority.authorized) return <AccessDeniedState serverLabel={guildDetail.guild.name} message="The Review Queue is available only to people who can manage this server." />;
+      const accountId = session?.user?.id;
+      return <OperatorReviewView key={String(accountId) + ':' + guildDetail.guild.id + ':' + String(isFixture)}
+        guildId={guildDetail.guild.id} accountId={accountId} isFixture={isFixture} issues={guildDetail.issues}
+        onOpen={item => {
+          if (item.issueId) navigateToRoute({ guildId: guildDetail.guild.id, tab: 'issues', issueId: item.issueId });
+          else requestStudioNavigation({ kind: 'tab', tab: item.destination });
+        }}
+        onOpenDiagnostics={() => requestStudioNavigation({ kind: 'tab', tab: 'issues' })}
+        onOpenCampaigns={() => requestStudioNavigation({ kind: 'tab', tab: 'campaign-briefs' })} />;
     }
 
     if (activeTab === 'overview') {

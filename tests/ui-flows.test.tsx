@@ -1605,4 +1605,21 @@ describe('Intendant UI flows and state isolation', () => {
     expect(window.location.pathname).toBe(url);
     expect(screen.getByRole('button', { name: /Summer launch/ })).toBeInTheDocument();
   });
+
+  it('opens Review Queue through the sidebar and its direct scoped route', async () => {
+    openGuild();
+    const view = render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', {name: 'Review Queue'}));
+    expect(await screen.findByRole('heading', { name: 'Review Queue' })).toBeInTheDocument();
+    const url = '/app/servers/100000000000000001/operator-review';
+    expect(window.location.pathname).toBe(url);
+    view.unmount();
+    window.history.replaceState({}, '', url);
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Review Queue' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: 'Open Diagnostics'}));
+    expect(window.location.pathname).toBe('/app/servers/100000000000000001/issues');
+  });
 });
