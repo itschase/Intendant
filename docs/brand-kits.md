@@ -1,6 +1,6 @@
 # Brand Kits
 
-Open **Appearance → Brand Kits** in a server workspace. A kit stores colors, HTTPS artwork references, a CTA label and a layout preset. **New version** saves a separate copy. Compare versions before upgrading placements; upgrades affect only checked placements and keep their overrides.
+Open **Operations → Brand Kits** in a server workspace. A kit stores colors, HTTPS artwork references, a CTA label and a layout preset. **New version** saves a separate copy. Compare versions before upgrading placements; upgrades affect only checked placements and keep their overrides.
 
 ## Embed Studio
 

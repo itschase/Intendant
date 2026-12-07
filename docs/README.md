@@ -1,6 +1,6 @@
 # Intendant documentation
 
-Start with [what is live](status.md). This index separates current instructions from research and old release evidence.
+Start with [what is live](status.md) or the [product implementation log](product-implementation-wave.md). This index separates current instructions from research and old release evidence.
 
 | I want to… | Go here |
 | --- | --- |
