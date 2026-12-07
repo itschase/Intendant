@@ -9,6 +9,8 @@ import type { Env } from '../types';
 export const creatorHubRefreshCron = '25 6 * * *';
 const dayMs = 24 * 60 * 60 * 1000;
 const leaseMs = 90_000;
+const manualCooldownMs = 15 * 60_000;
+export type CreatorHubCadence = 1 | 3 | 7;
 const hubLimit = 4;
 const outboundLimit = 24;
 type Status = 'pending' | 'updated' | 'unchanged' | 'source_unavailable' | 'republish_required' | 'delivery_failed' | 'no_sources';
@@ -19,10 +21,15 @@ export interface CreatorHubRefreshState {
   nextCheckAt: string | null;
   status: Status;
   publicationId: string | null;
+  messageUrl: string | null;
+  cadenceDays: CreatorHubCadence;
 }
 interface RefreshRow {
   guild_id: string;
   enabled: number;
+  cadence_days: CreatorHubCadence;
+  channel_id?: string;
+  discord_message_id?: string;
   next_check_ms: number;
   last_checked_ms: number | null;
   last_success_ms: number | null;
@@ -43,7 +50,7 @@ interface PublicationRow {
 const date = (ms: number | null) => ms === null ? null : new Date(ms).toISOString();
 
 export async function readCreatorHubRefresh(db: D1Database, guildId: string): Promise<CreatorHubRefreshState | null> {
-  const row = await db.prepare('SELECT * FROM creator_hub_refresh WHERE guild_id = ?').bind(guildId).first<RefreshRow>();
+  const row = await db.prepare("SELECT r.*, p.channel_id, p.discord_message_id FROM creator_hub_refresh r LEFT JOIN embed_publications p ON p.guild_id = r.guild_id AND p.id = r.publication_id AND p.status IN ('sent', 'edited') WHERE r.guild_id = ?").bind(guildId).first<RefreshRow>();
   return row ? {
     enabled: row.enabled === 1,
     lastCheckedAt: date(row.last_checked_ms),
@@ -51,6 +58,9 @@ export async function readCreatorHubRefresh(db: D1Database, guildId: string): Pr
     nextCheckAt: row.enabled === 1 ? date(row.next_check_ms) : null,
     status: row.status,
     publicationId: row.publication_id,
+    cadenceDays: row.cadence_days,
+    messageUrl: row.channel_id && row.discord_message_id && isValidSnowflake(row.channel_id) && isValidSnowflake(row.discord_message_id)
+      ? 'https://discord.com/channels/' + guildId + '/' + row.channel_id + '/' + row.discord_message_id : null,
   } : null;
 }
 
@@ -60,13 +70,13 @@ function nextDailyRun(now: number): number {
   return today.getTime() > now ? today.getTime() : today.getTime() + dayMs;
 }
 
-export async function setCreatorHubRefresh(db: D1Database, guildId: string, enabled: boolean, now = Date.now()) {
+export async function setCreatorHubRefresh(db: D1Database, guildId: string, enabled: boolean, now = Date.now(), cadence?: CreatorHubCadence) {
   const result = await db.prepare(
-    "INSERT INTO creator_hub_refresh (guild_id, enabled, next_check_ms, status) SELECT guild_id, ?, ?, 'pending' FROM creator_hubs WHERE guild_id = ? " +
-    'ON CONFLICT(guild_id) DO UPDATE SET next_check_ms = CASE WHEN enabled = 0 AND excluded.enabled = 1 THEN excluded.next_check_ms ELSE next_check_ms END, ' +
+    "INSERT INTO creator_hub_refresh (guild_id, enabled, next_check_ms, status, cadence_days) SELECT guild_id, ?, ?, 'pending', ? FROM creator_hubs WHERE guild_id = ? " +
+    'ON CONFLICT(guild_id) DO UPDATE SET next_check_ms = CASE WHEN (enabled = 0 AND excluded.enabled = 1) OR (? IS NOT NULL AND cadence_days <> ?) THEN excluded.next_check_ms ELSE next_check_ms END, ' +
     "status = CASE WHEN enabled = 0 AND excluded.enabled = 1 AND status = 'no_sources' THEN 'pending' ELSE status END, " +
-    'enabled = excluded.enabled WHERE lease_until_ms <= ?',
-  ).bind(Number(enabled), nextDailyRun(now), guildId, now).run();
+    'enabled = excluded.enabled, cadence_days = COALESCE(?, cadence_days) WHERE lease_until_ms <= ?',
+  ).bind(Number(enabled), nextDailyRun(now), cadence ?? 1, guildId, cadence ?? null, cadence ?? null, cadence ?? null, now).run();
   return result.meta.changes === 1 ? readCreatorHubRefresh(db, guildId) : null;
 }
 
@@ -108,6 +118,48 @@ export async function bindCreatorHubPublication(db: D1Database, guildId: string,
   return result.meta.changes === 1;
 }
 
+/** Update only the bound publication, under the same lease as scheduled refresh. No POST to Discord. */
+export async function updateBoundCreatorHub(env: Env, guildId: string, version: number, fetcher: FetchLike = fetch): Promise<'updated' | 'conflict' | 'not-linked' | 'failed'> {
+  const now = Date.now();
+  const lease = crypto.randomUUID();
+  const take = await env.DB.prepare(
+    'UPDATE creator_hub_refresh SET lease_id = ?, lease_until_ms = ? WHERE guild_id = ? AND publication_id IS NOT NULL AND lease_until_ms <= ? ' +
+    'AND EXISTS (SELECT 1 FROM creator_hubs WHERE guild_id = ? AND version = ?)',
+  ).bind(lease, now + leaseMs, guildId, now, guildId, version).run();
+  if (take.meta.changes !== 1) return 'conflict';
+  try {
+    const row = await env.DB.prepare(
+      "SELECT h.hub_json, r.publication_id, r.publication_snapshot, p.channel_id, p.discord_message_id, p.payload_snapshot_json FROM creator_hubs h " +
+      "JOIN creator_hub_refresh r ON r.guild_id = h.guild_id JOIN embed_publications p ON p.guild_id = h.guild_id AND p.id = r.publication_id " +
+      "WHERE h.guild_id = ? AND h.version = ? AND r.lease_id = ? AND p.status IN ('sent','edited') AND p.sender_mode = 'bot' AND p.message_mode = 'components_v2' AND p.is_test = 0 AND p.thread_id IS NULL",
+    ).bind(guildId, version, lease).first<PublicationRow & { hub_json: string; publication_id: string; publication_snapshot: string }>();
+    if (!row || row.payload_snapshot_json !== row.publication_snapshot || !isValidSnowflake(row.channel_id) || !isValidSnowflake(row.discord_message_id)) return 'not-linked';
+    const payload = renderHub(validateCreatorHub(JSON.parse(row.hub_json)));
+    if (!payload) return 'failed';
+    const alreadyPublished = publicationMatches(row, payload);
+    let refreshedSnapshot = row.payload_snapshot_json;
+    if (!alreadyPublished) {
+      const result = await editDiscordBotMessage(env, {
+        targetChannelOrThreadId: row.channel_id, messageId: row.discord_message_id, payload, allowedRoleIds: [],
+      }, fetcher);
+      if (!result.ok || result.messageId !== row.discord_message_id) return 'failed';
+      refreshedSnapshot = snapshot(payload);
+    }
+    const saved = await env.DB.batch([
+      env.DB.prepare("UPDATE embed_publications SET status = CASE WHEN ? THEN status ELSE 'edited' END, payload_snapshot_json = ?, updated_at = ? " +
+        "WHERE guild_id = ? AND id = ? AND status IN ('sent','edited') AND payload_snapshot_json = ? AND discord_message_id = ? " +
+        "AND EXISTS (SELECT 1 FROM creator_hub_refresh WHERE guild_id = ? AND lease_id = ? AND publication_id = ?)")
+        .bind(Number(alreadyPublished), refreshedSnapshot, new Date(now).toISOString(), guildId, row.publication_id, row.payload_snapshot_json, row.discord_message_id, guildId, lease, row.publication_id),
+      env.DB.prepare("UPDATE creator_hub_refresh SET publication_version = ?, publication_snapshot = ?, status = 'updated' WHERE guild_id = ? AND lease_id = ? AND changes() = 1")
+        .bind(version, refreshedSnapshot, guildId, lease),
+    ]);
+    return saved[1].meta.changes === 1 ? 'updated' : 'conflict';
+  } catch { return 'failed'; }
+  finally {
+    await env.DB.prepare('UPDATE creator_hub_refresh SET lease_id = NULL, lease_until_ms = 0 WHERE guild_id = ? AND lease_id = ?').bind(guildId, lease).run();
+  }
+}
+
 const oneLine = (input: string, max: number): string => input.replace(/\p{Cc}+/gu, ' ').trim().slice(0, max);
 
 interface FeedCacheEntry { sourceUrl: string; profile: VerifiedYouTubeFeedProfile; resolvedAt: number }
@@ -138,7 +190,7 @@ async function refreshSection(section: CreatorSection, fetcher: FetchLike, cache
 
 interface TickReport { examined: number; checked: number; edited: number; failed: number }
 export async function runCreatorHubRefresh(
-  env: Env, fetcher: FetchLike = fetch, scheduledTime = Date.now(), now = Date.now(),
+  env: Env, fetcher: FetchLike = fetch, scheduledTime = Date.now(), now = Date.now(), onlyGuild?: string,
 ): Promise<TickReport> {
   const startedAt = Date.now();
   const clock = () => now + Math.max(0, Date.now() - startedAt);
@@ -151,10 +203,11 @@ export async function runCreatorHubRefresh(
   };
   // Skip stale replays. Retry ownership is enforced separately by next_check_ms and a short lease.
   if (!Number.isFinite(scheduledTime) || now - scheduledTime > 60 * 60 * 1000 || scheduledTime > now + 60_000) return report;
-  const rows = await env.DB.prepare(
-    'SELECT r.*, h.version, h.hub_json FROM creator_hub_refresh AS r JOIN creator_hubs AS h ON h.guild_id = r.guild_id ' +
-    'WHERE r.enabled = 1 AND r.next_check_ms <= ? AND r.lease_until_ms <= ? ORDER BY r.next_check_ms, r.guild_id LIMIT ?',
-  ).bind(scheduledTime, now, hubLimit).all<RefreshRow & HubRow>();
+  const query = 'SELECT r.*, h.version, h.hub_json FROM creator_hub_refresh AS r JOIN creator_hubs AS h ON h.guild_id = r.guild_id ';
+  const rows = await (onlyGuild
+    ? env.DB.prepare(query + 'WHERE r.guild_id = ? AND r.enabled = 1 AND COALESCE(r.last_checked_ms, 0) <= ? AND r.lease_until_ms <= ?').bind(onlyGuild, now - manualCooldownMs, now)
+    : env.DB.prepare(query + 'WHERE r.enabled = 1 AND r.next_check_ms <= ? AND r.lease_until_ms <= ? ORDER BY r.next_check_ms, r.guild_id LIMIT ?').bind(scheduledTime, now, hubLimit)
+  ).all<RefreshRow & HubRow>();
 
   for (const row of rows.results) {
     if (outbound >= outboundLimit) break;
@@ -162,9 +215,10 @@ export async function runCreatorHubRefresh(
     const lease = crypto.randomUUID();
     const leaseUntil = clock() + leaseMs;
     const take = await env.DB.prepare(
-      'UPDATE creator_hub_refresh SET lease_id = ?, lease_until_ms = ? WHERE guild_id = ? AND enabled = 1 AND next_check_ms <= ? AND lease_until_ms <= ? ' +
+      'UPDATE creator_hub_refresh SET lease_id = ?, lease_until_ms = ? WHERE guild_id = ? AND enabled = 1 AND ' +
+      (onlyGuild ? 'COALESCE(last_checked_ms, 0) <= ? ' : 'next_check_ms <= ? ') + 'AND lease_until_ms <= ? ' +
       'AND EXISTS (SELECT 1 FROM creator_hubs WHERE guild_id = ? AND version = ?)',
-    ).bind(lease, leaseUntil, row.guild_id, scheduledTime, clock(), row.guild_id, row.version).run();
+    ).bind(lease, leaseUntil, row.guild_id, onlyGuild ? now - manualCooldownMs : scheduledTime, clock(), row.guild_id, row.version).run();
     if (take.meta.changes !== 1) continue;
     let status: Status = 'source_unavailable';
     let refreshSucceeded = false;
@@ -232,7 +286,7 @@ export async function runCreatorHubRefresh(
         'UPDATE creator_hub_refresh SET next_check_ms = ?, last_checked_ms = ?, last_success_ms = CASE WHEN ? THEN ? ELSE last_success_ms END, ' +
         'enabled = CASE WHEN ? AND EXISTS(SELECT 1 FROM creator_hubs WHERE guild_id = ? AND version = ?) THEN 0 ELSE enabled END, ' +
         'status = ?, cache_json = ?, publication_snapshot = COALESCE(?, publication_snapshot), lease_id = NULL, lease_until_ms = 0 WHERE guild_id = ? AND lease_id = ?',
-      ).bind(nextDailyRun(scheduledTime), now, Number(refreshSucceeded), now, Number(status === 'no_sources'), row.guild_id, row.version, status, JSON.stringify(nextCache), patch ? snapshot(patch.payload) : null, row.guild_id, lease)];
+      ).bind(onlyGuild ? row.next_check_ms : nextDailyRun(scheduledTime) + (row.cadence_days - 1) * dayMs, now, Number(refreshSucceeded), now, Number(status === 'no_sources'), row.guild_id, row.version, status, JSON.stringify(nextCache), patch ? snapshot(patch.payload) : null, row.guild_id, lease)];
       if (patch) statements.unshift(env.DB.prepare(
         "UPDATE embed_publications SET status = 'edited', payload_snapshot_json = ?, updated_at = ? WHERE guild_id = ? AND id = ? AND discord_message_id = ? " +
         "AND status IN ('sent', 'edited') AND payload_snapshot_json = ? AND EXISTS (SELECT 1 FROM creator_hub_refresh WHERE guild_id = ? AND lease_id = ? AND publication_id = ?)",

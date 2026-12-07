@@ -1,6 +1,6 @@
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { refreshCreatorFeed } from '../lib/creator-feed-provider';
-import { bindCreatorHubPublication, readCreatorHubRefresh, setCreatorHubRefresh } from '../lib/creator-hub-refresh';
+import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../lib/creator-hub-refresh';
 import { emptyCreatorHub, emptyCreatorSection, MAX_CREATOR_CARDS, validateCreatorHub, type CreatorSection } from '../../shared/creator-hub';
 import type { FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
@@ -52,7 +52,7 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
   }
 
   if (request.method === 'POST') {
-    let input: { action?: unknown; url?: unknown; enabled?: unknown; publicationId?: unknown } | null;
+    let input: { action?: unknown; url?: unknown; enabled?: unknown; publicationId?: unknown; version?: unknown; cadenceDays?: unknown } | null;
     try { input = await boundedJson(request) as typeof input; } catch { input = null; }
     if (input?.action === 'resolve' && typeof input.url === 'string') {
       const source = parseCreatorFeedSource(input.url);
@@ -66,6 +66,19 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
         cards: result.posts.slice(0, MAX_CREATOR_CARDS).map(post => ({ title: normal(post.title, 80) || 'New video', description: '', url: post.url, buttonLabel: 'Watch', ...(post.imageUrl && { imageUrl: post.imageUrl }) })) };
       return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [resolved] }).sections[0] });
     }
+    if (input?.action === 'update-publication' && typeof input.version === 'number' && Number.isSafeInteger(input.version) && input.version > 0) {
+      const result = await updateBoundCreatorHub(env, guildId, input.version, fetcher);
+      if (result !== 'updated') return errorResponse(result === 'failed' ? 502 : 409, result === 'failed' ? 'Discord could not update the message. No new message was sent.' : 'Reload the hub and check that the original Discord message is still linked.', 'CREATOR_UPDATE_UNAVAILABLE');
+      return jsonResponse({ refresh: await readCreatorHubRefresh(env.DB, guildId) });
+    }
+    if (input?.action === 'refresh-now') {
+      const now = Date.now();
+      const report = await runCreatorHubRefresh(env, fetcher, now, now, guildId);
+      if (!report.checked) return errorResponse(409, 'Resume updates or wait at least 15 minutes between checks.', 'CREATOR_REFRESH_NOT_READY');
+      const row = await env.DB.prepare('SELECT version, hub_json FROM creator_hubs WHERE guild_id = ?').bind(guildId).first<{ version: number; hub_json: string }>();
+      if (!row) return errorResponse(404, 'Creator Hub not found.', 'NOT_FOUND');
+      return jsonResponse({ hub: validateCreatorHub(JSON.parse(row.hub_json)), version: row.version, refresh: await readCreatorHubRefresh(env.DB, guildId) });
+    }
     if (input?.action === 'set-refresh' && typeof input.enabled === 'boolean') {
       if (input.enabled) {
         const saved = await env.DB.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(guildId).first<{ hub_json: string }>();
@@ -73,7 +86,9 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
           return errorResponse(400, 'Save at least one automatic profile before turning on daily updates.', 'CREATOR_SOURCE_REQUIRED');
         }
       }
-      const refresh = await setCreatorHubRefresh(env.DB, guildId, input.enabled);
+      const cadence = input.cadenceDays;
+      if (cadence !== undefined && cadence !== 1 && cadence !== 3 && cadence !== 7) return errorResponse(400, 'Choose daily, every three days, or weekly.', 'CREATOR_CADENCE_INVALID');
+      const refresh = await setCreatorHubRefresh(env.DB, guildId, input.enabled, Date.now(), cadence);
       return refresh ? jsonResponse({ refresh }) : errorResponse(409, 'A refresh is already running. Try again shortly.', 'CREATOR_REFRESH_BUSY');
     }
     if (input?.action === 'bind-publication' && typeof input.publicationId === 'string' && input.publicationId.length <= 120) {
@@ -108,9 +123,9 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
   const result = version === 0
     ? await env.DB.prepare('INSERT INTO creator_hubs (guild_id, version, hub_json, updated_by_user_id, updated_at) VALUES (?, 1, ?, ?, ?) ON CONFLICT(guild_id) DO NOTHING')
         .bind(guildId, serialized, actor, now).run()
-    : await env.DB.prepare('UPDATE creator_hubs SET hub_json = ?, version = version + 1, updated_by_user_id = ?, updated_at = ? WHERE guild_id = ? AND version = ?')
-        .bind(serialized, actor, now, guildId, version).run();
-  if (result.meta.changes !== 1) return errorResponse(409, 'This hub changed in another tab. Reload before saving.', 'CREATOR_HUB_CONFLICT');
+    : await env.DB.prepare('UPDATE creator_hubs SET hub_json = ?, version = version + 1, updated_by_user_id = ?, updated_at = ? WHERE guild_id = ? AND version = ? AND NOT EXISTS (SELECT 1 FROM creator_hub_refresh WHERE guild_id = ? AND lease_until_ms > ?)')
+        .bind(serialized, actor, now, guildId, version, guildId, Date.now()).run();
+  if (result.meta.changes !== 1) return errorResponse(409, 'This hub changed or is refreshing. Reload before saving.', 'CREATOR_HUB_CONFLICT');
   let refresh = await readCreatorHubRefresh(env.DB, guildId);
   if (!refresh && hub.sections.some(section => section.mode === 'automatic')) refresh = await setCreatorHubRefresh(env.DB, guildId, true);
   return jsonResponse({ hub, version: version + 1, refresh });
