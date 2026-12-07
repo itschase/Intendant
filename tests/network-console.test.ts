@@ -298,7 +298,7 @@ it('rechecks transient Discord errors for both exact installations without creat
   });
   expect(throttled.status).toBe(429);
   expect(await throttled.json()).toMatchObject({ code: 'NETWORK_INSTALLATION_THROTTLED', error: expect.stringContaining('Destination') });
-  const redirected = vi.fn(async (input: RequestInfo | URL | string, init?: RequestInit) => {
+  const redirected = vi.fn(async (input: unknown, init?: Pick<RequestInit, 'redirect'>) => {
     expect(await (await mf.dispatchFetch('https://fixture.test/?redirect=' + init?.redirect)).text()).toBe('manual');
     const id = new URL(String(input)).pathname.split('/').at(-1);
     return id === target ? new Response(null, { status: 302, headers: { Location: 'https://other.example' } })
