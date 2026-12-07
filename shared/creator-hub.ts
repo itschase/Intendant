@@ -10,7 +10,10 @@ export interface CreatorCard {
   buttonLabel: string;
   imageUrl?: string;
 }
+export interface CreatorCardOverride { url: string; title?: string; imageUrl?: string; hidden?: boolean }
+export const MAX_CREATOR_OVERRIDES = 12;
 export interface CreatorSection {
+  cardOverrides?: CreatorCardOverride[];
   mode?: 'automatic' | 'links';
   displayName?: string;
   avatarUrl?: string;
@@ -112,7 +115,15 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
     const titleOverride = line(section.titleOverride ?? '', 80, label + ' custom title', false);
     const contentHeading = line(section.contentHeading ?? '', 60, label + ' content heading', false);
     const layout = section.layout === 'rows' || section.layout === 'compact' ? section.layout : undefined;
+    const overrides = mode === 'automatic' && Array.isArray(section.cardOverrides)
+      ? section.cardOverrides.slice(-MAX_CREATOR_OVERRIDES).map((value): CreatorCardOverride => {
+          const entry = record(value);
+          const title = line(entry.title ?? '', 80, label + ' post title override', false);
+          const imageUrl = safeLink(entry.imageUrl ?? '', label + ' post thumbnail override', false);
+          return { url: safeLink(entry.url, label + ' override post link'), ...(title && { title }), ...(imageUrl && { imageUrl }), ...(entry.hidden === true && { hidden: true }) };
+        }) : [];
     return {
+      ...(overrides.length && { cardOverrides: overrides }),
       ...(sectionCoverUrl && { coverUrl: sectionCoverUrl }),
       ...(titleOverride && { titleOverride }),
       ...(contentHeading && { contentHeading }),
@@ -154,6 +165,16 @@ export function creatorSectionHeading(section: CreatorSection): string {
   }
 }
 
+export function visibleCreatorCards(section: CreatorSection): CreatorCard[] {
+  if (section.mode !== 'automatic' || !section.cardOverrides?.length) return section.cards;
+  const overrides = new Map(section.cardOverrides.map(entry => [entry.url, entry]));
+  return section.cards.flatMap(card => {
+    const entry = overrides.get(card.url);
+    if (entry?.hidden) return [];
+    return [{ ...card, ...(entry?.title && { title: entry.title }), ...(entry?.imageUrl && { imageUrl: entry.imageUrl }) }];
+  });
+}
+
 const postLink = (card: CreatorCard) =>
   '[' + literal(card.title).replaceAll('[', '\\[').replaceAll(']', '\\]') + '](<' + card.url + '>)';
 
@@ -163,7 +184,8 @@ const gallery = (id: string, urls: string[]): ComponentsV2Block =>
 /** Render the saved snapshot without looking up any provider. Under the Discord component budget,
  * dense hubs use paired numbered links and an ordered gallery rather than dropping any media. */
 export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
-  const useLegacy = !hub.coverUrl && hub.sections.every(section =>
+  const accounts = hub.sections.map(section => ({ ...section, cards: visibleCreatorCards(section) }));
+  const useLegacy = !hub.coverUrl && accounts.every(section =>
     !section.mode && !section.coverUrl && !section.titleOverride && !section.contentHeading && !section.layout &&
     section.cards.every(card => !card.imageUrl));
   const top: ComponentsV2Block[] = hub.coverUrl ? [gallery('hub-cover', [hub.coverUrl])] : [];
@@ -171,8 +193,8 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     const images = section.cards.filter(card => card.imageUrl).length;
     return 2 + (section.coverUrl ? 2 : 0) + (images ? 1 + images : 0);
   };
-  let room = 40 - (hub.coverUrl ? 2 : 0) - hub.sections.reduce((total, section) => total + compactCost(section), 0);
-  const sections = hub.sections.map((section, i): ComponentsV2Block => {
+  let room = 40 - (hub.coverUrl ? 2 : 0) - accounts.reduce((total, section) => total + compactCost(section), 0);
+  const sections = accounts.map((section, i): ComponentsV2Block => {
     const id = 'hub-' + i;
     const prefix = i === 0 ? '# ' + literal(hub.title) + '\n' : '';
     const identity = literal(section.platform) + ' \u00b7 ' + literal(section.handle);

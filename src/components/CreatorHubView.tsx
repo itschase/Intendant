@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useState } from 'react';
 import {
   createCreatorHubDraft, creatorSectionHeading, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
   MAX_CREATOR_SECTIONS, moveCreatorItem, validateCreatorHub,
-  type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
+  visibleCreatorCards, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
@@ -118,6 +118,15 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   }
   function updateCard(sectionIndex: number, cardIndex: number, patch: Partial<CreatorCard>) {
     updateSection(sectionIndex, (section) => ({ ...section, cards: section.cards.map((card, i) => i === cardIndex ? { ...card, ...patch } : card) }));
+  }
+
+  function overrideCard(index: number, url: string, patch: Partial<Omit<CreatorCardOverride, 'url'>>) {
+    updateSection(index, section => {
+      const previous = section.cardOverrides?.find(entry => entry.url === url);
+      const updated = { ...previous, ...patch, url };
+      const rest = section.cardOverrides?.filter(entry => entry.url !== url) ?? [];
+      return { ...section, cardOverrides: updated.title || updated.imageUrl || updated.hidden ? [...rest, updated].slice(-MAX_CREATOR_OVERRIDES) : rest };
+    });
   }
 
   const dirty = JSON.stringify(hub) !== JSON.stringify(saved);
@@ -295,15 +304,15 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
     {hub && <div className="grid items-start gap-5 xl:grid-cols-2">
       <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
         <h2 className="text-base font-semibold">Discord preview</h2>
-        {cleanHub?.sections.some(section => section.cards.some(card => card.imageUrl)) &&
+        {cleanHub?.sections.some(section => visibleCreatorCards(section).some(card => card.imageUrl)) &&
           <details className="rounded-md border px-3 py-2">
             <summary className="cursor-pointer text-sm font-medium">Open content cards</summary>
             <div className="mt-3 space-y-4">
-              {cleanHub.sections.filter(section => section.cards.some(card => card.imageUrl)).map((section, index) =>
+              {cleanHub.sections.filter(section => visibleCreatorCards(section).some(card => card.imageUrl)).map((section, index) =>
                 <section key={index} aria-label={section.platform + ' ' + creatorSectionHeading(section)} className="space-y-2">
                   <h3 className="text-sm font-semibold">{section.platform} {'\u00b7'} {creatorSectionHeading(section)}</h3>
                   <div className="grid gap-2 sm:grid-cols-3">
-                    {section.cards.map((card, cardIndex) => <a key={cardIndex} href={card.url} target="_blank" rel="noreferrer" className="overflow-hidden rounded-md border bg-muted/40 hover:bg-muted">
+                    {visibleCreatorCards(section).map((card, cardIndex) => <a key={cardIndex} href={card.url} target="_blank" rel="noreferrer" className="overflow-hidden rounded-md border bg-muted/40 hover:bg-muted">
                       {card.imageUrl && <img src={card.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer"
                         onError={event => { event.currentTarget.hidden = true; }} className="aspect-video w-full object-cover" />}
                       <span className="block p-2 text-sm font-medium">{card.title}</span>
@@ -380,7 +389,26 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
             </div>
           </details>
           <Field label="Account caption (optional)" value={section.subtitle} max={120} onChange={(subtitle) => updateSection(index, (current) => ({ ...current, subtitle }))} />
-          {section.mode === 'automatic' ? <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New uploads replace older ones automatically.</p> : !section.mode && <div className="space-y-2">
+          {section.mode === 'automatic' ? <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New uploads replace older ones automatically.</p>
+            {!!section.cards.length && <details className="rounded-md border px-3 py-2">
+              <summary className="cursor-pointer text-sm font-medium">Customize recent posts</summary>
+              <div className="mt-3 space-y-3">
+                {section.cards.map((card, c) => {
+                  const change = section.cardOverrides?.find(entry => entry.url === card.url);
+                  return <fieldset key={card.url} className="grid gap-2 rounded-md border p-3">
+                    <legend className="line-clamp-1 px-1 text-sm font-medium">{card.title}</legend>
+                    <Field label={'Post ' + (c + 1) + ' title override'} placeholder={card.title} value={change?.title ?? ''} max={80}
+                      onChange={title => overrideCard(index, card.url, { title })} />
+                    <Field label={'Post ' + (c + 1) + ' thumbnail URL override'} value={change?.imageUrl ?? ''} max={500}
+                      onChange={imageUrl => overrideCard(index, card.url, { imageUrl })} />
+                    <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={change?.hidden ?? false}
+                      onChange={event => overrideCard(index, card.url, { hidden: event.target.checked })} /> Hide this post</label>
+                  </fieldset>;
+                })}
+              </div>
+            </details>}
+          </div> : !section.mode && <div className="space-y-2">
             {section.cards.map((card, cardIndex) => <div key={cardIndex} className="space-y-3 rounded-md border bg-background p-3">
               <div className="flex flex-wrap items-center justify-between">
                 <h3 className="text-sm font-medium">Post {cardIndex + 1}</h3>

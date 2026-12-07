@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCreatorHubDraft, moveCreatorItem, validateCreatorHub, type CreatorHub } from '../shared/creator-hub';
+import { createCreatorHubDraft, moveCreatorItem, validateCreatorHub, visibleCreatorCards, type CreatorHub } from '../shared/creator-hub';
 import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 
 function hubFixture(): CreatorHub {
@@ -105,4 +105,20 @@ describe('creator hub Discord presentation', () => {
     fixture.sections[0].cards[0].url = 'https://example.com/' + '\u{1F680}'.repeat(100);
     expect(() => validateCreatorHub(fixture)).toThrow(/HTTPS/);
   });
+});
+
+it('keeps editorial titles and hidden posts separate from replaceable automatic feed data', () => {
+  const fixture = hubFixture();
+  const section = fixture.sections[0];
+  section.mode = 'automatic';
+  section.profileUrl = 'https://www.youtube.com/@examplecreator';
+  section.cardOverrides = [
+    { url: section.cards[0].url, title: 'My own title', imageUrl: 'https://example.com/custom.webp' },
+    { url: section.cards[1].url, hidden: true },
+  ];
+  const saved = validateCreatorHub(fixture);
+  const refreshed = { ...saved.sections[0], cards: saved.sections[0].cards.map(card => ({ ...card, title: 'Source refreshed' })) };
+  expect(visibleCreatorCards(refreshed).map(card => card.title)).toEqual(['My own title', 'Source refreshed']);
+  expect(JSON.stringify(createCreatorHubDraft({ ...saved, sections: [refreshed] }))).toContain('custom.webp');
+  expect(refreshed.cards).toHaveLength(3);
 });
