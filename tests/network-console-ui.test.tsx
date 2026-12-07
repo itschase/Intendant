@@ -182,3 +182,20 @@ it('never keeps or restores another guild’s results after switching', async ()
   expect(await screen.findByText('No recent checks were recorded for this server.')).toBeVisible();
   expect(fetcher.mock.calls[2]?.[0]).toContain(owned);
 });
+
+it('checks the selected pair without sending a connection request and clears results on selection change', async () => {
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    expect(init?.method ?? 'GET').toBe('GET');
+    return url.includes('?verifyPeer=') ? Response.json({ ready: true, mode: 'connect' }) : Response.json(workspace);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<NetworkConsoleView guildId={source} managedGuilds={guilds} csrfToken="fixture" />);
+  await selectServer('owned');
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Check installations' }));
+  expect(await screen.findByText('Both installations and your ownership are verified.')).toBeVisible();
+  expect(fetcher).toHaveBeenLastCalledWith('/api/guilds/' + source + '/network?verifyPeer=' + owned);
+  await selectServer('managed');
+  expect(screen.queryByText('Both installations and your ownership are verified.')).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
