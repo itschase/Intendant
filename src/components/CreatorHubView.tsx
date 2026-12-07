@@ -138,6 +138,8 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   }
 
   const dirty = JSON.stringify(hub) !== JSON.stringify(saved);
+  const knownSourceIssue = saved?.sections.some(section => section.mode === 'automatic' &&
+    refresh?.sources?.some(source => source.sourceUrl === parseCreatorFeedSource(section.profileUrl)?.url && source.status !== 'current'));
   const canPublish = !isFixture && !!csrfToken && version > 0 && !!preview?.valid && !dirty;
 
   async function hubAction<T>(body: object): Promise<T> {
@@ -183,7 +185,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
   }
 
   async function refreshNow() {
-    if (busy || dirty || !refresh?.enabled || isFixture) return;
+    if (busy || dirty || !refresh?.enabled || !csrfToken || isFixture) return;
     setBusy(true);
     setError('');
     setStatus('');
@@ -193,7 +195,8 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
       setSaved(result.hub);
       setVersion(result.version);
       setRefresh(result.refresh ?? null);
-      setStatus(result.refresh?.status === 'source_unavailable' ? 'A source could not refresh. Its last good posts were kept.' : 'Source check finished.');
+      const failed = result.refresh?.sources?.some(source => source.status !== 'current') || result.refresh?.status === 'source_unavailable';
+      setStatus(failed ? 'Some feeds did not refresh. Their saved posts were kept.' : 'Source check finished.');
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
@@ -354,8 +357,9 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
         {saved?.sections.some(section => section.mode === 'automatic') && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
           <div className="space-y-1">
             <h2 className="text-base font-semibold">{refresh?.cadenceDays && refresh.cadenceDays !== 1 ? 'Automatic updates' : 'Daily updates'} {refresh?.enabled ? 'on' : 'paused'}</h2>
-            <p className="text-sm text-muted-foreground">{refresh?.lastSuccessAt ? 'Last synced ' + new Date(refresh.lastSuccessAt).toLocaleString() : 'No daily check has run yet.'}</p>
-            {refresh?.status === 'source_unavailable' && <p className="text-sm text-muted-foreground">The source was unavailable. Your last posts stayed visible.</p>}
+            <p className="text-sm text-muted-foreground">{refresh?.lastSuccessAt ? 'All feeds last synced ' + new Date(refresh.lastSuccessAt).toLocaleString() : refresh?.lastCheckedAt ? 'No full sync has succeeded yet.' : 'No automatic check has run yet.'}</p>
+            {refresh?.status === 'source_unavailable' && !knownSourceIssue &&
+              <p className="text-sm text-muted-foreground">The last check was incomplete. Saved posts stayed visible.</p>}
             {refresh?.status === 'republish_required' && <p className="text-sm text-muted-foreground">Use Update Discord message to apply your saved layout to the original post.</p>}
             {refresh?.status === 'delivery_failed' && <p className="text-sm text-muted-foreground">Discord could not update the linked message. Check its channel and permissions.</p>}
           </div>
@@ -365,7 +369,7 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
               <option value={1}>Daily</option><option value={3}>Every 3 days</option><option value={7}>Weekly</option>
             </select></label>
             <Button variant="outline" onClick={() => void setRefreshSettings(!refresh?.enabled)}>{refresh?.enabled ? 'Pause updates' : 'Resume updates'}</Button>
-            <Button variant="outline" disabled={!refresh?.enabled || dirty || isFixture} onClick={() => void refreshNow()}>Refresh now</Button>
+            <Button variant="outline" disabled={!refresh?.enabled || dirty || !csrfToken || isFixture} onClick={() => void refreshNow()}>Refresh now</Button>
             {refresh?.nextCheckAt && <span className="text-xs text-muted-foreground">Next check {new Date(refresh.nextCheckAt).toLocaleString()}</span>}
           </div>
         </div>}
@@ -402,6 +406,8 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
           </details>
           <Field label="Account caption (optional)" value={section.subtitle} max={120} onChange={(subtitle) => updateSection(index, (current) => ({ ...current, subtitle }))} />
           {section.mode === 'automatic' ? <div className="space-y-2">
+            <CreatorSourceStatus section={section} refresh={refresh} dirty={dirty}
+              canCheck={!!csrfToken && !busy && !isFixture} onCheck={() => void refreshNow()} />
             <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New uploads replace older ones automatically.</p>
             <CreatorEditorialControls section={section} busy={busy}
               onSectionChange={change => updateSection(index, change)}
@@ -531,4 +537,32 @@ function CreatorEditorialControls({ section, busy, onSectionChange, onOverride }
       </details>}
     </div>
   </details>;
+}
+
+function CreatorSourceStatus({ section, refresh, dirty, canCheck, onCheck }: {
+  section: CreatorSection; refresh: CreatorHubRefreshState | null; dirty: boolean;
+  canCheck: boolean; onCheck: () => void;
+}) {
+  const profile = parseCreatorFeedSource(section.profileUrl);
+  const health = profile && refresh?.sources?.find(source => source.sourceUrl === profile.url);
+  if (!health) return <p className="text-sm text-muted-foreground">No feed check recorded for this profile yet.</p>;
+  const { status, lastCheckedAt, lastSuccessAt } = health;
+  const checkTime = lastCheckedAt && <time dateTime={lastCheckedAt}>{new Date(lastCheckedAt).toLocaleString()}</time>;
+  if (status === 'current') return <p className="text-sm text-muted-foreground">
+    {section.cards.length ? 'Feed checked' : 'Feed checked · no recent posts'}{checkTime && <> · {checkTime}</>}
+  </p>;
+  const title = status === 'not_connected' ? 'Provider not connected' : status === 'deferred' ? 'Check deferred' : 'Feed unavailable';
+  const recovery = status === 'not_connected' ? 'Restore the provider connection before trying again.'
+    : status === 'deferred' ? 'The previous check ran out of room for this profile.'
+    : 'Check that the profile is still public, then try again.';
+  return <div className="space-y-1 rounded-md border px-3 py-2">
+    <p className="text-sm font-medium">{title}{checkTime && <span className="font-normal text-muted-foreground"> · Last checked {checkTime}</span>}</p>
+    <p className="text-sm text-muted-foreground">
+      {lastSuccessAt && <>Last successful check <time dateTime={lastSuccessAt}>{new Date(lastSuccessAt).toLocaleString()}</time>. </>}
+      {section.cards.length > 0 && 'Saved feed posts kept. '}{recovery}
+    </p>
+    {!refresh?.enabled ? <p className="text-sm text-muted-foreground">Resume updates to check again.</p>
+      : dirty ? <p className="text-sm text-muted-foreground">Save your changes to check again.</p>
+        : canCheck && <Button size="sm" variant="outline" onClick={onCheck}>Check Hub feeds</Button>}
+  </div>;
 }

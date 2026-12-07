@@ -1,4 +1,4 @@
-import { createCreatorHubDraft, validateCreatorHub, type CreatorHub, type CreatorSection } from '../../shared/creator-hub';
+import { createCreatorHubDraft, MAX_CREATOR_CARDS, MAX_CREATOR_SECTIONS, validateCreatorHub, type CreatorHub, type CreatorHubSourceHealth, type CreatorSection } from '../../shared/creator-hub';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { editDiscordBotMessage, type FetchLike } from './discord-api';
 import { isValidSnowflake } from './http';
@@ -23,6 +23,7 @@ export interface CreatorHubRefreshState {
   publicationId: string | null;
   messageUrl: string | null;
   cadenceDays: CreatorHubCadence;
+  sources?: CreatorHubSourceHealth[];
 }
 interface RefreshRow {
   guild_id: string;
@@ -59,6 +60,7 @@ export async function readCreatorHubRefresh(db: D1Database, guildId: string): Pr
     status: row.status,
     publicationId: row.publication_id,
     cadenceDays: row.cadence_days,
+    sources: readSourceHealth(row.cache_json),
     messageUrl: row.channel_id && row.discord_message_id && isValidSnowflake(row.channel_id) && isValidSnowflake(row.discord_message_id)
       ? 'https://discord.com/channels/' + guildId + '/' + row.channel_id + '/' + row.discord_message_id : null,
   } : null;
@@ -162,30 +164,85 @@ export async function updateBoundCreatorHub(env: Env, guildId: string, version: 
 
 const oneLine = (input: string, max: number): string => input.replace(/\p{Cc}+/gu, ' ').trim().slice(0, max);
 
-interface FeedCacheEntry { sourceUrl: string; profile: VerifiedCreatorFeedProfile; resolvedAt: number }
+interface FeedCacheEntry {
+  sourceUrl: string;
+  profile?: VerifiedCreatorFeedProfile;
+  resolvedAt: number;
+  status?: CreatorHubSourceHealth['status'];
+  checkedAt?: number | null;
+  successAt?: number | null;
+}
 
-async function refreshSection(section: CreatorSection, fetcher: FetchLike, cache: FeedCacheEntry[], nextCache: FeedCacheEntry[], now: number, env: Env): Promise<CreatorSection | null> {
+function readFeedCache(serialized: string): FeedCacheEntry[] {
   try {
-    const parsed = parseCreatorFeedSource(section.profileUrl);
-    if (!parsed?.automatic) return null;
-    const previous = cache.find(entry => entry.sourceUrl === parsed.url && entry.resolvedAt >= now - 7 * dayMs);
-    const result = await refreshCreatorFeed(section.profileUrl, fetcher, previous, env);
+    const rows = JSON.parse(serialized) as unknown;
+    if (!Array.isArray(rows)) return [];
+    return rows.slice(0, MAX_CREATOR_SECTIONS).filter((row): row is FeedCacheEntry => {
+      return !!row && typeof row === 'object' && typeof row.sourceUrl === 'string' &&
+        parseCreatorFeedSource(row.sourceUrl)?.url === row.sourceUrl && typeof row.resolvedAt === 'number';
+    });
+  } catch { return []; }
+}
+
+const sourceDate = (value: number | null | undefined) =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= 8.64e15 ? date(value) : null;
+
+function readSourceHealth(serialized: string): CreatorHubSourceHealth[] {
+  return readFeedCache(serialized).flatMap(entry => {
+    const { status } = entry;
+    if (status !== 'current' && status !== 'unavailable' && status !== 'not_connected' && status !== 'deferred') return [];
+    return [{ sourceUrl: entry.sourceUrl, status, lastCheckedAt: sourceDate(entry.checkedAt), lastSuccessAt: sourceDate(entry.successAt) }];
+  });
+}
+
+async function refreshSection(
+  section: CreatorSection, fetcher: FetchLike, cache: FeedCacheEntry[], nextCache: Map<string, FeedCacheEntry>,
+  now: number, env: Env, remainingRequestBudget: () => number,
+): Promise<CreatorSection | null> {
+  const parsed = parseCreatorFeedSource(section.profileUrl);
+  if (!parsed?.automatic) return null;
+  const prior = cache.find(entry => entry.sourceUrl === parsed.url);
+  const trusted = prior?.profile?.platform === parsed.platform && prior.resolvedAt >= now - 7 * dayMs
+    ? { sourceUrl: prior.sourceUrl, profile: prior.profile } : undefined;
+  const recordFailure = (status: CreatorHubSourceHealth['status'], checkedAt: number | null) => {
+    nextCache.set(parsed.url, {
+      sourceUrl: parsed.url, status, checkedAt, successAt: prior?.successAt ?? null,
+      resolvedAt: trusted ? prior!.resolvedAt : 0,
+      ...(trusted && { profile: trusted.profile }),
+    });
+  };
+  if (remainingRequestBudget() <= 0) {
+    recordFailure('deferred', prior?.checkedAt ?? null);
+    return null;
+  }
+  try {
+    const result = await refreshCreatorFeed(section.profileUrl, fetcher, trusted, env);
     if (result.status !== 'ok') {
-      if (previous) nextCache.push(previous);
+      recordFailure(remainingRequestBudget() < 0 ? 'deferred' : result.status === 'unsupported' ? 'not_connected' : 'unavailable', now);
       return null;
     }
-    const profile = result.profile;
-    nextCache.push({ sourceUrl: parsed.url, profile, resolvedAt: previous?.resolvedAt ?? now });
-    return {
+    const { profile } = result;
+    const refreshed = {
       ...section,
       displayName: oneLine(profile.label, 80) || section.displayName,
       avatarUrl: profile.avatarUrl || section.avatarUrl,
-      cards: result.posts.slice(0, 3).map(post => ({
+      cards: result.posts.slice(0, MAX_CREATOR_CARDS).map(post => ({
         title: oneLine(post.title, 80) || 'New post', description: '',
         url: post.url, buttonLabel: 'Open post', imageUrl: post.imageUrl,
       })),
     };
-  } catch { return null; }
+    // Validate before recording a successful fetch; invalid provider cards must
+    // not overwrite the last good feed, or fault the other source sections.
+    const valid = validateCreatorHub({ title: 'Creator Hub', sections: [refreshed] }).sections[0];
+    nextCache.set(parsed.url, {
+      sourceUrl: parsed.url, profile, resolvedAt: trusted ? prior!.resolvedAt : now,
+      status: 'current', checkedAt: now, successAt: now,
+    });
+    return valid;
+  } catch {
+    recordFailure(remainingRequestBudget() < 0 ? 'deferred' : 'unavailable', now);
+    return null;
+  }
 }
 
 interface TickReport { examined: number; checked: number; edited: number; failed: number }
@@ -227,21 +284,21 @@ export async function runCreatorHubRefresh(
     if (take.meta.changes !== 1) continue;
     let status: Status = 'source_unavailable';
     let refreshSucceeded = false;
-    let cache: FeedCacheEntry[];
-    try { cache = JSON.parse(row.cache_json) as FeedCacheEntry[]; }
-    catch { cache = []; }
-    const nextCache: FeedCacheEntry[] = [];
+    const cache = readFeedCache(row.cache_json);
+    const nextCache = new Map<string, FeedCacheEntry>();
+    let inspectedSources = false;
     let patch: PublicationRow & { publicationId: string; payload: Record<string, unknown> } | null = null;
     try {
       const hub = validateCreatorHub(JSON.parse(row.hub_json));
       const accounts = hub.sections.filter(section => section.mode === 'automatic').length;
+      inspectedSources = true;
       if (!accounts) status = 'no_sources';
       else {
         let failures = 0;
         const sections: CreatorSection[] = [];
         for (const section of hub.sections) {
           if (section.mode !== 'automatic') { sections.push(section); continue; }
-          const refreshed = await refreshSection(section, boundedFetch, cache, nextCache, now, env);
+          const refreshed = await refreshSection(section, boundedFetch, cache, nextCache, now, env, () => outboundLimit - outbound);
           if (!refreshed) failures++;
           sections.push(refreshed ?? section);
         }
@@ -291,7 +348,7 @@ export async function runCreatorHubRefresh(
         'UPDATE creator_hub_refresh SET next_check_ms = ?, last_checked_ms = ?, last_success_ms = CASE WHEN ? THEN ? ELSE last_success_ms END, ' +
         'enabled = CASE WHEN ? AND EXISTS(SELECT 1 FROM creator_hubs WHERE guild_id = ? AND version = ?) THEN 0 ELSE enabled END, ' +
         'status = ?, cache_json = ?, publication_snapshot = COALESCE(?, publication_snapshot), lease_id = NULL, lease_until_ms = 0 WHERE guild_id = ? AND lease_id = ?',
-      ).bind(onlyGuild ? row.next_check_ms : nextDailyRun(scheduledTime) + (row.cadence_days - 1) * dayMs, now, Number(refreshSucceeded), now, Number(status === 'no_sources'), row.guild_id, row.version, status, JSON.stringify(nextCache), patch ? snapshot(patch.payload) : null, row.guild_id, lease)];
+      ).bind(onlyGuild ? row.next_check_ms : nextDailyRun(scheduledTime) + (row.cadence_days - 1) * dayMs, now, Number(refreshSucceeded), now, Number(status === 'no_sources'), row.guild_id, row.version, status, JSON.stringify(inspectedSources ? [...nextCache.values()] : cache), patch ? snapshot(patch.payload) : null, row.guild_id, lease)];
       if (patch) statements.unshift(env.DB.prepare(
         "UPDATE embed_publications SET status = 'edited', payload_snapshot_json = ?, updated_at = ? WHERE guild_id = ? AND id = ? AND discord_message_id = ? " +
         "AND status IN ('sent', 'edited') AND payload_snapshot_json = ? AND EXISTS (SELECT 1 FROM creator_hub_refresh WHERE guild_id = ? AND lease_id = ? AND publication_id = ?)",

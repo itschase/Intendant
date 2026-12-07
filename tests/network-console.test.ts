@@ -219,3 +219,44 @@ it('syncs roles only after rechecking both consenting owners and the exact membe
   expect((await db.prepare('SELECT id FROM network_role_mappings WHERE id = ?').bind(mappingId).first())).toBeNull();
   expect((await post(target, targetOwner, sync)).status).toBe(409);
 });
+
+it('reads only the bounded recent destination checks for its owner, without showing members or hitting Discord again', async () => {
+  const destination = '170000000000000095';
+  const separate = '170000000000000096';
+  const actor = '170000000000000097';
+  const now = Date.now();
+  const privateMember = 'private-test-member';
+  const privateMapping = 'private-test-mapping';
+  const attempts = Array.from({ length: 25 }, (_, index) => ({
+    id: 'ledger-' + index, guild: destination, started: now - index * 1000,
+    status: (['uncertain', 'pending', 'applied', 'rejected'] as const)[index % 4],
+  }));
+  attempts.push({ id: 'older', guild: destination, started: now - 86400010, status: 'applied' },
+    { id: 'different-server', guild: separate, started: now, status: 'rejected' },
+    { id: 'expired-different-server', guild: separate, started: now - 86400010, status: 'applied' },
+    { id: 'future-different-server', guild: separate, started: now + 300000, status: 'pending' });
+  await db.batch(attempts.map(({ id, guild, started, status }) =>
+    db.prepare('INSERT INTO network_role_sync_attempts(id,mapping_id,target_guild_id,member_id,started_ms,status) VALUES(?,?,?,?,?,?)')
+      .bind(id, privateMapping, guild, privateMember, started, status)));
+  const fetcher = vi.fn();
+  const check = (guildId: string) => handleNetworkRoleSync(new Request(`https://app.example/api/guilds/${guildId}/network/role-sync?view=recent-checks&targetGuildId=${separate}`,
+    { headers: { 'x-fixture-actor': actor } }),
+    { DB: db } as Env, guildId, fetcher);
+  const guild = { id: destination, name: 'Destination', owner: false, permissions: '8', icon: null };
+  vi.mocked(authorizeGuildLive).mockResolvedValueOnce({ ok: true, guild, reason: 'administrator' });
+  expect((await check(destination)).status).toBe(403);
+  vi.mocked(authorizeGuildLive).mockResolvedValueOnce({ ok: false, response: new Response(null, { status: 403 }) });
+  expect((await check(separate)).status).toBe(403);
+  vi.mocked(authorizeGuildLive).mockResolvedValueOnce({ ok: true, guild: { ...guild, owner: true }, reason: 'owner' });
+  const receipt = await check(destination);
+  expect(receipt.headers.get('Cache-Control')).toBe('no-store');
+  const rows = await receipt.json();
+  expect(rows).toEqual({ checkedAt: expect.any(Number), checks: attempts.slice(0, 20).map(attempt => ({
+    startedAt: attempt.started, status: attempt.status,
+  })) });
+  expect(JSON.stringify(rows)).not.toMatch(/private-test|different-server|suggested/);
+  vi.mocked(authorizeGuildLive).mockResolvedValueOnce({ ok: true, guild: { ...guild, id: separate, owner: true }, reason: 'owner' });
+  expect(await (await check(separate)).json()).toEqual({ checkedAt: expect.any(Number), checks: [{ startedAt: now, status: 'rejected' }] });
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(await db.prepare('SELECT COUNT(*) AS total FROM network_role_sync_attempts WHERE target_guild_id=?').bind(destination).first('total')).toBe(26);
+});
