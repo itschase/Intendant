@@ -585,7 +585,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   };
   const local = localDrafts[scope];
   const editor = local?.version === version ? local.draft : savedEditor;
-  function useSavedInCompose(template: EmbedTemplateRecord) {
+  function loadSavedIntoCompose(template: EmbedTemplateRecord) {
     const composeScope = 'compose:' + workspace!.guild.id;
     setLocalDrafts(current => ({ ...current, [composeScope]: { version: '', draft: savedStudioEditor(template) } }));
     setComposeReplacement(null);
@@ -645,7 +645,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       onLibraryFiltersChange={setLibraryFilters}
       onUseSavedInCompose={(template) => {
         if (composeDirty) setComposeReplacement(template.id);
-        else useSavedInCompose(template);
+        else loadSavedIntoCompose(template);
       }}
       activeTemplate={activeTemplate}
     />
@@ -657,7 +657,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Keep editing</AlertDialogCancel>
-          <AlertDialogAction disabled={!replacement} onClick={()=>{if (replacement) useSavedInCompose(replacement);}}>Replace Compose draft</AlertDialogAction>
+          <AlertDialogAction disabled={!replacement} onClick={()=>{if (replacement) loadSavedIntoCompose(replacement);}}>Replace Compose draft</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
