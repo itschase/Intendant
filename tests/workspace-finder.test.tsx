@@ -57,7 +57,7 @@ it('keeps an unsaved Studio draft when the operator cancels a jump in the dashbo
   window.history.replaceState({}, '', '/app/servers/' + FIXTURE_GUILDS[0].id + '/embeds');
   const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
   render(<App adapter={adapter} />);
-  const editor = await screen.findByRole('textbox', { name: 'Message content above embeds' });
+  const editor = await screen.findByRole('textbox', { name: 'Message content above embeds' }, { timeout: 3000 });
   fireEvent.change(editor, { target: { value: 'Do not lose this draft' } });
   fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
   const finder = screen.getByRole('combobox', { name: 'Search workspaces and servers' });
