@@ -108,3 +108,49 @@ it('does not begin another destination after the publishing view closes', async 
   await act(async () => finish({ ok: true, publication: publication(guilds[0].id, channels[0]) }));
   expect(publish).toHaveBeenCalledTimes(1);
 });
+
+it('saves and restores a versioned draft in the same account scope without sending', async () => {
+  const load = vi.fn(async (id: string) => workspace(id));
+  const publish = vi.fn(async () => ({ ok: false }));
+  const props = { guilds, isFixture: false, planScope: 'operator-a:server-1', onLoadDestinations: load, onPublish: publish };
+  localStorage.clear();
+  const first = render(<MultiServerPublishView {...props} />);
+  await selectTargets();
+  fireEvent.change(screen.getByLabelText('Discord message'), { target: { value: 'Reviewed local campaign' } });
+  fireEvent.change(screen.getByLabelText('Plan name'), { target: { value: 'Campaign v1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft plan' }));
+  expect(screen.getByText('Draft plan saved. Nothing was sent.')).toBeInTheDocument();
+  const data: unknown = JSON.parse(localStorage.getItem('intendant:rollout:live:operator-a:server-1') ?? '');
+  expect(data).toEqual([expect.objectContaining({ version: 1, label: 'Campaign v1', targets: guilds.map((guild, i) => ({ guildId: guild.id, channelId: channels[i] })) })]);
+  expect(JSON.stringify(data)).not.toContain('idempotencyKey');
+  first.unmount();
+  const second = render(<MultiServerPublishView {...props} />);
+  expect(screen.getByLabelText('Discord message')).toHaveValue('');
+  fireEvent.click(screen.getByRole('button', { name: 'Restore Campaign v1' }));
+  expect(await screen.findByText('Draft restored and destinations checked. Review before publishing.')).toBeInTheDocument();
+  expect(screen.getByLabelText('Discord message')).toHaveValue('Reviewed local campaign');
+  expect(screen.getByRole('button', { name: 'Review destinations' })).toBeEnabled();
+  expect(load).toHaveBeenCalledTimes(4);
+  expect(publish).not.toHaveBeenCalled();
+  second.rerender(<MultiServerPublishView {...props} planScope="operator-b:server-1" />);
+  expect(screen.queryByRole('button', { name: 'Restore Campaign v1' })).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Discord message')).toHaveValue('');
+});
+
+it('never queries a revoked server or keeps an unwritable saved channel selected', async () => {
+  localStorage.clear();
+  const ghost = '100000000000000050';
+  localStorage.setItem('intendant:rollout:live:operator-a:server-1', JSON.stringify([{ version: 1, id: 'plan', label: 'Prior rollout',
+    message: 'Old copy', targets: [{ guildId: ghost, channelId: channels[0] }, { guildId: guilds[1].id, channelId: channels[0] }] }]));
+  const load = vi.fn(async (id: string) => workspace(id));
+  const publish = vi.fn(async () => ({ ok: false }));
+  render(<MultiServerPublishView guilds={guilds} isFixture={false} planScope="operator-a:server-1" onLoadDestinations={load} onPublish={publish} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Restore Prior rollout' }));
+  expect(await screen.findByText(/some destinations are no longer available/i)).toBeInTheDocument();
+  expect(load.mock.calls).toEqual([[guilds[1].id]]);
+  expect(screen.getByRole('combobox', { name: 'Channel for Birch' })).toHaveTextContent('Choose a channel');
+  expect(screen.getByRole('button', { name: 'Review destinations' })).toBeDisabled();
+  expect(publish).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Prior rollout' }));
+  expect(screen.queryByRole('button', { name: 'Restore Prior rollout' })).not.toBeInTheDocument();
+});

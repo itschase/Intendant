@@ -1830,6 +1830,7 @@ export default function App({
     }
     if (activeTab === 'multi-server-publish') {
       return <MultiServerPublishView key={selectedGuildId} guilds={guilds.filter((guild) => guild.installationStatus === 'installed')} isFixture={isFixture}
+        planScope={session?.user?.id ? session.user.id + ':' + selectedGuildId : undefined}
         onLoadDestinations={(guildId) => adapter.getEmbedsWorkspace(guildId)}
         onPublish={(guildId, input) => adapter.publishEmbedToDiscord(guildId, input)} />;
     }
