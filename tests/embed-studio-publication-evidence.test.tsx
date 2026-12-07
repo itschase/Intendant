@@ -47,6 +47,7 @@ async function open(isFixture=false, longHistory=false) {
     onExportTemplate={async()=>null} onPublishToDiscord={async()=>({ok:true})} onEditPublication={edit} onDeletePublication={del}
     onReconcilePublication={reconcile} onSchedulePublication={async()=>{}} onToggleScheduledJob={async()=>{}} onDeleteScheduledJob={async()=>{}}
     onCreateManagedWebhook={async()=>{}} onVerifyExistingWebhook={async()=>{}} onUploadMedia={async()=>{}} onDeleteMedia={async()=>{}} />);
+  fireEvent.click(screen.getByRole('button', {name:'Sent'}));
   return { history:within(screen.getByRole('region',{name:'Publication history'})), fetcher,reconcile,edit,del };
 }
 

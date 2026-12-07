@@ -1,0 +1,116 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
+import { EmbedStudioView } from '../src/components/EmbedStudioView';
+import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
+import type { ComponentProps } from 'react';
+
+const guildId = '100000000000000001';
+const channelId = '100000000000000101';
+type Props = ComponentProps<typeof EmbedStudioView>;
+type Send = Props['onPublishToDiscord'];
+const noop = () => {};
+const asyncNoop = async () => {};
+const empty = async () => null;
+const content = () => screen.getByRole('textbox', { name: 'Message content above embeds' });
+const reviewButton = () => screen.getByRole('button', { name: 'Review and send' });
+
+beforeAll(() => {
+  Element.prototype.scrollIntoView ??= vi.fn();
+  HTMLElement.prototype.hasPointerCapture ??= vi.fn(() => false);
+  HTMLElement.prototype.releasePointerCapture ??= vi.fn();
+});
+afterEach(cleanup);
+
+async function open(send: Send = async () => ({ ok: true })) {
+  const workspace = await new FixturePreviewAdapter('dual_operator', 'normal').getEmbedsWorkspace(guildId);
+  workspace.templates = [];
+  workspace.availableChannels = [
+    { id: channelId, name: 'general', isThread: false, type: 0, botCanSend: true, botCanEmbed: true, botCanAttach: true, botCanManageWebhooks: true },
+  ];
+  workspace.channelsStatus = 'available';
+  const publish = vi.fn(send);
+  const save = vi.fn(empty);
+  render(<EmbedStudioView workspace={workspace} selectedTemplateId={null} loading={false}
+    error={null} searchQuery="" showArchived={false} previewWidth="mobile" isFixture
+    botHasAdministrator={true} mutating={false} onSelectTemplate={noop} onSearchChange={noop}
+    onShowArchivedChange={noop} onPreviewWidthChange={noop} onRefresh={noop}
+    onCreateTemplate={save} onUpdateTemplate={asyncNoop} onPublishRevision={asyncNoop}
+    onDuplicateTemplate={asyncNoop} onExportTemplate={empty} onPublishToDiscord={publish}
+    onEditPublication={async () => ({ ok: true })} onDeletePublication={asyncNoop}
+    onReconcilePublication={asyncNoop} onSchedulePublication={asyncNoop}
+    onToggleScheduledJob={asyncNoop} onDeleteScheduledJob={asyncNoop}
+    onCreateManagedWebhook={asyncNoop} onVerifyExistingWebhook={asyncNoop}
+    onUploadMedia={asyncNoop} onDeleteMedia={asyncNoop} />);
+  return { publish, save };
+}
+
+async function pick(label: string, option: string) {
+  const field = screen.getByRole('combobox', { name: label });
+  field.focus();
+  fireEvent.keyDown(field, { key: 'ArrowDown' });
+  fireEvent.keyDown(await screen.findByRole('option', { name: option }), { key: 'Enter' });
+}
+
+async function review() {
+  fireEvent.click(reviewButton());
+  return within(await screen.findByRole('alertdialog', { name: 'Publish message to Discord?' }));
+}
+
+it('opens a blank composer and sends its exact message without creating a template', async () => {
+  const { publish, save } = await open();
+  const nav = within(screen.getByRole('navigation', { name: 'Embed Studio sections' }));
+  expect(nav.getByRole('button', { name: 'Compose' })).toHaveAttribute('aria-current', 'page');
+  expect(content()).toHaveValue('');
+  expect(screen.queryByLabelText('Template name')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Revision to send')).not.toBeInTheDocument();
+  expect(reviewButton()).toBeDisabled();
+  fireEvent.change(content(), { target: { value: 'A one-time message' } });
+  expect(reviewButton()).toBeDisabled(); // Destination must be explicit.
+  await pick('Channel', '#general');
+  const dialog = await review();
+  expect(dialog.getByText('#general')).toBeInTheDocument();
+  expect(publish).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(publish).not.toHaveBeenCalled();
+  const confirm = await review();
+  const button = confirm.getByRole('button', { name: 'Send now' });
+  await act(async () => { fireEvent.click(button); fireEvent.click(button); });
+  expect(publish).toHaveBeenCalledTimes(1);
+  const [input] = publish.mock.calls[0];
+  expect(input).toMatchObject({
+    channelId, senderMode: 'bot', messageMode: 'classic',
+    draft: { content: 'A one-time message', embeds: [] }, isTest: false, idempotencyKey: expect.any(String),
+  });
+  expect(input).not.toHaveProperty('templateId');
+  expect(input).not.toHaveProperty('revisionId');
+  expect(save).not.toHaveBeenCalled();
+  expect(screen.getByText('Fixture send recorded.')).toBeInTheDocument();
+});
+
+it('keeps unsent content across sections and uses the same key to recheck an uncertain send', async () => {
+  const { publish, save } = await open(async () => ({ ok: false, code: 'MISSING_MESSAGE_ID', error: 'Unknown outcome' }));
+  fireEvent.change(content(), { target: { value: 'Unsaved draft' } });
+  const nav = within(screen.getByRole('navigation', { name: 'Embed Studio sections' }));
+  fireEvent.click(nav.getByRole('button', { name: 'Sent' }));
+  expect(screen.getByRole('region', { name: 'Publication history' })).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Schedule publication' })).not.toBeInTheDocument();
+  fireEvent.click(nav.getByRole('button', { name: 'Scheduled' }));
+  expect(screen.getByRole('region', { name: 'Schedule publication' })).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Publication history' })).not.toBeInTheDocument();
+  fireEvent.click(nav.getByRole('button', { name: 'Compose' }));
+  expect(content()).toHaveValue('Unsaved draft');
+  await pick('Channel', '#general');
+  fireEvent.click((await review()).getByRole('button', { name: 'Send now' }));
+  expect(await screen.findByText('Delivery not confirmed')).toBeInTheDocument();
+  expect(content()).toHaveValue('Unsaved draft');
+  fireEvent.click(screen.getByRole('button', { name: 'Resume send' }));
+  const recheck = await screen.findByRole('alertdialog', { name: 'Resume previous send?' });
+  fireEvent.click(within(recheck).getByRole('button', { name: 'Resume' }));
+  expect(await screen.findByText('Delivery not confirmed')).toBeInTheDocument();
+  expect(publish).toHaveBeenCalledTimes(2);
+  expect(publish.mock.calls[0][0].idempotencyKey).toBe(publish.mock.calls[1][0].idempotencyKey);
+  expect(save).not.toHaveBeenCalled();
+});
+
