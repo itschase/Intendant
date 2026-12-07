@@ -44,4 +44,6 @@ Run the fixture on port 4181 with `npm run dev -- --host 127.0.0.1 --port 4181 -
 | Role panel publication | Confirm the title, labels, and destination before publishing. A missing destination blocks publication; viewing the review does not publish. |
 | Studio navigation | Search Find for Sent receipts from an open Studio draft. The exact section opens and the draft stays intact. |
 
-The Network Console hotfix is tracked separately in [PR #25](https://github.com/itschase/Intendant/pull/25). Use **Check installations** to verify access without creating a server link. Connecting servers remains a separate action.
+The Network Console hotfix is tracked separately in [PR #25](https://github.com/itschase/Intendant/pull/25) and the [Workers compatibility repair](https://github.com/itschase/Intendant/pull/26). Use **Check installations** to verify access without creating a server link. Connecting servers remains a separate action.
+
+The release guard rejects unsupported Workers fetch redirect options. Authenticated requests using manual redirect handling still refuse redirects. This guard is local to the review stack.
