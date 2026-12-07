@@ -1,4 +1,5 @@
 export type RolePanelSettings = {
+  purpose?: 'fan-subscriptions';
   channelId: string;
   title: string;
   description: string;
@@ -14,8 +15,9 @@ export const rolePanelKey = (value: unknown): value is string => typeof value ==
 
 export function parseRolePanelSettings(input: unknown): RolePanelSettings | null {
   if (!input || typeof input !== 'object') return null;
-  const { channelId, title, description, layout, mode, prerequisiteRoleId, options } = input as Record<string, unknown>;
-  if (!rolePanelSnowflake(channelId) || typeof title !== 'string' || !title.trim() || title.length > 100 ||
+  const { channelId, title, description, layout, mode, prerequisiteRoleId, options, purpose } = input as Record<string, unknown>;
+  if ((purpose !== undefined && purpose !== 'fan-subscriptions') || (purpose === 'fan-subscriptions' && mode !== 'many') ||
+    !rolePanelSnowflake(channelId) || typeof title !== 'string' || !title.trim() || title.length > 100 ||
     typeof description !== 'string' || description.length > 1500 ||
     (layout !== 'buttons' && layout !== 'select') || (mode !== 'one' && mode !== 'many') ||
     (prerequisiteRoleId !== null && !rolePanelSnowflake(prerequisiteRoleId)) ||
@@ -25,7 +27,7 @@ export function parseRolePanelSettings(input: unknown): RolePanelSettings | null
   const normalized = options.map(({ roleId, label }): RolePanelSettings['options'][number] => ({ roleId, label: label.trim() }));
   if (new Set(normalized.map(option => option.roleId)).size !== normalized.length ||
     normalized.some(option => option.roleId === prerequisiteRoleId)) return null;
-  return { channelId, title: title.trim(), description: description.trim(), layout, mode, prerequisiteRoleId, options: normalized };
+  return { ...(purpose === 'fan-subscriptions' ? { purpose } : {}), channelId, title: title.trim(), description: description.trim(), layout, mode, prerequisiteRoleId, options: normalized };
 }
 
 export function buildRolePanelMessage(settings: RolePanelSettings, id: string, revision: string, disabled = false) {
@@ -36,7 +38,7 @@ export function buildRolePanelMessage(settings: RolePanelSettings, id: string, r
     allowed_mentions: { parse: [] },
     components: disabled ? [] : [{ type: 1, components: settings.layout === 'buttons'
       ? settings.options.map((option, index) => ({ type: 2, style: 2, label: option.label, custom_id: prefix + index }))
-      : [{ type: 3, custom_id: prefix + 's', placeholder: 'Choose roles',
+      : [{ type: 3, custom_id: prefix + 's', placeholder: settings.purpose ? 'Choose alerts to follow' : 'Choose roles',
         min_values: 0, max_values: settings.mode === 'one' ? 1 : settings.options.length,
         options: settings.options.map(option => ({ label: option.label, value: option.roleId })) }],
     }],
