@@ -48,4 +48,3 @@ it('does not turn authored accessibility text into a caption or show it on image
   view.rerender(preview([gallery('https://example.com/replacement.webp')]));
   expect(screen.getByRole('img', { name: 'Group portrait at the event' })).toHaveAttribute('src', 'https://example.com/replacement.webp');
 });
-
