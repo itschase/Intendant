@@ -3390,24 +3390,9 @@ function EmbedStudioBody({
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <div className="space-y-1">
-              <Label htmlFor="mhook-channel">Target channel</Label>
-              <Select
-                value={managedHookChannelId}
-                onValueChange={setManagedHookChannelId}
-              >
-                <SelectTrigger className="max-w-full" id="mhook-channel">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {primaryChannels.map((ch) => (
-                    <SelectItem key={ch.id} value={ch.id}>
-                      #{ch.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <DiscordChannelPicker id="mhook-channel" label="Target channel" value={managedHookChannelId}
+              choices={primaryChannels.map(channel => ({ ...channel, detail: channel.botCanManageWebhooks ? undefined : 'cannot manage webhooks' }))}
+              onChange={setManagedHookChannelId} />
             <div className="space-y-1">
               <Label htmlFor="mhook-name">Webhook name</Label>
               <Input

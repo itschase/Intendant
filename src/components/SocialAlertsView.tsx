@@ -1,3 +1,4 @@
+import { DiscordChannelPicker } from './DiscordChannelPicker';
 import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { AdapterError } from '@/lib/data-adapter';
 import { useEffect, useRef, useState } from 'react';
@@ -584,21 +585,8 @@ function SocialAlertsBody({
                   onChange={(e) => setRuleName(e.target.value)}
                 />
               </div>
-              <div className="min-w-0 space-y-1">
-                <Label htmlFor="rule-channel">Discord destination channel</Label>
-                <Select value={channelId} onValueChange={(next) => { setChannelId(next); setWebhookId('bot'); }}>
-                  <SelectTrigger className="w-full" id="rule-channel">
-                    <SelectValue placeholder="Choose channel" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {primaryChannels.map((ch) => (
-                      <SelectItem key={ch.id} value={ch.id}>
-                        #{ch.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <DiscordChannelPicker id="rule-channel" label="Discord destination channel" value={channelId} choices={primaryChannels}
+                onChange={(next) => { setChannelId(next); setWebhookId('bot'); }} />
             </div>
 
             <fieldset className="space-y-3 rounded-md border border-border p-3">
@@ -896,16 +884,10 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave, onCreat
           <DialogDescription>Change where future alerts for {rule.name} go and who gets pinged. Already posted messages stay where they are.</DialogDescription>
         </DialogHeader>
         <div className="min-w-0 space-y-3">
-          <div className="min-w-0 space-y-1">
-            <Label htmlFor="edit-alert-channel">Discord destination channel</Label>
-            <Select value={channelId} disabled={creatingWebhook} onValueChange={(next) => { setChannelId(next); setError(null); }}>
-              <SelectTrigger className="w-full" id="edit-alert-channel"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {currentMissing ? <SelectItem value={rule.channelId}>#{rule.channelName} (current)</SelectItem> : null}
-                {channels.map((channel) => <SelectItem key={channel.id} value={channel.id}>#{channel.name}</SelectItem>)}
-              </SelectContent>
-            </Select>
-          </div>
+          <DiscordChannelPicker id="edit-alert-channel" label="Discord destination channel" value={channelId}
+            disabled={creatingWebhook} choices={currentMissing
+              ? [{ id: rule.channelId, name: rule.channelName, detail: 'current' }, ...channels] : channels}
+            onChange={(next) => { setChannelId(next); setError(null); }} />
           <div className="min-w-0 space-y-1">
             <Label htmlFor="edit-alert-sender">Sender</Label>
             <Select value={sender} disabled={creatingWebhook} onValueChange={setSender}>
