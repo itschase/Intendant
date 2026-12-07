@@ -1,10 +1,10 @@
-import { STUDIO_RECORD_ID } from '../../shared/studio-receipts';
 import { useEffect, useRef, useState } from 'react';
 import { announcementDeliveryLabel, type AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
-import type { DeliveryDiagnosticPublication, DeliveryDiagnosticsResponse } from '../../shared/delivery-diagnostics';
+import type { DeliveryDiagnosticsResponse } from '../../shared/delivery-diagnostics';
 import { Button } from '@/components/ui/button';
 import { buildDashboardPath } from '@/lib/routing';
 import { StatusBadge } from './StatusBadge';
+import { StudioDeliveryTriage } from './StudioDeliveryTriage';
 
 function announcementNext(status: AnnouncementDeliveryStatus) {
   if (status.dispatchBlockReason === 'outside_managed_guild') return 'Allow this server in the event receiver before testing delivery.';
@@ -14,34 +14,17 @@ function announcementNext(status: AnnouncementDeliveryStatus) {
   return 'Configuration alone does not verify delivery. Review a receipt for the event in Announcements.';
 }
 
-type PublicationOutcome = { label: string; tone: 'success' | 'unknown' | 'warning' | 'danger'; next?: string };
-function publicationOutcome(record: DeliveryDiagnosticPublication): PublicationOutcome {
-  switch (record.status) {
-    case 'sent': case 'edited':
-      return receiptDestination(record) ? { label: record.isTest ? 'Test receipt' : 'Discord receipt', tone: 'success' }
-        : { label: 'Receipt unavailable', tone: 'unknown', next: 'Check Sent in Studio before trying another send.' };
-    case 'pending': case 'ambiguous': return { label: 'Delivery unconfirmed', tone: 'unknown', next: 'Check the destination and reconcile in Studio before trying another send.' };
-    case 'blocked_permissions': return { label: 'Permission blocked', tone: 'danger', next: 'Verify the bot can send to the destination.' };
-    case 'rate_limited': return { label: 'Rate limited', tone: 'warning', next: 'Check Studio for the recorded outcome before trying again.' };
-    case 'failed': return { label: 'Failed', tone: 'danger', next: 'Review the recorded failure in Studio.' };
-    case 'deleted': return { label: 'Deleted', tone: 'unknown' };
-    default: return { label: 'Unverified', tone: 'unknown' };
-  }
-}
-
-const id = (value: string | null) => typeof value === 'string' && /^\d{17,20}$/.test(value);
-function receiptDestination(record: DeliveryDiagnosticPublication) {
-  const destination = record.threadId ?? record.channelId;
-  return id(destination) && id(record.discordMessageId) ? destination : null;
-}
-
 const providerLabels: Record<DeliveryDiagnosticsResponse['providers'][number]['state'], string> = {
   'setup-required': 'Setup needed',
   'connection-unverified': 'Connection not verified',
   'manual-poll-available': 'Can check manually',
 };
 
-export function DeliveryDesk({ guildId, fixture }: { guildId: string; fixture: boolean }) {
+export function DeliveryDesk(props: { guildId: string; fixture: boolean }) {
+  return <GuildDeliveryDesk key={props.guildId + ':' + props.fixture} {...props} />;
+}
+
+function GuildDeliveryDesk({ guildId, fixture }: { guildId: string; fixture: boolean }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const active = useRef<AbortController | null>(null);
   const [data, setData] = useState<DeliveryDiagnosticsResponse>();
@@ -121,23 +104,8 @@ export function DeliveryDesk({ guildId, fixture }: { guildId: string; fixture: b
         <p className="text-xs text-muted-foreground">{snapshot.studio.scheduleConfigured
           ? 'Scheduled delivery is configured. A run still needs a receipt.'
           : 'Scheduled delivery is inactive. Saved schedules do not send.'} <a className="underline underline-offset-4" href={to('embeds', 'scheduled')}>Open Scheduled</a></p>
-        {snapshot.studio.publications.length ? <ul className="space-y-2" aria-label="Recent Studio outcomes">
-          {snapshot.studio.publications.map((record, index) => {
-            const outcome = publicationOutcome(record), destination = receiptDestination(record);
-            return <li key={index} className="space-y-1">
-              <div className="flex flex-wrap items-center gap-1"><span className="break-all text-xs">{record.channelName ? '#' + record.channelName : 'Discord destination'}</span>
-                <StatusBadge label={outcome.label} tone={outcome.tone} /></div>
-              {Number.isFinite(Date.parse(record.createdAt)) && <time dateTime={record.createdAt} className="block text-xs text-muted-foreground">{new Date(record.createdAt).toLocaleString()}</time>}
-              {outcome.next && <p className="text-xs text-muted-foreground">{outcome.next}</p>}
-              {destination && (record.status === 'sent' || record.status === 'edited') && <a className="text-xs underline underline-offset-4" target="_blank" rel="noreferrer"
-                href={'https://discord.com/channels/' + guildId + '/' + destination + '/' + record.discordMessageId}>Open Discord receipt</a>}
-              {STUDIO_RECORD_ID.test(record.id) && <a className="block text-xs underline underline-offset-4"
-                href={to('embeds', 'sent') + '#studio-record=' + record.id}>Find this record in Studio</a>}
-            </li>;
-          })}
-        </ul> : <p className="text-xs text-muted-foreground">No Studio attempts in the recent activity checked.</p>}
-        <a className="text-xs underline underline-offset-4" href={to('embeds', 'sent')}>Open Studio Sent</a>
       </section>
     </div>}
+    {snapshot && <StudioDeliveryTriage guildId={guildId} records={snapshot.studio.publications} sentPath={to('embeds', 'sent')} />}
   </section>;
 }
