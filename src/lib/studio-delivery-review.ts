@@ -24,6 +24,12 @@ export type DeliveryReviewNote = {
   notedAt: number;
 };
 
+export function createDeliveryReviewNote(
+  publicationId: string, evidence: string, state: DeliveryReviewState, notedAt = Date.now(),
+): DeliveryReviewNote {
+  return { publicationId, evidence, state, notedAt };
+}
+
 const allowedStatuses = new Set(['pending', 'sent', 'edited', 'deleted', 'failed', 'ambiguous', 'rate_limited', 'blocked_permissions']);
 const isDiscordId = (value?: string) => typeof value === 'string' && /^\d{17,20}$/.test(value);
 export function deliveryReviewKey(accountId: string | undefined, guildId: string): string | null {

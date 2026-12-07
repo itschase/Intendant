@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { StatusBadge } from './StatusBadge';
 import {
-  deliveryReviewKey, DELIVERY_REVIEW_STATES, observedDeliveryEvidence,
+  createDeliveryReviewNote, deliveryReviewKey, DELIVERY_REVIEW_STATES, observedDeliveryEvidence,
   readDeliveryReviews, type DeliveryReviewState, updateDeliveryReview,
 } from '@/lib/studio-delivery-review';
 
@@ -89,7 +89,7 @@ export function StudioDeliveryTriage({ guildId, accountId, records, sentPath }: 
 
   function saveNote(id: string, evidence: string, state: DeliveryReviewState) {
     setReview(updateDeliveryReview(review.storageAvailable ? storage : null, storageKey, review.notes, id,
-      { publicationId: id, evidence, state, notedAt: Date.now() }));
+      createDeliveryReviewNote(id, evidence, state)));
   }
 
   function removeNote(id: string, outsideRecent = false) {
