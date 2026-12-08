@@ -262,7 +262,10 @@ export async function renderColorPalettePageWebp(params: {
     const item = page.options[i];
     const col = i % cols;
     const row = Math.floor(i / cols);
-    const tx = padX + col * (tileWidth + colGap);
+    const remainder = page.options.length % cols;
+    const lastPartialRow = style.balanceRows && remainder !== 0 && row === Math.floor(page.options.length / cols);
+    const inset = lastPartialRow ? Math.floor((cols - remainder) * (tileWidth + colGap) / 2) : 0;
+    const tx = padX + inset + col * (tileWidth + colGap);
     const ty = startY + row * (tileHeight + rowGap);
 
     const filled = style.swatchAppearance === 'filled' && item.colorHexSnapshot && item.roleColorStyle !== 'none'

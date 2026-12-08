@@ -131,7 +131,7 @@ const blankSettings = (): ColorRoleGroupSettings => ({
   transportMode: 'buttons',
   singleChoice: true,
   allowDeselect: true,
-  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, colorsPerPage: '10', swatchAppearance: 'filled', artworkShape: 'tall' },
+  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, colorsPerPage: '10', swatchAppearance: 'filled', artworkShape: 'tall', balanceRows: true },
   options: [],
 });
 
@@ -1193,6 +1193,11 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                           {draft.transportMode === 'select' && <SelectItem value="25">25 colors</SelectItem>}
                         </SelectContent>
                       </Select>
+                      <div className="flex items-center gap-2 pt-1">
+                        <Switch id="cr-balance-rows" checked={draft.paletteStyle.balanceRows ?? false} onCheckedChange={enabled => updateStyle('balanceRows', enabled)} />
+                        <Label htmlFor="cr-balance-rows">Fill rows</Label>
+                      </div>
+                      {draft.paletteStyle.balanceRows && <p className="text-xs text-muted-foreground">Uses up to {perPage} colors per card. Centers the last row if it isn’t full.</p>}
                     </div>
                   )}
                   {draft.transportMode !== 'reactions' && (

@@ -150,6 +150,11 @@ describe('shared color roles validation, pagination, color honesty, and switchin
     expect(cards.filter(card => card.type === 12)).toHaveLength(5);
     expect(cards.flatMap(card => card.components ?? []).filter(item => item.type === 3)).toHaveLength(5);
     expect(1 + cards.length + cards.flatMap(card => card.components ?? []).length).toBeLessThanOrEqual(40);
+    const even = { ...base.paletteStyle, columns: 4 as const, colorsPerPage: '15' as const, balanceRows: true };
+    const evenPages = paginateColorRoleOptions(makeOptions(50), 'buttons', even);
+    expect(evenPages.map(p => p.options.length)).toEqual([16, 16, 16, 2]);
+    expect(evenPages.flatMap(p => p.options.map(o => o.displayNumber))).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
+    expect(paginateColorRoleOptions(makeOptions(50), 'select', { ...even, colorsPerPage: '25' }).map(p => p.options.length)).toEqual([24, 24, 2]);
     expect(parseColorRoleSettings({ ...base, options: makeOptions(50) })).not.toBeNull();
     expect(parseColorRoleSettings({ ...base, options: makeOptions(51) })).toBeNull();
 

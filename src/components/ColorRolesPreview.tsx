@@ -305,8 +305,10 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                       {page.options.length} {page.options.length === 1 ? 'color' : 'colors'}
                     </span>
                   </div>
-                  <div className={`grid gap-1.5 ${gridClass} `}>
-                    {page.options.map((item) => {
+                  <div className={`grid gap-1.5 ${gridClass}`} style={settings.paletteStyle.balanceRows ? { gridTemplateColumns: `repeat(${cols * 2}, minmax(0, 1fr))` } : undefined}>
+                    {page.options.map((item, index) => {
+                      const remainder = page.options.length % cols;
+                      const partialStart = remainder > 0 && index === page.options.length - remainder;
                       const isActive = simulatedRoles.includes(item.roleId);
                       const hasColor = item.colorHexSnapshot !== null && item.roleColorStyle !== 'none';
                       const filled = settings.paletteStyle.swatchAppearance === 'filled' && hasColor
@@ -318,7 +320,8 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                           className={`flex min-w-0 items-center rounded border ${(filled || fitDiscord) && cols === 4 ? 'min-h-14 flex-col justify-center gap-0.5 text-center' : 'gap-2'} ${
                             settings.paletteStyle.density === 'compact' ? 'px-1.5 py-1' : 'px-2 py-1.5'
                           } ${paletteTone.card} ${isActive ? 'ring-1 ring-sky-400' : ''}`}
-                          style={filled ? { backgroundColor: filled, color: ink } : undefined}
+                          style={{ ...(filled ? { backgroundColor: filled, color: ink } : {}),
+                            ...(settings.paletteStyle.balanceRows ? { gridColumn: partialStart ? `${cols - remainder + 1} / span 2` : 'span 2' } : {}) }}
                         >
                           {filled ? <span className="sr-only">{describeRoleColorHonesty(item.colorHexSnapshot, item.roleColorStyle)}</span> : <span
                             aria-label={describeRoleColorHonesty(item.colorHexSnapshot, item.roleColorStyle)}

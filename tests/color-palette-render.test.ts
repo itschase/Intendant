@@ -89,6 +89,18 @@ describe('Color Roles full-width palette artwork', () => {
     const offset = (y * rendered.width + x) * 4;
     expect([...rgba.subarray(offset, offset + 4)]).toEqual([26, 43, 60, 255]);
   });
+  it('centers a partial row without stretching or adding any tiles', async () => {
+    const balanced: ColorRoleGroupSettings = { ...settings, options: settings.options.slice(0, 3),
+      paletteStyle: { ...settings.paletteStyle, columns: 4, balanceRows: true } };
+    const layout = colorPaletteLayout(balanced.paletteStyle, balanced.options.length);
+    const rendered = await renderColorPalettePageWebp({ settings: balanced, pageIndex: 0 });
+    const { rgba } = await decodeBannerWebp(rendered.bytes);
+    const y = layout.padY + layout.headerHeight + 11;
+    const pixel = (x: number) => [...rgba.subarray((y * rendered.width + x) * 4, (y * rendered.width + x) * 4 + 4)];
+    expect(pixel(layout.padX + 10)).not.toEqual([218, 85, 206, 255]);
+    expect(pixel(layout.padX + Math.floor((layout.tileWidth + layout.colGap) / 2) + 10)).toEqual([218, 85, 206, 255]);
+  });
+
   it('uses the requested columns on smaller pages and contrasts text against each solid fill', () => {
     expect(colorPaletteLayout(settings.paletteStyle, 8).columns).toBe(1);
     expect(colorPaletteInk('#000000')).toBe('#FFFFFF');
