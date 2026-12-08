@@ -14,7 +14,7 @@ using System.Web.Script.Serialization;
 internal static class GatewayUpdates {
   const string Repo = "itschase/Intendant";
   const string Prefix = "windows-gateway-v";
-  const int PackageLimit = 12 * 1024 * 1024;
+  internal const int PackageLimit = 12 * 1024 * 1024;
   static readonly Uri Releases = new Uri("https://api.github.com/repos/" + Repo + "/releases?per_page=30");
   static readonly HashSet<string> PackageFiles = new HashSet<string>(StringComparer.Ordinal) {
     "Intendant Gateway.exe", "START HERE.txt", "Runtime/Intendant.ico", "Runtime/Intendant-logo.png",
@@ -28,7 +28,7 @@ internal static class GatewayUpdates {
     internal Uri Download;
   }
 
-  static Version Stable(string tag) {
+  internal static Version Stable(string tag) {
     Version result;
     return tag != null && Regex.IsMatch(tag, @"\Awindows-gateway-v(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\z") &&
       Version.TryParse(tag.Substring(Prefix.Length), out result) &&
@@ -134,7 +134,7 @@ internal static class GatewayUpdates {
     }
   }
 
-  static void Verify(Release release,byte[] bytes) {
+  internal static void Verify(Release release,byte[] bytes) {
     if (bytes.Length != release.Size) throw new InvalidDataException();
     using (var sha = SHA256.Create()) {
       string hash = BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","").ToLowerInvariant();

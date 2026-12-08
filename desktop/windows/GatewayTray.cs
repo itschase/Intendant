@@ -22,7 +22,7 @@ internal sealed class GatewayWindow : Form {
     const string BotId="1578506839908417609";
     const string Endpoint="https://intendant.itschase.workers.dev";
     static readonly string Root=AppDomain.CurrentDomain.BaseDirectory;
-    static readonly string Runtime=Path.Combine(Root,"Runtime");
+    static string Runtime { get { return GatewayUpdateInstall.RuntimeFor(Root,UpdateVersion); } }
     static readonly string State=Path.Combine(Root,"Data");
     static readonly string Credentials=Path.Combine(Root,"Credentials");
     static readonly string History=Path.Combine(State,"history.tsv");
@@ -55,12 +55,15 @@ internal sealed class GatewayWindow : Form {
     static readonly TimeSpan VisibleAfter=TimeSpan.FromSeconds(90);
 
     [STAThread] static int Main(string[] args) {
+      if(args.Length>0 && args[0]=="--apply-staged")return GatewayUpdateInstall.Apply(AppDomain.CurrentDomain.BaseDirectory,args);
+      if(args.Length==2 && args[0]=="--probe-update")return GatewayUpdateInstall.Probe(Root,UpdateVersion,args[1]);
       Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
       SetCurrentProcessExplicitAppUserModelID("Intendant.Windows.Gateway");
       bool self=args.Length==1 && args[0]=="--self-test";
+      bool updated=args.Length==2 && args[0]=="--updated" && GatewayUpdateInstall.IsId(args[1]);
       bool hidden=args.Length==1 && args[0]=="--tray";
       using (var signal=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\IntendantGatewayOpen"+(self?"SelfTest":"")))
-      using (var gate=new Mutex(false,"Local\\IntendantGatewayTray"+(self?"SelfTest":""))) {
+      using (var gate=new Mutex(false,GatewayUpdateInstall.MutexName+(self?"SelfTest":""))) {
         bool owned=false;
         try {
           try { owned=gate.WaitOne(0); } catch(System.Threading.AbandonedMutexException) { owned=true; }
@@ -78,6 +81,7 @@ internal sealed class GatewayWindow : Form {
                 if(SetThreadExecutionState(Continuous|SystemRequired)==0)app.Record("Windows did not accept the keep-awake request");
                 if(!hidden)app.Show();
                 if(app.SetupComplete)app.StartReceiver();
+                if(updated)app.BeginInvoke((Action)(()=>GatewayUpdateInstall.SignalReady(args[1])));
                 Application.Run(context);
               } finally { notification.Unregister(null);SetThreadExecutionState(Continuous); }
             }
@@ -186,12 +190,10 @@ internal sealed class GatewayWindow : Form {
           MessageBoxButtons.YesNo,MessageBoxIcon.Information)!=DialogResult.Yes)return;
         var verified=await GatewayUpdates.Prepare(release,CancellationToken.None);
         if(IsDisposed || exiting)return;
-        using(var save=new SaveFileDialog{Title="Save verified update",FileName=release.FileName,Filter="ZIP archive (*.zip)|*.zip"}) {
-          if(save.ShowDialog(this)!=DialogResult.OK)return;
-          using(var file=new FileStream(save.FileName,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            file.Write(verified,0,verified.Length);
-        }
-        MessageBox.Show(this,"Update saved. When you're ready, quit the app and follow START HERE.txt in the ZIP. Keep your Data and Credentials folders.","Intendant Gateway");
+        if(MessageBox.Show(this,"Install verified v"+release.Version+" now? The receiver will restart briefly.","Intendant Gateway",
+          MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        GatewayUpdateInstall.Begin(Root,release,verified);
+        exiting=true;receiverWanted=false;Close();
       } catch(Exception ex) {
         if(manual && !IsDisposed && !exiting)
           MessageBox.Show(this,ex is InvalidDataException ? "The release could not be verified. No update was installed."
@@ -581,6 +583,7 @@ internal sealed class GatewayWindow : Form {
     }
     int SelfTest() {
       GatewayUpdates.SelfTest();
+      GatewayUpdateInstall.SelfTest(State);
       if(RecoveryDelay(0)!=5 || RecoveryDelay(2)!=45 || RecoveryDelay(3)!=0)throw new Exception("Automatic recovery limits mismatch");
       string prefix="INTENDANT_TRAY\t";int before=grid.Rows.Count;
       Observe(prefix+"connected\tnew");Observe(prefix+"intake_accepted\tmember_join");
@@ -605,7 +608,7 @@ internal sealed class GatewayWindow : Form {
         SaveProtected(sample,"MockOnly.NotValidOrSent_123456789");
         if(ReadProtected(sample)!="MockOnly.NotValidOrSent_123456789")throw new Exception("Credential storage failed");
       } finally { if(File.Exists(sample))File.Delete(sample); }
-      File.WriteAllText(Path.Combine(State,"self-test-result.txt"),"Passed: signed-intake wording, status updates, log redaction, history, encrypted credential storage, keep-awake and release verification. No network.");
+      File.WriteAllText(Path.Combine(State,"self-test-result.txt"),"Passed: signed-intake wording, status updates, log redaction, history, encrypted credential storage, keep-awake, release verification and atomic replacement/rollback. No network.");
       return 0;
     }
     static void CaptureDialog(Form dialog,string file) {
