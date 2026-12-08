@@ -131,7 +131,7 @@ const blankSettings = (): ColorRoleGroupSettings => ({
   transportMode: 'buttons',
   singleChoice: true,
   allowDeselect: true,
-  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, colorsPerPage: '10', swatchAppearance: 'filled' },
+  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, colorsPerPage: '10', swatchAppearance: 'filled', artworkShape: 'tall', balanceRows: true },
   options: [],
 });
 
@@ -1146,10 +1146,9 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       <SelectTrigger id="cr-artwork-shape"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="standard">Standard</SelectItem>
-                        <SelectItem value="tall">Tall (1:3)</SelectItem>
+                        <SelectItem value="tall">Fit Discord width</SelectItem>
                       </SelectContent>
                     </Select>
-                    {draft.paletteStyle.artworkShape === 'tall' && <p className="text-xs text-muted-foreground">Tall artwork uses up to two columns for readability.</p>}
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="cr-density">Spacing</Label>
@@ -1194,6 +1193,11 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                           {draft.transportMode === 'select' && <SelectItem value="25">25 colors</SelectItem>}
                         </SelectContent>
                       </Select>
+                      <div className="flex items-center gap-2 pt-1">
+                        <Switch id="cr-balance-rows" checked={draft.paletteStyle.balanceRows ?? false} onCheckedChange={enabled => updateStyle('balanceRows', enabled)} />
+                        <Label htmlFor="cr-balance-rows">Fill rows</Label>
+                      </div>
+                      {draft.paletteStyle.balanceRows && <p className="text-xs text-muted-foreground">Uses up to {perPage} colors per card. Centers the last row if it isn’t full.</p>}
                     </div>
                   )}
                   {draft.transportMode !== 'reactions' && (

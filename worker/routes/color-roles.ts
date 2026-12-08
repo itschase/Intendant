@@ -447,7 +447,20 @@ export async function handleColorRoles(
     return errorResponse(409, 'Discord interactions are not configured on this server.', 'INTERACTIONS_NOT_CONFIGURED');
   }
 
-  const live = await fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher);
+  const [live, applicationResponse] = await Promise.all([
+    fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher),
+    action === 'publish' ? panelDiscordFetch(env, fetcher, '/applications/@me') : null,
+  ]);
+  if (action === 'publish') {
+    if (!applicationResponse?.ok) return errorResponse(503, 'Could not verify the Discord interaction endpoint. Try again before publishing.', 'INTERACTION_DELIVERY_UNVERIFIED');
+    const application = (await applicationResponse.json().catch(() => null)) as { id?: unknown; interactions_endpoint_url?: unknown } | null;
+    if (!application || !env.DISCORD_CLIENT_ID || application.id !== env.DISCORD_CLIENT_ID) return errorResponse(409, 'The configured Discord bot does not match this application.', 'INTERACTION_APPLICATION_MISMATCH');
+    let endpoint: URL | null = null;
+    try { if (typeof application.interactions_endpoint_url === 'string') endpoint = new URL(application.interactions_endpoint_url); } catch { /* invalid URL */ }
+    if (!endpoint || endpoint.protocol !== 'https:' || endpoint.pathname !== '/interactions' || endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      return errorResponse(409, 'Set Intendant’s HTTPS /interactions endpoint in the Discord Developer Portal before publishing. Otherwise the picker cannot receive selections.', 'INTERACTION_ENDPOINT_MISSING');
+    }
+  }
   const inventory = buildColorRoleInventory({
     live,
     guildId,

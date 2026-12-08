@@ -76,7 +76,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
     ?? page?.options.find((o) => o.colorHexSnapshot)?.colorHexSnapshot
     ?? '#5865f2';
 
-  const { columns: cols, requestedColumns, tall } = colorPaletteLayout(settings.paletteStyle, page?.options.length ?? 0);
+  const { columns: cols, requestedColumns, fitDiscord } = colorPaletteLayout(settings.paletteStyle, page?.options.length ?? 0);
 
   const showNumbers = showColorRoleNumbers(settings.transportMode, settings.paletteStyle);
   const gridClass = cols === 1 ? 'grid-cols-1' : cols === 2 ? 'grid-cols-2' : cols === 3 ? 'grid-cols-3' : 'grid-cols-4';
@@ -254,8 +254,8 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
             >
               <div className="space-y-1">
                 <p className="break-words text-sm font-semibold text-white">
-                  {safePageIndex === 0 ? settings.title.trim() || 'Display Name Color Roles' : `Page ${safePageIndex + 1} of ${pages.length}`}
-                  {safePageIndex === 0 && pages.length > 1 ? ` · Page 1 of ${pages.length}` : ''}
+                  {safePageIndex === 0 ? settings.title.trim() || 'Display Name Color Roles' : settings.showAllCards ? '' : `Page ${safePageIndex + 1} of ${pages.length}`}
+                  {safePageIndex === 0 && pages.length > 1 && !settings.showAllCards ? ` · Page 1 of ${pages.length}` : ''}
                 </p>
                 {safePageIndex === 0 && settings.description.trim() && (
                   <p className="whitespace-pre-wrap break-words text-xs text-zinc-300">
@@ -280,7 +280,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                     aria-label={`Rendered lossless WebP color palette for page ${safePageIndex + 1}`}
                     width={webpPreview.width}
                     height={webpPreview.height}
-                    className={`mx-auto block h-auto w-full rounded-md ${tall ? 'max-w-72' : ''}`}
+                    className="block h-auto w-full rounded-md"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                     <span>Exact WebP output ({webpPreview.width} × {webpPreview.height})</span>
@@ -297,16 +297,18 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                   </div>
                 </div>
               ) : (
-                <div className={`rounded-md border p-2.5 ${paletteTone.frame} ${tall ? 'mx-auto flex aspect-[1/3] w-full max-w-72 flex-col' : ''}`} data-testid="color-palette-card">
+                <div className={`rounded-md border p-2.5 ${paletteTone.frame} w-full`} data-testid="color-palette-card">
                   <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate font-semibold">{safePageIndex === 0 ? settings.title.trim() || 'Color Palette' : `Page ${safePageIndex + 1} of ${pages.length}`}</span>
+                    <span className="truncate font-semibold">{safePageIndex === 0 ? settings.title.trim() || 'Color Palette' : settings.showAllCards ? '' : `Page ${safePageIndex + 1} of ${pages.length}`}</span>
                     <span className={`shrink-0 ${paletteTone.muted}`}>
-                      {safePageIndex === 0 && pages.length > 1 ? `Page 1/${pages.length} · ` : ''}
+                      {safePageIndex === 0 && pages.length > 1 && !settings.showAllCards ? `Page 1/${pages.length} · ` : ''}
                       {page.options.length} {page.options.length === 1 ? 'color' : 'colors'}
                     </span>
                   </div>
-                  <div className={`grid gap-1.5 ${gridClass} ${tall ? 'flex-1' : ''}`}>
-                    {page.options.map((item) => {
+                  <div className={`grid gap-1.5 ${gridClass}`} style={settings.paletteStyle.balanceRows ? { gridTemplateColumns: `repeat(${cols * 2}, minmax(0, 1fr))` } : undefined}>
+                    {page.options.map((item, index) => {
+                      const remainder = page.options.length % cols;
+                      const partialStart = remainder > 0 && index === page.options.length - remainder;
                       const isActive = simulatedRoles.includes(item.roleId);
                       const hasColor = item.colorHexSnapshot !== null && item.roleColorStyle !== 'none';
                       const filled = settings.paletteStyle.swatchAppearance === 'filled' && hasColor
@@ -315,14 +317,15 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                       return (
                         <div
                           key={item.roleId || item.globalIndex}
-                          className={`flex min-w-0 items-center rounded border ${filled && cols === 4 ? 'min-h-14 flex-col justify-center gap-0.5 text-center' : 'gap-2'} ${
+                          className={`flex min-w-0 items-center rounded border ${(filled || fitDiscord) && cols === 4 ? 'min-h-14 flex-col justify-center gap-0.5 text-center' : 'gap-2'} ${
                             settings.paletteStyle.density === 'compact' ? 'px-1.5 py-1' : 'px-2 py-1.5'
                           } ${paletteTone.card} ${isActive ? 'ring-1 ring-sky-400' : ''}`}
-                          style={filled ? { backgroundColor: filled, color: ink } : undefined}
+                          style={{ ...(filled ? { backgroundColor: filled, color: ink } : {}),
+                            ...(settings.paletteStyle.balanceRows ? { gridColumn: partialStart ? `${cols - remainder + 1} / span 2` : 'span 2' } : {}) }}
                         >
                           {filled ? <span className="sr-only">{describeRoleColorHonesty(item.colorHexSnapshot, item.roleColorStyle)}</span> : <span
                             aria-label={describeRoleColorHonesty(item.colorHexSnapshot, item.roleColorStyle)}
-                            className="relative size-6 shrink-0 rounded border border-white/25"
+                            className={`relative shrink-0 rounded border border-white/25 ${fitDiscord ? 'size-7' : 'size-6'}`}
                             style={
                               hasColor && item.colorHexSnapshot
                                 ? {
@@ -343,7 +346,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                               {item.displayNumber}
                             </span>
                           )}
-                          <div className={`min-w-0 ${filled && cols === 4 ? 'w-full' : 'flex-1'}`}>
+                          <div className={`min-w-0 ${(filled || fitDiscord) && cols === 4 ? 'w-full' : 'flex-1'}`}>
                             <p className="truncate text-xs font-semibold leading-tight">
                               {settings.transportMode === 'reactions' && item.emoji ? `${item.emoji} ` : ''}
                               {item.label.trim() || 'Unnamed role'}
@@ -390,7 +393,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                           </button>
                         );
                       })}
-                      {settings.allowDeselect && (
+                      {settings.allowDeselect && (!settings.showAllCards || safePageIndex === pages.length - 1) && (
                         <button
                           type="button"
                           onClick={() => handleSimulatedChoice('x')}
@@ -409,7 +412,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                         onValueChange={(val) => handleSimulatedChoice('s', val ? [val] : [])}
                       >
                         <SelectTrigger aria-label="Simulate choosing a color" className="h-9 w-full border-zinc-700 bg-[#1e1f22] text-xs text-zinc-100">
-                          <SelectValue placeholder={pages.length > 1 ? `Choose a color (Page ${safePageIndex + 1} of ${pages.length})` : 'Choose a color'} />
+                          <SelectValue placeholder={pages.length > 1 && !settings.showAllCards ? `Choose a color (Page ${safePageIndex + 1} of ${pages.length})` : 'Choose a color'} />
                         </SelectTrigger>
                         <SelectContent>
                           {page.options.map((opt) => (
@@ -422,7 +425,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                           ))}
                         </SelectContent>
                       </Select>
-                      {settings.allowDeselect && (
+                      {settings.allowDeselect && (!settings.showAllCards || safePageIndex === pages.length - 1) && (
                         <button
                           type="button"
                           onClick={() => handleSimulatedChoice('x')}

@@ -1,5 +1,6 @@
 import { DISCORD_IS_COMPONENTS_V2_FLAG, DISCORD_LIMITS, parseColorHexToInt } from './embed-validation';
 import { reactionEmojiKey } from './reaction-role-events';
+import { colorPaletteLayout } from './color-palette-layout';
 
 export const COLOR_ROLE_GROUP_LIMIT = 10;
 export const COLOR_ROLE_BUTTONS_PER_PAGE = 20;
@@ -27,6 +28,7 @@ export interface ColorPaletteStyle {
   swatchAppearance?: 'chip' | 'filled';
   colorsPerPage?: ColorPalettePageSize;
   artworkShape?: 'standard' | 'tall';
+  balanceRows?: boolean;
 }
 
 export interface ColorRoleOption {
@@ -225,7 +227,11 @@ export function colorRolePageCapacity(mode: ColorTransportMode, style?: ColorPal
   if (mode === 'reactions') return COLOR_ROLE_REACTIONS_PER_PAGE;
   const limit = mode === 'select' ? COLOR_ROLE_SELECT_PER_PAGE : COLOR_ROLE_BUTTONS_PER_PAGE;
   const size = colorPalettePageSizes.find(option => option === style?.colorsPerPage);
-  return size ? Math.min(Number(size), limit) : limit;
+  const requested = size ? Math.min(Number(size), limit) : limit;
+  if (!style?.balanceRows) return requested;
+  const { columns } = colorPaletteLayout(style, requested);
+  const filled = Math.ceil(requested / columns) * columns;
+  return filled <= limit ? filled : Math.floor(limit / columns) * columns;
 }
 
 export function colorRoleMaxTotalOptions(mode: ColorTransportMode): number {
@@ -308,6 +314,7 @@ export function parsePaletteStyle(raw: unknown): ColorPaletteStyle {
     ...(input.swatchAppearance === 'filled' ? { swatchAppearance: 'filled' as const } : {}),
     ...(colorsPerPage ? { colorsPerPage } : {}),
     ...(input.artworkShape === 'tall' ? { artworkShape: 'tall' as const } : {}),
+    ...(input.balanceRows === true ? { balanceRows: true } : {}),
   };
 }
 
@@ -522,11 +529,13 @@ export function buildColorRolePageMessage(params: {
   const customId = (pageIndex: number, choice: string) => display?.style === 'private'
     ? `icp:${params.groupId}:${params.revision}:${pageIndex}:${choice}:${display.recipientId}`
     : colorComponentCustomId(params.groupId, params.revision, pageIndex, choice);
-  const heading = page.pageIndex > 0 ? `**Page ${page.pageIndex + 1} of ${totalPages}**` : totalPages > 1 && display?.style !== 'public'
-    ? `**${params.settings.title}** · Page ${page.pageIndex + 1} of ${totalPages}`
-    : `**${params.settings.title}**`;
+  const showAll = params.settings.showAllCards === true;
+  const heading = showAll ? page.pageIndex === 0 ? `**${params.settings.title}**` : ''
+    : page.pageIndex > 0 ? `**Page ${page.pageIndex + 1} of ${totalPages}**` : totalPages > 1 && display?.style !== 'public'
+      ? `**${params.settings.title}** · Page ${page.pageIndex + 1} of ${totalPages}`
+      : `**${params.settings.title}**`;
 
-  const descriptionLines: string[] = [heading];
+  const descriptionLines: string[] = heading ? [heading] : [];
   if (page.pageIndex === 0 && params.settings.description) {
     descriptionLines.push('', params.settings.description);
   }
@@ -554,7 +563,7 @@ export function buildColorRolePageMessage(params: {
   }
 
   const containerBlocks: Array<Record<string, unknown>> = [
-    { type: 10, content: bodyText },
+    ...(bodyText ? [{ type: 10, content: bodyText }] : []),
     {
       type: 12,
       items: [
@@ -618,7 +627,7 @@ export function buildColorRolePageMessage(params: {
           {
             type: 3,
             custom_id: customId(page.pageIndex, 's'),
-            placeholder: totalPages > 1
+            placeholder: totalPages > 1 && !showAll
               ? `Choose a color (Page ${page.pageIndex + 1} of ${totalPages})`
               : 'Choose a color',
             min_values: params.settings.allowDeselect ? 0 : 1,
@@ -910,14 +919,17 @@ export function detectRoleColorDrift(
 export function buildColorRoleAllCardsMessage(settings: ColorRoleGroupSettings, groupId: string, revision: string) {
   const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
   const cards = pages.map(({ pageIndex }) => buildColorRolePageMessage({
-    settings: pageIndex === 0 ? settings : { ...settings, allowDeselect: false }, groupId, revision, pageIndex,
+    settings: { ...settings, allowDeselect: false }, groupId, revision, pageIndex,
   }));
   const containers = cards.flatMap(card => card.payload.components as Array<{ components: unknown[]; accent_color?: number }>);
   return {
     ...cards[0],
     payload: {
       flags: DISCORD_IS_COMPONENTS_V2_FLAG,
-      components: [{ ...containers[0], components: containers.flatMap(({ components }) => components) }],
+      components: [{ ...containers[0], components: [
+        ...containers.flatMap(({ components }) => components),
+        ...(settings.allowDeselect ? [{ type: 1, components: [{ type: 2, style: 2, label: 'Clear color', custom_id: colorComponentCustomId(groupId, revision, 0, 'x') }] }] : []),
+      ] }],
     },
   };
 }

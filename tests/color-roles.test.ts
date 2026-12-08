@@ -145,11 +145,18 @@ describe('shared color roles validation, pagination, color honesty, and switchin
     const stack = buildColorRoleAllCardsMessage(all, 'a'.repeat(32), 'b'.repeat(32));
     const serialized = JSON.stringify(stack.payload);
     expect(serialized.split('Only one introduction')).toHaveLength(2);
-    expect(serialized).toContain('**Page 2 of 5**');
+    expect(serialized).not.toMatch(/Page [0-9]+ of [0-9]+/i);
+    expect(serialized.split('Clear color')).toHaveLength(2);
     const cards = (stack.payload.components[0] as {components: Array<{type: number; components?: Array<{type: number}>}>}).components;
     expect(cards.filter(card => card.type === 12)).toHaveLength(5);
+    expect(cards.at(-1)).toMatchObject({ type: 1, components: [{ type: 2, label: 'Clear color' }] });
     expect(cards.flatMap(card => card.components ?? []).filter(item => item.type === 3)).toHaveLength(5);
     expect(1 + cards.length + cards.flatMap(card => card.components ?? []).length).toBeLessThanOrEqual(40);
+    const even = { ...base.paletteStyle, columns: 4 as const, colorsPerPage: '15' as const, balanceRows: true };
+    const evenPages = paginateColorRoleOptions(makeOptions(50), 'buttons', even);
+    expect(evenPages.map(p => p.options.length)).toEqual([16, 16, 16, 2]);
+    expect(evenPages.flatMap(p => p.options.map(o => o.displayNumber))).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
+    expect(paginateColorRoleOptions(makeOptions(50), 'select', { ...even, colorsPerPage: '25' }).map(p => p.options.length)).toEqual([24, 24, 2]);
     expect(parseColorRoleSettings({ ...base, options: makeOptions(50) })).not.toBeNull();
     expect(parseColorRoleSettings({ ...base, options: makeOptions(51) })).toBeNull();
 
@@ -435,6 +442,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     let hideRecentMessages = false;
     let placementTest = false;
     let refusePlacement = false;
+    let interactionEndpoint: string | null = 'https://example.test/interactions';
     const storedMessages = new Map<string, Record<string, unknown>>();
 
     const fetcher: FetchLike = vi.fn(async (url, init) => {
@@ -444,6 +452,9 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
       const bodyText = isFormData ? '[FormData]' : String(init?.body ?? '');
       calls.push({ method, path, isFormData, bodyText });
 
+      if (path === '/applications/@me' && method === 'GET') {
+        return Response.json({ id: bot, interactions_endpoint_url: interactionEndpoint });
+      }
       if (path === `/guilds/${guild}` && method === 'GET') {
         return Response.json({ id: guild, owner_id: owner, roles: baseRoles.map(r => ({ managed: false, ...r })) });
       }
@@ -597,6 +608,13 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(calls.some(c => c.path.includes('/messages'))).toBe(false);
     expect(saved.group.enabled).toBe(false);
     expect(saved.group.pages).toEqual([]);
+
+    interactionEndpoint = null;
+    const missingDelivery = await callApi({ action: 'publish', id: saved.group.id, revision: saved.group.revision, settings: draft25 });
+    expect(missingDelivery.status).toBe(409);
+    expect(JSON.stringify(await missingDelivery.json())).toContain('INTERACTION_ENDPOINT_MISSING');
+    expect(calls.some(c => c.path.includes('/messages'))).toBe(false);
+    interactionEndpoint = 'https://example.test/interactions';
 
     // Reaction publish blocked when Gateway intake is disabled; Buttons publishes 2 multipart pages
     const blockedReaction = await callApi({
