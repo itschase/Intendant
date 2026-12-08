@@ -1838,7 +1838,8 @@ export default function App({
       return <CreatorTeamsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
     }
     if (activeTab === 'creator-hub') {
-      return <CreatorHubView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+      return <CreatorHubView key={selectedGuildId} guildId={selectedGuildId} accountId={session?.user?.id} csrfToken={session?.csrfToken ?? null} isFixture={isFixture}
+        onOpenBundles={() => requestStudioNavigation({ kind: 'tab', tab: 'content-bundles' })} />;
     }
 
     if (activeTab === 'networks') {
