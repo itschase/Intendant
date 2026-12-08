@@ -29,3 +29,5 @@ Connected profiles without automatic imports can still show hand-picked posts an
 Under **Customize** on a profile, open **Design cover**. Choose a local background and up to three logo files. Drag a logo or set exact positions, change its size or transparency, and use its original colors, a white treatment, or a custom tint and glow. Transparent logo images give the cleanest edges.
 
 **Use as cover** stores one flattened WebP through existing Guild Media and adds it to the current draft. Save the Hub to keep that cover. Only the composite is uploaded; the source layers are not stored. The cover is served by a public asset link for Discord. Uploading or saving artwork does not send a message, and automatic feed updates do not rebuild it.
+
+[Copy the Hub or open a one-time Embed Studio draft in another server.](creator-hub-transfer.md)

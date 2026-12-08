@@ -138,3 +138,20 @@ it('downloads a directly importable snapshot even without another eligible serve
     expect(fetcher).not.toHaveBeenCalled();
   } finally { download.mockRestore(); }
 });
+
+it('hands a static V2 draft to Studio in an occupied destination without doing a destination write', async () => {
+  const fetcher = vi.fn();
+  const openStudio = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubTransferDialog hub={hub} guildId={source} csrfToken="csrf"
+    destinations={destinations} onOpenStudio={openStudio} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Copy to another server' }));
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Destination server' }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Second server' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open in Embed Studio' }));
+  expect(openStudio).toHaveBeenCalledExactlyOnceWith(target, {
+    title: hub.title,
+    draft: expect.objectContaining({ componentsV2: expect.arrayContaining([expect.objectContaining({ type: 'container' })]) }),
+  });
+  expect(fetcher).not.toHaveBeenCalled();
+});

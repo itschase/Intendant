@@ -1,5 +1,6 @@
+import type { EmbedMessageDraft } from '../../shared/types';
 import { useId, useRef, useState } from 'react';
-import { emptyCreatorHub, validateCreatorHub, type CreatorHub, type CreatorHubResponse } from '../../shared/creator-hub';
+import { createCreatorHubDraft, emptyCreatorHub, validateCreatorHub, type CreatorHub, type CreatorHubResponse } from '../../shared/creator-hub';
 import { BLUEPRINT_LIMIT, makeCreatorBlueprint, prepareBlueprintHub } from '../../shared/portable-blueprints';
 import { fixtureHubs } from '@/lib/creator-hub-fixture';
 import { parseError } from '@/lib/guild-read-retry';
@@ -19,6 +20,7 @@ type Props = {
   dirty?: boolean;
   isFixture?: boolean;
   onOpenDestination?: (guildId: string) => void;
+  onOpenStudio?: (guildId: string, seed: { title: string; draft: EmbedMessageDraft }) => void;
 };
 
 const hubPath = (guildId: string) => '/api/guilds/' + encodeURIComponent(guildId) + '/creator-hub';
@@ -48,7 +50,7 @@ export function CreatorHubTransferDialog(props: Props) {
   </Dialog>;
 }
 
-function TransferForm({ hub, guildId, csrfToken, destinations, isFixture, dirty, onOpenDestination, onCopyingChange }: Props & {
+function TransferForm({ hub, guildId, csrfToken, destinations, isFixture, dirty, onOpenDestination, onOpenStudio, onCopyingChange }: Props & {
   onCopyingChange: (pending: boolean) => void;
 }) {
   const id = useId();
@@ -163,6 +165,12 @@ function TransferForm({ hub, guildId, csrfToken, destinations, isFixture, dirty,
     </div>
     <DialogFooter className="flex-wrap">
       <Button type="button" variant="ghost" disabled={busy || dirty} onClick={download}>Download blueprint</Button>
+      {onOpenStudio && destination && <Button type="button" variant="outline" disabled={busy || dirty} onClick={() => {
+        try {
+          const snapshot = buildSnapshot();
+          onOpenStudio(destination.id, { title: snapshot.title, draft: createCreatorHubDraft(snapshot) });
+        } catch (reason) { setError(errorMessage(reason)); }
+      }}>Open in Embed Studio</Button>}
       {checked && checked.id === destination?.id
         ? <Button type="button" disabled={busy || dirty} onClick={() => void copy()}>Copy Hub</Button>
         : <Button type="button" disabled={!destination || busy || dirty || (!isFixture && !csrfToken)} onClick={() => void check()}>

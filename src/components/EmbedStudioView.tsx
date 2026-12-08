@@ -106,6 +106,8 @@ const studioSections: { id: EmbedStudioSection; label: string }[] = [
 
 interface EmbedStudioViewProps {
   bundleSeed?: ContentBundleDraft | null;
+  creatorHubSeed?: { title: string; draft: EmbedMessageDraft } | null;
+  onClearCreatorHubSeed?: () => void;
   onOpenManagedWorkspace?: (tab: NavTab, trigger: HTMLElement) => void;
   onClearBundleSeed?: () => void;
   accountId?: string;
@@ -774,6 +776,22 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
           setBundleEditorGeneration(generation => generation + 1);
           props.onClearBundleSeed?.();
         }}>Load bundle copy</Button>
+      </div>
+      {localCompose && <p className="w-full text-xs text-muted-foreground">This copy will not replace the draft already open.</p>}
+    </div>}
+    {section === 'compose' && props.creatorHubSeed && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+      <p className="min-w-0 break-words text-sm"><span className="font-medium">{props.creatorHubSeed.title}</span> · Creator Hub copy</p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={props.onClearCreatorHubSeed}>Dismiss Hub copy</Button>
+        <Button type="button" variant="outline" size="sm" disabled={Boolean(localCompose) || props.mutating} onClick={() => {
+          if (localCompose || !props.creatorHubSeed) return;
+          const draftPayload = props.creatorHubSeed.draft;
+          setLocalDrafts(current => ({ ...current, [composeScope]: { version: '', draft: { ...savedEditor,
+            messageMode: 'components_v2', draftPayload,
+          } } }));
+          setBundleEditorGeneration(generation => generation + 1);
+          props.onClearCreatorHubSeed?.();
+        }}>Load Hub copy</Button>
       </div>
       {localCompose && <p className="w-full text-xs text-muted-foreground">This copy will not replace the draft already open.</p>}
     </div>}

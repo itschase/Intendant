@@ -1,3 +1,4 @@
+import { CreatorHubTransferDialog } from '@/components/CreatorHubTransferDialog';
 import { CreatorArtworkDialog } from '@/components/CreatorArtworkDialog';
 import { putCreatorCover } from '@/lib/creator-artwork';
 import { socialPlatformColor } from '../../shared/social-platform-colors';
@@ -14,7 +15,7 @@ import {
 } from '../../shared/creator-hub';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
-import type { EmbedPublicationRecord } from '../../shared/types';
+import type { EmbedMessageDraft, EmbedPublicationRecord } from '../../shared/types';
 import { EmbedPreview } from '@/components/EmbedPreview';
 import { useStudioPreviewEditor } from '@/components/StudioPreviewEditor';
 import { CreatorHubReview } from '@/components/CreatorHubReview';
@@ -52,13 +53,13 @@ function OrderActions({ label, index, count, disabled, onMove, onRemove }: {
 
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 
-type CreatorHubProps = { guildId: string; accountId?: string; csrfToken: string | null; isFixture?: boolean; onOpenBundles?: () => void; onBrowseSources?: () => void };
+type CreatorHubProps = { guildId: string; accountId?: string; csrfToken: string | null; isFixture?: boolean; onOpenBundles?: () => void; onBrowseSources?: () => void; transferDestinations?: ReadonlyArray<{ id: string; name: string }>; onOpenTransferDestination?: (guildId: string) => void; onOpenTransferStudio?: (guildId: string, seed: { title: string; draft: EmbedMessageDraft }) => void };
 
 export function CreatorHubView(props: CreatorHubProps) {
   return <CreatorHubWorkspace key={`${props.guildId}:${props.accountId ?? ''}:${!!props.isFixture}`} {...props} />;
 }
 
-function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenBundles, onBrowseSources }: CreatorHubProps) {
+function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenBundles, onBrowseSources, transferDestinations = [], onOpenTransferDestination, onOpenTransferStudio }: CreatorHubProps) {
   const fixture = isFixture ? fixtureHubs.get(guildId) ?? sampleHub : null;
   const [hub, setHub] = useState<CreatorHub | null>(fixture?.hub ?? null);
   const [version, setVersion] = useState(fixture?.version ?? 0);
@@ -649,6 +650,9 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
             onClick={() => draftChange((current) => ({ ...current, sections: [...current.sections, emptyCreatorSection()] }))}>Add manual account</Button>
           <Button disabled={!dirty || (!csrfToken && !isFixture)} onClick={() => void mutate(false)}>Save</Button>
           <Button variant="secondary" disabled={isFixture || dirty || !preview?.valid || !!copiedTemplateId || !csrfToken} onClick={() => void mutate(true)}>Copy to Embed Studio</Button>
+          {cleanHub && <CreatorHubTransferDialog hub={cleanHub} guildId={guildId} csrfToken={csrfToken}
+            destinations={transferDestinations} dirty={dirty || busy || !preview?.valid} isFixture={isFixture}
+            onOpenDestination={onOpenTransferDestination} onOpenStudio={onOpenTransferStudio} />}
           {copiedTemplateId && <Button variant="link" asChild><a href={buildDashboardPath({ guildId, tab: 'embeds', templateId: copiedTemplateId })}>Open Embed Studio</a></Button>}
           {refresh?.messageUrl && <><Button variant="outline" disabled={!canPublish} onClick={() => void updateExisting()}>Update Discord message</Button>
             <Button variant="link" asChild><a href={refresh.messageUrl} target="_blank" rel="noreferrer">Open linked message</a></Button></>}
