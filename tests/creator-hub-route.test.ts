@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   refreshRead: vi.fn(), refreshSet: vi.fn(), refreshBind: vi.fn(), fetchFeed: vi.fn(), auth: vi.fn(), authorize: vi.fn(), csrf: vi.fn(), sameOrigin: vi.fn(), parent: vi.fn(),
 }));
 vi.mock('../worker/lib/creator-hub-refresh', () => ({ readCreatorHubRefresh: mocks.refreshRead, setCreatorHubRefresh: mocks.refreshSet, bindCreatorHubPublication: mocks.refreshBind }));
-vi.mock('../worker/lib/creator-feed-provider', () => ({ refreshCreatorFeed: mocks.fetchFeed, creatorFeedConnectionReady: (platform: string) => platform === 'YouTube' }));
+vi.mock('../worker/lib/creator-feed-provider', async (original) => ({ ...await original<typeof import('../worker/lib/creator-feed-provider')>(), refreshCreatorFeed: mocks.fetchFeed }));
 vi.mock('../worker/routes/auth', () => ({ resolveAuthenticatedSession: mocks.auth }));
 vi.mock('../worker/routes/guilds', () => ({ authorizeGuildLive: mocks.authorize }));
 vi.mock('../worker/lib/embeds-store', () => ({ ensureGuildParentRow: mocks.parent }));
@@ -41,10 +41,10 @@ const prepare = vi.fn((sql: string) => ({
 }));
 const env = { DB: { prepare } } as unknown as Env;
 
-function call(id: string, method = 'GET', body?: unknown) {
+function call(id: string, method = 'GET', body?: unknown, bindings: Partial<Env> = {}) {
   return handleCreatorHub(new Request(`${app}/api/guilds/${id}/creator-hub`, {
     method, body: body === undefined ? undefined : JSON.stringify(body),
-  }), env, id);
+  }), { ...env, ...bindings }, id);
 }
 
 beforeEach(() => {
@@ -80,6 +80,28 @@ describe('creator hub storage', () => {
     expect((await call(guildId, 'POST', { action: 'resolve', url: 'https://example.com/any-address' })).status).toBe(400);
     expect(mocks.fetchFeed).toHaveBeenCalledTimes(1);
     expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it('only resolves and saves automatic Instagram in the opted-in guild', async () => {
+    const bindings = {
+      CREATOR_INSTAGRAM_GUILD_ID: guildId, CREATOR_INSTAGRAM_USERNAME: 'example',
+      CREATOR_INSTAGRAM_ACCESS_TOKEN: 'synthetic-test-secret', CREATOR_INSTAGRAM_GRAPH_VERSION: 'v27.0',
+    };
+    const source = { action: 'resolve', url: 'https://instagram.com/example/' };
+    const link = await call(otherGuild, 'POST', source, bindings);
+    expect(await link.json()).toMatchObject({ section: { mode: 'links', platform: 'Instagram', cards: [] } });
+    expect(mocks.fetchFeed).not.toHaveBeenCalled();
+    mocks.fetchFeed.mockResolvedValueOnce({ status: 'ok', profile: { label: 'Example' }, posts: [
+      { title: 'Photo', url: 'https://www.instagram.com/p/photo/' },
+    ] });
+    const response = await call(guildId, 'POST', source, bindings);
+    expect(response.status).toBe(200);
+    const { section } = await response.json() as { section: CreatorHub['sections'][number] };
+    expect(section).toMatchObject({ platform: 'Instagram', mode: 'automatic', cards: [{ buttonLabel: 'Open post' }] });
+    const hub = { title: 'Social profiles', sections: [section] };
+    expect((await call(otherGuild, 'PUT', { hub, version: 0 }, bindings)).status).toBe(400);
+    expect((await call(otherGuild, 'PUT', { hub: { ...hub, sections: [{ ...section, platform: 'Other' }] }, version: 0 }, bindings)).status).toBe(400);
+    expect((await call(guildId, 'PUT', { hub, version: 0 }, bindings)).status).toBe(200);
   });
 
   it('saves a fifth profile and emits all five native Discord link buttons after reload', async () => {

@@ -37,9 +37,9 @@ describe('Creator feed profile sources', () => {
   it.each([
     ['https://www.tiktok.com/@Chase?lang=en', 'TikTok', 'https://www.tiktok.com/@chase'],
     ['https://instagram.com/Chase/?igsh=test', 'Instagram', 'https://www.instagram.com/chase/'],
-  ])('recognizes %s as a link, not an automatic feed', async (url, platform, canonical) => {
+  ])('keeps %s link-only when its feed is not configured', async (url, platform, canonical) => {
     const fetcher = vi.fn();
-    expect(parseCreatorFeedSource(url)).toMatchObject({ platform, url: canonical, automatic: false });
+    expect(parseCreatorFeedSource(url)).toMatchObject({ platform, url: canonical, automatic: platform === 'Instagram' });
     await expect(refreshCreatorFeed(url, fetcher)).resolves.toMatchObject({ status: 'unsupported', platform });
     expect(fetcher).not.toHaveBeenCalled();
   });

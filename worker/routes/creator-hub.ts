@@ -1,6 +1,6 @@
 import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
-import { creatorFeedConnectionReady, refreshCreatorFeed } from '../lib/creator-feed-provider';
+import { creatorFeedConnectionReady, creatorFeedEnvForGuild, refreshCreatorFeed } from '../lib/creator-feed-provider';
 import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../lib/creator-hub-refresh';
 import { emptyCreatorHub, emptyCreatorSection, MAX_CREATOR_CARDS, validateCreatorHub, type CreatorSection } from '../../shared/creator-hub';
 import type { FetchLike } from '../lib/discord-api';
@@ -58,14 +58,15 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
     if (input?.action === 'resolve' && typeof input.url === 'string') {
       const source = parseCreatorFeedSource(input.url);
       if (!source) return errorResponse(400, 'Enter a YouTube, Twitch, Kick, TikTok, or Instagram profile URL (not a post URL).', 'CREATOR_SOURCE_INVALID');
-      const connected = creatorFeedConnectionReady(source.platform, env);
+      const feedEnv = creatorFeedEnvForGuild(env, guildId);
+      const connected = creatorFeedConnectionReady(source.platform, feedEnv, source);
       const section: CreatorSection = { ...emptyCreatorSection(), accent: socialPlatformColor(source.platform), platform: source.platform, handle: source.handle, profileUrl: source.url, mode: connected ? 'automatic' : 'links' };
       if (!connected) return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [section] }).sections[0] });
-      const result = await refreshCreatorFeed(source.url, fetcher, undefined, env);
+      const result = await refreshCreatorFeed(source.url, fetcher, undefined, feedEnv);
       if (result.status !== 'ok') return errorResponse(502, result.message, 'CREATOR_SOURCE_UNAVAILABLE');
       const normal = (value: string, max: number) => Array.from(value, c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? ' ' : c).join('').trim().slice(0, max);
       const resolved: CreatorSection = { ...section, displayName: normal(result.profile.label, 80), ...(result.profile.avatarUrl && { avatarUrl: result.profile.avatarUrl }),
-        cards: result.posts.slice(0, MAX_CREATOR_CARDS).map(post => ({ title: normal(post.title, 80) || 'New video', description: '', url: post.url, buttonLabel: 'Watch', ...(post.imageUrl && { imageUrl: post.imageUrl }) })) };
+        cards: result.posts.slice(0, MAX_CREATOR_CARDS).map(post => ({ title: normal(post.title, 80) || 'New video', description: '', url: post.url, buttonLabel: source.platform === 'Instagram' ? 'Open post' : 'Watch', ...(post.imageUrl && { imageUrl: post.imageUrl }) })) };
       return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [resolved] }).sections[0] });
     }
     if (input?.action === 'update-publication' && typeof input.version === 'number' && Number.isSafeInteger(input.version) && input.version > 0) {
@@ -110,6 +111,14 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
     }
     version = input.version;
     hub = validateCreatorHub(input.hub);
+    const feedEnv = creatorFeedEnvForGuild(env, guildId);
+    for (const section of hub.sections) {
+      if (section.mode !== 'automatic') continue;
+      const source = parseCreatorFeedSource(section.profileUrl);
+      if (source?.platform === 'Instagram' && !creatorFeedConnectionReady('Instagram', feedEnv, source)) {
+        throw new Error('Automatic Instagram posts are not connected for this profile in this server.');
+      }
+    }
   } catch (error) {
     return errorResponse(400, error instanceof SyntaxError ? 'Invalid JSON.' :
       error instanceof Error ? error.message : 'Invalid creator hub.', 'INVALID_CREATOR_HUB');

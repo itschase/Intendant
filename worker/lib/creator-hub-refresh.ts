@@ -2,7 +2,7 @@ import { createCreatorHubDraft, MAX_CREATOR_CARDS, MAX_CREATOR_SECTIONS, validat
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { editDiscordBotMessage, type FetchLike } from './discord-api';
 import { isValidSnowflake } from './http';
-import { refreshCreatorFeed, type VerifiedCreatorFeedProfile } from './creator-feed-provider';
+import { creatorFeedEnvForGuild, refreshCreatorFeed, type VerifiedCreatorFeedProfile } from './creator-feed-provider';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import type { Env } from '../types';
 
@@ -197,7 +197,7 @@ function readSourceHealth(serialized: string): CreatorHubSourceHealth[] {
 
 async function refreshSection(
   section: CreatorSection, fetcher: FetchLike, cache: FeedCacheEntry[], nextCache: Map<string, FeedCacheEntry>,
-  now: number, env: Env, remainingRequestBudget: () => number,
+  now: number, env: Env, remainingRequestBudget: () => number, guildId: string,
 ): Promise<CreatorSection | null> {
   const parsed = parseCreatorFeedSource(section.profileUrl);
   if (!parsed?.automatic) return null;
@@ -216,7 +216,7 @@ async function refreshSection(
     return null;
   }
   try {
-    const result = await refreshCreatorFeed(section.profileUrl, fetcher, trusted, env, section.cards[0]?.imageUrl);
+    const result = await refreshCreatorFeed(section.profileUrl, fetcher, trusted, creatorFeedEnvForGuild(env, guildId), section.cards[0]?.imageUrl);
     if (result.status !== 'ok') {
       recordFailure(remainingRequestBudget() < 0 ? 'deferred' : result.status === 'unsupported' ? 'not_connected' : 'unavailable', now);
       return null;
@@ -298,7 +298,7 @@ export async function runCreatorHubRefresh(
         const sections: CreatorSection[] = [];
         for (const section of hub.sections) {
           if (section.mode !== 'automatic') { sections.push(section); continue; }
-          const refreshed = await refreshSection(section, boundedFetch, cache, nextCache, now, env, () => outboundLimit - outbound);
+          const refreshed = await refreshSection(section, boundedFetch, cache, nextCache, now, env, () => outboundLimit - outbound, row.guild_id);
           if (!refreshed) failures++;
           sections.push(refreshed ?? section);
         }
