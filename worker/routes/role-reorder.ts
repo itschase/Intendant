@@ -2,9 +2,11 @@ import { insertAuditEventIdempotent } from '../lib/db';
 import type { FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
 import { errorResponse, isConfiguredValue, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
-import { FULL_DISCORD_PERMISSIONS as bits, isRoleStrictlyLowerThan } from '../lib/roles';
+import { isRoleStrictlyLowerThan } from '../lib/roles';
 import type { DiscordRole, Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
+
+import { memberScope, readRoleOperationJson, retrySeconds, sortRoles } from '../lib/discord-role-operation';
 
 const maxRoles = 300;
 const maxBytes = 32_000;
@@ -36,57 +38,6 @@ export function parseRoleReorder(raw: unknown): Reorder | null {
   return { mode: raw.mode, expected, orderedIds };
 }
 
-async function readBounded(request: Request): Promise<unknown> {
-  if (Number(request.headers.get('content-length')) > maxBytes) throw new RangeError('Request body is too large.');
-  if (!request.body) return null;
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
-  let text = '';
-  let count = 0;
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      count += chunk.value.byteLength;
-      if (count > maxBytes) {
-        void reader.cancel().catch(() => {});
-        throw new RangeError('Request body is too large.');
-      }
-      text += decoder.decode(chunk.value, { stream: true });
-    }
-    return JSON.parse(text + decoder.decode()) as unknown;
-  } finally {
-    reader.releaseLock();
-  }
-}
-
-function sortRoles(guildId: string, raw: unknown): DiscordRole[] | null {
-  if (!Array.isArray(raw) || raw.length < 1 || raw.length > maxRoles) return null;
-  const roles: DiscordRole[] = [];
-  const ids = new Set<string>();
-  for (const item of raw as unknown[]) {
-    if (!record(item) || !snowflake(item.id) || ids.has(item.id) || !numericPosition(item.position) ||
-        typeof item.name !== 'string' || typeof item.permissions !== 'string' || !/^\d{1,40}$/.test(item.permissions) ||
-        typeof item.managed !== 'boolean' || (item.tags != null && !record(item.tags))) return null;
-    ids.add(item.id);
-    roles.push(item as unknown as DiscordRole);
-  }
-  if (!roles.some(role => role.id === guildId && role.position === 0)) return null;
-  return roles.sort((a, b) => a.id === b.id ? 0 : a.id === guildId ? 1 : b.id === guildId ? -1 : isRoleStrictlyLowerThan(a, b) ? 1 : -1);
-}
-
-function memberScope(raw: unknown, id: string, roles: DiscordRole[]) {
-  if (!record(raw) || !record(raw.user) || raw.user.id !== id || raw.pending === true ||
-      !Array.isArray(raw.roles) || !raw.roles.every(snowflake)) return null;
-  const ids = new Set<string>(raw.roles);
-  const highest = roles.find(role => ids.has(role.id));
-  const held = roles.filter(role => ids.has(role.id));
-  if (held.length !== ids.size) return null;
-  const everyone = roles[roles.length - 1];
-  const permissions = held.reduce((all, role) => all | BigInt(role.permissions), BigInt(everyone.permissions));
-  return { ids, highest, canManage: (permissions & (bits.ADMINISTRATOR | bits.MANAGE_ROLES)) !== 0n };
-}
-
 function checkedPatch(plan: Reorder, roles: DiscordRole[], locked: Set<string>): Position[] | null {
   let segment = 0;
   const segments = new Map<string, number>();
@@ -108,14 +59,6 @@ function checkedPatch(plan: Reorder, roles: DiscordRole[], locked: Set<string>):
 const result = (status: Status, detail: string, options: { retryAfterSeconds?: number; auditRecorded?: boolean; lockedRoleIds?: string[] } = {}) =>
   jsonResponse({ status, detail, ...options });
 
-async function retrySeconds(response: Response) {
-  const header = Number(response.headers.get('retry-after'));
-  if (Number.isFinite(header) && header > 0) return Math.ceil(header);
-  const body: unknown = await response.json().catch(() => null);
-  return record(body) && typeof body.retry_after === 'number' && Number.isFinite(body.retry_after) && body.retry_after > 0
-    ? Math.ceil(body.retry_after) : undefined;
-}
-
 async function backoff(response: Response) {
   return result('blocked', 'Discord rate limited the role order request. Wait before rechecking; nothing was retried.',
     { retryAfterSeconds: (await retrySeconds(response)) ?? 60 });
@@ -130,7 +73,7 @@ export async function handleRoleReorder(request: Request, env: Env, guildId: str
   if (!auth) return errorResponse(401, 'Sign in to continue.', 'UNAUTHENTICATED');
   if (!await verifyCsrfHeader(request, auth.session.csrf_token_hash)) return failedVerification();
   let wire: unknown;
-  try { wire = await readBounded(request); }
+  try { wire = await readRoleOperationJson(request, maxBytes); }
   catch (error) {
     return error instanceof RangeError ? errorResponse(413, 'Role order is too large.', 'ROLE_ORDER_TOO_LARGE')
       : errorResponse(400, 'Invalid role order.', 'INVALID_ROLE_ORDER');

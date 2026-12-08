@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import type { GuildMemberSummary, GuildRoleItem, GuildRolesResponse } from '../../shared/types';
+import { MemberRoleBatch } from '@/components/MemberRoleBatch';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
@@ -11,10 +12,13 @@ type Props = {
   roster: readonly GuildMemberSummary[];
   page: readonly GuildMemberSummary[];
   hasMore: boolean;
+  fixture?: boolean;
+  csrfToken?: string | null;
+  onReload?: () => void;
   onLoadRoleInventory?: () => Promise<GuildRolesResponse>;
 };
 
-export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInventory }: Props) {
+export function MemberRoleCohort({ guildId, roster, page, hasMore, fixture = false, csrfToken, onReload, onLoadRoleInventory }: Props) {
   const id = useId();
   const [expanded, setExpanded] = useState(false);
   const [selection, setSelection] = useState<string[]>([]);
@@ -22,6 +26,8 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInv
   const [roleId, setRoleId] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [batchLocked, setBatchLocked] = useState(false);
+  const [batchVersion, setBatchVersion] = useState(0);
   const inFlight = useRef(false);
   const retryAt = useRef(0);
   const picked = selectCohortMembers(roster, selection);
@@ -31,7 +37,14 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInv
   const role = roles?.find(item => item.id === roleId);
   const preview = role && planCohortRole(picked, role.id);
 
+  function selectPage(filter: 'all' | 'missing' | 'assigned') {
+    if (batchLocked) return;
+    const matches = choices.filter(member => filter === 'all' || member.roleIds.includes(roleId) === (filter === 'assigned'));
+    setSelection([...new Set([...selected, ...matches.map(member => member.userId)])].slice(0, MAX_COHORT_MEMBERS));
+  }
+
   function toggle(userId: string) {
+    if (batchLocked) return;
     if (selected.has(userId)) {
       setSelection(picked.filter(member => member.userId !== userId).map(member => member.userId));
     } else if (picked.length < MAX_COHORT_MEMBERS && choices.some(member => member.userId === userId)) {
@@ -71,7 +84,7 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInv
     }
   }
 
-  return <details onToggle={event => setExpanded(event.currentTarget.open)} className="rounded-lg border border-border bg-card">
+  return <details onToggle={event => event.currentTarget.open && setExpanded(true)} className="rounded-lg border border-border bg-card">
     <summary className="cursor-pointer select-none rounded-lg p-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
       Role coverage for selected members
     </summary>
@@ -79,7 +92,11 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInv
       <p id={id + '-scope'} className="text-sm text-muted-foreground">Select up to {MAX_COHORT_MEMBERS} people from loaded pages. Bots and members still in screening are excluded. {hasMore ? 'More members are not loaded.' : 'This does not check the whole server.'}</p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-medium tabular-nums" role="status">{picked.length} selected</p>
-        {picked.length > 0 && <Button type="button" size="sm" variant="ghost" onClick={() => setSelection([])}>Clear selection</Button>}
+        <div className="flex flex-wrap gap-1">
+          <Button type="button" size="sm" variant="ghost" disabled={batchLocked || !choices.some(member => !selected.has(member.userId)) || picked.length >= MAX_COHORT_MEMBERS}
+            onClick={() => selectPage('all')}>Select page</Button>
+          {picked.length > 0 && <Button type="button" size="sm" variant="ghost" disabled={batchLocked} onClick={() => setSelection([])}>Clear selection</Button>}
+        </div>
       </div>
       {choices.length > 0 ? <fieldset className="space-y-1">
         <legend className="text-sm font-medium">People on this page</legend>
@@ -89,7 +106,7 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInv
             const isSelected = selected.has(member.userId);
             return <li key={member.userId} className="flex min-w-0 items-center gap-2 rounded-md border border-border px-2 py-1.5">
               <Checkbox id={inputId} checked={isSelected} aria-label={'Select @' + member.username}
-                disabled={!isSelected && picked.length >= MAX_COHORT_MEMBERS} onCheckedChange={() => toggle(member.userId)} />
+                disabled={batchLocked || (!isSelected && picked.length >= MAX_COHORT_MEMBERS)} onCheckedChange={() => toggle(member.userId)} />
               <Label htmlFor={inputId} className="min-w-0 flex-col items-start gap-0">
                 <span className="w-full truncate">{member.displayName}</span>
                 <span className="max-w-full truncate text-xs font-normal text-muted-foreground">@{member.username}</span>
@@ -108,14 +125,14 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInv
             </li>)}
           </ul> : <p className="mt-2 text-sm text-muted-foreground">No assigned roles in the loaded roster.</p>}
         </details>
-        {onLoadRoleInventory ? <Button type="button" size="sm" variant="outline" onClick={() => void check()} disabled={loading}>
+        {onLoadRoleInventory ? <Button type="button" size="sm" variant="outline" onClick={() => void check()} disabled={loading || batchLocked}>
           {loading ? 'Checking roles' : roles ? 'Recheck roles' : 'Check roles'}
         </Button> : <p className="text-sm text-muted-foreground">Live role checks are unavailable here.</p>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         {roles?.length === 0 && <p className="text-sm text-muted-foreground">No roles matched the safety criteria for this comparison.</p>}
         {!!roles?.length && <div className="max-w-sm space-y-1.5">
           <Label htmlFor={id + '-role'}>Role to review</Label>
-          <Select value={roleId} onValueChange={setRoleId}>
+          <Select disabled={batchLocked} value={roleId} onValueChange={setRoleId}>
             <SelectTrigger id={id + '-role'} className="w-full"><SelectValue placeholder="Choose a role" /></SelectTrigger>
             <SelectContent>{roles.map(item => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}</SelectContent>
           </Select>
@@ -129,8 +146,23 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInv
               {people.map(member => <li key={member.userId} className="break-words">{member.displayName} · @{member.username}</li>)}
             </ul> : <p className="text-sm text-muted-foreground">None</p>}
           </div>)}
-        <p className="text-sm text-muted-foreground sm:col-span-2">Role membership only. This does not verify whether a member can be edited or what channels they could access. No changes are made.</p>
+        <div className="flex flex-wrap gap-2 sm:col-span-2">
+          <Button type="button" size="sm" variant="ghost" disabled={batchLocked || !choices.some(member => !selected.has(member.userId) && !member.roleIds.includes(roleId)) || picked.length >= MAX_COHORT_MEMBERS}
+            onClick={() => selectPage('missing')}>Select missing on this page</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={batchLocked || !choices.some(member => !selected.has(member.userId) && member.roleIds.includes(roleId)) || picked.length >= MAX_COHORT_MEMBERS}
+            onClick={() => selectPage('assigned')}>Select holders on this page</Button>
+        </div>
+        <p className="text-sm text-muted-foreground sm:col-span-2">Coverage uses the loaded roster. No changes are made by this comparison.</p>
       </section>}
+      {role && picked.length > 0 && onReload && <MemberRoleBatch key={batchVersion} guildId={guildId} members={picked} role={role} fixture={fixture}
+        csrfToken={csrfToken} onBusyChange={setBatchLocked} onReload={() => {
+          setBatchLocked(false);
+          setBatchVersion(value => value + 1);
+          setSelection([]);
+          setRoles(null);
+          setRoleId('');
+          onReload();
+        }} />}
     </div>}
   </details>;
 }

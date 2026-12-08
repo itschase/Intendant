@@ -83,6 +83,7 @@ interface MembersViewProps {
   onSelectMember: (memberId: string | null) => void;
   onRefresh: () => void;
   onLoadMore?: () => void;
+  memberRoleCsrf?: string | null;
   onLoadRoleInventory?: () => Promise<GuildRolesResponse>;
   onExplainChannelAccess: (
     memberId: string,
@@ -195,6 +196,7 @@ export function MembersView({
   onSelectMember,
   onRefresh,
   onLoadMore,
+  memberRoleCsrf,
   onLoadRoleInventory,
   onExplainChannelAccess,
   onSelectAudit,
@@ -428,7 +430,8 @@ export function MembersView({
 
           {!loading && !error && membersData.guild.id === guildId && (
             <MemberRoleCohort key={guildId} guildId={guildId} roster={membersData.members} page={pageMembers}
-              hasMore={membersData.hasMore} onLoadRoleInventory={onLoadRoleInventory} />
+              hasMore={membersData.hasMore} onLoadRoleInventory={onLoadRoleInventory}
+              fixture={isFixture} csrfToken={memberRoleCsrf} onReload={onRefresh} />
           )}
 
           {pageMembers.length === 0 ? (

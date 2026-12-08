@@ -1,3 +1,4 @@
+import { handleMemberRoleBatch } from './routes/member-role-batch';
 import { handleRoleReorder } from './routes/role-reorder';
 import { handleBatchRoleDisplay } from './routes/batch-role-display';
 import { handleDeliveryDiagnostics } from './routes/delivery-diagnostics';
@@ -264,6 +265,9 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (guildMatch && request.method === 'GET') {
         return handleGetGuildDetail(request, env, guildMatch[1], fetcher);
       }
+
+      const memberRoleBatch = /^\/api\/guilds\/([^/]+)\/roles\/member-batch$/.exec(pathname);
+      if (memberRoleBatch) return handleMemberRoleBatch(request, env, memberRoleBatch[1], fetcher);
 
       const roleReorder = /^\/api\/guilds\/([^/]+)\/roles\/reorder$/.exec(pathname);
       if (roleReorder) return handleRoleReorder(request, env, roleReorder[1], fetcher);

@@ -87,7 +87,7 @@ describe('member role cohort', () => {
     expect(within(results).getByText(/@alder_owner/)).toBeVisible();
     expect(results).toHaveTextContent('Missing role (1)');
     expect(within(results).getByText(/@operator_example/)).toBeVisible();
-    expect(results).toHaveTextContent('No changes are made.');
+    expect(results).toHaveTextContent('No changes are made by this comparison.');
     expect(check).toHaveBeenCalledTimes(1);
     tree.rerender(<MembersView {...props} loading />);
     expect(screen.queryByRole('region', { name: 'Role coverage result' })).toBeNull();

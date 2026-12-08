@@ -2049,6 +2049,7 @@ export default function App({
       return (
         <MembersView
           key={String(session?.user?.id) + ':' + selectedGuildId}
+          memberRoleCsrf={session?.csrfToken ?? null}
           onLoadRoleInventory={async () => {
             try { return await adapter.getGuildRoles(selectedGuildId); }
             catch (err) {
