@@ -298,7 +298,7 @@ export async function handleColorRoles(
             stoppedEarly: true,
             remainingCount: requested.length - i - 1,
             error: result.error,
-            ...(anchor && created.length ? { warnings: ['Placement was skipped because not all roles were created. Use Roles & Permissions to place the roles already created.'] } : {}),
+            ...(anchor && created.length ? { warnings: ['Placement was skipped because not all roles were created. Move the roles already created in Server Operations → Role order.'] } : {}),
           },
           { status: result.statusCode === 429 ? 429 : created.length > 0 ? 207 : result.statusCode },
         );
@@ -328,7 +328,7 @@ export async function handleColorRoles(
         ids.every(id => currentInventory.roles.some(role => role.id === id && role.assignable))
         ? planColorRolePlacement(roles, guildId, current.botMember.roles, anchor, ids) : null;
       if (!plan) {
-        warnings.push('Roles were created, but Intendant could not safely place them below the selected role. Check the order in Roles & Permissions.');
+        warnings.push('Roles were created, but Intendant could not safely place them below the selected role. Select and move them in Server Operations → Role order.');
       } else {
         const response = plan.patch.length ? await panelDiscordFetch(env, fetcher, `/guilds/${guildId}/roles`, {
           method: 'PATCH',
@@ -339,7 +339,7 @@ export async function handleColorRoles(
         if (after?.length === plan.expectedIds.length && after.every((role, index) => role.id === plan.expectedIds[index])) {
           for (const role of created) role.position = after.find(item => item.id === role.id)!.position;
         } else {
-          warnings.push('Roles were created, but Discord did not confirm their exact order. Refresh Roles & Permissions before moving them again.');
+          warnings.push('Roles were created, but Discord did not confirm their exact order. Reload Server Operations → Role order before moving them again.');
         }
       }
     }

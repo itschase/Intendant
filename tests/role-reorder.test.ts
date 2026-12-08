@@ -82,11 +82,11 @@ it('allows a Manage Roles operator without Manage Server to preview usefully, wi
   expect(insertAuditEventIdempotent).not.toHaveBeenCalled();
 });
 
-it('owner may preview without a manager membership lookup, and sees tied positions as locked', async () => {
+it('owner may preview without a manager membership lookup, and leaves tied positions selectable', async () => {
   const fetcher = rest({guildOwner: actor, inventory: roles.map(role => role.id === b ? {...role, position: 15} : role)});
   expect(await (await apply(fetcher, {
     ...body('preview', noChange), expected: expected.map(role => role.id === b ? {...role, position: 15} : role),
-  })).json()).toMatchObject({ status: 'unchanged', lockedRoleIds: [top, botRole, a, b, anchor, guild] });
+  })).json()).toMatchObject({ status: 'unchanged', lockedRoleIds: [top, botRole, anchor, guild] });
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
 
@@ -132,4 +132,25 @@ it('never retries throttling or an ambiguous success, and surfaces audit write f
   const mismatch = rest({patchReply: Response.json(roles)});
   expect(await (await apply(mismatch)).json()).toMatchObject({status: 'unknown', auditRecorded: false});
   expect(mismatch).toHaveBeenCalledTimes(5);
+});
+
+it('moves tied neutral colors past a managed role without editing it or allowing a move above the bot', async () => {
+  const first = id(30), second = id(31);
+  const inventory = [...roles.slice(0, -1), { ...role(first, 1), color: 0x1baa55 }, { ...role(second, 1), color: 0x559aff }, roles.at(-1)!];
+  const orderedIds = [top, botRole, manager, a, first, second, b, anchor, c, guild];
+  const payload = { mode: 'apply', orderedIds, expected: inventory.map(({ id, position }) => ({ id, position })) };
+  const fetcher = rest({ guildOwner: actor, inventory });
+  const fallback = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) => {
+    if (init?.method !== 'PATCH') return fallback(input, init);
+    const patches = JSON.parse(String(init.body)) as { id: string; position: number }[];
+    expect(patches.map(patch => patch.id)).not.toContain(anchor);
+    expect(patches.map(patch => patch.id)).not.toContain(botRole);
+    return Response.json(inventory.map(role => ({ ...role, position: patches.find(patch => patch.id === role.id)?.position ?? role.position })));
+  });
+  expect(await (await apply(fetcher, payload)).json()).toMatchObject({ status: 'applied' });
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1);
+  const denied = rest({ guildOwner: actor, inventory });
+  expect(await (await apply(denied, { ...payload, orderedIds: [top, first, botRole, manager, a, second, b, anchor, c, guild] })).json()).toMatchObject({ status: 'blocked' });
+  expect(denied.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
 });

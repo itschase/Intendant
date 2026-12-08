@@ -62,7 +62,7 @@ function CheckedOrder({ inventory, baseline, fixture, presetKey, csrfToken, onRe
         return;
       }
       setResult({ key, value, applied: mode === 'apply' });
-      if (mode === 'apply' || value.status === 'blocked') setRefreshNeeded(true);
+      if (mode === 'apply' || (value.status === 'blocked' && (value.retryAfterSeconds || !value.lockedRoleIds))) setRefreshNeeded(true);
     } catch (cause) {
       if (cause instanceof ReorderRequestError && cause.retryAfterSeconds) releaseAt.current = reorderRetryAt(cause.retryAfterSeconds);
       if (mode === 'apply') setRefreshNeeded(true);

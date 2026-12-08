@@ -2,7 +2,8 @@ import { insertAuditEventIdempotent } from '../lib/db';
 import type { FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
 import { errorResponse, isConfiguredValue, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
-import { isRoleStrictlyLowerThan } from '../lib/roles';
+import { buildRolePositionPatch } from '../lib/role-position-patch';
+import { isRoleStrictlyLowerThan, resolveDiscordRoleColor } from '../lib/roles';
 import type { DiscordRole, Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 
@@ -36,24 +37,6 @@ export function parseRoleReorder(raw: unknown): Reorder | null {
     orderedIds.push(id);
   }
   return { mode: raw.mode, expected, orderedIds };
-}
-
-function checkedPatch(plan: Reorder, roles: DiscordRole[], locked: Set<string>): Position[] | null {
-  let segment = 0;
-  const segments = new Map<string, number>();
-  for (const role of roles) {
-    if (locked.has(role.id)) segment++;
-    else segments.set(role.id, segment);
-  }
-  const patch: Position[] = [];
-  for (let index = 0; index < roles.length; index++) {
-    const { id: current, position } = roles[index];
-    const target = plan.orderedIds[index];
-    if (target === current) continue;
-    if (locked.has(current) || locked.has(target) || segments.get(target) !== segments.get(current)) return null;
-    patch.push({ id: target, position });
-  }
-  return patch;
 }
 
 const result = (status: Status, detail: string, options: { retryAfterSeconds?: number; auditRecorded?: boolean; lockedRoleIds?: string[] } = {}) =>
@@ -94,6 +77,7 @@ export async function handleRoleReorder(request: Request, env: Env, guildId: str
   let icon: string | null;
   let roles: DiscordRole[];
   let locked: Set<string>;
+  let ceilingIds: string[];
   try {
     const viewer = await fetcher(discordBase + '/users/@me', {
       headers: { Authorization: 'Bearer ' + auth.accessToken }, redirect: 'manual', signal: AbortSignal.timeout(4000),
@@ -134,11 +118,10 @@ export async function handleRoleReorder(request: Request, env: Env, guildId: str
     if (!bot) return unavailable();
     if (!bot.canManage || !bot.highest) return result('blocked', 'Intendant needs Manage Roles and a role above the roles it moves.');
 
-    const counts = new Map<number, number>();
-    for (const role of roles) counts.set(role.position, (counts.get(role.position) ?? 0) + 1);
+    ceilingIds = [bot.highest.id, ...(manager?.highest ? [manager.highest.id] : [])];
     const botCeiling = bot.highest;
     locked = new Set(roles.filter(role => role.id === guildId || role.managed || Object.keys(role.tags ?? {}).length > 0 ||
-      counts.get(role.position)! > 1 || bot.ids.has(role.id) || !isRoleStrictlyLowerThan(role, botCeiling) ||
+      bot.ids.has(role.id) || !isRoleStrictlyLowerThan(role, botCeiling) ||
       manager?.ids.has(role.id) || (manager?.highest && !isRoleStrictlyLowerThan(role, manager.highest))).map(role => role.id));
   } catch {
     return unavailable();
@@ -149,8 +132,11 @@ export async function handleRoleReorder(request: Request, env: Env, guildId: str
     return result('blocked', 'Discord role order changed. Reload the hierarchy before trying again.');
   }
   const locks = { lockedRoleIds: [...locked] };
-  const patch = checkedPatch(plan, roles, locked);
-  if (!patch) return result('blocked', 'The plan moves a locked role or crosses a protected position. Reload and revise the plan.', locks);
+  const proposedRanks = new Map(plan.orderedIds.map((id, index) => [id, index]));
+  const patch = buildRolePositionPatch(roles, plan.orderedIds, locked, role =>
+    /^0+$/.test(role.permissions) && resolveDiscordRoleColor(role).colorInt !== 0 &&
+    ceilingIds.every(id => proposedRanks.get(role.id)! > proposedRanks.get(id)!));
+  if (!patch) return result('blocked', 'This order crosses a protected role or Discord has no room at that position. Try a nearby destination.', locks);
   if (!patch.length) return result('unchanged', 'Discord already has this role order.', locks);
   if (plan.mode === 'preview') return result('ready', 'The current Discord hierarchy allows these role moves.', locks);
 

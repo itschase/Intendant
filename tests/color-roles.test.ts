@@ -779,7 +779,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     // Only an explicit preset placement request can reorder roles.
     placementTest = true;
     stopCreateWith429 = false;
-    const descending = () => [...baseRoles].sort((a, b) => b.position - a.position);
+    const descending = () => [...baseRoles].sort((a, b) => b.position - a.position || (BigInt(a.id) < BigInt(b.id) ? -1 : 1));
     baseRoles.filter(r => r.id !== guild).sort((a, b) => a.position - b.position).forEach((r, i) => { r.position = i + 2; });
     const before = descending();
     const anchor = before[2];
@@ -787,9 +787,9 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     const beforeInvalid = postCount();
     expect((await callApi({ action: 'create-roles', placementAfterRoleId: guild, roles: [{name: 'Rejected anchor', colorHex: '#334455'}] })).status).toBe(400);
     expect(postCount()).toBe(beforeInvalid);
-    const placed = await (await callApi({ action: 'create-roles', placementAfterRoleId: anchor.id, roles: [{name: 'Placed swatch', colorHex: '#334455'}] })).json() as {created: Array<{id: string}>; warnings?: string[]};
+    const placed = await (await callApi({ action: 'create-roles', placementAfterRoleId: anchor.id, roles: [{name: 'Placed swatch', colorHex: '#334455'}, {name: 'Second swatch', colorHex: '#445566'}] })).json() as {created: Array<{id: string}>; warnings?: string[]};
     expect(placed.warnings).toBeUndefined();
-    expect(descending().map(r => r.id)).toEqual([...before.slice(0, 3).map(r => r.id), placed.created[0].id, ...before.slice(3).map(r => r.id)]);
+    expect(descending().map(r => r.id)).toEqual([...before.slice(0, 3).map(r => r.id), placed.created[0].id, placed.created[1].id, ...before.slice(3).map(r => r.id)]);
     const patchCount = calls.filter(c => c.method === 'PATCH' && c.path === `/guilds/${guild}/roles`).length;
     expect(patchCount).toBe(1);
     baseRoles.filter(r => r.id !== guild).sort((a, b) => a.position - b.position).forEach((r, i) => { r.position = i + 2; });
