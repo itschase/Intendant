@@ -44,7 +44,12 @@ function limited(seconds?: number | null) {
 
 export function fleetReadFailure(error: unknown): { observation: FleetObservation; retryDelay?: number; sessionLost?: boolean } {
   if (error instanceof AdapterError) {
-    if (error.status === 429) return { observation: { state: 'limited' }, retryDelay: limited() };
+    const authorityThrottled = error.status === 503 && error.code === 'DISCORD_AUTHORITY_UNAVAILABLE' &&
+      /\brate.limit(?:ed|ing)?\b|\b429\b/i.test(error.message);
+    if (error.status === 429 || authorityThrottled) {
+      const delay = /\bin about (\d+(?:\.\d+)?) seconds?\b/i.exec(error.message)?.[1];
+      return { observation: { state: 'limited' }, retryDelay: limited(delay ? Number(delay) : null) };
+    }
     if (error.status === 401 || error.code === 'DISCORD_SESSION_REVOKED') return { observation: { state: 'denied' }, sessionLost: true };
     if (error.status === 403) return { observation: { state: 'denied' } };
   }

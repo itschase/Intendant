@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ServerFleetCompare } from '@/components/ServerFleetCompare';
 import { FixturePreviewAdapter } from '@/fixture/fixture-adapter';
 import { AdapterError } from '@/lib/data-adapter';
-import { inspectFleetResult } from '@/lib/server-fleet';
+import { fleetReadFailure, inspectFleetResult } from '@/lib/server-fleet';
 
 const fixture = () => new FixturePreviewAdapter('dual_operator', 'normal');
 const alder = '100000000000000001';
@@ -119,4 +119,10 @@ it('stops reading the rest of a run when leaving the comparison', async () => {
   resolve(alderRoles);
   await Promise.resolve();
   expect(read.mock.calls).toEqual([[alder]]);
+});
+
+it('uses the retry delay when guild authority verification returns a wrapped throttle', () => {
+  const error = new AdapterError(503, 'DISCORD_AUTHORITY_UNAVAILABLE',
+    'Discord is rate limiting verification. Try again in about 55 seconds.');
+  expect(fleetReadFailure(error)).toEqual({ observation: { state: 'limited' }, retryDelay: 55 });
 });
