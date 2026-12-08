@@ -66,8 +66,7 @@ internal sealed class GatewayWindow : Form {
             if (self) return app.SelfTest();
             using (var context=new ApplicationContext()) {
               IntPtr window=app.Handle;
-              int dark=1;
-              try { DwmSetWindowAttribute(window,20,ref dark,4); } catch(EntryPointNotFoundException) {}
+              ApplyDarkTitle(window);
               app.FormClosed+=(s,e)=>context.ExitThread();
               var notification=ThreadPool.RegisterWaitForSingleObject(signal,(state,timedOut)=>{
                 try { app.BeginInvoke((Action)app.ShowWindow); } catch(InvalidOperationException) {}
@@ -167,27 +166,64 @@ internal sealed class GatewayWindow : Form {
     bool SetupComplete { get { return File.Exists(Token) && File.Exists(Key); } }
     void Buttons() {
       toggle.Text=child==null?"Start receiver":"Stop receiver";
+      toggle.Visible=SetupComplete || child!=null;
       toggle.Enabled=child!=null || (SetupComplete && !verifyingToken && !verifyingPair);
       settings.Text=SetupComplete?"Settings":"Finish setup";
       settings.Enabled=!verifyingToken && !verifyingPair;
     }
     void ShowSettings(bool setup) {
       if(verifyingToken || verifyingPair)return;
-      using(var dlg=new Form{Text=setup?"Set up Intendant Gateway":"Connection settings",ClientSize=new Size(562,232),FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,StartPosition=FormStartPosition.CenterParent,BackColor=Bg,ForeColor=Ink,Font=Font,ShowInTaskbar=false}) {
-        var title=new Label{Text=setup?"Connect Intendant Gateway":"Connection settings",Left=18,Top=16,Width=510,Height=33,Font=new Font("Segoe UI Semibold",17)};
-        var web=new Label{Text=File.Exists(Key)?"Intendant website  |  Paired":"1. Pair with the Intendant website",Left=18,Top=69,Width=380,Height=27};
-        var discord=new Label{Text=File.Exists(Token)?"Discord bot  |  Token saved":"2. Connect the Intendant Discord bot",Left=18,Top=125,Width=380,Height=27};
-        var webButton=MakeButton(File.Exists(Key)?"Gateway key":"Set up gateway key",161,()=>{dlg.Close();ConfigurePairing();});
-        var discordButton=MakeButton(File.Exists(Token)?"Discord token":"Verify Discord token",161,()=>{dlg.Close();ConfigureToken();});
-        webButton.Left=382;webButton.Top=65;discordButton.Left=382;discordButton.Top=121;
-        webButton.Enabled=discordButton.Enabled=child==null;
-        var check=MakeButton("Check pairing",133,()=>{dlg.Close();CheckSavedPairing();});
-        check.Left=410;check.Top=175;check.Visible=File.Exists(Key) && !setup;
-        dlg.Controls.AddRange(new Control[]{title,web,discord,webButton,discordButton,check,
-          new Label{Text=child==null?"The website key and the Discord token are saved separately.":"Stop the receiver before changing credentials.",Left=18,Top=172,Width=374,Height=46,ForeColor=Muted}});
-        dlg.ShowDialog(this);
-      }
+      using(var dialog=CreateConnectionDialog(setup))dialog.ShowDialog(this);
     }
+    Form CreateConnectionDialog(bool setup) {
+      var dlg=new Form {
+        Text=setup?"Intendant setup":"Intendant settings",ClientSize=new Size(596,306),
+        FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,
+        StartPosition=FormStartPosition.CenterParent,BackColor=Bg,ForeColor=Ink,Font=Font,ShowInTaskbar=false,
+        AutoScaleMode=AutoScaleMode.Dpi
+      };
+      dlg.HandleCreated+=(s,e)=>ApplyDarkTitle(dlg.Handle);
+      var panel=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(22,14,22,12),Margin=new Padding(0),ColumnCount=1,RowCount=5};
+      panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
+      foreach(int h in new[]{44,31,69,69})panel.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
+      panel.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+      dlg.Controls.Add(panel);
+      panel.Controls.Add(MakeLabel(setup?"Connect Intendant Gateway":"Connection settings",18,Ink,true),0,0);
+      panel.Controls.Add(MakeLabel(setup?"Pair the website, then connect to Discord.":"Check either connection without revealing a saved key.",10,Muted,false),0,1);
+      panel.Controls.Add(ConnectionRow(
+        "Intendant website",File.Exists(Key)?"Paired on this PC":"Required to send member events to Intendant",
+        File.Exists(Key)?"Gateway key":"Set up gateway key",
+        ()=>{dlg.Close();ConfigurePairing();}),0,2);
+      panel.Controls.Add(ConnectionRow(
+        "Discord bot",File.Exists(Token)?"Token saved on this PC":"Required to listen for member events",
+        File.Exists(Token)?"Discord token":"Verify Discord token",
+        ()=>{dlg.Close();ConfigureToken();}),0,3);
+      var footer=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false,Padding=new Padding(0,10,0,0),Margin=new Padding(0)};
+      var close=MakeButton("Done",82,()=>dlg.Close());
+      var check=MakeButton("Check pairing",128,()=>{dlg.Close();CheckSavedPairing();});
+      check.Visible=File.Exists(Key) && !setup;
+      footer.Controls.Add(close);footer.Controls.Add(check);panel.Controls.Add(footer,0,4);
+      return dlg;
+    }
+    Control ConnectionRow(string title,string hint,string label,Action action) {
+      var row=new TableLayoutPanel {
+        Dock=DockStyle.Fill,BackColor=Surface,Margin=new Padding(0,0,0,7),Padding=new Padding(12,4,12,4),
+        ColumnCount=2,RowCount=2
+      };
+      row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,174));
+      row.RowStyles.Add(new RowStyle(SizeType.Percent,52));row.RowStyles.Add(new RowStyle(SizeType.Percent,48));
+      row.Controls.Add(MakeLabel(title,11,Ink,true),0,0);
+      row.Controls.Add(MakeLabel(hint,9,Muted,false),0,1);
+      var button=MakeButton(label,166,action);button.Anchor=AnchorStyles.Right;button.Margin=new Padding(0);
+      button.Enabled=child==null;
+      row.Controls.Add(button,1,0);row.SetRowSpan(button,2);
+      return row;
+    }
+    static void ApplyDarkTitle(IntPtr window) {
+      int dark=1;
+      try {DwmSetWindowAttribute(window,20,ref dark,4);}catch(EntryPointNotFoundException){}
+    }
+
     void SetStoppedStatus() {
       if(!File.Exists(Key)) StateLabel("Setup needed","Pair with the Intendant website to find the servers managed by this deployment.",Amber);
       else if(!File.Exists(Token)) StateLabel("Setup needed","Website pairing is saved. Connect the Intendant Discord bot next.",Amber);
@@ -424,6 +460,8 @@ internal sealed class GatewayWindow : Form {
       Show();Application.DoEvents();PerformLayout();
       using(var shot=new Bitmap(Width,Height)){DrawToBitmap(shot,new Rectangle(0,0,Width,Height));shot.Save(Path.Combine(State,"self-test-preview.png"));}
       Hide();
+      using(var setup=CreateConnectionDialog(true))CaptureDialog(setup,"self-test-setup.png");
+      using(var settings=CreateConnectionDialog(false))CaptureDialog(settings,"self-test-settings.png");
       if(SetThreadExecutionState(Continuous|SystemRequired)==0)throw new Exception("Windows rejected the sleep prevention request");
       SetThreadExecutionState(Continuous);
       if(!IsIntendantBot(new Dictionary<string,object>{{"id",BotId},{"bot",true}}) ||
@@ -438,6 +476,15 @@ internal sealed class GatewayWindow : Form {
       } finally { if(File.Exists(sample))File.Delete(sample); }
       File.WriteAllText(Path.Combine(State,"self-test-result.txt"),"Passed: signed-intake wording, status updates, log redaction, history, encrypted credential storage and keep-awake. No network.");
       return 0;
+    }
+    static void CaptureDialog(Form dialog,string file) {
+      dialog.StartPosition=FormStartPosition.Manual;dialog.Location=new Point(-10000,-10000);
+      dialog.Show();Application.DoEvents();dialog.PerformLayout();
+      using(var shot=new Bitmap(dialog.Width,dialog.Height)) {
+        dialog.DrawToBitmap(shot,new Rectangle(0,0,dialog.Width,dialog.Height));
+        shot.Save(Path.Combine(State,file));
+      }
+      dialog.Hide();
     }
     protected override void Dispose(bool disposing){if(disposing){StopChild();tray.Visible=false;tray.Dispose();}base.Dispose(disposing);}
 
