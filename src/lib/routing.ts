@@ -78,6 +78,7 @@ export interface RouteQueryState {
   schedule?: string;
   archived?: boolean;
   provider?: SocialProviderId;
+  panelTab?: 'color-roles';
 }
 
 export interface ParsedDashboardRoute {
@@ -231,6 +232,11 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
     const provider = params.get('provider');
     if (provider && VALID_SOCIAL_PROVIDERS.has(provider)) {
       query.provider = provider as SocialProviderId;
+    }
+  } else if (tab === 'role-panels') {
+    const panelTab = params.get('panelTab') ?? params.get('view');
+    if (panelTab === 'color-roles') {
+      query.panelTab = 'color-roles';
     }
   }
 
@@ -401,6 +407,20 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
           query: parseValidatedQuery('social', search),
         };
       }
+
+      if (rawTab === 'role-panels' && rawDetailId === 'color-roles') {
+        return {
+          kind: 'server',
+          guildId,
+          tab: 'role-panels',
+          issueId: null,
+          auditId: null,
+          memberId: null,
+          templateId: null,
+          ruleId: null,
+          query: { ...parseValidatedQuery('role-panels', search), panelTab: 'color-roles' },
+        };
+      }
     }
   }
 
@@ -481,6 +501,8 @@ export function buildDashboardPath(input: {
       if (q.ops === 'display' || q.ops === 'order' || q.ops === 'fleet') params.set('ops', q.ops);
     } else if (input.tab === 'social') {
       if (q.provider && VALID_SOCIAL_PROVIDERS.has(q.provider)) params.set('provider', q.provider);
+    } else if (input.tab === 'role-panels') {
+      if (q.panelTab === 'color-roles') params.set('panelTab', 'color-roles');
     }
   }
 

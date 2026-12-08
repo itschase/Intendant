@@ -2,6 +2,7 @@ import { buildDashboardPath } from '@/lib/routing';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { RolePanelRehearsal } from './RolePanelRehearsal';
 import { RolePanelPublicationReview } from './RolePanelPublicationReview';
+import { ColorRolesView } from './ColorRolesView';
 import { useEffect, useState } from 'react';
 import { parseRolePanelSettings, type RolePanel, type RolePanelSettings } from '../../shared/role-panels';
 import type { AutoRoleOption } from './AutoRolesCard';
@@ -13,12 +14,22 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 
 type Choice = { id: string; name: string };
 type Inventory = { channels: Choice[]; roles: Choice[]; prerequisites: Choice[]; canReadAuditLog: boolean };
 type State = { panels: RolePanel[]; inventory: Inventory | null };
-type Props = { purpose?: 'fan-subscriptions'; guildId: string; roles?: AutoRoleOption[]; channels?: (Choice & { type: number })[]; csrfToken: string | null; fixture: boolean };
+type Props = {
+  purpose?: 'fan-subscriptions';
+  guildId: string;
+  roles?: AutoRoleOption[];
+  channels?: (Choice & { type: number })[];
+  csrfToken: string | null;
+  fixture: boolean;
+  panelTab?: 'role-panels' | 'color-roles';
+  onPanelTabChange?: (tab: 'role-panels' | 'color-roles') => void;
+};
 const fixtureOptions: Inventory = {
   channels: [{ id: '910000000000000001', name: 'choose-roles' }],
   roles: [{ id: '920000000000000001', name: 'Announcements' }, { id: '920000000000000002', name: 'Game nights' }],
@@ -50,7 +61,36 @@ function PanelSelect({ id, label, value, choices, onChange, disabled, className 
 }
 
 export function RolePanelsView(props: Props) {
-  return <RolePanelWorkspace key={props.guildId + ':' + (props.purpose ?? '')} {...props} />;
+  const [localTab, setLocalTab] = useState<'role-panels' | 'color-roles'>(props.panelTab ?? 'role-panels');
+  const activeTab = props.purpose ? 'role-panels' : (props.panelTab ?? localTab);
+  const setTab = (next: 'role-panels' | 'color-roles') => {
+    setLocalTab(next);
+    props.onPanelTabChange?.(next);
+  };
+  return (
+    <div className="space-y-4">
+      {!props.purpose && (
+        <Tabs value={activeTab} onValueChange={(v) => setTab(v === 'color-roles' ? 'color-roles' : 'role-panels')}>
+          <TabsList>
+            <TabsTrigger value="role-panels">Role panels</TabsTrigger>
+            <TabsTrigger value="color-roles">Color roles</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )}
+      {activeTab === 'color-roles' ? (
+        <ColorRolesView
+          key={'color-roles:' + props.guildId}
+          guildId={props.guildId}
+          roles={props.roles}
+          channels={props.channels}
+          csrfToken={props.csrfToken}
+          fixture={props.fixture}
+        />
+      ) : (
+        <RolePanelWorkspace key={props.guildId + ':' + (props.purpose ?? '')} {...props} />
+      )}
+    </div>
+  );
 }
 
 export function FanSubscriptionsView(props: Omit<Props, 'purpose'>) {

@@ -215,6 +215,34 @@ export function isRoleStrictlyLowerThan(
   return parseRawBits(candidate.id) > parseRawBits(ceiling.id);
 }
 
+export function resolveDiscordRoleColor(role: Pick<DiscordRole, 'color' | 'colors'>): {
+  colorInt: number;
+  colorHex: string | null;
+  roleColorStyle: 'none' | 'solid' | 'gradient' | 'holographic';
+} {
+  const colors = role.colors;
+  const primary = typeof colors?.primary_color === 'number' && Number.isFinite(colors.primary_color)
+    ? colors.primary_color
+    : typeof role.color === 'number' && Number.isFinite(role.color)
+      ? role.color
+      : 0;
+  const colorInt = primary > 0 && primary <= 0xffffff ? primary : 0;
+  const hasTertiary = typeof colors?.tertiary_color === 'number' && colors.tertiary_color > 0;
+  const hasSecondary = typeof colors?.secondary_color === 'number' && colors.secondary_color > 0;
+  const roleColorStyle: 'none' | 'solid' | 'gradient' | 'holographic' = hasTertiary
+    ? 'holographic'
+    : hasSecondary
+      ? 'gradient'
+      : colorInt > 0
+        ? 'solid'
+        : 'none';
+  return {
+    colorInt,
+    colorHex: colorInt > 0 ? `#${colorInt.toString(16).padStart(6, '0')}` : null,
+    roleColorStyle,
+  };
+}
+
 export function formatRoleColorHex(color: number | undefined): string | null {
   if (!color || color <= 0) return null;
   return `#${color.toString(16).padStart(6, '0')}`;
@@ -606,12 +634,16 @@ export function buildGuildRolesInspection(params: {
 
     const bits = parseRawBits(role.permissions);
     const { hasAdministrator, permissions } = extractMeaningfulPermissions(bits);
+    const resolvedColor = resolveDiscordRoleColor(role);
 
     return {
       id: role.id,
       name: role.name,
       position: role.position,
-      colorHex: formatRoleColorHex(role.color),
+      colorHex: resolvedColor.colorHex,
+      ...(resolvedColor.roleColorStyle !== 'solid' && resolvedColor.roleColorStyle !== 'none'
+        ? { roleColorStyle: resolvedColor.roleColorStyle }
+        : {}),
       hoist: Boolean(role.hoist),
       mentionable: Boolean(role.mentionable),
       isEveryone,

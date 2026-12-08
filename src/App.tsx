@@ -1893,7 +1893,16 @@ export default function App({
     }
 
     if (activeTab === 'role-panels') {
-      return <RolePanelsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
+      return (
+        <RolePanelsView
+          key={selectedGuildId}
+          guildId={selectedGuildId}
+          csrfToken={session?.csrfToken ?? null}
+          fixture={isFixture}
+          panelTab={routeQuery.panelTab ?? 'role-panels'}
+          onPanelTabChange={(panelTab) => updateRouteQuery({ panelTab: panelTab === 'color-roles' ? 'color-roles' : undefined })}
+        />
+      );
     }
 
     if (activeTab === 'content-bundles') {

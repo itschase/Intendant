@@ -1,5 +1,6 @@
 import { isReactionRoleEvent } from '../../shared/reaction-role-events';
 import { applyReactionRoleEvent, reactionRoleWindowMs } from '../lib/reaction-roles';
+import { handleColorRoleReactionIngress } from '../lib/color-roles';
 import { announcementFreshnessMs, departureCorrelationMs } from '../../shared/announcement-events';
 import { communityEventKey, isCommunityEvent, type CommunityEvent } from '../../shared/community-events';
 import {
@@ -126,7 +127,18 @@ export async function handleCommunityIngest(
     if (!isReactionRoleEvent(event) || event.guildId !== guild ||
         event.observedAt > now + clockWindow) return new Response(null, { status: 400 });
     if (env.COMMUNITY_REACTION_ROLES_ENABLED === 'true' && event.observedAt > now - reactionRoleWindowMs) {
-      await applyReactionRoleEvent(env.DB, event, now);
+      const colorResult = await handleColorRoleReactionIngress({
+        env,
+        event,
+        now,
+        fetcher: options.fetcher ?? fetch,
+        waitUntil: options.waitUntil,
+      });
+      if (!colorResult.matched) {
+        await applyReactionRoleEvent(env.DB, event, now);
+      } else if (!options.waitUntil && colorResult.processed) {
+        await colorResult.processed;
+      }
     }
     return new Response(null, { status: 204 });
   }

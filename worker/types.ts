@@ -76,12 +76,19 @@ export interface DiscordRoleTags {
   guild_connections?: null;
 }
 
+export interface DiscordRoleColors {
+  primary_color: number;
+  secondary_color?: number | null;
+  tertiary_color?: number | null;
+}
+
 export interface DiscordRole {
   id: string;
   name: string;
   permissions: string;
   position: number;
   color?: number;
+  colors?: DiscordRoleColors | null;
   hoist?: boolean;
   mentionable?: boolean;
   managed?: boolean;

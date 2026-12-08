@@ -16,6 +16,7 @@ import type {
   DiscordGuild,
   DiscordMember,
   DiscordPartialGuild,
+  DiscordRole,
   DiscordUser,
   Env,
 } from '../types';
@@ -1603,7 +1604,7 @@ function buildDiscordMessageFetchInit(params: {
     },
   };
 
-  if (params.attachments && params.attachments.length > 0 && params.method === 'POST') {
+  if (params.attachments && params.attachments.length > 0 && (params.method === 'POST' || params.method === 'PATCH')) {
     const form = new FormData();
     const attachMeta = params.attachments.map((att, idx) => ({
       id: idx,
@@ -1827,6 +1828,7 @@ export async function editDiscordBotMessage(
     messageId: string;
     payload: Record<string, unknown>;
     allowedRoleIds: string[];
+    attachments?: BinaryUploadAttachment[];
   },
   fetcher: FetchLike = fetch,
 ): Promise<DiscordSendResult> {
@@ -1846,6 +1848,7 @@ export async function editDiscordBotMessage(
     headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
     payload: params.payload,
     allowedRoleIds: params.allowedRoleIds,
+    attachments: params.attachments,
   });
 
   try {
@@ -1868,6 +1871,153 @@ export async function editDiscordBotMessage(
       error: 'Network timeout while editing Discord message.',
       hint: 'Check the message in Discord before retrying.',
     };
+  }
+}
+
+export async function createDiscordGuildRole(
+  env: Env,
+  params: {
+    guildId: string;
+    name: string;
+    colorInt: number;
+    auditReason: string;
+  },
+  fetcher: FetchLike = fetch,
+): Promise<
+  | { ok: true; role: DiscordRole }
+  | {
+      ok: false;
+      kind: 'rate_limited' | 'blocked_permissions' | 'ambiguous' | 'failed';
+      statusCode: number;
+      error: string;
+      retryAfterSeconds?: number;
+    }
+> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) {
+    return { ok: false, kind: 'blocked_permissions', statusCode: 503, error: 'Bot token is unconfigured.' };
+  }
+  try {
+    const resp = await fetcher(`${DISCORD_API_BASE}/guilds/${params.guildId}/roles`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bot ${env.DISCORD_BOT_TOKEN}`,
+        'Content-Type': 'application/json',
+        'X-Audit-Log-Reason': encodeURIComponent(params.auditReason),
+      },
+      body: JSON.stringify({
+        name: params.name,
+        permissions: '0',
+        color: params.colorInt,
+        hoist: false,
+        mentionable: false,
+      }),
+      redirect: 'manual',
+      signal: AbortSignal.timeout(5000),
+    });
+    if (resp.status === 429) {
+      const retry = await discordRetryAfterSeconds(resp);
+      return {
+        ok: false,
+        kind: 'rate_limited',
+        statusCode: 429,
+        retryAfterSeconds: retry ?? undefined,
+        error: retry
+          ? `Discord rate-limited role creation (retry in ~${retry}s).`
+          : 'Discord rate-limited role creation.',
+      };
+    }
+    if (resp.status === 403 || resp.status === 404) {
+      await resp.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        kind: 'blocked_permissions',
+        statusCode: resp.status,
+        error: `Discord refused role creation (HTTP ${resp.status}). Verify Manage Roles.`,
+      };
+    }
+    if (resp.status >= 500) {
+      await resp.body?.cancel().catch(() => {});
+      return {
+        ok: false,
+        kind: 'ambiguous',
+        statusCode: resp.status,
+        error: `Discord returned HTTP ${resp.status}; refresh roles before retrying to avoid duplicates.`,
+      };
+    }
+    if (!resp.ok) {
+      const detail = (await resp.json().catch(() => null)) as { message?: string } | null;
+      return {
+        ok: false,
+        kind: 'failed',
+        statusCode: resp.status,
+        error: detail?.message ? `Discord rejected role "${params.name}": ${detail.message}` : `Discord rejected role creation (HTTP ${resp.status}).`,
+      };
+    }
+    const role = (await resp.json().catch(() => null)) as DiscordRole | null;
+    if (!role?.id || !isValidSnowflake(role.id)) {
+      return {
+        ok: false,
+        kind: 'ambiguous',
+        statusCode: 502,
+        error: 'Discord did not return the created role ID.',
+      };
+    }
+    return { ok: true, role };
+  } catch {
+    return {
+      ok: false,
+      kind: 'ambiguous',
+      statusCode: 504,
+      error: 'Timed out before Discord confirmed role creation.',
+    };
+  }
+}
+
+export async function putDiscordBotReaction(
+  env: Env,
+  params: { channelId: string; messageId: string; emojiSegment: string },
+  fetcher: FetchLike = fetch,
+): Promise<{ ok: true } | { ok: false; status: number; retryAfterSeconds?: number }> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return { ok: false, status: 503 };
+  try {
+    const resp = await fetcher(
+      `${DISCORD_API_BASE}/channels/${params.channelId}/messages/${params.messageId}/reactions/${params.emojiSegment}/@me`,
+      {
+        method: 'PUT',
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(4000),
+      },
+    );
+    if (resp.ok || resp.status === 204) return { ok: true };
+    const retry = resp.status === 429 ? await discordRetryAfterSeconds(resp) : null;
+    await resp.body?.cancel().catch(() => {});
+    return { ok: false, status: resp.status, ...(retry ? { retryAfterSeconds: retry } : {}) };
+  } catch {
+    return { ok: false, status: 504 };
+  }
+}
+
+export async function deleteDiscordBotReactions(
+  env: Env,
+  params: { channelId: string; messageId: string },
+  fetcher: FetchLike = fetch,
+): Promise<boolean> {
+  if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return false;
+  try {
+    const resp = await fetcher(
+      `${DISCORD_API_BASE}/channels/${params.channelId}/messages/${params.messageId}/reactions`,
+      {
+        method: 'DELETE',
+        headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(4000),
+      },
+    );
+    await resp.body?.cancel().catch(() => {});
+    return resp.ok || resp.status === 204;
+  } catch {
+    return false;
   }
 }
 

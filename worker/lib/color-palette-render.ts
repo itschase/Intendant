@@ -1,0 +1,343 @@
+import type { BannerTypography } from '../../shared/announcement-design';
+import {
+  paginateColorRoleOptions,
+  type ColorPaletteOptionPageItem,
+  type ColorRoleGroupSettings,
+} from '../../shared/color-roles';
+import { paintBannerText, radiusAlpha, type Paint } from './announcement-design-render';
+import { encodeAnnouncementWebp } from './announcement-webp';
+
+type Rgb = readonly [number, number, number];
+
+function parseHexRgb(hex: string): Rgb {
+  return [
+    Number.parseInt(hex.slice(1, 3), 16),
+    Number.parseInt(hex.slice(3, 5), 16),
+    Number.parseInt(hex.slice(5, 7), 16),
+  ];
+}
+
+function relativeLuminance([r, g, b]: Rgb): number {
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+}
+
+const BACKPLATES = {
+  charcoal: {
+    bg: [24, 25, 29] as Rgb,
+    card: [35, 37, 44] as Rgb,
+    border: [58, 61, 72] as Rgb,
+    text: [244, 245, 248] as Rgb,
+    muted: [168, 175, 188] as Rgb,
+    badgeBg: [50, 53, 63] as Rgb,
+    badgeText: [232, 236, 244] as Rgb,
+  },
+  slate: {
+    bg: [28, 34, 44] as Rgb,
+    card: [41, 49, 63] as Rgb,
+    border: [68, 79, 98] as Rgb,
+    text: [244, 246, 250] as Rgb,
+    muted: [176, 187, 206] as Rgb,
+    badgeBg: [56, 66, 84] as Rgb,
+    badgeText: [234, 240, 248] as Rgb,
+  },
+  light: {
+    bg: [243, 245, 248] as Rgb,
+    card: [255, 255, 255] as Rgb,
+    border: [212, 217, 226] as Rgb,
+    text: [22, 24, 30] as Rgb,
+    muted: [94, 102, 118] as Rgb,
+    badgeBg: [232, 235, 242] as Rgb,
+    badgeText: [36, 40, 50] as Rgb,
+  },
+} as const;
+
+function baseTypography(fontSize: number, fontWeight: 400 | 700, font: 'sans' | 'mono' = 'sans'): BannerTypography {
+  return {
+    font,
+    fontSize,
+    fontWeight,
+    italic: false,
+    leading: 120,
+    tracking: 0,
+    casing: 'none',
+    wrap: false,
+    outline: 0,
+    outlineColor: '#000000',
+    shadowOpacity: 0,
+    shadowBlur: 0,
+    shadowX: 0,
+    shadowY: 0,
+    shadowColor: '#000000',
+    textOpacity: 100,
+  };
+}
+
+function createRgbaSurface(width: number, height: number, bg: Rgb) {
+  const stride = width * 4 + 1;
+  const rows = new Uint8Array(stride * height);
+  for (let y = 0; y < height; y++) {
+    const rowStart = y * stride;
+    rows[rowStart] = 0;
+    for (let x = 0; x < width; x++) {
+      const i = rowStart + 1 + x * 4;
+      rows[i] = bg[0];
+      rows[i + 1] = bg[1];
+      rows[i + 2] = bg[2];
+      rows[i + 3] = 255;
+    }
+  }
+  const paint: Paint = (px, py, ink, opacity) => {
+    const x = Math.round(px);
+    const y = Math.round(py);
+    if (opacity <= 0 || x < 0 || y < 0 || x >= width || y >= height) return;
+    const i = y * stride + 1 + x * 4;
+    const a = Math.min(1, opacity);
+    const inv = 1 - a;
+    rows[i] = Math.round(rows[i] * inv + ink[0] * a);
+    rows[i + 1] = Math.round(rows[i + 1] * inv + ink[1] * a);
+    rows[i + 2] = Math.round(rows[i + 2] * inv + ink[2] * a);
+  };
+  return { rows, paint };
+}
+
+function fillRoundedRect(
+  paint: Paint,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  fill: Rgb,
+  opacity = 1,
+) {
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      const a = radiusAlpha(dx, dy, w, h, r);
+      if (a > 0) paint(x + dx, y + dy, fill, a * opacity);
+    }
+  }
+}
+
+function strokeRoundedRect(
+  paint: Paint,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  stroke: Rgb,
+  opacity = 1,
+) {
+  const innerR = Math.max(0, r - 1);
+  for (let dy = 0; dy < h; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      if (dx >= 2 && dx < w - 2 && dy >= 2 && dy < h - 2 && dx >= r && dx < w - r && dy >= r && dy < h - r) continue;
+      const outer = radiusAlpha(dx, dy, w, h, r);
+      if (outer <= 0) continue;
+      const inner = radiusAlpha(dx - 1, dy - 1, w - 2, h - 2, innerR);
+      const ring = Math.max(0, outer - inner);
+      if (ring > 0) paint(x + dx, y + dy, stroke, ring * opacity);
+    }
+  }
+}
+
+function resolveGridColumns(
+  style: ColorRoleGroupSettings['paletteStyle'],
+  itemCount: number,
+): 1 | 2 | 3 {
+  if (style.columns === 1 || style.columns === 2 || style.columns === 3) {
+    return style.columns;
+  }
+  if (itemCount <= 1) return 1;
+  if (itemCount <= 12) return 2;
+  return 3;
+}
+
+function drawNoColorSwatch(paint: Paint, x: number, y: number, size: number, r: number, lightBg: boolean) {
+  const c1: Rgb = lightBg ? [232, 235, 240] : [48, 52, 62];
+  const c2: Rgb = lightBg ? [214, 219, 228] : [62, 67, 80];
+  const slash: Rgb = lightBg ? [168, 72, 72] : [208, 102, 102];
+  for (let dy = 0; dy < size; dy++) {
+    for (let dx = 0; dx < size; dx++) {
+      const a = radiusAlpha(dx, dy, size, size, r);
+      if (a <= 0) continue;
+      const checker = ((Math.floor(dx / 5) + Math.floor(dy / 5)) & 1) === 0;
+      paint(x + dx, y + dy, checker ? c1 : c2, a);
+      if (Math.abs((size - 1 - dx) - dy) <= 1.1) {
+        paint(x + dx, y + dy, slash, a * 0.85);
+      }
+    }
+  }
+}
+
+function drawSwatch(
+  paint: Paint,
+  x: number,
+  y: number,
+  size: number,
+  item: ColorPaletteOptionPageItem,
+  lightTheme: boolean,
+) {
+  const radius = 8;
+  if (!item.colorHexSnapshot || item.roleColorStyle === 'none') {
+    drawNoColorSwatch(paint, x, y, size, radius, lightTheme);
+    strokeRoundedRect(paint, x, y, size, size, radius, lightTheme ? [150, 158, 172] : [110, 118, 134], 0.85);
+    return;
+  }
+
+  const rgb = parseHexRgb(item.colorHexSnapshot);
+  fillRoundedRect(paint, x, y, size, size, radius, rgb, 1);
+
+  if (item.roleColorStyle === 'gradient' || item.roleColorStyle === 'holographic') {
+    const sheen: Rgb = item.roleColorStyle === 'holographic' ? [236, 246, 255] : [255, 255, 255];
+    for (let dy = 0; dy < size; dy++) {
+      for (let dx = 0; dx < size; dx++) {
+        if (dx + dy < size * 0.72 || dx + dy > size * 1.15) continue;
+        const a = radiusAlpha(dx, dy, size, size, radius);
+        if (a > 0) paint(x + dx, y + dy, sheen, a * 0.24);
+      }
+    }
+  }
+
+  const lum = relativeLuminance(rgb);
+  const borderRgb: Rgb = lum > 0.72 ? [30, 34, 42] : [255, 255, 255];
+  const borderOpacity = lum > 0.72 || lum < 0.14 ? 0.52 : 0.22;
+  strokeRoundedRect(paint, x, y, size, size, radius, borderRgb, borderOpacity);
+}
+
+export async function renderColorPalettePageWebp(params: {
+  settings: ColorRoleGroupSettings;
+  pageIndex: number;
+}): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+  const { settings, pageIndex } = params;
+  const pages = paginateColorRoleOptions(settings.options, settings.transportMode);
+  const page = pages[pageIndex] ?? pages[0];
+  if (!page) {
+    throw new Error('Cannot render an empty color palette.');
+  }
+
+  const style = settings.paletteStyle;
+  const palette = BACKPLATES[style.backplateTone];
+  const lightTheme = style.backplateTone === 'light';
+  const width = 760;
+  const padX = 22;
+  const padY = 20;
+  const cols = resolveGridColumns(style, page.options.length);
+  const colGap = 12;
+  const rowGap = style.density === 'compact' ? 8 : 11;
+  const headerHeight = 42;
+  const tileHeight = style.density === 'compact' ? (style.showHex ? 48 : 42) : (style.showHex ? 58 : 48);
+  const rowsCount = Math.ceil(page.options.length / cols);
+  const height = Math.min(920, padY * 2 + headerHeight + rowsCount * tileHeight + Math.max(0, rowsCount - 1) * rowGap);
+  const tileWidth = Math.floor((width - padX * 2 - colGap * (cols - 1)) / cols);
+
+  const { rows, paint } = createRgbaSurface(width, height, palette.bg);
+
+  // Subtle top accent bar across header
+  const firstColor = page.options.find((o) => o.colorHexSnapshot)?.colorHexSnapshot ?? null;
+  const accentRgb = parseHexRgb(style.accentColorHex ?? firstColor ?? '#5865f2');
+  fillRoundedRect(paint, 0, 0, width, 5, 0, accentRgb, 0.95);
+
+  const pageTag = pages.length > 1 ? `Page ${page.pageIndex + 1} of ${pages.length} · ` : '';
+  const headerLabel = `${settings.title} (${page.options.length})`;
+  await paintBannerText(
+    paint,
+    headerLabel,
+    { x: padX, y: padY - 2, w: width - padX * 2 - 190, h: 26 },
+    palette.text,
+    baseTypography(18, 700, 'sans'),
+    'left',
+    1,
+  );
+  await paintBannerText(
+    paint,
+    `${pageTag}${settings.singleChoice ? 'Pick one color' : 'Pick colors'}`,
+    { x: width - padX - 188, y: padY, w: 188, h: 22 },
+    palette.muted,
+    baseTypography(13, 400, 'sans'),
+    'right',
+    1,
+  );
+
+  const swatchSize = style.density === 'compact' ? 28 : 34;
+  const startY = padY + headerHeight;
+
+  for (let i = 0; i < page.options.length; i++) {
+    const item = page.options[i];
+    const col = i % cols;
+    const row = Math.floor(i / cols);
+    const tx = padX + col * (tileWidth + colGap);
+    const ty = startY + row * (tileHeight + rowGap);
+
+    fillRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, palette.card, 1);
+    strokeRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, palette.border, 0.9);
+
+    const sx = tx + 10;
+    const sy = ty + Math.floor((tileHeight - swatchSize) / 2);
+    drawSwatch(paint, sx, sy, swatchSize, item, lightTheme);
+
+    let textLeft = sx + swatchSize + 10;
+    if (style.showNumbers) {
+      const numWidth = item.displayNumber >= 10 ? 28 : 22;
+      const numHeight = 20;
+      const ny = ty + Math.floor((tileHeight - numHeight) / 2);
+      fillRoundedRect(paint, textLeft, ny, numWidth, numHeight, 6, palette.badgeBg, 1);
+      await paintBannerText(
+        paint,
+        String(item.displayNumber),
+        { x: textLeft, y: ny, w: numWidth, h: numHeight },
+        palette.badgeText,
+        baseTypography(12, 700, 'mono'),
+        'center',
+        1,
+      );
+      textLeft += numWidth + 8;
+    }
+
+    const textWidth = Math.max(40, tx + tileWidth - 10 - textLeft);
+    const labelText = settings.transportMode === 'reactions' && item.emoji
+      ? item.label
+      : item.label;
+
+    if (style.showHex) {
+      const subText = item.colorHexSnapshot
+        ? item.roleColorStyle === 'gradient'
+          ? `${item.colorHexSnapshot.toUpperCase()} · GRAD`
+          : item.roleColorStyle === 'holographic'
+            ? `${item.colorHexSnapshot.toUpperCase()} · HOLO`
+            : item.colorHexSnapshot.toUpperCase()
+        : 'NO COLOR';
+      await paintBannerText(
+        paint,
+        labelText,
+        { x: textLeft, y: ty + 7, w: textWidth, h: Math.floor(tileHeight / 2) - 4 },
+        palette.text,
+        baseTypography(style.density === 'compact' ? 14 : 15, 700, 'sans'),
+        'left',
+        1,
+      );
+      await paintBannerText(
+        paint,
+        subText,
+        { x: textLeft, y: ty + Math.floor(tileHeight / 2) + 1, w: textWidth, h: Math.floor(tileHeight / 2) - 6 },
+        palette.muted,
+        baseTypography(11, 400, 'mono'),
+        'left',
+        1,
+      );
+    } else {
+      await paintBannerText(
+        paint,
+        labelText,
+        { x: textLeft, y: ty + 4, w: textWidth, h: tileHeight - 8 },
+        palette.text,
+        baseTypography(style.density === 'compact' ? 15 : 16, 700, 'sans'),
+        'left',
+        1,
+      );
+    }
+  }
+
+  const bytes = await encodeAnnouncementWebp(rows, width, height, true);
+  return { bytes, width, height };
+}

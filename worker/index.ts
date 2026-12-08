@@ -12,6 +12,7 @@ import { handleCreatorHub } from './routes/creator-hub';
 import { creatorHubRefreshCron, runCreatorHubRefresh } from './lib/creator-hub-refresh';
 import { handleNetworkConsole } from './routes/network-console';
 import { handleRolePanels } from './routes/role-panels';
+import { handleColorRoles } from './routes/color-roles';
 import { handleBrandKits } from './routes/brand-kits';
 import { runJoinRoleReadback } from './lib/role-delivery-readback';
 import { runStatsCounterRefresh } from './lib/stats-counter-refresh';
@@ -180,6 +181,8 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       }
       const rolePanels = /^\/api\/guilds\/([^/]+)\/community\/role-panels$/.exec(pathname);
       if (rolePanels) return handleRolePanels(request, env, rolePanels[1], fetcher);
+      const colorRoles = /^\/api\/guilds\/([^/]+)\/community\/color-roles$/.exec(pathname);
+      if (colorRoles) return handleColorRoles(request, env, colorRoles[1], fetcher);
       const brandKits = /^\/api\/guilds\/([^/]+)\/brand-kits$/.exec(pathname);
       if (brandKits) return handleBrandKits(request, env, brandKits[1], fetcher);
 

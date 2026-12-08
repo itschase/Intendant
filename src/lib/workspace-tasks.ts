@@ -25,6 +25,7 @@ export const workspaceTasks = {
   embedPermissions: { label: 'Check which channels allow embeds', tab: 'channel-directory', query: { channelCheck: 'canEmbed' }, keywords: 'missing embed links permissions bot channel message preview blocked' },
   attachmentPermissions: { label: 'Check which channels allow attachments', tab: 'channel-directory', query: { channelCheck: 'canAttach' }, keywords: 'missing attach files permission upload images blocked' },
   rolePanels: { label: 'Manage self-serve roles', tab: 'role-panels', query: {}, keywords: 'reaction role buttons assign select opt in' },
+  colorRoles: { label: 'Set up color roles', tab: 'role-panels', query: { panelTab: 'color-roles' }, keywords: 'color name palette swatch gradient roles' },
   network: { label: 'Connect servers', tab: 'networks', query: {}, keywords: 'network connect link server role sync owner peer' },
 } as const satisfies Record<string, Task>;
 

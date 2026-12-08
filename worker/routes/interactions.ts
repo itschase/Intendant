@@ -23,6 +23,7 @@ import { bannerVariables } from '../../shared/announcement-profile';
 import type { EmbedMessageMode } from '../../shared/types';
 import { syncGuildIssuesFromCheck } from '../lib/issues';
 import { handleRolePanelComponent } from '../lib/role-panels';
+import { handleColorRoleComponent } from '../lib/color-roles';
 import type { Env } from '../types';
 
 const INTERACTION_RESPONSE_PONG = 1;
@@ -117,8 +118,13 @@ export async function handleDiscordInteraction(
     return jsonResponse({ type: INTERACTION_RESPONSE_PONG });
   }
 
-  if (payload.type === 3 && typeof payload.data?.custom_id === 'string' && payload.data.custom_id.startsWith('irp:')) {
-    return handleRolePanelComponent(payload, env, options.fetcher ?? fetch, options.context);
+  if (payload.type === 3 && typeof payload.data?.custom_id === 'string') {
+    if (payload.data.custom_id.startsWith('irp:')) {
+      return handleRolePanelComponent(payload, env, options.fetcher ?? fetch, options.context);
+    }
+    if (payload.data.custom_id.startsWith('icr:')) {
+      return handleColorRoleComponent(payload, env, options.fetcher ?? fetch, options.context);
+    }
   }
 
   if (payload.type !== 2) {

@@ -275,6 +275,7 @@ export interface GuildRoleItem {
   name: string;
   position: number;
   colorHex: string | null;
+  roleColorStyle?: 'none' | 'solid' | 'gradient' | 'holographic';
   hoist: boolean;
   mentionable: boolean;
   isEveryone: boolean;
