@@ -1,3 +1,5 @@
+import { CreatorArtworkDialog } from '@/components/CreatorArtworkDialog';
+import { putCreatorCover } from '@/lib/creator-artwork';
 import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DiscordPayloadPreview } from '@/components/DiscordPayloadPreview';
@@ -549,7 +551,23 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
           <details className="rounded-md border px-3 py-2">
             <summary className="cursor-pointer text-sm font-medium">Customize {section.platform || 'account'}</summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
-              <Field label="Account cover image URL" placeholder="https://..." value={section.coverUrl ?? ''} max={500} onChange={(coverUrl) => updateSection(index, current => ({ ...current, coverUrl }))} />
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="min-w-0 flex-1">
+                  <Field label="Account cover image URL" placeholder="https://..." value={section.coverUrl ?? ''} max={500}
+                    onChange={coverUrl => updateSection(index, current => ({ ...current, coverUrl }))} />
+                </div>
+                <CreatorArtworkDialog platform={section.platform || 'Social profile'} disabled={busy || (!isFixture && !csrfToken)}
+                  onApply={isFixture || !csrfToken ? undefined : async blob => {
+                    const coverUrl = await putCreatorCover(guildId, csrfToken, (section.platform + ' profile cover').trim(), blob);
+                    setHub(current => {
+                      if (!current) return current;
+                      const target = current.sections.findIndex(item => item === section || (section.profileUrl && item.profileUrl === section.profileUrl));
+                      if (target < 0) return current;
+                      return { ...current, sections: current.sections.map((item, i) => i === target ? { ...item, coverUrl } : item) };
+                    });
+                    setStatus('Cover added to the draft. Save the hub to keep it.');
+                  }} />
+              </div>
               <Field label="Custom profile avatar URL" placeholder="https://..." value={section.avatarOverrideUrl ?? ''} max={500}
                 onChange={avatarOverrideUrl => updateSection(index, current => ({ ...current, avatarOverrideUrl }))} />
               {section.mode !== 'automatic' && <Field label="Display name" max={80} value={section.displayName ?? ''}

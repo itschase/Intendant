@@ -23,3 +23,9 @@ Set the primary creator name, a short introduction, and a cover image in **Creat
 Under **Customize** for each featured account, choose how many posts to show and use showcase artwork, individual cards, an ordered thumbnail strip, or text links. The strip uses current post thumbnails automatically when the feed supports them. YouTube uses a stand-alone profile card and a separate **Recent YouTube uploads** card when there are videos. A custom strip image is fixed artwork inside recent content, separate from both the creator cover and the account cover. Use it for a designed banner or collage; clear it to go back to live thumbnails. A custom avatar overrides provider artwork without changing the stored provider profile. Set **Profile only** to hide posts without removing fetched or curated content.
 
 Connected profiles without automatic imports can still show hand-picked posts and thumbnails. No source is checked merely because it was added as an extra social link. The existing daily job checks opted-in automatic accounts, updates the thumbnail strip and post links in the same Discord message, and leaves the last known good content in place when a source fails. The editor does not generate images or add new Cloudflare jobs.
+
+## Design a profile cover
+
+Under **Customize** on a profile, open **Design cover**. Choose a local background and up to three logo files. Drag a logo or set exact positions, change its size or transparency, and use its original colors, a white treatment, or a custom tint and glow. Transparent logo images give the cleanest edges.
+
+**Use as cover** stores one flattened WebP through existing Guild Media and adds it to the current draft. Save the Hub to keep that cover. Only the composite is uploaded; the source layers are not stored. The cover is served by a public asset link for Discord. Uploading or saving artwork does not send a message, and automatic feed updates do not rebuild it.
