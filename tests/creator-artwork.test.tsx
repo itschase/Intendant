@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { CreatorArtworkDialog } from '../src/components/CreatorArtworkDialog';
 import { detectArtworkMark, platformArtworkMarks } from '../src/lib/creator-artwork-marks';
 import * as recipes from '../src/lib/creator-artwork-recipes';
-import { ARTWORK_MAX_BYTES, artworkPercent, coverCrop, exportArtwork, putCreatorCover } from '../src/lib/creator-artwork';
+import { ARTWORK_MAX_BYTES, artworkPercent, coverCrop, decodeArtworkStyleCode, encodeArtworkStyleCode, exportArtwork, logoStylePresets, putCreatorCover } from '../src/lib/creator-artwork';
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
@@ -52,6 +52,52 @@ it('shares a custom style between platform covers without replacing their marks'
   fireEvent.click(screen.getByRole('button', { name: 'Use saved style' }));
   expect(screen.getByRole('combobox', { name: 'Platform mark' })).toHaveTextContent('YouTube');
   expect(screen.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(73);
+});
+
+it('rejects non-style fields, unsupported versions, coercion, and out-of-range transfer values', () => {
+  const style = logoStylePresets.whiteGlow;
+  const code = encodeArtworkStyleCode({ ...style, image: { fake: 'not transferred' } } as typeof style);
+  expect(JSON.parse(code)).toEqual({ v: 1, ...style });
+  expect(decodeArtworkStyleCode(code)).toEqual(style);
+  for (const extras of [{ v: 2 }, { x: '20' }, { size: 2 }, { glow: 61 }, { glowColor: 'red' },
+    { tint: 0 }, { image: 'https://example.test/private.webp' }, { accountId: '123' }]) {
+    expect(decodeArtworkStyleCode(JSON.stringify({ v: 1, ...style, ...extras }))).toBeNull();
+  }
+  expect(decodeArtworkStyleCode(' '.repeat(256) + code)).toBeNull();
+  expect(decodeArtworkStyleCode('not JSON')).toBeNull();
+});
+
+it('copies a short style from Design cover, then applies it only to a selected logo on another server', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  render(<CreatorArtworkDialog platform="TikTok" recipeScope="account:source-server" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
+  const sourceDialog = within(screen.getByRole('dialog'));
+  fireEvent.click(sourceDialog.getByRole('button', { name: 'Centered white' }));
+  fireEvent.click(sourceDialog.getByText('Transfer logo style'));
+  fireEvent.click(sourceDialog.getByRole('button', { name: 'Copy current style' }));
+  const code = (sourceDialog.getByRole('textbox', { name: 'Logo style code' }) as HTMLTextAreaElement).value;
+  await sourceDialog.findByText(/Select the code and copy it|Logo style copied/);
+  expect(JSON.parse(code)).toEqual({ v: 1, ...logoStylePresets.centered });
+  cleanup();
+
+  render(<CreatorArtworkDialog platform="Instagram" recipeScope="account:destination-server" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
+  const destinationDialog = within(screen.getByRole('dialog'));
+  fireEvent.click(destinationDialog.getByText('Transfer logo style'));
+  const codeField = destinationDialog.getByRole('textbox', { name: 'Logo style code' });
+  fireEvent.change(codeField, { target: { value: JSON.stringify({ ...JSON.parse(code), logoUrl: 'https://example.test/logo' }) } });
+  fireEvent.click(destinationDialog.getByRole('button', { name: 'Apply style code' }));
+  expect(destinationDialog.getByRole('alert')).toHaveTextContent('Paste a valid Intendant logo style code.');
+  expect(destinationDialog.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(85);
+  fireEvent.change(codeField, { target: { value: code } });
+  fireEvent.click(destinationDialog.getByRole('button', { name: 'Apply style code' }));
+  expect(destinationDialog.getByText('Style applied to Instagram.')).toBeVisible();
+  expect(destinationDialog.getByRole('combobox', { name: 'Platform mark' })).toHaveTextContent('Instagram');
+  expect(destinationDialog.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(50);
+  expect(destinationDialog.getByRole('button', { name: 'Use saved style' })).toBeDisabled();
+  expect(fetchMock).not.toHaveBeenCalled();
 });
 
 it('saves the editable original and restores controls for the same account, server, and cover', async () => {

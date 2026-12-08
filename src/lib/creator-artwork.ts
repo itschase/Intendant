@@ -23,20 +23,49 @@ export type ArtworkLogoStyle = Pick<ArtworkLogo, 'x' | 'y' | 'size' | 'opacity' 
 
 function logoStyleKey(scope: string) { return 'intendant.cover-logo-style:' + scope; }
 const styleColor = /^#[0-9a-f]{6}$/i;
+export const MAX_ARTWORK_STYLE_CODE_LENGTH = 256;
+const styleKeys = ['x', 'y', 'size', 'opacity', 'tint', 'glow', 'glowColor'] as const;
 
-export function readArtworkStyle(scope: string): ArtworkLogoStyle | null {
+function normalizeArtworkStyle(value: unknown): ArtworkLogoStyle | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { x, y, size, opacity, tint, glow, glowColor } = value as Record<string, unknown>;
+  const bounded = (value: unknown, minimum: number, maximum: number): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= maximum;
+  if (!bounded(x, 0, 100) || !bounded(y, 0, 100) || !bounded(size, 5, 85) ||
+    !bounded(opacity, 0, 100) || !bounded(glow, 0, 60) ||
+    !(tint === null || typeof tint === 'string' && styleColor.test(tint)) ||
+    typeof glowColor !== 'string' || !styleColor.test(glowColor)) return null;
+  return { x, y, size, opacity, tint: tint?.toLowerCase() ?? null, glow, glowColor: glowColor.toLowerCase() };
+}
+
+export function encodeArtworkStyleCode(style: ArtworkLogoStyle): string {
+  const validated = normalizeArtworkStyle(style);
+  if (!validated) throw new Error('This logo style could not be copied.');
+  return JSON.stringify({ v: 1, ...validated });
+}
+
+export function decodeArtworkStyleCode(code: string): ArtworkLogoStyle | null {
+  if (!code || code.length > MAX_ARTWORK_STYLE_CODE_LENGTH) return null;
   try {
-    const style = JSON.parse(localStorage.getItem(logoStyleKey(scope)) ?? 'null') as ArtworkLogoStyle | null;
-    if (!style || (style.tint !== null && !styleColor.test(style.tint)) || !styleColor.test(style.glowColor)) return null;
-    const { x, y, size, opacity, tint, glow, glowColor } = style;
-    if ([[x, 0, 100], [y, 0, 100], [size, 5, 85], [opacity, 0, 100], [glow, 0, 60]]
-      .some(([number, minimum, maximum]) => !Number.isFinite(number) || number < minimum || number > maximum)) return null;
-    return { x, y, size, opacity, tint, glow, glowColor };
+    const value: unknown = JSON.parse(code);
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+    if (!('v' in value) || value.v !== 1) return null;
+    const keys = Object.keys(value);
+    if (keys.length !== styleKeys.length + 1 || !styleKeys.every(key => Object.hasOwn(value, key))) return null;
+    return normalizeArtworkStyle(value);
   } catch { return null; }
 }
 
-export function saveArtworkStyle(scope: string, { x, y, size, opacity, tint, glow, glowColor }: ArtworkLogoStyle) {
-  localStorage.setItem(logoStyleKey(scope), JSON.stringify({ x, y, size, opacity, tint, glow, glowColor }));
+export function readArtworkStyle(scope: string): ArtworkLogoStyle | null {
+  try {
+    return normalizeArtworkStyle(JSON.parse(localStorage.getItem(logoStyleKey(scope)) ?? 'null'));
+  } catch { return null; }
+}
+
+export function saveArtworkStyle(scope: string, style: ArtworkLogoStyle) {
+  const validated = normalizeArtworkStyle(style);
+  if (!validated) throw new Error('This logo style could not be saved.');
+  localStorage.setItem(logoStyleKey(scope), JSON.stringify(validated));
 }
 
 export const logoStylePresets = {

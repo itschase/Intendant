@@ -5,11 +5,14 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
 import { Slider as Range } from '@/components/ui/slider';
 import { detectArtworkMark, platformArtworkMarks } from '@/lib/creator-artwork-marks';
 import { readArtworkRecipe, saveArtworkRecipe } from '@/lib/creator-artwork-recipes';
 import {
-  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, drawArtwork, exportArtwork, loadArtworkFile, logoStylePresets, makePlatformLogo, readArtworkStyle, saveArtworkStyle, type ArtworkLogo,
+  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, drawArtwork, exportArtwork, loadArtworkFile, logoStylePresets, makePlatformLogo,
+  readArtworkStyle, saveArtworkStyle, encodeArtworkStyleCode, decodeArtworkStyleCode, MAX_ARTWORK_STYLE_CODE_LENGTH,
+  type ArtworkLogo, type ArtworkLogoStyle,
 } from '@/lib/creator-artwork';
 
 function Slider({ name, value, max = 100, min = 0, onChange }: {
@@ -32,6 +35,62 @@ function Slider({ name, value, max = 100, min = 0, onChange }: {
     </div>
     <Range label={name} value={[value]} min={min} max={max} onValueChange={values => onChange(values[0])} />
   </div>;
+}
+
+function PortableLogoStyle({ logo, disabled, apply }: { logo: ArtworkLogo; disabled: boolean; apply: (style: ArtworkLogoStyle) => void }) {
+  const id = useId();
+  const [code, setCode] = useState('');
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  async function copy() {
+    setError('');
+    try {
+      const next = encodeArtworkStyleCode(logo);
+      setCode(next);
+      setStatus('');
+      try {
+        await navigator.clipboard.writeText(next);
+        setStatus('Logo style copied.');
+      } catch {
+        setStatus('Select the code and copy it.');
+      }
+    } catch {
+      setStatus('');
+      setError('This logo style could not be copied.');
+    }
+  }
+  function importStyle() {
+    setStatus('');
+    const next = decodeArtworkStyleCode(code);
+    if (!next) {
+      setError(code.length > MAX_ARTWORK_STYLE_CODE_LENGTH ? 'This style code is too long.' : 'Paste a valid Intendant logo style code.');
+      return;
+    }
+    setError('');
+    apply(next);
+    setStatus('Style applied to ' + logo.name + '.');
+  }
+
+  return <details className="space-y-2 rounded-md border px-3 py-2">
+    <summary className="cursor-pointer text-sm font-medium">Transfer logo style</summary>
+    <p id={id + '-help'} className="text-xs text-muted-foreground">Copy to another server or browser. The code contains styling only, not images or links.</p>
+    <div className="space-y-1">
+      <Label htmlFor={id}>Logo style code</Label>
+      <Textarea id={id} rows={2} value={code} disabled={disabled} autoComplete="off" spellCheck={false}
+        aria-invalid={Boolean(error)} aria-describedby={id + '-help' + (error ? ' ' + id + '-error' : '')}
+        onChange={event => {
+          setCode(event.currentTarget.value.slice(0, MAX_ARTWORK_STYLE_CODE_LENGTH + 1));
+          setError('');
+          setStatus('');
+        }} />
+    </div>
+    <div className="flex flex-wrap items-center gap-2">
+      <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => void copy()}>Copy current style</Button>
+      <Button type="button" size="sm" variant="outline" disabled={disabled || !code.trim()} onClick={importStyle}>Apply style code</Button>
+    </div>
+    {status && <p role="status" className="text-xs text-muted-foreground">{status}</p>}
+    {error && <p role="alert" id={id + '-error'} className="text-xs text-destructive">{error}</p>}
+  </details>;
 }
 
 type CoverArtworkProps = {
@@ -293,6 +352,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
           }}>Use saved style</Button>
         <span role="status" className="text-xs text-muted-foreground">{styleStatus}</span>
       </div>}
+      <PortableLogoStyle key={active.id} logo={active} disabled={working} apply={style => change(active.id, style)} />
       <div className="grid gap-3 sm:grid-cols-2">
         <Slider name="Horizontal position (%)" value={active.x} onChange={x => change(active.id, { x })} />
         <Slider name="Vertical position (%)" value={active.y} onChange={y => change(active.id, { y })} />

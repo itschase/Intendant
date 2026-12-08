@@ -30,5 +30,7 @@ Under **Customize** on a profile, open **Design cover**. Choose a background. Th
 
 **Use as cover** stores one flattened WebP through existing Guild Media and adds it to the current draft. Save the Hub to keep that cover. Only the composite is uploaded. The editable recipe stays on this browser, scoped to your account and server; covers made elsewhere remain flattened here. The cover is served by a public asset link for Discord. Uploading or saving artwork does not send a message, and automatic feed updates do not rebuild it.
 
+For a different server or browser, use **Transfer logo style** in **Design cover**. Copy the style code, then paste and apply it to the selected logo in the other cover. The code carries only position, size, opacity, tint, and glow. It never includes uploaded images, links, or account information.
+
 [Copy the Hub or open a one-time Embed Studio draft in another server.](creator-hub-transfer.md)
 **Save logo style** keeps the selected layer’s positioning, size, opacity, tint, and glow for reuse on a different cover in the same browser and server. Applying a saved style keeps that cover’s own logo. In the default YouTube Showcase layout, the latest video gets one wide image and a **Watch video** button; earlier uploads stay linked below it, separate from the profile’s permanent cover.
