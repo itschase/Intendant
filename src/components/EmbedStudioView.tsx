@@ -51,6 +51,7 @@ import {
 import { BrandedCardModal } from '@/components/BrandedCardModal';
 import { EmbedPreview } from '@/components/EmbedPreview';
 import { StudioV2Builder } from '@/components/StudioV2Builder';
+import { focusStudioBlock, useStudioPreviewEditor } from '@/components/StudioPreviewEditor';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -1134,6 +1135,11 @@ function EmbedStudioBody({
     [messageMode, activePayload, sampleVars, senderMode, workspace.mediaAssets],
   );
 
+  const studioInspector = useRef<HTMLElement>(null);
+  const studioPreviewEditor = useStudioPreviewEditor(draftPayload.componentsV2,
+    componentsV2 => setDraftPayload(prev => ({ ...prev, componentsV2 })),
+    id => focusStudioBlock(Array.from(studioInspector.current?.querySelectorAll<HTMLDetailsElement>('[data-studio-inspector]') ?? [])
+      .find(block => block.dataset.studioInspector === id)));
   const sendValidation = composing ? previewValidation : publishedValidation;
 
   const previewRevision = activeTemplate?.revisions.find(revision =>
@@ -1870,7 +1876,23 @@ function EmbedStudioBody({
 
       {(composing || editingTemplate || scheduling || section === 'sent') && (
         <div className={composing || editingTemplate || scheduling ? 'grid gap-6 xl:grid-cols-12' : 'max-w-4xl'}>
-          {(composing || editingTemplate) && <div className="min-w-0 space-y-6 xl:col-span-7">
+          {showDestination && (composing || editingTemplate) && <div className="min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1 xl:row-span-2">
+            <Card className="xl:sticky xl:top-4">
+              <CardContent className="p-4 xl:max-h-[72dvh] xl:overflow-y-auto">
+                <EmbedPreview
+                  messageMode={messageMode}
+                  validation={previewValidation}
+                  senderName={effectiveSenderName}
+                  senderAvatarUrl={effectiveSenderAvatar}
+                  mediaAssets={workspace.mediaAssets}
+                  previewWidth={previewWidth}
+                  onPreviewWidthChange={onPreviewWidthChange}
+                  studioEditor={messageMode === 'components_v2' ? studioPreviewEditor : undefined}
+                />
+              </CardContent>
+            </Card>
+          </div>}
+          {(composing || editingTemplate) && <div className="min-w-0 space-y-6 xl:col-start-1 xl:col-span-7 xl:row-start-1">
             <Card>
               <CardHeader>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2404,7 +2426,7 @@ function EmbedStudioBody({
                         </div>
                       </>
                     ) : (
-                      <StudioV2Builder blocks={draftPayload.componentsV2} media={workspace.mediaAssets}
+                      <StudioV2Builder blocks={draftPayload.componentsV2} media={workspace.mediaAssets} inspectorRef={studioInspector}
                         validation={previewValidation}
                         onChange={componentsV2 => setDraftPayload(prev => ({ ...prev, componentsV2 }))} />
                     )}
@@ -2677,20 +2699,8 @@ function EmbedStudioBody({
             </Card>
           </div>}
 
-          {showDestination && <div className={scheduling ? 'min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1' : 'min-w-0 space-y-6 xl:col-span-5'}>
-            {(composing || editingTemplate) && <Card>
-              <CardContent className="pt-6">
-                <EmbedPreview
-                  messageMode={messageMode}
-                  validation={previewValidation}
-                  senderName={effectiveSenderName}
-                  senderAvatarUrl={effectiveSenderAvatar}
-                  mediaAssets={workspace.mediaAssets}
-                  previewWidth={previewWidth}
-                  onPreviewWidthChange={onPreviewWidthChange}
-                />
-              </CardContent>
-            </Card>}
+          {showDestination && <div className={scheduling ? 'min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1' : 'min-w-0 space-y-6 xl:col-start-1 xl:col-span-7 xl:row-start-2'}>
+
 
             <Card>
               <CardHeader>

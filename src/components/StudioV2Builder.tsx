@@ -1,5 +1,7 @@
 import { DiscordPayloadPreview } from '@/components/DiscordPayloadPreview';
-import { useId, useRef } from 'react';
+import { useId, useRef, type Ref } from 'react';
+import { placeStudioBlock, type StudioDrop } from '@/lib/studio-v2-placement';
+import { focusStudioBlock } from '@/components/StudioPreviewEditor';
 import { IconArrowDown, IconArrowUp, IconCopy, IconTrash } from '@tabler/icons-react';
 import type { ComponentsV2Block, GuildMediaAsset } from '../../shared/types';
 import { DISCORD_LIMITS, type EmbedValidationResult } from '../../shared/embed-validation';
@@ -110,7 +112,9 @@ function SectionFields({ block, media, onChange }: { block: Extract<Block, { typ
   </div>;
 }
 
-function BlockFields({ block, media, onChange, depth, path }: { block: Block; media: GuildMediaAsset[]; onChange: (block: Block) => void; depth: number; path: string }) {
+type StudioPlacement = { cards: { id: string; label: string }[]; rootTargetId?: string; move: (id: string, drop: StudioDrop) => void };
+
+function BlockFields({ block, media, onChange, depth, path, placement }: { block: Block; media: GuildMediaAsset[]; onChange: (block: Block) => void; depth: number; path: string; placement: StudioPlacement }) {
   switch (block.type) {
     case 'text_display': return <Field label="Message text" value={block.content} multiline onChange={content => onChange({ ...block, content })} />;
     case 'separator': return <div className="space-y-2">
@@ -128,23 +132,37 @@ function BlockFields({ block, media, onChange, depth, path }: { block: Block; me
         <Field label="Accent color (hex)" value={block.accentColorHex ?? ''} onChange={accentColorHex => onChange({ ...block, accentColorHex })} />
         <Check label="Hide card behind a spoiler" value={Boolean(block.spoiler)} onChange={spoiler => onChange({ ...block, spoiler })} />
       </div>
-      {depth === 0 && <BlockList blocks={block.blocks} media={media} depth={1} parentPath={path + "."} onChange={blocks => onChange({ ...block, blocks })} />}
+      {depth === 0 && <BlockList blocks={block.blocks} media={media} depth={1} parentPath={path + "."} parentId={block.id} placement={placement} onChange={blocks => onChange({ ...block, blocks })} />}
     </div>;
   }
 }
 
-function BlockList({ blocks, media, onChange, depth, parentPath = "" }: { blocks: Block[]; media: GuildMediaAsset[]; onChange: (blocks: Block[]) => void; depth: number; parentPath?: string }) {
+function BlockList({ blocks, media, onChange, depth, placement, parentId, parentPath = "" }: {
+  blocks: Block[]; media: GuildMediaAsset[]; onChange: (blocks: Block[]) => void; depth: number;
+  placement: StudioPlacement; parentId?: string; parentPath?: string;
+}) {
 
   return <div className="min-w-0 space-y-2">
     {blocks.map((block, i) => {
       const title = `${i + 1}. ${blockLabels[block.type]}`;
-      return <details key={block.id} data-studio-block={parentPath + (i + 1)} open className="min-w-0 rounded-md border bg-muted/20">
+      const destinations = block.type === 'container' || (parentId && blocks.length === 1) ? [] : [
+        ...(parentId && placement.rootTargetId ? [{ label: 'Main message', id: placement.rootTargetId, edge: 'after' as const }] : []),
+        ...placement.cards.filter(card => card.id !== parentId).map(card => ({ ...card, edge: 'inside' as const })),
+      ];
+      return <details key={block.id} data-studio-block={parentPath + (i + 1)} data-studio-inspector={block.id} open className="min-w-0 rounded-md border bg-muted/20 focus-within:border-ring/60">
         <summary tabIndex={0} className="cursor-pointer rounded-md px-3 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-ring">{title}</summary>
         <div className="space-y-2 px-2.5 pb-3 sm:px-3">
           <ItemActions label={title} index={i} length={blocks.length} onMove={dir => onChange(moveStudioItem(blocks, i, dir))}
             onRemove={() => onChange(blocks.filter((_, j) => i !== j))}
             onCopy={blocks.length < DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX ? () => onChange([...blocks.slice(0, i + 1), copyStudioBlock(block), ...blocks.slice(i + 1)]) : undefined} />
-          <BlockFields block={block} media={media} depth={depth} path={parentPath + (i + 1)} onChange={next => onChange(updateItem(blocks, i, next))} />
+          {destinations.length > 0 && <Select value="" onValueChange={value => {
+            const destination = destinations.find(item => item.edge + ':' + item.id === value);
+            if (destination) placement.move(block.id, destination);
+          }}>
+            <SelectTrigger aria-label={`Move ${title} to another section`}><SelectValue placeholder="Move to…" /></SelectTrigger>
+            <SelectContent>{destinations.map(destination => <SelectItem key={destination.edge + ':' + destination.id} value={destination.edge + ':' + destination.id}>{destination.label}</SelectItem>)}</SelectContent>
+          </Select>}
+          <BlockFields block={block} media={media} depth={depth} path={parentPath + (i + 1)} placement={placement} onChange={next => onChange(updateItem(blocks, i, next))} />
         </div>
       </details>;
     })}
@@ -157,27 +175,35 @@ function BlockList({ blocks, media, onChange, depth, parentPath = "" }: { blocks
   </div>;
 }
 
-export function StudioV2Builder({ blocks, media, validation, onChange }: { blocks: Block[]; media: GuildMediaAsset[]; validation: EmbedValidationResult; onChange: (blocks: Block[]) => void }) {
-  const editor = useRef<HTMLElement>(null);
+export function StudioV2Builder({ blocks, media, validation, onChange, inspectorRef }: { blocks: Block[]; media: GuildMediaAsset[]; validation: EmbedValidationResult; onChange: (blocks: Block[]) => void; inspectorRef?: Ref<HTMLElement> }) {
+  const editor = useRef<HTMLElement | null>(null);
   function focusBlock(path: string) {
-    const block = editor.current?.querySelector<HTMLDetailsElement>('[data-studio-block="' + path + '"]');
-    if (!block) return;
-    let node: HTMLDetailsElement | null = block;
-    while (node) {
-      node.open = true;
-      node = node.parentElement?.closest('details') ?? null;
-    }
-    block.querySelector('summary')?.focus();
+    focusStudioBlock(Array.from(editor.current?.querySelectorAll<HTMLDetailsElement>('[data-studio-block]') ?? [])
+      .find(block => block.dataset.studioBlock === path));
   }
-  return <section ref={editor} aria-label="Components V2 builder" className="min-w-0 space-y-3">
+  return <section ref={node => {
+    editor.current = node;
+    if (typeof inspectorRef === 'function') inspectorRef(node);
+    else if (inspectorRef) inspectorRef.current = node;
+  }} aria-label="Components V2 builder" className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="text-sm font-medium">Message blocks</h3>
+      <h3 className="text-sm font-medium">Blocks</h3>
       <Button type="button" size="sm" variant="outline" disabled={blocks.length >= DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX} onClick={() => onChange([...blocks, makeStudioBlock('text_display')])}>Add text</Button>
     </div>
     {blocks.length === 0 && <div className="flex flex-wrap gap-2">
       {Object.entries(studioLayouts).map(([id, label]) => <Button key={id} type="button" variant="outline" size="sm" onClick={() => onChange(makeStudioLayout(id as keyof typeof studioLayouts))}>{label}</Button>)}
     </div>}
-    <BlockList blocks={blocks} media={media} onChange={onChange} depth={0} />
+    <BlockList blocks={blocks} media={media} onChange={onChange} depth={0} placement={{
+      cards: blocks.flatMap((block, index) => block.type === 'container' ? [{ id: block.id, label: `Card ${index + 1}` }] : []),
+      rootTargetId: blocks.at(-1)?.id,
+      move: (id, destination) => {
+        const next = placeStudioBlock(blocks, id, destination);
+        if (next === blocks) return;
+        onChange(next);
+        requestAnimationFrame(() => focusStudioBlock(Array.from(editor.current?.querySelectorAll<HTMLDetailsElement>('[data-studio-inspector]') ?? [])
+          .find(block => block.dataset.studioInspector === id)));
+      },
+    }} />
     {blocks.length > 0 && <section aria-label="Message review" className="space-y-2 rounded-md border px-3 py-2 text-sm">
       <div className="flex flex-wrap justify-between gap-2"><h3 className="font-medium">Message review</h3><span className="text-xs text-muted-foreground">
         {validation.stats.componentCount}/{DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX} components · {validation.stats.v2TextLength}/{DISCORD_LIMITS.V2_TEXT_TOTAL_MAX} text characters

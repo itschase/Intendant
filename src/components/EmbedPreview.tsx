@@ -17,6 +17,7 @@ import {
   parseColorHexToInt,
   type EmbedValidationResult,
 } from '../../shared/embed-validation';
+import type { StudioPreviewControls } from '@/components/StudioPreviewEditor';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
@@ -84,6 +85,7 @@ interface EmbedPreviewProps {
   previewWidth: 'desktop' | 'mobile';
   onPreviewWidthChange: (width: 'desktop' | 'mobile') => void;
   socialComposer?: boolean;
+  studioEditor?: StudioPreviewControls;
   timestampLocale?: string;
   previewSocialRoles?: Array<{ id: string; name: string }>;
 }
@@ -116,15 +118,27 @@ function formatPreviewTimestamp(iso: string | undefined, locale?: string): strin
   });
 }
 
-function V2BlockPreview({
-  block,
-  mediaAssets,
-  socialComposer,
-}: {
+type V2BlockPreviewProps = {
   block: ComponentsV2Block;
   mediaAssets: GuildMediaAsset[];
+  studioEditor?: StudioPreviewControls;
   socialComposer?: boolean;
-}) {
+};
+
+function V2BlockPreview(props: V2BlockPreviewProps) {
+  const content = <V2BlockContent {...props} />;
+  return props.studioEditor ? props.studioEditor.wrap(props.block, content) : content;
+}
+
+function PreviewV2Link({ label, url, className, editing }: { label: string; url: string; className: string; editing: boolean }) {
+  const href = previewUrl(url);
+  const content = <><span className="min-w-0 break-words">{label}</span><ExternalLink className="size-3 shrink-0" aria-hidden="true" /></>;
+  return href && !editing
+    ? <a href={href} target="_blank" rel="noreferrer" className={className}>{content}</a>
+    : <span className={className}>{content}</span>;
+}
+
+function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer }: V2BlockPreviewProps) {
   if (block.type === 'text_display') {
     return (
       <div className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
@@ -142,7 +156,7 @@ function V2BlockPreview({
     );
   }
   if (block.type === 'media_gallery') {
-    const wide = block.items.length === 1 && (socialComposer || /^hub(?:-\d+)?-(?:preview-)?cover$/.test(block.id));
+    const wide = block.items.length === 1;
     return (
       <div className={wide ? "grid gap-2" : "grid gap-2 sm:grid-cols-2"}>
         {block.items.map((item) => {
@@ -157,7 +171,10 @@ function V2BlockPreview({
                   key={src}
                   src={src}
                   alt={item.description || ''}
-                  className={socialComposer ? "aspect-video w-full object-contain" : wide ? "aspect-[3/1] w-full object-cover" : "h-32 w-full object-cover"}
+                  className={wide
+                    ? "mx-auto block h-auto max-h-80 min-h-8 w-full object-contain"
+                    : socialComposer ? "aspect-video w-full object-contain" : "aspect-video w-full object-cover"}
+                  draggable={false}
                   referrerPolicy="no-referrer"
                 />
               ) : null}
@@ -190,10 +207,8 @@ function V2BlockPreview({
             target="_blank" rel="noreferrer" className="shrink-0">{thumbnail}</a>
         ) : thumbnail}
         {block.accessory?.type === 'link_button' ? (
-          <span className="inline-flex shrink-0 items-center gap-1 rounded border border-zinc-600 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100">
-            <span>{block.accessory.label}</span>
-            <ExternalLink className="size-3" aria-hidden="true" />
-          </span>
+          <PreviewV2Link label={block.accessory.label} url={block.accessory.url} editing={Boolean(studioEditor)}
+            className="inline-flex max-w-[55%] min-w-0 items-center gap-1 rounded border border-zinc-600 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100" />
         ) : null}
       </div>
     );
@@ -202,13 +217,8 @@ function V2BlockPreview({
     return (
       <div className="flex flex-wrap gap-2 pt-1">
         {block.buttons.map((btn) => (
-          <span
-            key={btn.id}
-            className="inline-flex items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100"
-          >
-            <span>{btn.label}</span>
-            <ExternalLink className="size-3" aria-hidden="true" />
-          </span>
+          <PreviewV2Link key={btn.id} label={btn.label} url={btn.url} editing={Boolean(studioEditor)}
+            className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100" />
         ))}
       </div>
     );
@@ -224,7 +234,7 @@ function V2BlockPreview({
         style={{ borderLeftWidth: '4px', borderLeftColor: validHex }}
       >
         {block.blocks.map((child) => (
-          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} socialComposer={socialComposer} />
+          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} studioEditor={studioEditor} socialComposer={socialComposer} />
         ))}
       </div>
     );
@@ -241,9 +251,12 @@ export function EmbedPreview({
   previewWidth,
   onPreviewWidthChange,
   socialComposer,
+  studioEditor,
   timestampLocale,
   previewSocialRoles = [],
 }: EmbedPreviewProps) {
+  const [cleanPreview, setCleanPreview] = useState(false);
+  const editor = cleanPreview ? undefined : studioEditor;
   const { rendered, stats, errors, warnings } = validation;
   const resolvedAvatar = resolveDisplayUrl(senderAvatarUrl ?? undefined, mediaAssets);
   const rolePreview = socialComposer && previewSocialRoles.length > 0 ? (
@@ -263,11 +276,19 @@ export function EmbedPreview({
           </Badge>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          {studioEditor && rendered.componentsV2.length > 0 && <Button
+            type="button"
+            variant={cleanPreview ? 'secondary' : 'ghost'}
+            size="sm"
+            aria-pressed={cleanPreview}
+            onClick={() => setCleanPreview(value => !value)}
+          >Clean view</Button>}
           <Button
             type="button"
             variant={previewWidth === 'desktop' ? 'secondary' : 'ghost'}
             size="sm"
+            aria-pressed={previewWidth === 'desktop'}
             onClick={() => onPreviewWidthChange('desktop')}
           >
             <Monitor className="size-3.5" aria-hidden="true" />
@@ -277,6 +298,7 @@ export function EmbedPreview({
             type="button"
             variant={previewWidth === 'mobile' ? 'secondary' : 'ghost'}
             size="sm"
+            aria-pressed={previewWidth === 'mobile'}
             onClick={() => onPreviewWidthChange('mobile')}
           >
             <Smartphone className="size-3.5" aria-hidden="true" />
@@ -285,8 +307,13 @@ export function EmbedPreview({
         </div>
       </div> : null}
 
+      {editor && rendered.componentsV2.length > 0 && <>
+        <p className="text-xs text-muted-foreground">Click a block to edit or drag its handle to move it.</p>
+        <p role="status" className="sr-only">{editor.announcement}</p>
+      </>}
+
       {/* Live Discord Character & Budget Counters */}
-      {!socialComposer ? <div className="flex flex-wrap gap-3 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground tabular-nums">
+      {!socialComposer && !studioEditor ? <div className="flex flex-wrap gap-3 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground tabular-nums">
         {messageMode === 'classic' ? (
           <>
             <span>
@@ -315,7 +342,7 @@ export function EmbedPreview({
         </span>
       </div> : null}
 
-      {errors.length > 0 ? (
+      {!studioEditor && errors.length > 0 ? (
         <div
           role="alert"
           className="space-y-1 rounded-md border border-[var(--status-danger-border)] bg-[var(--status-danger-bg)] p-3 text-xs text-[var(--status-danger-fg)]"
@@ -329,7 +356,7 @@ export function EmbedPreview({
         </div>
       ) : null}
 
-      {warnings.length > 0 ? (
+      {!studioEditor && warnings.length > 0 ? (
         <div className="space-y-1 rounded-md border border-[var(--status-warning-border)] bg-[var(--status-warning-bg)] p-3 text-xs text-[var(--status-warning-fg)]">
           {warnings.map((w, i) => (
             <div key={i} className="flex items-start gap-2">
@@ -343,6 +370,7 @@ export function EmbedPreview({
       <div
         data-testid="discord-message-preview"
         data-preview-width={previewWidth}
+        data-editing-blocks={editor ? 'true' : undefined}
         className={`rounded-md border border-border bg-[#161618] p-4 text-zinc-100 ${
           previewWidth === 'mobile' ? 'mx-auto max-w-[340px]' : 'w-full'
         }`}
@@ -497,7 +525,7 @@ export function EmbedPreview({
                 {!includesIntro ? rolePreview : null}
                 {rendered.componentsV2.map((blk) => (
                   <Fragment key={blk.id}>
-                    <V2BlockPreview block={blk} mediaAssets={mediaAssets} socialComposer={socialComposer} />
+                    <V2BlockPreview block={blk} mediaAssets={mediaAssets} studioEditor={editor} socialComposer={socialComposer} />
                     {blk.id === 'social-intro' ? rolePreview : null}
                   </Fragment>
                 ))}
