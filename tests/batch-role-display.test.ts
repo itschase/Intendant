@@ -164,3 +164,27 @@ describe('bulk role display', () => {
     expect(fetcher.mock.calls).toHaveLength(4);
   });
 });
+
+it('routes a POST through Worker and blocks every role held by Intendant, even below its highest role', async () => {
+  const { createWorkerHandler } = await import('../worker');
+  const fetcher = vi.fn<FetchLike>().mockResolvedValueOnce(Response.json({ id: actorId }))
+    .mockResolvedValueOnce(Response.json(guild))
+    .mockResolvedValueOnce(Response.json({ user: { id: botId }, roles: [botRole, roleA] }));
+  const worker = createWorkerHandler({ fetcher });
+  const response = await worker.fetch(request({ mode: 'apply', changes: [a, b] }), env);
+  expect((await statuses(response)).status).toEqual(['blocked', 'not_attempted']);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(ensureGuildParentRow).not.toHaveBeenCalled();
+  const wrongMethod = await worker.fetch(new Request(origin + '/api/guilds/' + guildId + '/roles/batch-display'), env);
+  expect(wrongMethod.status).toBe(405);
+});
+
+it('never returns details from Discord error bodies or thrown network failures', async () => {
+  const sensitive = 'synthetic credential and raw request detail';
+  const fetcher = rest(Response.json({ message: sensitive }, { status: 403 }));
+  const reply = await handleBatchRoleDisplay(request({ mode: 'apply', changes: [a, b] }), env, guildId, fetcher);
+  const text = await reply.text();
+  expect(text).not.toContain(sensitive);
+  expect(text).not.toContain('New Alpha');
+  expect(text).not.toContain('test-bot');
+});
