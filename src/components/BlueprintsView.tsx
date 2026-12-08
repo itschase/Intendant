@@ -2,9 +2,11 @@ import { useRef, useState } from 'react';
 import type { BrandKitRevision } from '../../shared/brand-kits';
 import { CONTENT_BUNDLE_PLATFORM_LABELS, type ContentBundle, type ContentBundleDraft } from '../../shared/content-bundles';
 import type { CreatorHub } from '../../shared/creator-hub';
+import { BLUEPRINT_COLLECTION_LIMIT, blueprintTitle, stageBlueprintFile, type StagedBlueprint } from '@/lib/blueprint-collection';
 import { BLUEPRINT_LIMIT, makeBrandBlueprint, makeBundleBlueprint, makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub,
   type PortableBlueprint } from '../../shared/portable-blueprints';
-import { applyBlueprint, loadBlueprintHub, loadBlueprintBundles, makeBlueprintPreview, type BlueprintReview } from '@/lib/blueprint-workspace';
+import { applyBlueprint, loadBlueprintHub, loadBlueprintBundles, makeBlueprintPreview } from '@/lib/blueprint-workspace';
+import { buildBlueprintReviewPlan, formatBlueprintReviewPlan, type BlueprintChange, type BlueprintReview } from '@/lib/blueprint-review-plan';
 import { loadBrandWorkspace } from '@/lib/brand-kits-workspace';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -28,14 +30,23 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
   const [bundleId, setBundleId] = useState('');
   const [kitId, setKitId] = useState('');
   const [blueprint, setBlueprint] = useState<PortableBlueprint>();
+  const [collection, setCollection] = useState<StagedBlueprint[]>([]);
+  const [selectedId, setSelectedId] = useState<number>();
+  const [collectionMessage, setCollectionMessage] = useState('');
+  const nextId = useRef(0);
   const [input, setInput] = useState('');
-  const [preview, setPreview] = useState<BlueprintReview & { blueprint: PortableBlueprint }>();
+  const [preview, setPreview] = useState<BlueprintReview & { blueprint: PortableBlueprint; reviewedAt: string }>();
   const [exportError, setExportError] = useState('');
   const [importError, setImportError] = useState('');
   const [importResult, setImportResult] = useState('');
   const [busy, setBusy] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const applying = useRef(false);
+  const operation = useRef(false);
+  const savedCount = collection.filter(item => item.kind === 'valid' && item.state === 'saved').length;
+  const activeStage = collection.find(item => item.id === selectedId);
+  const candidateReady = activeStage
+    ? activeStage.kind === 'valid' && activeStage.state !== 'saved'
+    : !!input.trim();
   const activeKit = kits?.find(kit => kit.id === kitId);
   const activeBundle = bundles?.find(bundle => bundle.id === bundleId);
   const sourceReady = source === 'brand-kit' ? !!activeKit : source === 'content-bundle' ? !!activeBundle : !!hub?.sections.length;
@@ -70,36 +81,72 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
     } catch (error) { setExportError(errorMessage(error)); }
   }
 
+  function clearReview() {
+    setPreview(undefined); setImportError(''); setImportResult('');
+  }
+
+  function updateStage(id: number | undefined, state: 'staged' | 'saved' | 'blocked' | 'failed', message?: string) {
+    if (id !== undefined) setCollection(items => items.map(item =>
+      item.id === id && item.kind === 'valid' ? { ...item, state, message } : item));
+  }
+
+  function selectStage(id?: number) {
+    clearReview();
+    setSelectedId(id);
+  }
+
   async function review() {
-    if (busy) return;
-    setBusy(true); setImportError(''); setImportResult(''); setPreview(undefined);
+    if (operation.current || !candidateReady) return;
+    operation.current = true;
+    setBusy(true); clearReview();
     try {
-      const candidate = parsePortableBlueprint(input);
+      const candidate = activeStage?.kind === 'valid' ? activeStage.blueprint : parsePortableBlueprint(input);
       const result = await makeBlueprintPreview(guildId, isFixture, candidate);
-      setPreview({ blueprint: candidate, ...result });
-    } catch (error) { setImportError(errorMessage(error)); }
-    finally { setBusy(false); }
+      setPreview({ blueprint: candidate, reviewedAt: new Date().toISOString(), ...result });
+      updateStage(selectedId, result.canApply ? 'staged' : 'blocked', result.canApply ? undefined : result.detail);
+    } catch (error) {
+      const message = errorMessage(error);
+      setImportError(message);
+      updateStage(selectedId, 'failed', message);
+    } finally { operation.current = false; setBusy(false); }
   }
 
   async function apply() {
-    if (busy || applying.current || !preview?.canApply) return;
-    applying.current = true;
-    setBusy(true); setImportError(''); setImportResult(''); setPreview(undefined);
+    if (operation.current || !preview?.canApply) return;
+    operation.current = true;
+    setBusy(true); clearReview();
     try {
       setImportResult(await applyBlueprint(guildId, isFixture, csrfToken, preview.blueprint));
-      setInput(''); setKits(undefined); setHub(undefined); setBundles(undefined); setBlueprint(undefined);
-    } catch (error) { setImportError(errorMessage(error)); }
-    finally { applying.current = false; setBusy(false); }
+      updateStage(selectedId, 'saved');
+      if (selectedId === undefined) setInput('');
+      setKits(undefined); setHub(undefined); setBundles(undefined); setBlueprint(undefined);
+    } catch (error) {
+      const message = errorMessage(error);
+      setImportError(message);
+      updateStage(selectedId, 'failed', message);
+    } finally { operation.current = false; setBusy(false); }
   }
 
-  async function readFile(file?: File) {
-    setPreview(undefined); setImportError(''); setImportResult(''); setInput('');
-    if (!file) return;
-    if (file.size > BLUEPRINT_LIMIT) { setImportError('Blueprint must be 24 KB or smaller.'); return; }
-    setBusy(true);
-    try { setInput(await file.text()); }
-    catch (error) { setImportError(errorMessage(error)); }
-    finally { setBusy(false); }
+  async function stageFiles(files: FileList | null) {
+    if (operation.current || !files?.length) return;
+    operation.current = true;
+    setBusy(true); setCollectionMessage('');
+    try {
+      const capacity = BLUEPRINT_COLLECTION_LIMIT - collection.length;
+      const total = files.length;
+      const staged = await Promise.all(Array.from({ length: Math.min(capacity, total) }, (_, index) =>
+        stageBlueprintFile(files[index], ++nextId.current)));
+      setCollection(previous => [...previous, ...staged]);
+      const overflow = total - staged.length;
+      if (overflow) setCollectionMessage(overflow + (overflow === 1 ? ' file was' : ' files were') +
+        ' not staged. Remove an item to make room.');
+    } finally { operation.current = false; setBusy(false); }
+  }
+
+  function removeStage(id: number) {
+    setCollection(items => items.filter(item => item.id !== id));
+    setCollectionMessage('');
+    if (selectedId === id) selectStage();
   }
 
   const json = blueprint ? JSON.stringify(blueprint, null, 2) : '';
@@ -139,13 +186,53 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
         </div>}
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Import</CardTitle></CardHeader><CardContent className="space-y-3">
-        <div className="space-y-1"><Label htmlFor="blueprint-file">Blueprint file</Label>
-          <Input id="blueprint-file" type="file" accept=".json,application/json" disabled={busy}
-            onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; void readFile(file); }} /></div>
-        <div className="space-y-1"><Label htmlFor="blueprint-input">Or paste JSON</Label>
+        <div className="space-y-1"><Label htmlFor="blueprint-file">Blueprint files</Label>
+          <Input id="blueprint-file" type="file" accept=".json,application/json" multiple disabled={busy || collection.length >= BLUEPRINT_COLLECTION_LIMIT}
+            aria-describedby="blueprint-file-help" onChange={event => {
+              void stageFiles(event.target.files);
+              event.target.value = '';
+            }} />
+          <p id="blueprint-file-help" className="text-xs text-muted-foreground">Up to eight files, 24 KB each. Files stay in this tab.</p>
+        </div>
+        {collectionMessage && <p role="status" className="text-sm text-muted-foreground">{collectionMessage}</p>}
+        {collection.length > 0 && <section aria-labelledby="blueprint-collection-title" className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="blueprint-collection-title" className="text-sm font-medium">Staged files ({collection.length}/{BLUEPRINT_COLLECTION_LIMIT})</h2>
+            {savedCount > 0 && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => {
+              setCollection(items => items.filter(item => item.kind !== 'valid' || item.state !== 'saved'));
+              setCollectionMessage('');
+              if (activeStage?.kind === 'valid' && activeStage.state === 'saved') selectStage();
+            }}>Clear imported</Button>}
+          </div>
+          <ul className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border">
+            {collection.map(item => <li key={item.id} className="space-y-1 p-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="break-words text-sm font-medium">{item.kind === 'valid' ? blueprintTitle(item.blueprint) : item.filename}</p>
+                  {item.kind === 'valid' && <p className="break-all text-xs text-muted-foreground">{item.filename}</p>}
+                </div>
+                <Button type="button" size="sm" variant="ghost" disabled={busy} aria-label={'Remove ' + item.filename}
+                  onClick={() => removeStage(item.id)}>Remove</Button>
+              </div>
+              {item.kind === 'invalid' ? <p className="text-xs text-destructive">{item.problem}</p> : <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-muted-foreground">{
+                  item.state === 'saved' ? 'Imported' : item.state === 'blocked' ? 'Blocked' : item.state === 'failed' ? 'Check again' : 'Not imported'
+                }</span>
+                {item.state !== 'saved' && <Button type="button" variant={selectedId === item.id ? 'secondary' : 'outline'}
+                  size="sm" disabled={busy} aria-pressed={selectedId === item.id} aria-label={'Select ' + item.filename}
+                  onClick={() => { if (selectedId !== item.id) selectStage(item.id); }}>{selectedId === item.id ? 'Selected' : 'Select'}</Button>}
+              </div>}
+              {item.kind === 'valid' && item.message && <p className="break-words text-xs text-muted-foreground">{item.message}</p>}
+            </li>)}
+          </ul>
+        </section>}
+        {activeStage?.kind === 'valid' ? <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 break-words text-sm">Selected: {activeStage.filename}</p>
+          <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => selectStage()}>Use pasted JSON</Button>
+        </div> : <div className="space-y-1"><Label htmlFor="blueprint-input">Or paste JSON</Label>
           <Textarea id="blueprint-input" rows={6} value={input} disabled={busy} maxLength={BLUEPRINT_LIMIT}
-            className="font-mono text-xs" onChange={event => { setInput(event.target.value); setPreview(undefined); setImportError(''); setImportResult(''); }} /></div>
-        <Button type="button" variant="outline" disabled={!input.trim() || busy} onClick={() => void review()}>Preview import</Button>
+            className="font-mono text-xs" onChange={event => { setInput(event.target.value); clearReview(); }} /></div>}
+        <Button type="button" variant="outline" disabled={!candidateReady || busy} onClick={() => void review()}>Preview import</Button>
         {preview && <section aria-labelledby="blueprint-review" className="min-w-0 space-y-3 rounded-md border border-border p-3">
           <h2 id="blueprint-review" className="font-medium">Review for {destination}</h2>
           <p className="font-medium">{preview.blueprint.kind === 'brand-kit' ? preview.blueprint.data.name : preview.blueprint.data.title}</p>
@@ -157,25 +244,14 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
             : <ul className="text-sm text-muted-foreground">{prepareBlueprintHub(preview.blueprint.data).sections.map((section, i) =>
             <li key={i}>{section.platform} · {section.handle} · {section.cards.length} posts</li>)}</ul>}
           <p role="status" className="text-sm text-muted-foreground">{preview.detail}</p>
-          <table className="w-full table-fixed text-left text-sm">
-            <caption className="sr-only">Destination changes</caption>
-            <thead className="text-xs text-muted-foreground"><tr>
-              <th scope="col" className="w-1/3 pb-1 font-medium">Setting</th>
-              <th scope="col" className="w-1/3 px-1 pb-1 font-medium">Current</th>
-              <th scope="col" className="w-1/3 px-1 pb-1 font-medium">After import</th>
-            </tr></thead>
-            <tbody>{preview.changes.map(change => <tr key={change.label} className="border-t border-border align-top">
-              <th scope="row" className="break-words py-1.5 pr-1 font-medium">{change.label}</th>
-              <td className="break-words p-1.5 text-muted-foreground">{change.now}</td>
-              <td className="break-words p-1.5">{change.after}</td>
-            </tr>)}</tbody>
-          </table>
+          <BlueprintChangeTable caption="Destination changes" changes={preview.changes} />
           <div className="space-y-1 text-sm">
             <p className="font-medium">Not copied</p>
             <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
               {preview.excluded.map(item => <li key={item}>{item}</li>)}
             </ul>
           </div>
+          <BlueprintReviewDetails preview={preview} destination={destination} />
           {preview.canApply && <Button type="button" disabled={busy} onClick={() => void apply()}>Apply to {destination}</Button>}
         </section>}
         {importError && <p role="alert" className="text-sm text-destructive">{importError}</p>}
@@ -193,4 +269,49 @@ function BundleLinkReview({ bundle }: { bundle: ContentBundleDraft }) {
       <p className="break-all text-xs">{link.url}</p>
     </li>)}
   </ul>;
+}
+
+function BlueprintChangeTable({ caption, changes }: { caption: string; changes: BlueprintChange[] }) {
+  return <table className="w-full table-fixed text-left text-sm">
+    <caption className="sr-only">{caption}</caption>
+    <thead className="text-xs text-muted-foreground"><tr>
+      <th scope="col" className="w-1/3 pb-1 font-medium">Setting</th>
+      <th scope="col" className="w-1/3 px-1 pb-1 font-medium">Current</th>
+      <th scope="col" className="w-1/3 px-1 pb-1 font-medium">After import</th>
+    </tr></thead>
+    <tbody>{changes.map(change => <tr key={change.label} className="border-t border-border align-top">
+      <th scope="row" className="break-words py-1.5 pr-1 font-medium">{change.label}</th>
+      <td className="break-words p-1.5 text-muted-foreground">{change.now}</td>
+      <td className="break-words p-1.5">{change.after}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
+function BlueprintReviewDetails({
+  preview, destination,
+}: { preview: BlueprintReview & { blueprint: PortableBlueprint; reviewedAt: string }; destination: string }) {
+  const [notes, setNotes] = useState('');
+  const plan = buildBlueprintReviewPlan(preview, destination, preview.reviewedAt);
+  const report = formatBlueprintReviewPlan(plan, notes);
+  return <details className="rounded-md border border-border">
+    <summary className="cursor-pointer rounded-md px-3 py-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+      Review checklist and details
+    </summary>
+    <div className="space-y-3 px-3 pb-3">
+      {plan.fields.length > 0 && <BlueprintChangeTable caption="Fields in the new copy" changes={plan.fields} />}
+      <ul aria-label="Review checklist" className="list-disc space-y-1 pl-4 text-sm text-muted-foreground">
+        {plan.checklist.map(item => <li key={item}>{item}</li>)}
+      </ul>
+      <div className="space-y-1">
+        <Label htmlFor="blueprint-review-notes">Notes for reviewers (optional)</Label>
+        <Textarea id="blueprint-review-notes" aria-describedby="blueprint-note-help" rows={2} maxLength={600} value={notes}
+          onChange={event => setNotes(event.target.value)} />
+        <p id="blueprint-note-help" className="text-xs text-muted-foreground">Only included in the downloaded review. Leave out private details.</p>
+      </div>
+      <Button asChild variant="outline" size="sm">
+        <a download={'intendant-' + preview.blueprint.kind + '-review.txt'}
+          href={'data:text/plain;charset=utf-8,' + encodeURIComponent(report)}>Download review</a>
+      </Button>
+    </div>
+  </details>;
 }

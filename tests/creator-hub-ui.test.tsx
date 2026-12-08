@@ -191,3 +191,133 @@ it('shows factual mixed feed health and checks again only by explicit action', a
   expect(await screen.findByText('Some feeds did not refresh. Their saved posts were kept.')).toBeVisible();
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it('reviews outgoing cards across profiles and jumps to the exact post editor without another request', async () => {
+  const duplicated = { title: 'Shared release', description: '', url: 'https://www.youtube.com/watch?v=editorial01', buttonLabel: 'Watch' };
+  const unique = { ...duplicated, title: 'Unique release', url: 'https://www.youtube.com/watch?v=editorial02' };
+  const account = { mode: 'automatic', platform: 'YouTube', accent: '#5865F2', subtitle: '' };
+  const hub = { title: 'Review workspace', sections: [
+    { ...account, profileUrl: 'https://www.youtube.com/@reviewFirst', handle: '@reviewFirst', cards: [duplicated, unique] },
+    { ...account, profileUrl: 'https://www.youtube.com/@reviewSecond', handle: '@reviewSecond', cards: [duplicated] },
+    { ...account, profileUrl: 'https://www.youtube.com/@clean', handle: '@clean', cards: [] },
+  ] };
+  const fetcher = vi.fn(async () => Response.json({ hub, version: 1, refresh: null }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  const summary = await screen.findByText('Review outgoing posts · 2 to check');
+  const review = within(summary.closest('details')!);
+  fireEvent.click(summary);
+  expect(review.getAllByText('Repeated post link')).toHaveLength(2);
+  expect(review.getByRole('heading', { name: 'YouTube · @clean' })).toBeVisible();
+  fireEvent.click(review.getByRole('button', { name: 'Needs review' }));
+  expect(review.queryByRole('heading', { name: 'YouTube · @clean' })).not.toBeInTheDocument();
+  fireEvent.click(review.getAllByRole('button', { name: 'Edit post Shared release' })[0]);
+  const first = within(screen.getByRole('group', { name: 'Account 1 settings' }));
+  expect(first.getByText('Curate posts').closest('details')).toHaveAttribute('open');
+  const cardEditor = first.getByRole('group', { name: 'Shared release' });
+  expect(cardEditor).toHaveFocus();
+  fireEvent.change(within(cardEditor).getByLabelText('Post 1 title override'), { target: { value: 'Edited release' } });
+  expect(review.getByRole('link', { name: 'Edited release' })).toBeVisible();
+  expect(review.getByText('Edited · Repeated post link')).toBeVisible();
+  fireEvent.click(within(cardEditor).getByRole('checkbox', { name: 'Hide this post' }));
+  expect(review.getByText('No repeated links or fully hidden accounts to review.')).toBeVisible();
+  fireEvent.click(review.getByRole('button', { name: 'Needs review' }));
+  expect(review.getByText('1 post shown · 1 hidden · 1 no longer shown since save')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove account 3' }));
+  expect(review.getByRole('heading', { name: 'Removed since save' })).toBeVisible();
+  expect(review.getByText('YouTube · @clean')).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('previews, applies, and undoes a checked batch without touching the saved Hub or network', async () => {
+  const first = { title: 'Batch fixture one', description: '', url: 'https://www.youtube.com/watch?v=batchtest01', buttonLabel: 'Watch' };
+  const second = { ...first, title: 'Batch fixture two', url: 'https://www.youtube.com/watch?v=batchtest02' };
+  const hub = { title: 'Batch editorial test', sections: [{
+    mode: 'automatic', platform: 'YouTube', handle: '@batchtest', profileUrl: 'https://www.youtube.com/@batchtest',
+    accent: '#5865F2', subtitle: '', cards: [first, second],
+  }] };
+  const fetcher = vi.fn(async () => Response.json({ hub, version: 1 }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  fireEvent.click(await screen.findByText('Curate posts'));
+  const summary = screen.getByText('Edit multiple posts');
+  fireEvent.click(summary);
+  const workbench = within(summary.closest('details')!);
+  fireEvent.click(workbench.getByRole('checkbox', { name: first.title }));
+  fireEvent.click(workbench.getByRole('checkbox', { name: second.title }));
+  fireEvent.click(workbench.getByRole('button', { name: 'Hide selected' }));
+  expect(workbench.getByText('2 posts will change in the draft')).toBeVisible();
+  expect(workbench.getByText('No posts shown')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  fireEvent.click(workbench.getByRole('button', { name: 'Apply to draft' }));
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  expect(screen.getAllByRole('checkbox', { name: 'Hide this post' }).every(input => (input as HTMLInputElement).checked)).toBe(true);
+  fireEvent.click(workbench.getByRole('button', { name: 'Undo batch' }));
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('previews a replacement in the same slot and only saves on separate confirmation', async () => {
+  const card = { title: 'Old pinned upload', description: '', url: 'https://www.youtube.com/watch?v=oldprofile1', buttonLabel: 'Watch' };
+  const old = { mode: 'automatic', platform: 'YouTube', profileUrl: 'https://www.youtube.com/@old', handle: '@old',
+    accent: '#123456', layout: 'compact', subtitle: 'Old creator', titleOverride: 'Old title',
+    coverUrl: 'https://example.com/old-cover', cards: [card], pinnedCards: [card], cardOverrides: [{ url: card.url, title: 'Old custom title' }] };
+  const another = { ...old, profileUrl: 'https://www.youtube.com/@other', handle: '@other', cards: [] };
+  const incoming = { mode: 'links', platform: 'Instagram', handle: '@new', profileUrl: 'https://www.instagram.com/new/',
+    subtitle: '', accent: '#5865F2', cards: [] };
+  const original = { title: 'Replacement fixture', sections: [old, another] };
+  const fetcher = vi.fn(async (_path: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      expect(JSON.parse(String(init.body))).toEqual({ action: 'resolve', url: incoming.profileUrl });
+      return Response.json({ section: incoming });
+    }
+    if (init?.method === 'PUT') return Response.json({ hub: JSON.parse(String(init.body)).hub, version: 2 });
+    return Response.json({ hub: original, version: 1 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  const first = within(await screen.findByRole('group', { name: 'Account 1 settings' }));
+  fireEvent.click(first.getByText('Change source'));
+  const url = first.getByRole('textbox', { name: 'Replacement profile URL' });
+  fireEvent.change(url, { target: { value: 'https://youtube.com/@other/shorts' } });
+  expect(first.getByRole('button', { name: 'Preview replacement' })).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  fireEvent.change(url, { target: { value: 'https://instagram.com/new' } });
+  fireEvent.click(first.getByRole('button', { name: 'Preview replacement' }));
+  expect(await first.findByText('Profile link only. No automatic posts.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(first.getByRole('link', { name: old.profileUrl })).toBeVisible();
+  fireEvent.click(first.getByRole('button', { name: 'Use in draft' }));
+  expect(first.getByRole('link', { name: incoming.profileUrl })).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled());
+  const saved = JSON.parse(String(fetcher.mock.calls[2][1]?.body)).hub;
+  expect(saved.sections[0]).toEqual({ ...incoming, accent: old.accent, layout: old.layout });
+  expect(saved.sections[1].profileUrl).toBe(another.profileUrl);
+});
+
+it('rechecks a link-only profile and leaves the draft untouched if automatic posts are still unavailable', async () => {
+  const section = { mode: 'links', platform: 'Twitch', handle: '@creator',
+    profileUrl: 'https://www.twitch.tv/creator', accent: '#5865F2', subtitle: '', cards: [] };
+  const hub = { title: 'Reconnect fixture', sections: [section] };
+  let connected = false;
+  const fetcher = vi.fn(async (_path: string, init?: RequestInit) => init?.method === 'POST'
+    ? Response.json({ section: { ...section, mode: connected ? 'automatic' : 'links',
+      cards: connected ? [{ title: 'Recovered stream', description: '', url: 'https://www.twitch.tv/videos/123', buttonLabel: 'Watch' }] : [] } })
+    : Response.json({ hub, version: 1 }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  fireEvent.click(await screen.findByText('Change source'));
+  fireEvent.click(screen.getByRole('button', { name: 'Check for automatic posts' }));
+  expect(await screen.findByText('This profile is still available as a link only. Nothing changed.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  connected = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Check for automatic posts' }));
+  expect(await screen.findByText('Recovered stream')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Use in draft' }));
+  expect(screen.getByText('@creator · Automatic feed')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});

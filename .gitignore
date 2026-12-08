@@ -16,3 +16,4 @@ dist/
 # Editor & OS metadata
 .DS_Store
 *.tsbuildinfo
+.intendant-cache/

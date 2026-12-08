@@ -1,8 +1,9 @@
 /** @vitest-environment jsdom */
 import '@testing-library/jest-dom/vitest';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import NetworkConsoleView from '../src/components/NetworkConsoleView';
+import { NetworkRoleHistoryView } from '../src/components/NetworkRoleHistoryView';
 import type { GuildSummary } from '../shared/types';
 import type { NetworkWorkspace } from '../shared/network-console';
 
@@ -105,6 +106,81 @@ it('loads recent role checks only on demand, filters locally, and drops prior re
   expect(await ledger.findByRole('alert')).toHaveTextContent('current destination server owner');
   expect(ledger.queryByRole('list')).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+
+it('keeps filtered results and their original freshness through a pending or failed refresh', async () => {
+  const checkedAt = Date.now();
+  let answer: (response: Response) => void = () => {};
+  const refresh = new Promise<Response>(resolve => { answer = resolve; });
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ checkedAt, checks: [
+      { startedAt: checkedAt, status: 'uncertain' },
+      { startedAt: checkedAt - 1000, status: 'applied' },
+    ] }))
+    .mockReturnValueOnce(refresh)
+    .mockResolvedValueOnce(Response.json({ checkedAt: checkedAt + 60_000, checks: [
+      { startedAt: checkedAt + 1000, status: 'rejected' },
+    ] }));
+  vi.stubGlobal('fetch', fetcher);
+  Element.prototype.scrollIntoView ??= () => {};
+  const { container } = render(<NetworkRoleHistoryView guildId={source} fixture={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load recent checks' }));
+  expect(await screen.findByText('Check the member in Discord before trying again.')).toBeVisible();
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Filter role checks' }), { key: 'ArrowDown' });
+  fireEvent.keyDown(await screen.findByRole('option', { name: 'Unconfirmed' }), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh checks' }));
+  expect(screen.getByRole('button', { name: 'Refreshing checks' })).toBeDisabled();
+  expect(screen.getByText('Check the member in Discord before trying again.')).toBeVisible();
+  expect(screen.queryByText('The target role was added or already present.')).not.toBeInTheDocument();
+  await act(async () => answer(new Response(null, { status: 503 })));
+  expect(screen.getByRole('alert')).toHaveTextContent('Showing the last loaded checks');
+  expect(container.querySelector('time')).toHaveAttribute('datetime', new Date(checkedAt).toISOString());
+  expect(screen.getByText('Check the member in Discord before trying again.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Retry checks' }));
+  expect(await screen.findByText('No loaded checks match that outcome.')).toBeVisible();
+  expect(container.querySelector('time')).toHaveAttribute('datetime', new Date(checkedAt + 60_000).toISOString());
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('clears previously loaded checks when the session is no longer authorized', async () => {
+  const now = Date.now();
+  vi.stubGlobal('fetch', vi.fn()
+    .mockResolvedValueOnce(Response.json({ checkedAt: now, checks: [{ startedAt: now, status: 'applied' }] }))
+    .mockResolvedValueOnce(new Response(null, { status: 401 })));
+  render(<NetworkRoleHistoryView guildId={source} fixture={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load recent checks' }));
+  expect(await screen.findByText('The target role was added or already present.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh checks' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Sign in again');
+  expect(screen.queryByRole('list')).not.toBeInTheDocument();
+  expect(screen.queryByText('Last loaded', { exact: false })).not.toBeInTheDocument();
+});
+
+it('never keeps or restores another guild’s results after switching', async () => {
+  const now = Date.now();
+  let answer: (response: Response) => void = () => {};
+  const refresh = new Promise<Response>(resolve => { answer = resolve; });
+  const payload = () => Response.json({ checkedAt: now, checks: [{ startedAt: now, status: 'applied' }] });
+  const fetcher = vi.fn<(url: string, init?: RequestInit) => Promise<Response>>()
+    .mockResolvedValueOnce(payload())
+    .mockReturnValueOnce(refresh)
+    .mockResolvedValueOnce(Response.json({ checkedAt: now, checks: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  const { rerender } = render(<NetworkRoleHistoryView guildId={source} fixture={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load recent checks' }));
+  expect(await screen.findByText('The target role was added or already present.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh checks' }));
+  rerender(<NetworkRoleHistoryView guildId={owned} fixture={false} />);
+  expect(screen.queryByRole('list')).not.toBeInTheDocument();
+  expect(fetcher.mock.calls[1]?.[1]?.signal?.aborted).toBe(true);
+  await act(async () => answer(payload()));
+  expect(screen.queryByRole('list')).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Load recent checks' }));
+  expect(await screen.findByText('No recent checks were recorded for this server.')).toBeVisible();
+  expect(fetcher.mock.calls[2]?.[0]).toContain(owned);
 });
 
 it('checks the selected pair without sending a connection request and clears results on selection change', async () => {

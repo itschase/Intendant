@@ -1,5 +1,11 @@
 # Embed Studio: opening an older revision
 
+## Personal template collections
+
+In **Embed Studio > Templates**, choose **Template collections** to name a group and add templates from the current library. Use the collection filter together with the existing search, archive, and revision filters. Filtering leaves the open editor and unsaved changes intact, even if its template is outside the filtered list.
+
+Collections store only a name and references to saved templates in this browser, separately per signed-in account, server, and fixture mode. You can keep up to eight collections and fifty references per collection. Renaming or removing a collection does not edit, duplicate, publish, send, or delete any template. Only templates returned by the current server workspace can appear.
+
 An Embed Studio draft is separate from the saved draft and published revisions. In **Revisions**, **Load into editor** copies that revision’s message, format, and sample variables into the editor without saving or posting. Template metadata such as the edited name is not replaced.
 
 When the editor contains unsaved message edits that would be lost, choose **Keep editing** to leave them intact or **Replace with revision** to load the selected revision. The safer option receives keyboard focus first. After loading, a status message identifies the revision and confirms that nothing was saved or published.

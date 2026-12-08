@@ -71,7 +71,7 @@ it('shows exact destination changes and blocks a stale preview on server switch'
   preview(source);
   expect(await screen.findByRole('heading', { name: 'Review for First Server' })).toBeInTheDocument();
   expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('No saved Hub');
-  expect(screen.getByRole('table')).toHaveTextContent('Source Creator');
+  expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('Source Creator');
   expect(screen.getByText('Discord channel assignments, messages, roles, and permissions')).toBeInTheDocument();
   rerender(<BlueprintsView guildId="second" guildName="Second Server" isFixture />);
   expect(screen.queryByRole('table')).toBeNull();
@@ -90,7 +90,7 @@ it('imports automatic Creator Hub profiles as links with visible card overrides 
   render(<BlueprintsView guildId="dest" guildName="Destination" csrfToken="fixture-csrf" />);
   preview(blueprint);
   expect(await screen.findByText(/Automatic refresh stays off/)).toBeInTheDocument();
-  expect(screen.getByRole('table')).toHaveTextContent('2 posts');
+  expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('2 posts');
   expect(fetcher).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Apply to Destination' }));
   expect(await screen.findByText('Creator Hub draft saved.')).toBeInTheDocument();
@@ -128,7 +128,7 @@ it('reviews a Content Bundle for a named destination, saves once, and opens it i
   preview(portableBundle);
   expect(await screen.findByText('Save a new Content Bundle. Nothing is posted to Discord.')).toBeInTheDocument();
   expect(screen.getByRole('list', { name: 'Bundle links' })).toHaveTextContent('TikTok: Clip (primary)');
-  expect(screen.getByRole('table')).toHaveTextContent('1 bundle');
+  expect(screen.getByRole('table', { name: 'Destination changes' })).toHaveTextContent('1 bundle');
   fireEvent.click(screen.getByRole('button', { name: 'Apply to Creator Community' }));
   expect(await screen.findByText('New Content Bundle saved.')).toBeInTheDocument();
   preview(portableBundle);
@@ -185,4 +185,133 @@ it('exports a saved Content Bundle from the existing Blueprints source selector'
   expect(screen.getByRole('link', { name: 'Download JSON' })).toHaveAttribute('download', 'intendant-content-bundle-v1.json');
   expect(fetcher.mock.calls).toHaveLength(1);
   expect(fetcher.mock.calls[0][0]).toBe('/api/guilds/source/content-bundles');
+});
+function readReviewDownload() {
+  const download = screen.getByRole('link', { name: 'Download review' });
+  const href = download.getAttribute('href') ?? '';
+  expect(href.startsWith('data:text/plain;charset=utf-8,')).toBe(true);
+  return decodeURIComponent(href.slice(href.indexOf(',') + 1));
+}
+
+it('downloads only the reviewed changes, checklist and optional notes without saving or exposing raw links', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ bundles: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="196725871564118823" guildName="Destination" csrfToken="fixture-csrf" />);
+  preview(portableBundle);
+  expect(await screen.findByText('Save a new Content Bundle. Nothing is posted to Discord.')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Review checklist and details'));
+  const fieldTable = screen.getByRole('table', { name: 'Fields in the new copy' });
+  expect(fieldTable).toHaveTextContent('Primary link');
+  expect(fieldTable).toHaveTextContent('TikTok: Clip');
+  expect(fieldTable).toHaveTextContent('Description');
+  expect(fieldTable).toHaveTextContent('Not created');
+  expect(screen.getByRole('list', { name: 'Review checklist' })).toHaveTextContent(/choose a channel before sending/);
+  fireEvent.change(screen.getByLabelText('Notes for reviewers (optional)'), { target: {
+    value: 'Have Cam review at https://example.com/private-notes for <#196725871564118823>.',
+  } });
+  expect(screen.getByRole('link', { name: 'Download review' })).toHaveAttribute('download', 'intendant-content-bundle-review.txt');
+  const report = readReviewDownload();
+  expect(report).toContain('Destination: Destination');
+  expect(report).toContain('Previewed: ');
+  expect(report).toContain('This file is not permission to import');
+  expect(report).toContain('Source bundle version and send history');
+  expect(report).toContain('After import: TikTok: Clip');
+  expect(report).toContain('Have Cam review at [link omitted] for [ID omitted].');
+  expect(report).not.toMatch(/fixture-csrf|https:|196725871564118823|intendant-blueprint/);
+  expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher.mock.calls[0][1].method).toBeUndefined();
+  fireEvent.change(screen.getByLabelText('Or paste JSON'), { target: { value: '' } });
+  expect(screen.queryByRole('link', { name: 'Download review' })).toBeNull();
+});
+
+it('exports a blocked plan as unchanged with a recovery checklist', async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ canEdit: false, kits: [], placements: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="dest" guildName="Destination" />);
+  preview(brand);
+  expect(await screen.findByText('Only the server owner can create a Brand Kit.')).toBeInTheDocument();
+  fireEvent.click(screen.getByText('Review checklist and details'));
+  expect(screen.queryByRole('table', { name: 'Fields in the new copy' })).toBeNull();
+  const report = readReviewDownload();
+  expect(report).toContain('Status: Blocked');
+  expect(report).toContain('Only the server owner can create a Brand Kit.');
+  expect(report).toContain('After import: 0 kits');
+  expect(report).not.toContain('Assign the new kit');
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  expect(fetcher.mock.calls).toHaveLength(1);
+});
+
+function addBlueprintFiles(...files: Array<Pick<File, 'name' | 'size' | 'text'>>) {
+  fireEvent.change(screen.getByLabelText('Blueprint files'), { target: { files } });
+}
+
+const blueprintFile = (name: string, value: unknown) => ({
+  name, size: 20, text: vi.fn(async () => JSON.stringify(value)),
+});
+
+it('stages multiple files locally and only saves the blueprint that was individually reviewed', async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ bundles: [] }))
+    .mockResolvedValueOnce(Response.json({ bundles: [] }))
+    .mockResolvedValueOnce(Response.json({ bundle: { ...portableBundle.data, id: 'added', version: 1 } }))
+    .mockResolvedValueOnce(Response.json({ kits: [], canEdit: false }));
+  vi.stubGlobal('fetch', fetcher);
+  const { rerender } = render(<BlueprintsView guildId="dest" guildName="Destination" csrfToken="fixture" />);
+  fireEvent.change(screen.getByLabelText('Or paste JSON'), { target: { value: '{ "my draft": true }' } });
+  addBlueprintFiles(blueprintFile('style.json', brand), blueprintFile('release.json', portableBundle),
+    { name: 'broken.json', size: 11, text: vi.fn(async () => 'not-json') });
+  expect(await screen.findByRole('heading', { name: 'Staged files (3/8)' })).toBeInTheDocument();
+  expect(screen.getByText(/Choose an Intendant blueprint JSON file/)).toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Select release.json' }));
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+  const apply = await screen.findByRole('button', { name: 'Apply to Destination' });
+  expect(fetcher.mock.calls).toHaveLength(1);
+
+  fireEvent.click(apply);
+  expect(await screen.findByText('New Content Bundle saved.')).toBeInTheDocument();
+  expect(screen.getByText('Imported')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Select release.json' })).toBeNull();
+  expect(fetcher.mock.calls.filter(call => call[1].method === 'POST')).toHaveLength(1);
+  expect(fetcher.mock.calls[2][0]).toBe('/api/guilds/dest/content-bundles');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Use pasted JSON' }));
+  expect(screen.getByLabelText('Or paste JSON')).toHaveValue('{ "my draft": true }');
+  fireEvent.click(screen.getByRole('button', { name: 'Select style.json' }));
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+  expect(await screen.findByText('Blocked')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  expect(fetcher.mock.calls.filter(call => call[1].method === 'POST')).toHaveLength(1);
+  expect(fetcher.mock.calls.every(call => !String(call[0]).includes('publish'))).toBe(true);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Clear imported' }));
+  expect(screen.queryByText('Imported')).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Staged files (2/8)' })).toBeInTheDocument();
+  expect(screen.getByText('Blocked')).toBeInTheDocument();
+  expect(screen.getByText(/Choose an Intendant blueprint JSON file/)).toBeInTheDocument();
+
+  rerender(<BlueprintsView guildId="another" guildName="Another Server" csrfToken="fixture" />);
+  expect(screen.queryByRole('heading', { name: /Staged files/ })).toBeNull();
+  expect(screen.getByLabelText('Or paste JSON')).toHaveValue('');
+});
+
+it('limits staged entries and never reads an oversized or overflow file', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<BlueprintsView guildId="dest" guildName="Destination" />);
+  const oversized = { name: 'big.json', size: 30 * 1024, text: vi.fn(async () => '{}') };
+  const overflow = blueprintFile('overflow.json', brand);
+  addBlueprintFiles(oversized, ...Array.from({ length: 7 }, (_, i) => blueprintFile('extra-' + i + '.json', brand)), overflow);
+  expect(await screen.findByRole('heading', { name: 'Staged files (8/8)' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Blueprint files')).toBeDisabled();
+  expect(screen.getByText(/1 file was not staged/)).toBeInTheDocument();
+  expect(screen.getByText('Blueprint must be 24 KB or smaller.')).toBeInTheDocument();
+  expect(oversized.text).not.toHaveBeenCalled();
+  expect(overflow.text).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove big.json' }));
+  expect(screen.getByLabelText('Blueprint files')).toBeEnabled();
+  expect(fetcher).not.toHaveBeenCalled();
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -9,9 +9,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import {
   CAMPAIGN_CHECKS, CAMPAIGN_FORMATS, MAX_CAMPAIGN_BRIEFS, campaignBriefsKey, deleteArchivedCampaignBrief,
-  parseCampaignBrief, queueCampaignBundle, readCampaignBriefs, readCampaignBundle, writeCampaignBrief,
+  duplicateCampaignBrief, parseCampaignBrief, queueCampaignBundle, readCampaignBriefs, readCampaignBundle, writeCampaignBrief,
   type CampaignBrief, type CampaignCheck, type CampaignFormat,
 } from '@/lib/campaign-briefs';
+import { agendaSections, formatCampaignDate, groupCampaignAgenda, localCampaignDay, type AgendaSection } from '@/lib/campaign-agenda';
+import { buildCampaignCalendar, campaignDateExportables, moveCampaignMonth } from '@/lib/campaign-calendar';
 import { readCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { buildDashboardPath } from '@/lib/routing';
 import { CONTENT_BUNDLE_PLATFORM_LABELS, parseContentBundleDraft, type ContentBundleLink, type ContentBundlePlatform } from '../../shared/content-bundles';
@@ -22,6 +24,7 @@ type Props = {
   isFixture?: boolean;
   onDirtyChange?: (guildId: string, dirty: boolean) => void;
 };
+type BriefAction = { type: 'open'; brief: CampaignBrief | 'new' } | { type: 'duplicate'; source: CampaignBrief };
 const checks = Object.entries(CAMPAIGN_CHECKS) as [CampaignCheck, string][];
 const formats = Object.entries(CAMPAIGN_FORMATS) as [CampaignFormat, string][];
 const platforms = Object.entries(CONTENT_BUNDLE_PLATFORM_LABELS) as [ContentBundlePlatform, string][];
@@ -31,6 +34,7 @@ const plannedLinks: Record<CampaignFormat, [string, string]> = {
   event: ['Event details', 'Recap or recording'],
   custom: ['', ''],
 };
+const monthFormatter = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const emptyLink = (): ContentBundleLink => ({ id: crypto.randomUUID(), platform: 'other', label: '', url: '' });
 const newBrief = (): CampaignBrief => {
   const links = [emptyLink(), emptyLink()];
@@ -48,12 +52,19 @@ function BriefsWorkspace(scope: Props) {
   const [briefs, setBriefs] = useState(() => readCampaignBriefs(scope));
   const [edit, setEdit] = useState(newBrief);
   const [showArchived, setShowArchived] = useState(false);
+  const [filter, setFilter] = useState<AgendaSection | 'all'>('all');
+  const [today, setToday] = useState(() => localCampaignDay(new Date()));
+  const [showMonth, setShowMonth] = useState(false);
+  const [month, setMonth] = useState(() => today.slice(0, 7));
   const [saved, setSaved] = useState<CampaignBrief | null>(null);
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [preview, setPreview] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [switchTo, setSwitchTo] = useState<CampaignBrief | 'new' | null>(null);
+  const [switchTo, setSwitchTo] = useState<BriefAction | null>(null);
+  const moveControlPrefix = useId();
+  const pendingOrderFocus = useRef<string | null>(null);
+  const [orderAnnouncement, setOrderAnnouncement] = useState('');
   const [formBaseline, setFormBaseline] = useState(() => JSON.stringify(edit));
   const dirty = JSON.stringify(edit) !== formBaseline;
   const bundleUrl = buildDashboardPath({ guildId: scope.guildId, tab: 'content-bundles' });
@@ -90,19 +101,59 @@ function BriefsWorkspace(scope: Props) {
     return () => window.removeEventListener('storage', onStorage);
   }, [scopeKey, scope]);
 
+  useEffect(() => {
+    const refreshDay = () => setToday(localCampaignDay(new Date()));
+    window.addEventListener('focus', refreshDay);
+    document.addEventListener('visibilitychange', refreshDay);
+    return () => {
+      window.removeEventListener('focus', refreshDay);
+      document.removeEventListener('visibilitychange', refreshDay);
+    };
+  }, []);
+
   function open(brief: CampaignBrief | 'new') {
     const next = brief === 'new' ? newBrief() : brief;
     setEdit(next);
     setSaved(brief === 'new' ? null : brief);
     setFormBaseline(JSON.stringify(next));
+    setOrderAnnouncement('');
     setSwitchTo(null);
     setError('');
     setStatus('');
   }
 
+  function applyAction(action: BriefAction) {
+    if (action.type === 'open') { open(action.brief); return; }
+    setSwitchTo(null);
+    const latest = readCampaignBriefs(scope);
+    const source = latest?.find(brief => brief.id === action.source.id);
+    if (!latest || !source || source.revision !== action.source.revision) {
+      setError('Could not copy this brief. Reopen the saved brief and try again.');
+      setBriefs(latest);
+      return;
+    }
+    if (latest.length >= MAX_CAMPAIGN_BRIEFS) {
+      setError('This server already has 12 briefs. Delete an archived brief to make room.');
+      setBriefs(latest);
+      return;
+    }
+    const copy = duplicateCampaignBrief(source);
+    setEdit(copy);
+    setSaved(null);
+    setFormBaseline('');
+    setOrderAnnouncement('');
+    setShowArchived(false);
+    setError('');
+    setStatus('Copy created. Save it as a new brief when ready.');
+  }
+
+  function requestAction(action: BriefAction) {
+    if (dirty) setSwitchTo(action);
+    else applyAction(action);
+  }
+
   function requestOpen(brief: CampaignBrief | 'new') {
-    if (dirty) setSwitchTo(brief);
-    else open(brief);
+    requestAction({ type: 'open', brief });
   }
 
   function write(brief: CampaignBrief, confirmation: string) {
@@ -119,6 +170,7 @@ function BriefsWorkspace(scope: Props) {
     setBriefs(result.briefs);
     open(result.brief);
     setShowArchived(result.brief.archived);
+    setFilter('all');
     setStatus(confirmation);
   }
 
@@ -136,6 +188,28 @@ function BriefsWorkspace(scope: Props) {
     }
   }
 
+  useLayoutEffect(() => {
+    if (pendingOrderFocus.current) {
+      document.getElementById(pendingOrderFocus.current)?.focus();
+      pendingOrderFocus.current = null;
+    }
+  }, [edit.bundle.links]);
+
+  function moveContent(id: string, direction: -1 | 1) {
+    if (edit.archived) return;
+    const oldIndex = edit.bundle.links.findIndex(link => link.id === id);
+    const nextIndex = oldIndex + direction;
+    if (oldIndex < 0 || nextIndex < 0 || nextIndex >= edit.bundle.links.length) return;
+    const reordered = [...edit.bundle.links];
+    const [item] = reordered.splice(oldIndex, 1);
+    reordered.splice(nextIndex, 0, item);
+    const atLimit = direction < 0 ? nextIndex === 0 : nextIndex === reordered.length - 1;
+    const nextControl = (atLimit ? -direction : direction) < 0 ? 'up' : 'down';
+    pendingOrderFocus.current = moveControlPrefix + id + '-' + nextControl;
+    setOrderAnnouncement((item.label.trim() || 'Content') + ' moved to position ' + (nextIndex + 1) + ' of ' + reordered.length + '.');
+    setEdit({ ...edit, bundle: { ...edit.bundle, links: reordered } });
+  }
+
   function patchLink(id: string, next: Partial<ContentBundleLink>) {
     setEdit(current => ({ ...current, bundle: {
       ...current.bundle,
@@ -149,6 +223,25 @@ function BriefsWorkspace(scope: Props) {
       ...current.bundle, links: current.bundle.links.map((link, index) => ({ ...link, label: link.label || names[index] || '' })),
     } }));
   }
+
+  const agendaHeading = useId();
+  const sections = Object.keys(agendaSections) as AgendaSection[];
+  const agenda = groupCampaignAgenda(briefs ?? [], today);
+  const archived = briefs?.filter(brief => brief.archived) ?? [];
+  const monthEntries = showMonth && !showArchived ? campaignDateExportables(briefs ?? []).filter(brief => brief.launchDate.startsWith(month + '-')) : [];
+  const entriesByDay = new Map<string, CampaignBrief[]>();
+  for (const brief of monthEntries) entriesByDay.set(brief.launchDate, [...(entriesByDay.get(brief.launchDate) ?? []), brief]);
+  const monthLabel = monthFormatter.format(new Date(month + '-01T00:00:00Z'));
+  const visibleSections = sections.filter(key => (filter === 'all' || filter === key) && agenda[key].length);
+  const renderBrief = (brief: CampaignBrief) => <li key={brief.id}>
+    <Button type="button" variant={brief.id === edit.id ? 'secondary' : 'ghost'} aria-pressed={brief.id === edit.id}
+      className="h-auto min-h-10 w-full flex-col items-start gap-1 whitespace-normal text-left" onClick={() => requestOpen(brief)}>
+      <span className="break-all">{brief.bundle.title}</span>
+      <span className="text-xs text-muted-foreground">{CAMPAIGN_FORMATS[brief.format]}
+        {brief.launchDate && <> · <time dateTime={brief.launchDate}>{formatCampaignDate(brief.launchDate)}</time></>}
+      </span>
+    </Button>
+  </li>;
 
   return <section className="space-y-5" aria-labelledby="campaign-briefs-title">
     <header className="flex flex-wrap items-start justify-between gap-3">
@@ -172,15 +265,52 @@ function BriefsWorkspace(scope: Props) {
             <Button size="sm" variant={showArchived ? 'secondary' : 'ghost'} aria-pressed={showArchived} onClick={() => setShowArchived(true)}>Archived</Button>
           </div>
         </CardHeader>
-        <CardContent className="space-y-2">
-          {briefs.filter(brief => brief.archived === showArchived).map(brief => <Button key={brief.id} type="button"
-            variant={brief.id === edit.id ? 'secondary' : 'ghost'} aria-pressed={brief.id === edit.id}
-            className="h-auto min-h-10 w-full flex-col items-start gap-1 overflow-hidden whitespace-normal text-left"
-            onClick={() => requestOpen(brief)}>
-            <span className="break-all">{brief.bundle.title}</span>
-            <span className="text-xs text-muted-foreground">{CAMPAIGN_FORMATS[brief.format]}{brief.launchDate ? ' · ' + brief.launchDate : ''}</span>
-          </Button>)}
-          {!briefs.some(brief => brief.archived === showArchived) && <p className="text-sm text-muted-foreground">{showArchived ? 'No archived briefs.' : 'No active briefs.'}</p>}
+        <CardContent className="space-y-3">
+          {!showArchived && <div role="group" aria-label="Brief view" className="flex flex-wrap gap-1">
+            <Button type="button" size="sm" variant={showMonth ? 'ghost' : 'secondary'} aria-pressed={!showMonth}
+              onClick={() => setShowMonth(false)}>Agenda</Button>
+            <Button type="button" size="sm" variant={showMonth ? 'secondary' : 'ghost'} aria-pressed={showMonth}
+              onClick={() => setShowMonth(true)}>Month</Button>
+          </div>}
+          {!showArchived && !showMonth && <div role="group" aria-label="Target date filter" className="flex flex-wrap gap-1">
+            <Button type="button" size="sm" variant={filter === 'all' ? 'secondary' : 'ghost'} aria-pressed={filter === 'all'}
+              onClick={() => setFilter('all')}>All dates</Button>
+            {sections.map(key => <Button key={key} type="button" size="sm" variant={filter === key ? 'secondary' : 'ghost'}
+              aria-pressed={filter === key} onClick={() => setFilter(key)}>{agendaSections[key]}</Button>)}
+          </div>}
+          {showArchived ? (
+            archived.length ? <ul className="space-y-1">{archived.map(renderBrief)}</ul> : <p className="text-sm text-muted-foreground">No archived briefs.</p>
+          ) : showMonth ? (
+            <section aria-labelledby={agendaHeading + '-month'} className="space-y-3">
+              <h2 id={agendaHeading + '-month'} className="text-sm font-medium" aria-live="polite">{monthLabel}</h2>
+              <div role="group" aria-label="Browse months" className="flex flex-wrap gap-1">
+                <Button type="button" size="sm" variant="outline" aria-label="Previous month"
+                  disabled={month <= '2000-01'} onClick={() => setMonth(moveCampaignMonth(month, -1))}>Previous</Button>
+                <Button type="button" size="sm" variant="outline"
+                  disabled={month === today.slice(0, 7)} onClick={() => setMonth(today.slice(0, 7))}>This month</Button>
+                <Button type="button" size="sm" variant="outline" aria-label="Next month"
+                  disabled={month >= '2099-12'} onClick={() => setMonth(moveCampaignMonth(month, 1))}>Next</Button>
+              </div>
+              {entriesByDay.size > 0 ? [...entriesByDay.entries()].map(([day, entries]) =>
+                <div key={day} className="space-y-1 border-t pt-2">
+                  <h3 className="px-2 text-xs font-medium text-muted-foreground"><time dateTime={day}>{formatCampaignDate(day)}</time></h3>
+                  <ul className="space-y-1">{entries.map(renderBrief)}</ul>
+                </div>) : <p className="text-sm text-muted-foreground">No active briefs have a target date this month.</p>}
+              {monthEntries.length > 0 && <Button type="button" variant="outline" size="sm" asChild>
+                <a download={'intendant-campaigns-' + month + '.ics'}
+                  href={'data:text/calendar;charset=utf-8,' + encodeURIComponent(buildCampaignCalendar(monthEntries, new Date()))}>
+                  Download month (.ics)
+                </a>
+              </Button>}
+            </section>
+          ) : (
+            visibleSections.length ? visibleSections.map(key => <section key={key} aria-labelledby={agendaHeading + key} className="space-y-1">
+              <h2 id={agendaHeading + key} className="flex justify-between gap-2 px-2 text-xs font-medium text-muted-foreground">
+                {agendaSections[key]} <span className="tabular-nums">{agenda[key].length}</span>
+              </h2>
+              <ul className="space-y-1">{agenda[key].map(renderBrief)}</ul>
+            </section>) : <p role="status" className="text-sm text-muted-foreground">{filter === 'all' ? 'No active briefs.' : 'No briefs in this date group.'}</p>
+          )}
           {briefs.length >= MAX_CAMPAIGN_BRIEFS && <p className="text-xs text-muted-foreground">12 briefs saved. Delete an archived brief to make room.</p>}
         </CardContent>
       </Card>
@@ -205,6 +335,8 @@ function BriefsWorkspace(scope: Props) {
               <div className="space-y-1.5"><Label htmlFor="campaign-description">Message copy</Label>
                 <Textarea id="campaign-description" value={edit.bundle.description} maxLength={700}
                   onChange={event => setEdit({ ...edit, bundle: { ...edit.bundle, description: event.target.value } })} /></div>
+              <p className="text-xs text-muted-foreground text-pretty">Arrange links with Move up or Move down. Moving a link doesn’t change which one is primary.</p>
+              <span aria-live="polite" aria-atomic="true" className="sr-only">{orderAnnouncement}</span>
               {edit.bundle.links.map((link, index) => <fieldset key={link.id} className="min-w-0 space-y-2 rounded-lg border p-3">
                 <legend className="px-1 text-sm font-medium">Content {index + 1}{edit.bundle.primaryId === link.id ? ' (primary)' : ''}</legend>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -219,6 +351,10 @@ function BriefsWorkspace(scope: Props) {
                 <div className="space-y-1.5"><Label htmlFor={link.id + '-url'}>Content URL</Label>
                   <Input id={link.id + '-url'} type="url" maxLength={500} placeholder="https://" value={link.url} onChange={event => patchLink(link.id, { url: event.target.value })} /></div>
                 <div className="flex flex-wrap gap-2">
+                  <Button id={moveControlPrefix + link.id + '-up'} aria-label={'Move up: content ' + (index + 1)} type="button" size="sm" variant="outline"
+                    disabled={edit.archived || index === 0} onClick={() => moveContent(link.id, -1)}>Move up</Button>
+                  <Button id={moveControlPrefix + link.id + '-down'} aria-label={'Move down: content ' + (index + 1)} type="button" size="sm" variant="outline"
+                    disabled={edit.archived || index === edit.bundle.links.length - 1} onClick={() => moveContent(link.id, 1)}>Move down</Button>
                   {edit.bundle.primaryId !== link.id && <Button type="button" size="sm" variant="outline"
                     onClick={() => setEdit({ ...edit, bundle: { ...edit.bundle, primaryId: link.id } })}>Make primary</Button>}
                   {edit.bundle.links.length > 2 && <Button type="button" size="sm" variant="ghost" onClick={() => {
@@ -245,6 +381,8 @@ function BriefsWorkspace(scope: Props) {
               <Button type="button" variant="outline" disabled={!parsed} onClick={() => setPreview(true)}>Review draft</Button>
               {saved && !dirty && <Button type="button" variant="ghost" onClick={() => write({ ...saved, archived: !saved.archived },
                 saved.archived ? 'Brief restored.' : 'Brief archived. Saved bundles and sent messages are unchanged.')}>{saved.archived ? 'Restore brief' : 'Archive brief'}</Button>}
+              {saved && <Button type="button" variant="outline" disabled={briefs.length >= MAX_CAMPAIGN_BRIEFS}
+                onClick={() => requestAction({ type: 'duplicate', source: saved })}>Duplicate brief</Button>}
               {saved?.archived && <Button type="button" variant="ghost" onClick={() => setRemoving(true)}>Delete archived brief</Button>}
             </div>
           </form>
@@ -260,8 +398,7 @@ function BriefsWorkspace(scope: Props) {
           <p className="break-words font-semibold">{parsed.bundle.title}</p>
           {parsed.bundle.description && <p className="whitespace-pre-wrap break-words text-sm">{parsed.bundle.description}</p>}
           <ol className="space-y-1 text-sm">
-            {[...parsed.bundle.links].sort((a, b) => Number(b.id === parsed.bundle.primaryId) - Number(a.id === parsed.bundle.primaryId))
-              .map(link => <li key={link.id} className="break-words">{link.url ? <a href={link.url} target="_blank" rel="noreferrer" className="underline">{link.label || 'Unlabeled link'}</a> : (link.label || 'Unfilled content slot')}
+            {parsed.bundle.links.map(link => <li key={link.id} className="break-words">{link.url ? <a href={link.url} target="_blank" rel="noreferrer" className="underline">{link.label || 'Unlabeled link'}</a> : (link.label || 'Unfilled content slot')}
                 {' · ' + CONTENT_BUNDLE_PLATFORM_LABELS[link.platform] + (link.id === parsed.bundle.primaryId ? ' (primary)' : '')}</li>)}
           </ol>
           {!canStage && <p className="text-sm text-muted-foreground">Add a label and URL to each slot. Content Bundles needs two to six distinct links.</p>}
@@ -296,7 +433,7 @@ function BriefsWorkspace(scope: Props) {
         <DialogHeader><DialogTitle>Discard unsaved brief edits?</DialogTitle><DialogDescription>Your last saved brief stays unchanged.</DialogDescription></DialogHeader>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => setSwitchTo(null)}>Keep editing</Button>
-          <Button type="button" variant="destructive" onClick={() => { if (switchTo) open(switchTo); }}>Discard edits</Button>
+          <Button type="button" variant="destructive" onClick={() => { if (switchTo) applyAction(switchTo); }}>Discard edits</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

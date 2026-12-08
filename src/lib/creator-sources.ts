@@ -1,5 +1,5 @@
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
-import type { CreatorHub } from '../../shared/creator-hub';
+import { MAX_CREATOR_SECTIONS, type CreatorHub } from '../../shared/creator-hub';
 import type { SocialProviderId, SocialWorkspaceResponse } from '../../shared/types';
 
 type Surface = 'creator-hub' | 'social';
@@ -27,6 +27,8 @@ export function saveCreatorSourceDraft(guildId: string, surface: Surface, rawUrl
   const url = verifiedDraftUrl(surface, rawUrl);
   if (!isGuildId(guildId) || !url) return false;
   try {
+    const previous = readCreatorSourceDraft(guildId, surface);
+    if (previous) return previous.url === url;
     window.sessionStorage.setItem(makeKey(guildId, surface), JSON.stringify({ url, expiresAt: Date.now() + sourceDraftTtlMs }));
     return true;
   } catch { return false; }
@@ -63,7 +65,9 @@ export interface CreatorSourceEntry {
   address: string;
   profileUrl: string | null;
   hubMode: 'feed' | 'profile link' | 'curated' | null;
-  alerts: Array<{ id: string; name: string; enabled: boolean; channelName: string }>;
+  hubCount: number;
+  alerts: Array<{ id: string; name: string; enabled: boolean; channelName: string; channelId: string;
+    threadId: string | null; events: Array<{ id: string; label: string }> }>;
 }
 
 /** One row per exact canonical profile. Unproven provider aliases and manual titles never merge. */
@@ -72,13 +76,15 @@ export function collectCreatorSources(hub: CreatorHub | null, social: SocialWork
   hub?.sections.forEach((section, index) => {
     const profile = parseCreatorFeedSource(section.profileUrl);
     const key = profile?.url ?? 'hub:' + index;
-    if (entries.has(key)) return;
+    const existing = entries.get(key);
+    if (existing) { existing.hubCount++; return; }
     entries.set(key, { key, platform: profile?.platform ?? section.platform, name: section.titleOverride || section.displayName || section.handle,
       address: profile?.url ?? section.profileUrl, profileUrl: profile?.url ?? null,
-      hubMode: section.mode === 'automatic' ? 'feed' : section.mode === 'links' ? 'profile link' : 'curated', alerts: [] });
+      hubMode: section.mode === 'automatic' ? 'feed' : section.mode === 'links' ? 'profile link' : 'curated', hubCount: 1, alerts: [] });
   });
 
   social?.rules.forEach(rule => {
+    if (rule.guildId !== social.guild.id) return;
     const source = rule.source;
     const profile = parseCreatorFeedSource(source.canonicalUrl);
     const knownProfile = profile && alertProviderForProfile(profile.url) === rule.provider ? profile : null;
@@ -86,10 +92,56 @@ export function collectCreatorSources(hub: CreatorHub | null, social: SocialWork
     const row = entries.get(key) ?? {
       key, platform: platformLabels[rule.provider], name: source.displayName || source.handle || rule.name,
       address: knownProfile?.url ?? source.canonicalUrl ?? source.handle, profileUrl: knownProfile?.url ?? null,
-      hubMode: null, alerts: [],
+      hubMode: null, hubCount: 0, alerts: [],
     };
-    row.alerts.push({ id: rule.id, name: rule.name, enabled: rule.enabled, channelName: rule.channelName });
+    const eventLabels = new Map(social.capabilities.find(cap => cap.provider === rule.provider)?.eventTypes.map(event => [event.id, event.label]));
+    row.alerts.push({ id: rule.id, name: rule.name, enabled: rule.enabled, channelName: rule.channelName,
+      channelId: rule.channelId, threadId: rule.threadId,
+      events: [...new Set(rule.eventTypes)].map(id => ({ id, label: eventLabels.get(id) ?? id })) });
     entries.set(key, row);
   });
   return [...entries.values()].sort((a, b) => a.platform.localeCompare(b.platform) || a.name.localeCompare(b.name));
+}
+
+export type CreatorSourceFilter = 'all' | 'ready-alert' | 'ready-hub' | 'review' | 'configured';
+
+export function reviewCreatorSource(entry: CreatorSourceEntry, hub: CreatorHub | null, social: SocialWorkspaceResponse | null) {
+  const provider = entry.profileUrl ? alertProviderForProfile(entry.profileUrl) : null;
+  const capability = provider ? social?.capabilities.find(cap => cap.provider === provider) : undefined;
+  const validChannel = social?.channelsStatus === 'available' &&
+    social.availableChannels.some(channel => !channel.isThread && channel.botCanSend && channel.botCanEmbed);
+  const dueAlert = entry.hubMode && !entry.alerts.length && entry.profileUrl;
+  const dueHub = !entry.hubMode && entry.alerts.length > 0 && entry.profileUrl;
+  const readyAlert = !!(dueAlert && capability?.ready && validChannel);
+  const readyHub = !!(dueHub && hub && hub.sections.length < MAX_CREATOR_SECTIONS);
+  const overlap = new Map<string, string[]>();
+  const enabled = entry.alerts.filter(alert => alert.enabled && alert.channelId);
+  // Same source, exact destination, same event, and both enabled; never guess across providers.
+  const groups = new Map<string, { label: string; ids: string[] }>();
+  for (const alert of enabled) for (const event of alert.events) {
+    const key = JSON.stringify([alert.channelId, alert.threadId, event.id]);
+    const group = groups.get(key) ?? { label: event.label, ids: [] };
+    group.ids.push(alert.id);
+    groups.set(key, group);
+  }
+  for (const { ids, label } of groups.values()) {
+    if (ids.length < 2) continue;
+    for (const id of ids) {
+      const events = overlap.get(id) ?? [];
+      events.push(label);
+      overlap.set(id, events);
+    }
+  }
+  const note = dueAlert && social && !readyAlert
+    ? !provider ? 'This profile does not have a supported Social Alerts provider.'
+      : !capability?.ready ? 'Alert provider setup is not ready.'
+        : 'No eligible alert channel was verified.'
+    : dueHub && hub && !readyHub ? 'Creator Hub has no open account slots.'
+      : null;
+  const filters = new Set<CreatorSourceFilter>(['all']);
+  if (readyAlert) filters.add('ready-alert');
+  if (readyHub) filters.add('ready-hub');
+  if (entry.hubCount && entry.alerts.length) filters.add('configured');
+  if (overlap.size || entry.hubCount > 1) filters.add('review');
+  return { readyAlert, readyHub, note, overlap, filters };
 }

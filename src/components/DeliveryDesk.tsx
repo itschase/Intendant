@@ -1,10 +1,12 @@
-import { STUDIO_RECORD_ID } from '../../shared/studio-receipts';
 import { useEffect, useRef, useState } from 'react';
 import { announcementDeliveryLabel, type AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
-import type { DeliveryDiagnosticPublication, DeliveryDiagnosticsResponse } from '../../shared/delivery-diagnostics';
+import type { DeliveryDiagnosticsResponse } from '../../shared/delivery-diagnostics';
 import { Button } from '@/components/ui/button';
 import { buildDashboardPath } from '@/lib/routing';
 import { StatusBadge } from './StatusBadge';
+import { StudioDeliveryTriage } from './StudioDeliveryTriage';
+import { StudioDeliveryChanges } from './StudioDeliveryChanges';
+import { buildDeliveryCheckSnapshot, DELIVERY_CHECK_TIMEOUT_MS, type DeliveryCheckSnapshot } from '@/lib/delivery-check-snapshot';
 
 function announcementNext(status: AnnouncementDeliveryStatus) {
   if (status.dispatchBlockReason === 'outside_managed_guild') return 'Allow this server in the event receiver before testing delivery.';
@@ -14,71 +16,87 @@ function announcementNext(status: AnnouncementDeliveryStatus) {
   return 'Configuration alone does not verify delivery. Review a receipt for the event in Announcements.';
 }
 
-type PublicationOutcome = { label: string; tone: 'success' | 'unknown' | 'warning' | 'danger'; next?: string };
-function publicationOutcome(record: DeliveryDiagnosticPublication): PublicationOutcome {
-  switch (record.status) {
-    case 'sent': case 'edited':
-      return receiptDestination(record) ? { label: record.isTest ? 'Test receipt' : 'Discord receipt', tone: 'success' }
-        : { label: 'Receipt unavailable', tone: 'unknown', next: 'Check Sent in Studio before trying another send.' };
-    case 'pending': case 'ambiguous': return { label: 'Delivery unconfirmed', tone: 'unknown', next: 'Check the destination and reconcile in Studio before trying another send.' };
-    case 'blocked_permissions': return { label: 'Permission blocked', tone: 'danger', next: 'Verify the bot can send to the destination.' };
-    case 'rate_limited': return { label: 'Rate limited', tone: 'warning', next: 'Check Studio for the recorded outcome before trying again.' };
-    case 'failed': return { label: 'Failed', tone: 'danger', next: 'Review the recorded failure in Studio.' };
-    case 'deleted': return { label: 'Deleted', tone: 'unknown' };
-    default: return { label: 'Unverified', tone: 'unknown' };
-  }
-}
-
-const id = (value: string | null) => typeof value === 'string' && /^\d{17,20}$/.test(value);
-function receiptDestination(record: DeliveryDiagnosticPublication) {
-  const destination = record.threadId ?? record.channelId;
-  return id(destination) && id(record.discordMessageId) ? destination : null;
-}
-
 const providerLabels: Record<DeliveryDiagnosticsResponse['providers'][number]['state'], string> = {
   'setup-required': 'Setup needed',
   'connection-unverified': 'Connection not verified',
   'manual-poll-available': 'Can check manually',
 };
 
-export function DeliveryDesk({ guildId, fixture }: { guildId: string; fixture: boolean }) {
+type DeliveryDeskProps = { guildId: string; accountId?: string; fixture: boolean };
+
+export function DeliveryDesk(props: DeliveryDeskProps) {
+  return <GuildDeliveryDesk key={props.accountId + ':' + props.guildId + ':' + props.fixture} {...props} />;
+}
+
+function GuildDeliveryDesk({ guildId, accountId, fixture }: DeliveryDeskProps) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const active = useRef<AbortController | null>(null);
-  const [data, setData] = useState<DeliveryDiagnosticsResponse>();
+  const active = useRef<{ controller: AbortController; timer: number } | null>(null);
+  const [check, setCheck] = useState<DeliveryCheckSnapshot>();
   const [loading, setLoading] = useState(false);
   const [notice, setNotice] = useState('');
   useEffect(() => {
     if (window.location.hash === '#announcement-delivery') heading.current?.focus();
-    return () => { active.current?.abort(); };
+    return () => {
+      const request = active.current;
+      active.current = null;
+      if (request) {
+        window.clearTimeout(request.timer);
+        request.controller.abort();
+      }
+    };
   }, []);
-  const snapshot = data?.guildId === guildId ? data : undefined;
+  const snapshot = check?.data.guildId === guildId ? check.data : undefined;
 
   async function load() {
     if (active.current || fixture) return;
     const controller = new AbortController();
-    active.current = controller;
+    const timer = window.setTimeout(() => {
+      if (active.current?.controller !== controller) return;
+      active.current = null;
+      controller.abort();
+      setLoading(false);
+      setNotice(snapshot ? 'Refresh timed out. Showing the previous check.' : 'Delivery check timed out. Try again.');
+    }, DELIVERY_CHECK_TIMEOUT_MS);
+    active.current = { controller, timer };
     setLoading(true);
-    setData(undefined);
     setNotice('');
+    const unavailable = snapshot ? 'Could not refresh. Showing the previous check.'
+      : 'Delivery information could not be loaded. Status remains unverified.';
     try {
       const response = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/delivery-diagnostics', {
         method: 'GET', credentials: 'same-origin', signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      if (response.status === 401 || response.status === 403) {
-        setNotice('Server access could not be verified. Sign in or check your Discord permissions.');
+      if (response.status === 429 || response.status >= 500) {
+        setNotice(unavailable);
         return;
       }
-      if (!response.ok) throw new Error();
-      const result = await response.json() as DeliveryDiagnosticsResponse;
-      if (result.guildId !== guildId || !Array.isArray(result.providers) || !Array.isArray(result.studio?.publications)
-        || typeof result.studio.scheduleConfigured !== 'boolean') throw new Error();
-      if (!controller.signal.aborted) setData(result);
+      if (!response.ok) {
+        setCheck(undefined);
+        setNotice(response.status === 401 || response.status === 403
+          ? 'Server access could not be verified. Sign in or check your Discord permissions.'
+          : 'Delivery information could not be loaded. Status remains unverified.');
+        return;
+      }
+      const result = await response.json().catch(() => null) as DeliveryDiagnosticsResponse | null;
+      if (controller.signal.aborted) return;
+      if (result?.guildId !== guildId || !Array.isArray(result.providers) || !Array.isArray(result.studio?.publications)
+        || typeof result.studio.scheduleConfigured !== 'boolean'
+        || result.providers.some(provider => !provider || typeof provider.label !== 'string')
+        || result.studio.publications.some(record => !record || typeof record.id !== 'string')) {
+        setCheck(undefined);
+        setNotice('Delivery information could not be loaded. Status remains unverified.');
+        return;
+      }
+      setCheck(buildDeliveryCheckSnapshot(result, check));
     } catch {
-      if (!controller.signal.aborted) setNotice('Delivery information could not be loaded. Status remains unverified.');
+      if (!controller.signal.aborted) setNotice(unavailable);
     } finally {
-      if (active.current === controller) active.current = null;
-      if (!controller.signal.aborted) setLoading(false);
+      window.clearTimeout(timer);
+      if (active.current?.controller === controller) {
+        active.current = null;
+        setLoading(false);
+      }
     }
   }
 
@@ -88,6 +106,9 @@ export function DeliveryDesk({ guildId, fixture }: { guildId: string; fixture: b
     <div className="flex flex-wrap items-start justify-between gap-2">
       <div>
         <h2 id="delivery-desk-title" ref={heading} tabIndex={-1} className="font-semibold">Delivery checklist</h2>
+        {snapshot && check && <p className="text-xs text-muted-foreground">
+          {loading ? 'Refreshing · ' : ''}Last checked <time dateTime={check.checkedAt} className="tabular-nums">{new Date(check.checkedAt).toLocaleString()}</time>
+        </p>}
         {!snapshot && <p className="text-sm text-muted-foreground">{fixture ? 'Preview only. No live delivery checks.' : 'Load setup status and recent Studio receipts. Nothing will be sent.'}</p>}
       </div>
       {!fixture && <Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => void load()}>{loading ? 'Loading delivery checks.' : snapshot ? 'Refresh checklist' : 'Load delivery checklist'}</Button>}
@@ -121,23 +142,9 @@ export function DeliveryDesk({ guildId, fixture }: { guildId: string; fixture: b
         <p className="text-xs text-muted-foreground">{snapshot.studio.scheduleConfigured
           ? 'Scheduled delivery is configured. A run still needs a receipt.'
           : 'Scheduled delivery is inactive. Saved schedules do not send.'} <a className="underline underline-offset-4" href={to('embeds', 'scheduled')}>Open Scheduled</a></p>
-        {snapshot.studio.publications.length ? <ul className="space-y-2" aria-label="Recent Studio outcomes">
-          {snapshot.studio.publications.map((record, index) => {
-            const outcome = publicationOutcome(record), destination = receiptDestination(record);
-            return <li key={index} className="space-y-1">
-              <div className="flex flex-wrap items-center gap-1"><span className="break-all text-xs">{record.channelName ? '#' + record.channelName : 'Discord destination'}</span>
-                <StatusBadge label={outcome.label} tone={outcome.tone} /></div>
-              {Number.isFinite(Date.parse(record.createdAt)) && <time dateTime={record.createdAt} className="block text-xs text-muted-foreground">{new Date(record.createdAt).toLocaleString()}</time>}
-              {outcome.next && <p className="text-xs text-muted-foreground">{outcome.next}</p>}
-              {destination && (record.status === 'sent' || record.status === 'edited') && <a className="text-xs underline underline-offset-4" target="_blank" rel="noreferrer"
-                href={'https://discord.com/channels/' + guildId + '/' + destination + '/' + record.discordMessageId}>Open Discord receipt</a>}
-              {STUDIO_RECORD_ID.test(record.id) && <a className="block text-xs underline underline-offset-4"
-                href={to('embeds', 'sent') + '#studio-record=' + record.id}>Find this record in Studio</a>}
-            </li>;
-          })}
-        </ul> : <p className="text-xs text-muted-foreground">No Studio attempts in the recent activity checked.</p>}
-        <a className="text-xs underline underline-offset-4" href={to('embeds', 'sent')}>Open Studio Sent</a>
       </section>
     </div>}
+    {snapshot && check?.changes && <StudioDeliveryChanges changes={check.changes} sentPath={to('embeds', 'sent')} />}
+    {snapshot && <StudioDeliveryTriage guildId={guildId} accountId={accountId} records={snapshot.studio.publications} sentPath={to('embeds', 'sent')} />}
   </section>;
 }

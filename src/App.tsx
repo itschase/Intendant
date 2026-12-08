@@ -34,6 +34,7 @@ import { AuditDetailDialog } from '@/components/AuditDetailDialog';
 import { DiscordAccountAvatar, DiscordAccountProfile } from '@/components/DiscordAccount';
 import { ServerHome } from '@/components/ServerHome';
 import { DashboardRouteBoundary } from '@/components/DashboardRouteBoundary';
+import { loadDashboardModule } from '@/lib/dashboard-module';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import {
   AccessDeniedState,
@@ -109,6 +110,7 @@ const SECTION_LABELS: Record<NavTab, string> = {
   'creator-teams': 'Creator Teams',
   'creator-sources': 'Creator Sources',
   'campaign-briefs': 'Campaign Briefs',
+  'operator-review': 'Review Queue',
   'fan-subscriptions': 'Fan Subscriptions',
   activity: 'Activity',
   notifications: 'Notifications',
@@ -127,7 +129,7 @@ function lazyDashboardRoute<Props extends object>(
   label: string,
   load: () => Promise<(props: Props) => ReactNode>,
 ) {
-  const Route = lazy(async () => ({ default: await load() }));
+  const Route = lazy(async () => ({ default: await loadDashboardModule(load) }));
   return function DashboardRoute(props: Props) {
     return <DashboardRouteBoundary label={label}><Route {...props} /></DashboardRouteBoundary>;
   };
@@ -160,6 +162,7 @@ const CreatorHubView = lazyDashboardRoute('Creator Hub', async () => (await impo
 const NetworkConsoleView = lazyDashboardRoute('Networks', async () => (await import('@/components/NetworkConsoleView')).default);
 const RolePanelsView = lazyDashboardRoute('Role Panels', async () => (await import('@/components/RolePanelsView')).RolePanelsView);
 const ContentBundlesView = lazyDashboardRoute('Content Bundles', async () => (await import('@/components/ContentBundlesView')).ContentBundlesView);
+const OperatorReviewView = lazyDashboardRoute('Review Queue', async () => (await import('@/components/OperatorReviewView')).OperatorReviewView);
 const CampaignBriefsView = lazyDashboardRoute('Campaign Briefs', async () => (await import('@/components/CampaignBriefsView')).CampaignBriefsView);
 const CreatorSourcesView = lazyDashboardRoute('Creator Sources', async () => (await import('@/components/CreatorSourcesView')).CreatorSourcesView);
 const FanSubscriptionsView = lazyDashboardRoute('Fan Subscriptions', async () => (await import('@/components/RolePanelsView')).FanSubscriptionsView);
@@ -168,10 +171,10 @@ const MemberPerksView = lazyDashboardRoute('Member Perks', async () => (await im
 const MultiServerPublishView = lazyDashboardRoute('Multi-Server Publishing', async () => (await import('@/components/MultiServerPublishView')).MultiServerPublishView);
 const BlueprintsView = lazyDashboardRoute('Blueprints', async () => (await import('@/components/BlueprintsView')).BlueprintsView);
 const BrandKitsView = lazyDashboardRoute('Brand Kits', async () => (await import('@/components/BrandKitsView')).BrandKitsView);
-const IssuesView = lazy(() => import('@/components/IssuesView'));
-const EmbedStudioView = lazy(() => import('@/components/EmbedStudioView').then(module => ({ default: module.EmbedStudioView })));
-const SocialAlertsView = lazy(() => import('@/components/SocialAlertsView').then(module => ({ default: module.SocialAlertsView })));
-const AnnouncementsView = lazy(() => import('@/components/AnnouncementsView').then(module => ({ default: module.AnnouncementsView })));
+const IssuesView = lazy(() => loadDashboardModule(() => import('@/components/IssuesView')));
+const EmbedStudioView = lazy(() => loadDashboardModule(() => import('@/components/EmbedStudioView')).then(module => ({ default: module.EmbedStudioView })));
+const SocialAlertsView = lazy(() => loadDashboardModule(() => import('@/components/SocialAlertsView')).then(module => ({ default: module.SocialAlertsView })));
+const AnnouncementsView = lazy(() => loadDashboardModule(() => import('@/components/AnnouncementsView')).then(module => ({ default: module.AnnouncementsView })));
 
 function getRecoveredServer(userId: string | undefined): string | undefined {
   if (!userId) return undefined;
@@ -279,7 +282,7 @@ export default function App({
     setCampaignDraftGuild(current => dirty ? guildId : current === guildId ? null : current);
   }, []);
   const [pendingStudioLeave, setPendingStudioLeave] = useState<{
-    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs'; intent: {kind:'home'} | {kind:'tab';tab:NavTab} | {kind:'guild';guildId:string};
+    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs'; intent: {kind:'home'} | {kind:'tab';tab:NavTab;studio?:RouteQueryState['studio']} | {kind:'guild';guildId:string};
   } | null>(null);
   const studioLeaveTrigger = useRef<HTMLElement | null>(null);
   const studioLeaveConfirmed = useRef(false);
@@ -1182,16 +1185,18 @@ export default function App({
     void loadGuildDetail(guildId);
   };
 
-  const handleSelectTab = (tab: NavTab) => {
+  const handleSelectTab = (tab: NavTab, studio?: RouteQueryState['studio']) => {
     if (!selectedGuildId) return;
-    const nextQuery = tab === activeTab ? routeQuery : {};
+    const lastQuery = tab === activeTab ? routeQuery : {};
+    const studioJump = tab === 'embeds' && studio !== undefined;
+    const nextQuery = studioJump ? { ...lastQuery, studio } : lastQuery;
     navigateToRoute({
       guildId: selectedGuildId,
       tab,
       issueId: null,
       auditId: null,
       memberId: null,
-      templateId: null,
+      templateId: studioJump && activeTab === 'embeds' ? selectedTemplateId : null,
       ruleId: null,
       query: nextQuery,
     });
@@ -1237,7 +1242,7 @@ export default function App({
   function applyStudioNavigation(intent: StudioLeaveIntent) {
     if (intent.kind==='home') returnToServerHome();
     else if (intent.kind==='guild') handleSelectGuild(intent.guildId);
-    else handleSelectTab(intent.tab);
+    else handleSelectTab(intent.tab, intent.studio);
   }
 
   function requestStudioNavigation(intent: StudioLeaveIntent, trigger?: HTMLElement) {
@@ -2070,18 +2075,19 @@ export default function App({
     }
 
     if (activeTab === 'announcements' && selectedGuildId) {
-      return <Suspense fallback={<DashboardLoadingSkeleton />}>
+      return <DashboardRouteBoundary key={selectedGuildId + ":Announcements"} label="Announcements">
         <AnnouncementsView key={selectedGuildId} guildId={selectedGuildId} adapter={adapter}
           owner={guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.reason === 'owner'} />
-      </Suspense>;
+      </DashboardRouteBoundary>;
     }
 
     if (activeTab === 'embeds' && selectedGuildId) {
       const activeEmbeds =
         embedsData && embedsData.guild.id === selectedGuildId ? embedsData : null;
-      return <DashboardRouteBoundary key="EmbedStudioView" label="Embed Studio">
+      return <DashboardRouteBoundary key={selectedGuildId + ":EmbedStudioView"} label="Embed Studio">
         <EmbedStudioView
           key={selectedGuildId}
+          accountId={session?.user?.id}
           workspace={activeEmbeds}
           section={routeQuery.studio ?? (selectedTemplateId ? 'templates' : 'compose')}
           onSectionChange={(studio) => updateRouteQuery({ studio })}
@@ -2450,7 +2456,7 @@ export default function App({
     if (activeTab === 'social' && selectedGuildId) {
       const activeSocial =
         socialData && socialData.guild.id === selectedGuildId ? socialData : null;
-      return <DashboardRouteBoundary key="SocialAlertsView" label="Social Alerts">
+      return <DashboardRouteBoundary key={selectedGuildId + ":SocialAlertsView"} label="Social Alerts">
         <SocialAlertsView
           key={selectedGuildId}
           workspace={activeSocial}
@@ -2666,6 +2672,19 @@ export default function App({
       );
     }
 
+    if (activeTab === 'operator-review') {
+      if (!guildDetail.userAuthority.authorized) return <AccessDeniedState serverLabel={guildDetail.guild.name} message="The Review Queue is available only to people who can manage this server." />;
+      const accountId = session?.user?.id;
+      return <OperatorReviewView key={String(accountId) + ':' + guildDetail.guild.id + ':' + String(isFixture)}
+        guildId={guildDetail.guild.id} accountId={accountId} isFixture={isFixture} issues={guildDetail.issues}
+        onOpen={item => {
+          if (item.issueId) navigateToRoute({ guildId: guildDetail.guild.id, tab: 'issues', issueId: item.issueId });
+          else requestStudioNavigation({ kind: 'tab', tab: item.destination });
+        }}
+        onOpenDiagnostics={() => requestStudioNavigation({ kind: 'tab', tab: 'issues' })}
+        onOpenCampaigns={() => requestStudioNavigation({ kind: 'tab', tab: 'campaign-briefs' })} />;
+    }
+
     if (activeTab === 'overview') {
       return (
         <Suspense fallback={<DashboardLoadingSkeleton />}>
@@ -2703,6 +2722,7 @@ export default function App({
             key={guildDetail.guild.id}
             detail={guildDetail}
             isFixture={isFixture}
+            accountId={session?.user?.id}
             isRefreshing={refreshing}
             isToggling={toggling}
             actionError={actionError}
@@ -2721,9 +2741,10 @@ export default function App({
 
     if (activeTab === 'issues') {
       return (
-        <Suspense fallback={<DashboardLoadingSkeleton />}>
+        <DashboardRouteBoundary key={selectedGuildId + ":Diagnostics"} label="Diagnostics">
           <IssuesView
             detail={guildDetail}
+            accountId={session?.user?.id}
             isFixture={isFixture}
             isRefreshing={refreshing}
             actionError={actionError}
@@ -2760,7 +2781,7 @@ export default function App({
             onOpenSetup={() => handleSelectTab('setup')}
             onOpenActivity={() => handleSelectTab('activity')}
           />
-        </Suspense>
+        </DashboardRouteBoundary>
       );
     }
 
@@ -2933,7 +2954,9 @@ export default function App({
 
               <div className="flex shrink-0 items-center gap-1.5">
                 <WorkspaceFinder labels={SECTION_LABELS} guilds={guilds} guildId={selectedGuildId} activeTab={activeTab}
+                  accountId={session?.user?.id} fixture={isFixture}
                   onSelectTab={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)}
+                  onSelectStudioSection={(studio, trigger) => requestStudioNavigation({ kind: 'tab', tab: 'embeds', studio }, trigger)}
                   onSelectGuild={(guildId, trigger) => requestStudioNavigation({ kind: 'guild', guildId }, trigger)} />
                 {selectedGuildSummary && (
                   <Tooltip>

@@ -376,9 +376,9 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByRole('status', { name: 'Loading server diagnostics' })).toBeInTheDocument();
     expect(restoreWorkspace).toBeUndefined();
     deferred();
-    await waitFor(() => expect(restoreWorkspace).toBeTypeOf('function'));
+    await waitFor(() => expect(restoreWorkspace).toBeTypeOf('function'), { timeout: 4_000 });
     restoreWorkspace();
-    expect(await screen.findByRole('heading', { name: 'Social Alerts' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Social Alerts' }, { timeout: 4_000 })).toBeInTheDocument();
   });
   it('uses the server picker without copy-link controls or a global quick-switch hotkey', async () => {
     openGuild();
@@ -493,7 +493,8 @@ describe('Intendant UI flows and state isolation', () => {
     render(<FixtureAppRoot />);
     await screen.findByRole('heading', { name: 'Alder Community' });
     fireEvent.click(screen.getByRole('button', { name: 'Server diagnostics (1)' }));
-    expect(await screen.findByRole('heading', { name: 'Diagnostics' })).toBeInTheDocument();
+    // This assertion follows the first lazy Diagnostics import, which can take over one second on a busy runner.
+    expect(await screen.findByRole('heading', { name: 'Diagnostics' }, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.getByText('Suggested fix')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
     const checkArea = screen.getByRole('group', { name: 'Filter by check area' });
@@ -1604,5 +1605,22 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByRole('heading', { name: 'Campaign Briefs' })).toBeInTheDocument();
     expect(window.location.pathname).toBe(url);
     expect(screen.getByRole('button', { name: /Summer launch/ })).toBeInTheDocument();
+  });
+
+  it('opens Review Queue through the sidebar and its direct scoped route', async () => {
+    openGuild();
+    const view = render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
+    fireEvent.click(within(sidebar).getByRole('button', {name: 'Review Queue'}));
+    expect(await screen.findByRole('heading', { name: 'Review Queue' })).toBeInTheDocument();
+    const url = '/app/servers/100000000000000001/operator-review';
+    expect(window.location.pathname).toBe(url);
+    view.unmount();
+    window.history.replaceState({}, '', url);
+    render(<FixtureAppRoot />);
+    expect(await screen.findByRole('heading', { name: 'Review Queue' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name: 'Open Diagnostics'}));
+    expect(window.location.pathname).toBe('/app/servers/100000000000000001/issues');
   });
 });

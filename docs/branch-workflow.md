@@ -39,3 +39,5 @@ These descriptions record earlier review bases; they do not replace the maintain
 - codex/announcement-artwork-layers adds custom positioning, layering and per-layer styles on top of codex/scheduled-statistics-channels.
 - codex/role-delivery-readback verifies current roles after uncertain join grants, without resending. codex/community-automation-release is the combined, non-deploying review branch.
 - codex/announcement-banner-studio is the per-event editor and personalized banner upgrade. It preserves existing rules and needs no new production migration.
+
+TypeScript writes its incremental metadata to each checkout's ignored .intendant-cache directory. Worktrees can share an installed dependency tree without sharing typecheck results. Do not put typecheck output into the shared dependency junction.

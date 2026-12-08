@@ -108,3 +108,71 @@ it('uses a Creator Hub post only with explicit approval and does not overwrite a
   expect(screen.queryByText('Start a bundle from this post')).not.toBeInTheDocument();
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('locates field failures without writing and updates the blockers when input is corrected', async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ bundles: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<ContentBundlesView guildId={server} csrfToken="fixture-token" isFixture={false} />);
+  const title = await screen.findByLabelText('Title');
+  const first = within(screen.getByRole('group', { name: 'Link 1' }));
+  const second = within(screen.getByRole('group', { name: 'Link 2' }));
+  fireEvent.change(first.getByLabelText('Content URL'), { target: { value: 'not a url' } });
+  fireEvent.change(second.getByLabelText('Link label'), { target: { value: 'Second' } });
+  fireEvent.change(second.getByLabelText('Content URL'), { target: { value: 'https://youtu.be/same' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save bundle' }));
+  expect(title).toHaveFocus();
+  expect(title).toHaveAccessibleDescription('Enter a title of up to 100 characters.');
+  expect(first.getByLabelText('Link label')).toHaveAttribute('aria-invalid', 'true');
+  expect(first.getByLabelText('Content URL')).toHaveAccessibleDescription('Enter a valid HTTPS URL for YouTube, or change the platform.');
+  fireEvent.change(title, { target: { value: 'Campaign links' } });
+  fireEvent.change(first.getByLabelText('Link label'), { target: { value: 'First' } });
+  fireEvent.change(first.getByLabelText('Content URL'), { target: { value: 'https://youtu.be/same' } });
+  expect(second.getByLabelText('Content URL')).toHaveAccessibleDescription('This URL is already used in Link 1.');
+  fireEvent.click(screen.getByRole('button', { name: 'Preview draft' }));
+  expect(second.getByLabelText('Content URL')).toHaveFocus();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(fetcher.mock.calls).toHaveLength(1);
+  expect(fetcher.mock.calls[0][0]).toBe('/api/guilds/' + server + '/content-bundles');
+});
+
+it('reorders alternates without moving the primary and previews unsaved links with no channel calls', async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ bundles: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<ContentBundlesView guildId={server} csrfToken="fixture-token" isFixture={false} />);
+  fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Campaign links' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add alternate' }));
+  for (const [index, label] of ['Full video', 'Behind the scenes', 'Highlight'].entries()) {
+    const row = within(screen.getByRole('group', { name: 'Link ' + (index + 1) }));
+    fireEvent.change(row.getByLabelText('Link label'), { target: { value: label } });
+    fireEvent.change(row.getByLabelText('Content URL'), { target: { value: 'https://youtu.be/post' + (index + 1) } });
+  }
+  fireEvent.click(screen.getByRole('button', { name: 'Move Link 3 earlier' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Preview draft' }));
+  const dialog = within(await screen.findByRole('dialog', { name: 'Content bundle preview' }));
+  expect(dialog.getByRole('list', { name: 'Bundle link order' })).toHaveTextContent('Full video');
+  expect(dialog.getAllByRole('link').map(link => link.textContent)).toEqual([
+    'YouTube · Full video', 'YouTube · Highlight', 'YouTube · Behind the scenes',
+  ]);
+  expect(dialog.getByText('https://youtu.be/post3')).toBeInTheDocument();
+  expect(dialog.queryByLabelText('Discord channel')).toBeNull();
+  expect(dialog.queryByRole('button', { name: 'Send to Discord' })).toBeNull();
+  expect(fetcher.mock.calls).toHaveLength(1);
+  fireEvent.click(dialog.getByRole('button', { name: 'Back to editing' }));
+  expect(screen.getByRole('button', { name: 'Save bundle' })).toBeEnabled();
+});
+
+it('does not replace a complex unsaved draft unless the operator confirms', async () => {
+  render(<ContentBundlesView guildId="draft-protection" csrfToken={null} isFixture />);
+  const title = screen.getByLabelText('Title');
+  fireEvent.change(title, { target: { value: 'Unsaved title' } });
+  fireEvent.change(within(screen.getByRole('group', { name: 'Link 1' })).getByLabelText('Content URL'),
+    { target: { value: 'https://youtu.be/unsaved' } });
+  fireEvent.click(screen.getByRole('button', { name: 'New bundle' }));
+  const confirm = within(await screen.findByRole('alertdialog', { name: 'Discard unsaved bundle changes?' }));
+  fireEvent.click(confirm.getByRole('button', { name: 'Keep editing' }));
+  expect(title).toHaveValue('Unsaved title');
+  expect(within(screen.getByRole('group', { name: 'Link 1' })).getByLabelText('Content URL')).toHaveValue('https://youtu.be/unsaved');
+  fireEvent.click(screen.getByRole('button', { name: 'New bundle' }));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Discard changes' }));
+  expect(title).toHaveValue('');
+});
