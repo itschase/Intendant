@@ -139,3 +139,50 @@ it('keeps the pinned display order, accepts overrides, and leaves room for a fre
   expect(() => validateCreatorHub({ title: 'Desk', sections: [{ ...section, pinnedCards: [aged, aged] }] })).toThrow('same post twice');
   expect(() => validateCreatorHub({ title: 'Desk', sections: [{ ...section, pinnedCards: [aged, fresh, alsoFresh] }] })).toThrow('at most 2');
 });
+
+
+it('keeps the creator cover, curated preview strip, and expanded profile list separate', () => {
+  const hub = hubFixture();
+  hub.creatorName = 'Example creator';
+  hub.introduction = 'New videos and streams in one place';
+  hub.coverUrl = 'https://cdn.example.com/creator-cover.webp';
+  const moreProfiles = Array.from({ length: 8 }, (_, i) => ({ label: 'More ' + (i + 1), url: 'https://example.net/profile/' + i }));
+  hub.profileLinks = moreProfiles;
+  hub.sections = hub.sections.map((section, i) => ({
+    ...section,
+    profileUrl: 'https://example.com/profile/' + i,
+    titleOverride: 'Profile ' + i,
+    coverUrl: 'https://cdn.example.com/account-cover-' + i + '.webp',
+    cards: section.cards.map((card, j) => ({ ...card, imageUrl: 'https://cdn.example.com/post-' + i + '-' + j + '.webp' })),
+    ...(i === 0 && { previewBannerUrl: 'https://cdn.example.com/recent-strip.webp', postLimit: 2 as const, avatarOverrideUrl: 'https://cdn.example.com/custom-avatar.webp' }),
+    ...(i === 1 && { layout: 'links' as const }),
+    ...(i === 2 && { postLimit: 0 as const }),
+    ...(i === 3 && { layout: 'compact' as const }),
+  }));
+  const clean = validateCreatorHub(hub);
+  expect(validateCreatorHub(clean)).toEqual(clean);
+  const draft = createCreatorHubDraft(clean);
+  const result = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+  expect(result.errors).toEqual([]);
+  expect(result.stats.componentCount).toBeLessThanOrEqual(40);
+  const blocks = draft.componentsV2;
+  expect(blocks[0]).toMatchObject({ id: 'hub-cover', items: [{ url: hub.coverUrl }] });
+  expect(blocks[1]).toMatchObject({ id: 'hub-intro', content: expect.stringContaining('More 8') });
+  expect(JSON.stringify(blocks[2])).toContain('recent-strip.webp');
+  expect(JSON.stringify(blocks[2])).toContain('custom-avatar.webp');
+  expect(JSON.stringify(blocks[2])).not.toContain('YouTube post 3');
+  expect(JSON.stringify(blocks[3])).toContain('Twitch post 3');
+  expect(JSON.stringify(blocks[3])).not.toContain('post-1-');
+  expect(JSON.stringify(blocks[4])).not.toContain('TikTok post');
+  expect(JSON.stringify(blocks[5])).toContain('post-3-2.webp');
+  expect(() => validateCreatorHub({ ...hub, profileLinks: [moreProfiles[0], moreProfiles[0]] })).toThrow(/only once/);
+  expect(() => validateCreatorHub({ ...hub, profileLinks: [{ label: 'Duplicate', url: hub.sections[0].profileUrl }] })).toThrow(/already listed/);
+  expect(() => validateCreatorHub({ ...hub, sections: [{ ...hub.sections[0], postLimit: 4 }] })).toThrow(/post limit/);
+});
+
+it('renders a links-only landing message without requiring a recent-post account', () => {
+  const hub = validateCreatorHub({ title: 'Creator links', sections: [], profileLinks: [{ label: 'Bluesky', url: 'https://bsky.app/profile/example.com' }] });
+  const result = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: createCreatorHubDraft(hub) });
+  expect(result.valid).toBe(true);
+  expect(JSON.stringify(result.discordPayload)).toContain('https://bsky.app/profile/example.com');
+});

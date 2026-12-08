@@ -233,3 +233,45 @@ it('distinguishes capped checks from provider failures without exceeding the out
     { sourceUrl: second, status: 'deferred', lastCheckedAt: new Date(now - day).toISOString() },
   ]);
 });
+
+
+it('refreshes the thumbnail strip in place while preserving the cover, creator text, and extra socials', async () => {
+  const frontGuild = '110000000000000077';
+  const hero = 'https://images.example.com/creator-cover.webp';
+  const oldImage = 'https://images.example.com/old.webp';
+  const newImage = 'https://images.example.com/new.webp';
+  const hub = validateCreatorHub({ ...draft, creatorName: 'Front Page', introduction: 'Welcome here', coverUrl: hero,
+    profileLinks: [{ label: 'Bluesky', url: 'https://bsky.app/profile/creator.example' }],
+    sections: [{ ...draft.sections[0], layout: 'compact', cards: [{ ...post, imageUrl: oldImage }] }],
+  });
+  await db.prepare('INSERT INTO guilds VALUES (?)').bind(frontGuild).run();
+  await db.prepare('INSERT INTO creator_hubs VALUES (?, 1, ?, ?, ?)').bind(frontGuild, JSON.stringify(hub), actor, '2026-12-07').run();
+  await makeReceipt('front-page', frontGuild, hub);
+  expect(await bindCreatorHubPublication(db, frontGuild, 'front-page', actor, scheduled - 1)).toBe(true);
+  await setCreatorHubRefresh(db, frontGuild, true, scheduled - 1);
+  provider.mockResolvedValue({ status: 'ok', profile: {
+    platform: 'YouTube', label: 'Example Creator', url: profile, handle: '@example',
+  }, posts: [{ title: 'New upload', url: 'https://www.youtube.com/watch?v=abcd1234567', imageUrl: newImage }] });
+  const fetcher = vi.fn<FetchLike>(async (url, options) => {
+    expect(options?.method).toBe('PATCH');
+    expect(String(url)).toContain('/messages/' + message);
+    const body = String(options?.body);
+    for (const value of [hero, newImage, 'Front Page', 'Bluesky', 'New upload']) expect(body).toContain(value);
+    expect(body).not.toContain(oldImage);
+    return Response.json({ id: message, channel_id: channel });
+  });
+  const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-discord' };
+  const refresh = await runCreatorHubRefresh(env, fetcher, scheduled, scheduled, frontGuild);
+  expect(refresh.edited).toBe(1);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(await readCreatorHubRefresh(db, frontGuild)).toMatchObject({
+    lastSuccessAt: new Date(scheduled).toISOString(),
+    nextCheckAt: new Date(scheduled).toISOString() // Targeted checks leave the daily slot unchanged.,
+  });
+  provider.mockResolvedValue({ status: 'unavailable' });
+  await runCreatorHubRefresh(env, fetcher, scheduled + day, scheduled + day, frontGuild);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const stored = await db.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(frontGuild).first<string>('hub_json');
+  expect(JSON.parse(stored!).sections[0].cards[0].imageUrl).toBe(newImage);
+  await setCreatorHubRefresh(db, frontGuild, false, scheduled + day);
+});

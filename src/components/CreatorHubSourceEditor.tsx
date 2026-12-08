@@ -72,8 +72,9 @@ export function CreatorHubSourceEditor({ section, otherProfiles, disabled, resol
         <div className="flex flex-wrap gap-2">
           <Button size="sm" disabled={disabled} onClick={() => {
             const replacement: CreatorSection = preview.next.profileUrl === current?.url
-              ? { ...section, ...preview.next, accent: section.accent, ...(section.subtitle && { subtitle: section.subtitle }) }
-              : { ...preview.next, accent: section.accent, ...(section.layout && { layout: section.layout }) };
+              ? { ...section, ...preview.next, accent: section.accent, ...(section.subtitle && { subtitle: section.subtitle }),
+                ...(preview.next.mode === 'links' && { cards: section.cards }) }
+              : { ...preview.next, accent: section.accent, ...(section.layout && { layout: section.layout }), ...(section.postLimit !== undefined && { postLimit: section.postLimit }) };
             if (!onApply(preview.previous, replacement)) { setMessage('The draft changed. Check the profile again.'); return; }
             setPreview(undefined);
           }}>Use in draft</Button>

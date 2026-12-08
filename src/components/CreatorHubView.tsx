@@ -5,7 +5,7 @@ import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
-  MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, moveCreatorItem, validateCreatorHub,
+  MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, MAX_CREATOR_PROFILE_LINKS, moveCreatorItem, validateCreatorHub,
   visibleCreatorCards, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { parseError, readGuildWithRetry } from '@/lib/guild-read-retry';
 import { buildDashboardPath } from '@/lib/routing';
 
@@ -131,7 +132,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     } else account.focus();
   }
   const preview = useMemo(() => {
-    if (!cleanHub?.sections.length) return null;
+    if (!cleanHub || (!cleanHub.sections.length && !cleanHub.profileLinks?.length)) return null;
     return validateAndRenderEmbedDraft({
       messageMode: 'components_v2', draft: createCreatorHubDraft(cleanHub), variables: {}, mediaAssets: [],
     });
@@ -203,7 +204,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       const result = { section: await resolveProfile(parsed.url) };
       draftChange((current) => ({ ...current, sections: [...current.sections, result.section] }));
       setSourceUrl('');
-      setStatus(result.section.mode === 'automatic' ? 'Latest posts loaded. Save to keep this profile up to date.' : parsed.platform === 'Twitch' ? 'Twitch profile added as a link. Connect Twitch to import broadcasts.' : 'Profile added as a link. Automatic posts are not connected for this platform.');
+      setStatus(result.section.mode === 'automatic' ? 'Latest posts loaded. Save to keep this profile up to date.' : parsed.platform === 'Twitch' ? 'Twitch profile added as a link. Connect Twitch to import broadcasts.' : 'Profile added as a link. Add featured posts manually for this platform.');
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
@@ -378,17 +379,47 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       </div>
       <fieldset disabled={busy} className="order-2 min-w-0 space-y-4 xl:order-1">
         <legend className="sr-only">Creator Hub settings</legend>
-        <Field label="Hub title" value={hub.title} onChange={(title) => draftChange((current) => ({ ...current, title }))} max={80} />
-        <Field label="Hub cover image URL" placeholder="https://..." value={hub.coverUrl ?? ''} max={500}
-          onChange={(coverUrl) => draftChange((current) => ({ ...current, coverUrl }))} />
-        <BrandKitApplyButton guildId={guildId} surface="creator-hub" target="main" isFixture={isFixture} disabled={busy || !hub.sections.length}
-          onApply={(style) => draftChange((current) => ({ ...current, coverUrl: style.assets.cover ?? current.coverUrl, sections: current.sections.map(section => ({ ...section, accent: style.colors.accent })) }))} />
+        <section aria-labelledby="creator-header" className="space-y-3 rounded-lg border bg-card p-4">
+          <h2 className="text-base font-semibold" id="creator-header">Creator header</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Creator name" value={hub.creatorName ?? ''} onChange={creatorName => draftChange(current => ({ ...current, creatorName }))} max={80} />
+            <Field label="Hub title" value={hub.title} onChange={(title) => draftChange((current) => ({ ...current, title }))} max={80} />
+          </div>
+          <Field label="Introduction" placeholder="What should new members know?" value={hub.introduction ?? ''}
+            onChange={introduction => draftChange(current => ({ ...current, introduction }))} max={180} />
+          <Field label="Hub cover image URL" placeholder="https://..." value={hub.coverUrl ?? ''} max={500}
+            onChange={(coverUrl) => draftChange((current) => ({ ...current, coverUrl }))} />
+          <BrandKitApplyButton guildId={guildId} surface="creator-hub" target="main" isFixture={isFixture} disabled={busy || !hub.sections.length}
+            onApply={(style) => draftChange((current) => ({ ...current, coverUrl: style.assets.cover ?? current.coverUrl, sections: current.sections.map(section => ({ ...section, accent: style.colors.accent })) }))} />
+        </section>
+        <details className="rounded-lg border bg-card p-4">
+          <summary className="cursor-pointer text-base font-semibold">Extra social links ({hub.profileLinks?.length ?? 0}/{MAX_CREATOR_PROFILE_LINKS})</summary>
+          <div className="mt-3 space-y-3">
+            <p className="text-sm text-muted-foreground">List more profiles without adding another recent-post feed.</p>
+            {(hub.profileLinks ?? []).map((link, i) => {
+              const edit = (patch: Partial<typeof link>) => draftChange(current => ({ ...current,
+                profileLinks: current.profileLinks?.map((entry, index) => index === i ? { ...entry, ...patch } : entry),
+              }));
+              return <div key={i} role="group" aria-label={'Social link ' + (i + 1)} className="space-y-2 rounded-md border p-3">
+                <OrderActions label={'social link ' + (i + 1)} index={i} count={hub.profileLinks?.length ?? 0} disabled={busy}
+                  onMove={direction => draftChange(current => ({ ...current, profileLinks: moveCreatorItem(current.profileLinks ?? [], i, direction) }))}
+                  onRemove={() => draftChange(current => ({ ...current, profileLinks: current.profileLinks?.filter((_, index) => i !== index) }))} />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Social link label" placeholder="Instagram" value={link.label} onChange={label => edit({ label })} max={34} />
+                  <Field label="Social link URL" placeholder="https://..." value={link.url} onChange={url => edit({ url })} max={500} />
+                </div>
+              </div>;
+            })}
+            <Button variant="outline" size="sm" disabled={(hub.profileLinks?.length ?? 0) >= MAX_CREATOR_PROFILE_LINKS}
+              onClick={() => draftChange(current => ({ ...current, profileLinks: [...(current.profileLinks ?? []), { label: '', url: '' }] }))}>Add social link</Button>
+          </div>
+        </details>
         <div className="space-y-3 rounded-lg border bg-card p-4">
           <h2 className="text-base font-semibold">Add a social profile</h2>
           <Field label="Social profile URL" value={sourceUrl} placeholder="https://www.youtube.com/@creator" max={500} onChange={setSourceUrl} />
           <div className="flex flex-wrap items-center gap-3">
             <Button disabled={!sourceUrl.trim() || hub.sections.length >= MAX_CREATOR_SECTIONS || (!csrfToken && !isFixture)} onClick={() => void addProfile()}>Add profile</Button>
-            <p className="text-sm text-muted-foreground">YouTube loads uploads. Twitch loads broadcasts when connected. Kick, TikTok and Instagram add profile links.</p>
+            <p className="text-sm text-muted-foreground">YouTube loads uploads. Twitch loads broadcasts when connected. Kick, TikTok and Instagram can use manually curated posts.</p>
           </div>
         </div>
         {saved?.sections.some(section => section.mode === 'automatic') && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
@@ -443,15 +474,41 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
             <summary className="cursor-pointer text-sm font-medium">Customize {section.platform || 'account'}</summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <Field label="Account cover image URL" placeholder="https://..." value={section.coverUrl ?? ''} max={500} onChange={(coverUrl) => updateSection(index, current => ({ ...current, coverUrl }))} />
+              <Field label="Custom profile avatar URL" placeholder="https://..." value={section.avatarOverrideUrl ?? ''} max={500}
+                onChange={avatarOverrideUrl => updateSection(index, current => ({ ...current, avatarOverrideUrl }))} />
               <Field label="Display title override" value={section.titleOverride ?? ''} max={80} onChange={(titleOverride) => updateSection(index, current => ({ ...current, titleOverride }))} />
               <Field label="Content heading" value={section.contentHeading ?? ''} placeholder={creatorSectionHeading(section)} max={60} onChange={(contentHeading) => updateSection(index, current => ({ ...current, contentHeading }))} />
-              <label className="grid gap-1.5 text-sm font-medium">Post layout
-                <select value={section.layout ?? 'rows'} onChange={event => { const layout = event.target.value === 'compact' ? 'compact' : 'rows'; updateSection(index, current => ({ ...current, layout })); }}
-                  className="h-9 rounded-md border border-input bg-background px-3 text-sm">
-                  <option value="rows">Inline cards when they fit</option>
-                  <option value="compact">Compact gallery</option>
-                </select>
-              </label>
+              <div className="space-y-1.5">
+                <Label>Post layout</Label>
+                <Select value={section.layout ?? 'rows'} onValueChange={value => {
+                  if (value === 'rows' || value === 'compact' || value === 'links') updateSection(index, current => ({ ...current, layout: value }));
+                }}>
+                  <SelectTrigger aria-label="Post layout" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="rows">Individual cards</SelectItem>
+                    <SelectItem value="compact">Thumbnail strip</SelectItem>
+                    <SelectItem value="links">Text links only</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Posts to show</Label>
+                <Select value={String(section.postLimit ?? MAX_CREATOR_CARDS)} onValueChange={value => {
+                  const count = Number(value);
+                  if (count === 0 || count === 1 || count === 2 || count === 3) updateSection(index, current => ({ ...current, postLimit: count }));
+                }}>
+                  <SelectTrigger aria-label="Posts to show" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="3">3 posts</SelectItem><SelectItem value="2">2 posts</SelectItem>
+                    <SelectItem value="1">1 post</SelectItem><SelectItem value="0">Profile only</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Field label="Custom post strip image URL" placeholder="https://..." value={section.previewBannerUrl ?? ''} max={500}
+                  onChange={previewBannerUrl => updateSection(index, current => ({ ...current, previewBannerUrl }))} />
+                {section.previewBannerUrl && <p className="text-xs text-muted-foreground">Fixed artwork. Clear it to use current post thumbnails again.</p>}
+              </div>
             </div>
           </details>
           <Field label="Account caption (optional)" value={section.subtitle} max={120} onChange={(subtitle) => updateSection(index, (current) => ({ ...current, subtitle }))} />
@@ -462,7 +519,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
             <CreatorEditorialControls section={section} busy={busy}
               onSectionChange={change => updateSection(index, change)}
               onOverride={(url, patch) => overrideCard(index, url, patch)} />
-          </div> : !section.mode && <div className="space-y-2">
+          </div> : <div className="space-y-2">
             {section.cards.map((card, cardIndex) => <div key={cardIndex} data-review-post={card.url} tabIndex={-1}
               role="group" aria-label={'Post ' + (cardIndex + 1) + ' settings'} className="space-y-3 rounded-md border bg-background p-3">
               <div className="flex flex-wrap items-center justify-between">
