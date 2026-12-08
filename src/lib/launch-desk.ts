@@ -1,7 +1,11 @@
 import type { NavTab } from '../../shared/types';
+import type { RouteQueryState } from './routing';
 
 export const launchWorkspaces = {
   'campaign-briefs': { label: 'Campaign Briefs', action: 'Review the plan and message copy.' },
+  'publishing-calendar': { label: 'Publishing Calendar', action: 'Review when messages are due and check for conflicts.' },
+  'creator-sources': { label: 'Creator Sources', action: 'Check profiles, feeds, and alert destinations.' },
+  'channel-directory': { label: 'Channel Directory', action: 'Check which channels can receive this message.' },
   'creator-hub': { label: 'Creator Hub', action: 'Review the profile and post cards.' },
   'content-bundles': { label: 'Content Bundles', action: 'Open the bundle, review its links and choose a channel.' },
   embeds: { label: 'Embed Studio', action: 'Preview the message and confirm its sender and channel.' },
@@ -12,7 +16,23 @@ export const launchWorkspaces = {
 
 export type LaunchWorkspace = keyof typeof launchWorkspaces;
 export type LaunchState = 'todo' | 'prepared' | 'checked';
-export type LaunchStep = { id: string; title: string; workspace: LaunchWorkspace; state: LaunchState; receipt: string };
+type LaunchView = { id: string; label: string; query: RouteQueryState };
+const viewOptions: Partial<Record<LaunchWorkspace, readonly LaunchView[]>> = {
+  embeds: [
+    { id: 'compose', label: 'Compose', query: { studio: 'compose' } },
+    { id: 'templates', label: 'Templates', query: { studio: 'templates' } },
+    { id: 'scheduled', label: 'Scheduled', query: { studio: 'scheduled' } },
+    { id: 'sent', label: 'Sent receipts', query: { studio: 'sent' } },
+  ],
+  'publishing-calendar': [{ id: 'conflicts', label: 'Schedule conflicts', query: { calendar: 'conflicts' } }],
+  'creator-sources': [
+    { id: 'attention', label: 'Needs attention', query: { sourceView: 'attention' } },
+    { id: 'overlaps', label: 'Overlapping alerts', query: { sourceView: 'review' } },
+  ],
+};
+export function launchViews(workspace: LaunchWorkspace) { return viewOptions[workspace] ?? []; }
+export function launchView(workspace: LaunchWorkspace, id: unknown) { return launchViews(workspace).find(view => view.id === id); }
+export type LaunchStep = { id: string; title: string; workspace: LaunchWorkspace; state: LaunchState; receipt: string; view?: string };
 export type LaunchPlan = { id: string; title: string; date: string; archived: boolean; steps: LaunchStep[] };
 export type LaunchScope = { guildId: string; accountId?: string; isFixture?: boolean };
 
@@ -55,7 +75,10 @@ export function parseLaunchPlan(value: unknown, guildId: string): LaunchPlan | n
         typeof step.receipt !== 'string' || step.receipt.length > 120) return null;
     const receipt = step.receipt ? launchReceipt(step.receipt, guildId) : '';
     if (receipt === null) return null;
-    steps.push({ id: step.id, title: step.title.trim(), workspace: step.workspace as LaunchWorkspace, state: step.state as LaunchState, receipt });
+    const workspace = step.workspace as LaunchWorkspace;
+    const view = launchView(workspace, step.view)?.id;
+    if (step.view !== undefined && !view) return null;
+    steps.push({ id: step.id, title: step.title.trim(), workspace, state: step.state as LaunchState, receipt, ...(view && { view }) });
   }
   return { id: value.id, title: value.title.trim(), date: value.date, archived: value.archived, steps };
 }
@@ -100,7 +123,7 @@ export function duplicateLaunch(source: LaunchPlan): LaunchPlan {
     title += character;
   }
   return { ...blankLaunch(), title: title.trimEnd() + suffix, steps: source.steps.map(step => ({
-    ...newLaunchStep(step.workspace), title: step.title,
+    ...newLaunchStep(step.workspace), title: step.title, ...(step.view && { view: step.view }),
   })) };
 }
 

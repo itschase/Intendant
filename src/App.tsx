@@ -1840,7 +1840,7 @@ export default function App({
       }
       if (activeTab === 'launch-desk') {
         return <LaunchDeskView key={scope} guildId={selectedGuildId} accountId={session?.user?.id} isFixture={isFixture} onDirtyChange={reportLaunchDraft}
-          onOpenWorkspace={tab => requestStudioNavigation({ kind: 'tab', tab })} />;
+          onOpenWorkspace={(tab, query) => requestStudioNavigation({ kind: 'tab', tab, query })} />;
       }
       return <PublishingCalendarView key={scope}
         viewMode={routeQuery.calendar === 'conflicts' ? 'conflicts' : 'list'}

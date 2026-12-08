@@ -1,9 +1,9 @@
-import { blankLaunch, launchWorkspaces, MAX_STEPS, newLaunchStep, type LaunchPlan, type LaunchWorkspace } from './launch-desk';
+import { blankLaunch, launchView, launchWorkspaces, MAX_STEPS, newLaunchStep, type LaunchPlan, type LaunchWorkspace } from './launch-desk';
 
 export type LaunchPlaybook = {
   format: 'intendant.launch-playbook.v1';
   title: string;
-  steps: { title: string; workspace: LaunchWorkspace }[];
+  steps: { title: string; workspace: LaunchWorkspace; view?: string }[];
 };
 const format = 'intendant.launch-playbook.v1';
 export const MAX_PLAYBOOK_BYTES = 16_384;
@@ -43,7 +43,7 @@ function portableName(value: string) {
 export function exportLaunchPlaybook(plan: LaunchPlan): LaunchPlaybook | null {
   if (!plan.steps.length) return null;
   return playbook(portableName(plan.title) || 'Launch playbook', plan.steps.map(step => ({
-    title: portableName(step.title) || launchWorkspaces[step.workspace].label, workspace: step.workspace,
+    title: portableName(step.title) || launchWorkspaces[step.workspace].label, workspace: step.workspace, ...(step.view && { view: step.view }),
   })));
 }
 
@@ -56,11 +56,13 @@ export function parseLaunchPlaybook(raw: string): LaunchPlaybook | null {
       !Array.isArray(value.steps) || !value.steps.length || value.steps.length > MAX_STEPS) return null;
     const steps: LaunchPlaybook['steps'] = [];
     for (const step of value.steps) {
-      if (!record(step) || Object.keys(step).length !== 2 || typeof step.title !== 'string' ||
+      if (!record(step) || Object.keys(step).some(key => !['title', 'workspace', 'view'].includes(key)) || typeof step.title !== 'string' ||
         !step.title.trim() || step.title.length > 100 || typeof step.workspace !== 'string' ||
         !Object.hasOwn(launchWorkspaces, step.workspace)) return null;
       const workspace = step.workspace as LaunchWorkspace;
-      steps.push({ title: portableName(step.title) || launchWorkspaces[workspace].label, workspace });
+      const view = launchView(workspace, step.view)?.id;
+      if (step.view !== undefined && !view) return null;
+      steps.push({ title: portableName(step.title) || launchWorkspaces[workspace].label, workspace, ...(view && { view }) });
     }
     return playbook(portableName(value.title) || 'Imported playbook', steps);
   } catch { return null; }
@@ -68,5 +70,5 @@ export function parseLaunchPlaybook(raw: string): LaunchPlaybook | null {
 
 export function draftFromLaunchPlaybook(template: LaunchPlaybook): LaunchPlan {
   return { ...blankLaunch(), title: template.title,
-    steps: template.steps.map(step => ({ ...newLaunchStep(step.workspace), title: step.title })) };
+    steps: template.steps.map(step => ({ ...newLaunchStep(step.workspace), title: step.title, ...(step.view && { view: step.view }) })) };
 }
