@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { changeWorkspaceShortcut, readWorkspaceShortcuts, workspaceShortcutKey } from '@/lib/workspace-shortcuts';
+import { clearRecentWorkspaces, readRecentWorkspaces, recordRecentWorkspace, workspaceRecentKey } from '@/lib/workspace-recent';
 import type { GuildSummary, NavTab } from '../../shared/types';
 
 import type { RouteQueryState } from '@/lib/routing';
@@ -73,6 +74,8 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [shortcuts, setShortcuts] = useState<NavTab[]>([]);
+  const [recent, setRecent] = useState<NavTab[]>([]);
+  const recentKey = storageKey ? workspaceRecentKey(storageKey) : null;
   const [shortcutMessage, setShortcutMessage] = useState('');
   const [selected, setSelected] = useState(0);
   const id = useId();
@@ -93,7 +96,12 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
   const matching = options.map(option => ({ option, rank: matchRank(option, normalized) }))
     .filter(row => row.rank >= 0).sort((left, right) => right.rank - left.rank).map(row => row.option);
   const pinned = shortcuts.flatMap(tab => matching.filter(option => option.kind === 'tab' && option.id === tab));
-  const matches = normalized ? matching : [...pinned, ...matching.filter(option => !pinned.includes(option))];
+  const recentlyOpened = recent.flatMap(tab => matching.filter(option =>
+    option.kind === 'tab' && option.id === tab && tab !== activeTab && !shortcuts.includes(tab),
+  ));
+  const matches = normalized ? matching : [
+    ...pinned, ...recentlyOpened, ...matching.filter(option => !pinned.includes(option) && !recentlyOpened.includes(option)),
+  ];
   const currentPinned = shortcuts.includes(activeTab);
   const focused = Math.min(selected, matches.length - 1);
 
@@ -103,6 +111,23 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
     setSelected(0);
     setShortcutMessage('');
     if (value && storageKey) setShortcuts(readWorkspaceShortcuts(storageKey, labels) ?? []);
+    if (value && recentKey) setRecent(readRecentWorkspaces(recentKey, labels) ?? []);
+  }
+
+  // Record committed navigation, not a click that an unsaved-draft guard might cancel.
+  useEffect(() => {
+    if (recentKey) recordRecentWorkspace(recentKey, labels, activeTab);
+  }, [activeTab, labels, recentKey]);
+
+  function clearRecent() {
+    if (!recentKey) return;
+    if (!clearRecentWorkspaces(recentKey)) {
+      setShortcutMessage('Could not clear recent workspaces in this browser.');
+      return;
+    }
+    setRecent([]);
+    setSelected(0);
+    setShortcutMessage('Recent workspaces cleared.');
   }
 
   function toggleShortcut() {
@@ -147,7 +172,7 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
     </DialogTrigger>
     <DialogContent className="gap-3 sm:max-w-lg" onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}>
       <DialogTitle>Find a workspace or server</DialogTitle>
-      <DialogDescription>Search by name or task. Use the arrow keys and Enter to open a result.</DialogDescription>
+      <DialogDescription>Search by name or task.</DialogDescription>
       <Input ref={input} value={query} onChange={event => { setQuery(event.target.value); setSelected(0); }}
         onKeyDown={navigate} placeholder="Try welcome, message templates, or a server name" role="combobox"
         aria-label="Search workspaces and servers" aria-expanded="true" aria-controls={id} aria-autocomplete="list"
@@ -156,6 +181,7 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
         <Button type="button" variant="outline" size="sm" onClick={toggleShortcut}>
           {currentPinned ? 'Unpin this workspace' : 'Pin this workspace'}
         </Button>
+        {recent.length > 0 && <Button type="button" variant="ghost" size="sm" onClick={clearRecent}>Clear recent</Button>}
         {shortcutMessage && <span role="status" className="text-xs text-muted-foreground">{shortcutMessage}</span>}
       </div>}
       <ul id={id} ref={results} role="listbox" aria-label="Matching workspaces and servers" className="max-h-[min(40dvh,20rem)] overflow-y-auto">
@@ -163,7 +189,7 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
           aria-selected={index === focused} onMouseDown={event => event.preventDefault()} onClick={() => pick(option)}
           className={'flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 ' + (index === focused ? 'bg-accent text-accent-foreground' : '')}>
           <span className="min-w-0 flex-1 truncate">{option.label}</span>
-          <span className="shrink-0 text-xs text-muted-foreground">{option.kind === 'tab' && shortcuts.includes(option.id) ? 'Pinned' : option.kind === 'tab' && option.id === activeTab ? 'Current' : option.section}</span>
+          <span className="shrink-0 text-xs text-muted-foreground">{option.kind === 'tab' && shortcuts.includes(option.id) ? 'Pinned' : option.kind === 'tab' && option.id === activeTab ? 'Current' : !normalized && recentlyOpened.includes(option) ? 'Recent' : option.section}</span>
         </li>)}
       </ul>
       {!matches.length && <p role="status" className="text-muted-foreground">No matching workspaces or servers.</p>}
