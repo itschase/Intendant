@@ -131,7 +131,7 @@ const blankSettings = (): ColorRoleGroupSettings => ({
   transportMode: 'buttons',
   singleChoice: true,
   allowDeselect: true,
-  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, colorsPerPage: '10', swatchAppearance: 'filled' },
+  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, colorsPerPage: '10', swatchAppearance: 'filled', artworkShape: 'tall' },
   options: [],
 });
 
@@ -1146,10 +1146,9 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       <SelectTrigger id="cr-artwork-shape"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="standard">Standard</SelectItem>
-                        <SelectItem value="tall">Tall (1:3)</SelectItem>
+                        <SelectItem value="tall">Fit Discord width</SelectItem>
                       </SelectContent>
                     </Select>
-                    {draft.paletteStyle.artworkShape === 'tall' && <p className="text-xs text-muted-foreground">Tall artwork uses up to two columns for readability.</p>}
                   </div>
                   <div className="space-y-1.5">
                     <Label htmlFor="cr-density">Spacing</Label>

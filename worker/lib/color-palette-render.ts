@@ -223,7 +223,7 @@ export async function renderColorPalettePageWebp(params: {
   const style = settings.paletteStyle;
   const palette = BACKPLATES[style.backplateTone];
   const lightTheme = style.backplateTone === 'light';
-  const { width, tall, padX, padY, columns: cols, colGap, rowGap, headerHeight, tileHeight, height, tileWidth } =
+  const { width, fitDiscord, padX, padY, columns: cols, colGap, rowGap, headerHeight, tileHeight, height, tileWidth } =
     colorPaletteLayout(style, page.options.length);
 
   const { rows, paint } = createRgbaSurface(width, height, palette.bg);
@@ -238,23 +238,23 @@ export async function renderColorPalettePageWebp(params: {
   await paintBannerText(
     paint,
     headerLabel,
-    { x: padX, y: padY - 2, w: width - padX * 2 - (tall ? 0 : 254), h: 32 },
+    { x: padX, y: padY - 2, w: width - padX * 2 - (fitDiscord ? 266 : 254), h: 32 },
     palette.text,
-    baseTypography(24, 700, 'sans'),
+    baseTypography(fitDiscord ? 28 : 24, 700, 'sans'),
     'left',
     1,
   );
   await paintBannerText(
     paint,
     `${pageTag}${settings.singleChoice ? 'Pick one color' : 'Pick colors'}`,
-    tall ? { x: padX, y: padY + 32, w: width - padX * 2, h: 24 } : { x: width - padX - 244, y: padY, w: 244, h: 28 },
+    { x: width - padX - (fitDiscord ? 254 : 244), y: padY, w: fitDiscord ? 254 : 244, h: 28 },
     palette.muted,
-    baseTypography(17, 400, 'sans'),
-    tall ? 'left' : 'right',
+    baseTypography(fitDiscord ? 19 : 17, 400, 'sans'),
+    'right',
     1,
   );
 
-  const swatchSize = style.density === 'compact' ? 35 : 43;
+  const swatchSize = fitDiscord ? (style.density === 'compact' ? 38 : 48) : (style.density === 'compact' ? 35 : 43);
   const startY = padY + headerHeight;
   const showNumbers = showColorRoleNumbers(settings.transportMode, style);
 
@@ -274,18 +274,22 @@ export async function renderColorPalettePageWebp(params: {
     fillRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, tileFill);
     strokeRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, filled ? ink : palette.border, filled ? 0.18 : 0.9);
 
-    if (filled && cols === 4) {
+    if (cols === 4 && (filled || fitDiscord)) {
       const centerX = tx + Math.floor(tileWidth / 2);
-      if (showNumbers) {
-        const badge = { x: centerX - 25, y: ty + 8, w: 50, h: 34 };
-        fillRoundedRect(paint, badge.x, badge.y, badge.w, badge.h, 8, ink, 1);
-        await paintBannerText(paint, String(item.displayNumber), badge, tileFill, baseTypography(24, 700, 'mono'), 'center', 1);
+      if (!filled) {
+        const chip = 32;
+        drawSwatch(paint, centerX - (showNumbers ? 44 : 16), ty + 8, chip, item, lightTheme);
       }
-      const labelTop = showNumbers ? ty + 43 : ty + 10;
+      if (showNumbers) {
+        const badge = { x: filled ? centerX - 25 : centerX - 4, y: ty + 8, w: 50, h: 34 };
+        fillRoundedRect(paint, badge.x, badge.y, badge.w, badge.h, 8, filled ? ink : palette.badgeBg, 1);
+        await paintBannerText(paint, String(item.displayNumber), badge, filled ? tileFill : palette.badgeText, baseTypography(24, 700, 'mono'), 'center', 1);
+      }
+      const labelTop = showNumbers || !filled ? ty + 43 : ty + 12;
       const detailsHeight = style.showHex ? 24 : 0;
       await paintBannerText(paint, item.label, { x: tx + 8, y: labelTop, w: tileWidth - 16, h: ty + tileHeight - labelTop - detailsHeight - 4 }, ink, baseTypography(29, 700, 'sans'), 'center', 1);
       if (style.showHex) {
-        const detail = `${filled.toUpperCase()}${item.roleColorStyle === 'gradient' ? ' GRAD' : item.roleColorStyle === 'holographic' ? ' HOLO' : ''}`;
+        const detail = `${item.colorHexSnapshot?.toUpperCase() ?? 'NO COLOR'}${item.roleColorStyle === 'gradient' ? ' GRAD' : item.roleColorStyle === 'holographic' ? ' HOLO' : ''}`;
         await paintBannerText(paint, detail, { x: tx + 8, y: ty + tileHeight - 24, w: tileWidth - 16, h: 21 }, ink, baseTypography(16, 400, 'mono'), 'center', 1);
       }
       continue;
@@ -293,11 +297,11 @@ export async function renderColorPalettePageWebp(params: {
 
     const centerY = ty + Math.floor((tileHeight - Math.min(88, tileHeight)) / 2);
     const labelHeight = Math.min(88, tileHeight);
-    let textLeft = tx + 12;
+    let textLeft = tx + (fitDiscord ? 8 : 12);
     if (!filled) {
       const sy = ty + Math.floor((tileHeight - swatchSize) / 2);
       drawSwatch(paint, textLeft, sy, swatchSize, item, lightTheme);
-      textLeft += swatchSize + 10;
+      textLeft += swatchSize + (fitDiscord ? 6 : 10);
     }
 
     if (showNumbers) {
@@ -310,7 +314,7 @@ export async function renderColorPalettePageWebp(params: {
         String(item.displayNumber),
         { x: textLeft, y: ny, w: numWidth, h: numHeight },
         filled ? tileFill : palette.badgeText,
-        baseTypography(filled ? 23 : 15, 700, 'mono'),
+        baseTypography(filled ? 23 : fitDiscord ? 19 : 15, 700, 'mono'),
         'center',
         1,
       );
@@ -333,7 +337,7 @@ export async function renderColorPalettePageWebp(params: {
         labelText,
         { x: textLeft, y: centerY + 7, w: textWidth, h: Math.floor(labelHeight / 2) - 4 },
         ink,
-        baseTypography(filled ? 26 : style.density === 'compact' ? 18 : 20, 700, 'sans'),
+        baseTypography(filled ? 26 : fitDiscord ? 22 : style.density === 'compact' ? 18 : 20, 700, 'sans'),
         'left',
         1,
       );
@@ -342,7 +346,7 @@ export async function renderColorPalettePageWebp(params: {
         subText,
         { x: textLeft, y: centerY + Math.floor(labelHeight / 2) + 1, w: textWidth, h: Math.floor(labelHeight / 2) - 6 },
         mutedInk,
-        baseTypography(14, 400, 'mono'),
+        baseTypography(fitDiscord ? 17 : 14, 400, 'mono'),
         'left',
         1,
       );
@@ -352,7 +356,7 @@ export async function renderColorPalettePageWebp(params: {
         labelText,
         { x: textLeft, y: ty + 4, w: textWidth, h: tileHeight - 8 },
         ink,
-        baseTypography(filled ? 28 : style.density === 'compact' ? 19 : 21, 700, 'sans'),
+        baseTypography(filled ? 28 : fitDiscord ? 23 : style.density === 'compact' ? 19 : 21, 700, 'sans'),
         'left',
         1,
       );

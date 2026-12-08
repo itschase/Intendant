@@ -2,8 +2,8 @@ import type { ColorPaletteStyle } from './color-roles';
 
 export const COLOR_PALETTE_WIDTH = 1024;
 export const COLOR_PALETTE_MAX_HEIGHT = 920;
-export const TALL_COLOR_PALETTE_WIDTH = 512;
-export const TALL_COLOR_PALETTE_HEIGHT = 1536;
+export const DISCORD_FIT_PALETTE_WIDTH = 768;
+export const DISCORD_FIT_MAX_ASPECT = 1.15;
 
 export function colorPaletteInk(hex: string): '#000000' | '#FFFFFF' {
   const linear = (offset: number) => {
@@ -15,29 +15,38 @@ export function colorPaletteInk(hex: string): '#000000' | '#FFFFFF' {
 }
 
 export function colorPaletteLayout(style: ColorPaletteStyle, itemCount: number) {
-  const tall = style.artworkShape === 'tall';
-  const width = tall ? TALL_COLOR_PALETTE_WIDTH : COLOR_PALETTE_WIDTH;
-  const maxHeight = tall ? TALL_COLOR_PALETTE_HEIGHT : COLOR_PALETTE_MAX_HEIGHT;
-  const padX = tall ? 16 : 22;
-  const padY = 24;
-  const headerHeight = tall ? 66 : 54;
-  const colGap = 14;
-  const rowGap = style.density === 'compact' ? 10 : 13;
-  const naturalTileHeight = style.swatchAppearance === 'filled'
-    ? style.columns === 4 ? (style.showHex ? 104 : 94)
-      : style.density === 'compact' ? (style.showHex ? 68 : 60) : (style.showHex ? 78 : 70)
-    : style.density === 'compact' ? (style.showHex ? 60 : 52) : (style.showHex ? 72 : 60);
-  const requestedColumns = style.columns === 'auto' ? (tall ? itemCount <= 10 ? 1 : 2 : itemCount <= 1 ? 1 : itemCount <= 12 ? 2 : 3) : style.columns;
-  const columnTarget = tall ? Math.min(2, requestedColumns) : requestedColumns;
-  const standardHeight = tall ? 88 : naturalTileHeight;
-  const maxRows = Math.floor((maxHeight - padY * 2 - headerHeight + rowGap) / (standardHeight + rowGap));
-  // A dense page can require more columns, but must never clip the final rows.
-  const columns = Math.max(columnTarget, Math.ceil(itemCount / maxRows));
-  const rows = Math.ceil(itemCount / columns);
-  const tileHeight = tall && rows ? Math.floor((maxHeight - padY * 2 - headerHeight - (rows - 1) * rowGap) / rows) : standardHeight;
+  // "tall" is the persisted value from the first release. Keep old drafts
+  // compatible, but render them at an aspect Discord is less likely to shrink.
+  const fitDiscord = style.artworkShape === 'tall';
+  const width = fitDiscord ? DISCORD_FIT_PALETTE_WIDTH : COLOR_PALETTE_WIDTH;
+  const maxHeight = fitDiscord ? Math.floor(width * DISCORD_FIT_MAX_ASPECT) : COLOR_PALETTE_MAX_HEIGHT;
+  const padX = fitDiscord ? 12 : 22;
+  const padY = fitDiscord ? 12 : 24;
+  const headerHeight = fitDiscord ? 42 : 54;
+  const colGap = fitDiscord ? 8 : 14;
+  const rowGap = fitDiscord ? (style.density === 'compact' ? 6 : 8) : style.density === 'compact' ? 10 : 13;
+  const requestedColumns = style.columns === 'auto'
+    ? (itemCount <= 1 ? 1 : itemCount <= 12 ? 2 : 3)
+    : style.columns;
+  const filled = style.swatchAppearance === 'filled';
+  const baseTileHeight = fitDiscord
+    ? (style.density === 'compact' ? (style.showHex ? 70 : 56) : (style.showHex ? 80 : 64))
+    : filled
+      ? (style.density === 'compact' ? (style.showHex ? 68 : 60) : (style.showHex ? 78 : 70))
+      : (style.density === 'compact' ? (style.showHex ? 60 : 52) : (style.showHex ? 72 : 60));
+  const fits = (rowHeight: number, columns: number) => {
+    const rows = Math.ceil(itemCount / columns);
+    return padY * 2 + headerHeight + rows * rowHeight + Math.max(0, rows - 1) * rowGap;
+  };
+  // Add columns only when required by the height cap; never stretch a row
+  // to consume space, and keep enough vertical room for stacked four-up tiles.
+  const fourTileHeight = fitDiscord ? (style.showHex ? 108 : 92) : filled ? (style.showHex ? 104 : 94) : baseTileHeight;
+  let columns = requestedColumns;
+  while (columns < 4 && fits(baseTileHeight, columns) > maxHeight) columns++;
+  const tileHeight = columns === 4 ? fourTileHeight : baseTileHeight;
   return {
     width,
-    tall,
+    fitDiscord,
     columns,
     requestedColumns,
     padX,
@@ -47,6 +56,6 @@ export function colorPaletteLayout(style: ColorPaletteStyle, itemCount: number) 
     rowGap,
     tileHeight,
     tileWidth: Math.floor((width - padX * 2 - colGap * (columns - 1)) / columns),
-    height: tall ? maxHeight : padY * 2 + headerHeight + rows * tileHeight + Math.max(0, rows - 1) * rowGap,
+    height: fits(tileHeight, columns),
   };
 }

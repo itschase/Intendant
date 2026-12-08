@@ -435,6 +435,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     let hideRecentMessages = false;
     let placementTest = false;
     let refusePlacement = false;
+    let interactionEndpoint: string | null = 'https://example.test/interactions';
     const storedMessages = new Map<string, Record<string, unknown>>();
 
     const fetcher: FetchLike = vi.fn(async (url, init) => {
@@ -444,6 +445,9 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
       const bodyText = isFormData ? '[FormData]' : String(init?.body ?? '');
       calls.push({ method, path, isFormData, bodyText });
 
+      if (path === '/applications/@me' && method === 'GET') {
+        return Response.json({ id: bot, interactions_endpoint_url: interactionEndpoint });
+      }
       if (path === `/guilds/${guild}` && method === 'GET') {
         return Response.json({ id: guild, owner_id: owner, roles: baseRoles.map(r => ({ managed: false, ...r })) });
       }
@@ -597,6 +601,13 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(calls.some(c => c.path.includes('/messages'))).toBe(false);
     expect(saved.group.enabled).toBe(false);
     expect(saved.group.pages).toEqual([]);
+
+    interactionEndpoint = null;
+    const missingDelivery = await callApi({ action: 'publish', id: saved.group.id, revision: saved.group.revision, settings: draft25 });
+    expect(missingDelivery.status).toBe(409);
+    expect(JSON.stringify(await missingDelivery.json())).toContain('INTERACTION_ENDPOINT_MISSING');
+    expect(calls.some(c => c.path.includes('/messages'))).toBe(false);
+    interactionEndpoint = 'https://example.test/interactions';
 
     // Reaction publish blocked when Gateway intake is disabled; Buttons publishes 2 multipart pages
     const blockedReaction = await callApi({

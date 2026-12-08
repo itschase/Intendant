@@ -59,19 +59,36 @@ describe('Color Roles full-width palette artwork', () => {
     expect([...data.rgba.subarray(pos, pos + 4)]).toEqual([218, 85, 206, 255]);
   });
 
-  it('renders an exact tall WebP at 1:3 and stays within two columns for a full card', async () => {
-    const tall: ColorRoleGroupSettings = { ...settings, paletteStyle: { ...settings.paletteStyle, columns: 4, artworkShape: 'tall' } };
-    const layout = colorPaletteLayout(tall.paletteStyle, 25);
-    expect(layout.columns).toBe(2);
-    const rendered = await renderColorPalettePageWebp({ settings: tall, pageIndex: 0 });
-    expect([rendered.width, rendered.height]).toEqual([512, 1536]);
+  it('fills the screenshot-sized Discord gallery without stretching short pages or clipping the last swatch', async () => {
+    const fit: ColorRoleGroupSettings = { ...settings, paletteStyle: { ...settings.paletteStyle, columns: 4, artworkShape: 'tall' } };
+    const layout = colorPaletteLayout(fit.paletteStyle, 25);
+    const shortLayout = colorPaletteLayout(fit.paletteStyle, 4);
+    expect(layout.columns).toBe(4);
+    expect(shortLayout.tileHeight).toBe(layout.tileHeight);
+    expect(shortLayout.height).toBeLessThan(layout.height / 2);
+
+    // Screenshot had ~694px available width and ~855px maximum display height.
+    // This tests the geometry, not a guarantee about every Discord client.
+    const viewportWidth = 694;
+    const viewportHeight = 855;
+    const visibleWidth = (width: number, height: number) => Math.min(viewportWidth, viewportHeight * width / height);
+    expect(visibleWidth(512, 1536)).toBeLessThan(300);
+    expect(visibleWidth(layout.width, layout.height)).toBe(viewportWidth);
+    for (const swatchAppearance of ['chip', 'filled'] as const) {
+      for (const columns of [1, 2, 3, 4, 'auto'] as const) {
+        const dense = colorPaletteLayout({ ...fit.paletteStyle, columns, swatchAppearance }, 25);
+        expect(dense.height / dense.width).toBeLessThanOrEqual(1.15);
+      }
+    }
+
+    const rendered = await renderColorPalettePageWebp({ settings: fit, pageIndex: 0 });
+    expect([rendered.width, rendered.height]).toEqual([768, layout.height]);
     const { rgba } = await decodeBannerWebp(rendered.bytes);
     const x = layout.padX + layout.tileWidth - 10;
-    const y = layout.padY + layout.headerHeight + 12 * (layout.tileHeight + layout.rowGap) + 12;
+    const y = layout.padY + layout.headerHeight + 6 * (layout.tileHeight + layout.rowGap) + 12;
     const offset = (y * rendered.width + x) * 4;
     expect([...rgba.subarray(offset, offset + 4)]).toEqual([26, 43, 60, 255]);
   });
-
   it('uses the requested columns on smaller pages and contrasts text against each solid fill', () => {
     expect(colorPaletteLayout(settings.paletteStyle, 8).columns).toBe(1);
     expect(colorPaletteInk('#000000')).toBe('#FFFFFF');
