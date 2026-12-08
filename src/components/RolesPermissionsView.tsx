@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import { PermissionAtlas } from './PermissionAtlas';
 import { RolePermissionComparison } from './RolePermissionComparison';
 import { RoleWorkflowPermissionReview } from './RoleWorkflowPermissionReview';
 import { formatLocalTime } from '@/lib/audit-format';
@@ -878,6 +879,9 @@ export function RolesPermissionsView({
       </div>
 
       <RoleWorkflowPermissionReview key={'permission-review:' + rolesData.guild.id} data={rolesData} historical={Boolean(isHistorical || rolesData.rateLimited)} onRefresh={onRefresh} refreshing={isChecking} />
+
+      {roles.length > 0 && <PermissionAtlas key={'permission-atlas:' + rolesData.guild.id} roles={roles}
+        historical={Boolean(isHistorical || rolesData.rateLimited)} onReviewRoleAudit={onReviewRoleAudit} />}
 
       {/* Master-detail layout */}
       {roles.length >= 2 && <RolePermissionComparison key={rolesData.guild.id} roles={roles} historical={Boolean(isHistorical || rolesData.rateLimited)} coverage={rolesData.channelCoverage} />}
