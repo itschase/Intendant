@@ -210,7 +210,7 @@ describe('Moderation Cases, Warnings & Timeouts (Worker + D1)', () => {
       SESSION_SECRET: 'test-session-secret-0123456789abcdef',
       TOKEN_ENCRYPTION_KEY: makeEncryptionKeyBase64(),
     };
-  });
+  }, 30_000); // A cold local Worker and the full migration set share the startup window.
 
   afterAll(async () => {
     await mf.dispose();

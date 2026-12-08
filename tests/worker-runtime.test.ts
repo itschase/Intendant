@@ -687,7 +687,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
       TWITCH_EVENTSUB_SECRET: 'synthetic-twitch-eventsub-secret',
       YOUTUBE_PUBSUB_SECRET: 'synthetic-youtube-pubsub-secret',
     };
-  });
+  }, 30_000); // A cold local Worker and the full migration set share the startup window.
 
   afterAll(async () => {
     await mf.dispose();

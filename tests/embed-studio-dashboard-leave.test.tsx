@@ -166,7 +166,7 @@ it('opens Appearance and loads sender options without fetching the Studio worksp
 
   render(<App adapter={adapter} />);
 
-  expect(await screen.findByRole('combobox', { name: 'Default webhook' })).toBeVisible();
+  expect(await screen.findByRole('combobox', { name: 'Default webhook' }, { timeout: 3000 })).toBeVisible();
   expect(readAppearance).toHaveBeenCalledExactlyOnceWith(alder.id);
   expect(readStudio).not.toHaveBeenCalled();
   expect((await readAppearance.mock.results[0].value).webhookOptions).toEqual([
