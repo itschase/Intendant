@@ -4,34 +4,66 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Slider as Range } from '@/components/ui/slider';
+import { detectArtworkMark, platformArtworkMarks } from '@/lib/creator-artwork-marks';
+import { readArtworkRecipe, saveArtworkRecipe } from '@/lib/creator-artwork-recipes';
 import {
-  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, drawArtwork, exportArtwork, loadArtworkFile, type ArtworkLogo,
+  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, drawArtwork, exportArtwork, loadArtworkFile, logoStylePresets, makePlatformLogo, readArtworkStyle, saveArtworkStyle, type ArtworkLogo,
 } from '@/lib/creator-artwork';
 
 function Slider({ name, value, max = 100, min = 0, onChange }: {
   name: string; value: number; min?: number; max?: number; onChange: (value: number) => void;
 }) {
   const id = useId();
+  const [typed, setTyped] = useState<string | null>(null);
   return <div className="space-y-1">
-    <div className="flex items-center justify-between gap-2"><Label htmlFor={id}>{name}</Label><output htmlFor={id} className="text-xs tabular-nums text-muted-foreground">{value}</output></div>
-    <input id={id} type="range" className="block w-full accent-foreground" min={min} max={max} value={value}
-      onChange={event => onChange(Number(event.target.value))} />
+    <div className="flex items-center justify-between gap-2">
+      <Label htmlFor={id}>{name}</Label>
+      <Input id={id} type="number" className="h-7 w-16 px-1 text-right text-xs tabular-nums"
+        value={typed ?? value} min={min} max={max}
+        onChange={event => setTyped(event.currentTarget.value)}
+        onBlur={event => {
+          const number = event.currentTarget.valueAsNumber;
+          if (Number.isFinite(number)) onChange(Math.min(max, Math.max(min, Math.round(number))));
+          setTyped(null);
+        }}
+        onKeyDown={event => { if (event.key === 'Enter') event.currentTarget.blur(); }} />
+    </div>
+    <Range label={name} value={[value]} min={min} max={max} onValueChange={values => onChange(values[0])} />
   </div>;
 }
 
-function CoverArtworkEditor({ platform, onApply, onDone }: { platform: string; onApply?: (blob: Blob) => Promise<void>; onDone: () => void }) {
+type CoverArtworkProps = {
+  platform: string;
+  onApply?: (blob: Blob) => Promise<string | void>;
+  recipeScope?: string;
+  coverUrl?: string;
+};
+
+function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }: CoverArtworkProps & { onDone: () => void }) {
   const backgroundId = useId(), logoId = useId();
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const images = useRef(new Set<ImageBitmap>());
   const mounted = useRef(false);
   const [background, setBackground] = useState<ImageBitmap | null>(null);
-  const [logos, setLogos] = useState<ArtworkLogo[]>([]);
-  const [selectedId, setSelectedId] = useState('');
-  const [working, setWorking] = useState(false);
-  const job = useRef(false);
+  const [logos, setLogos] = useState<ArtworkLogo[]>(() => {
+    const mark = detectArtworkMark(platform);
+    return mark ? [makePlatformLogo(mark)] : [];
+  });
+  const [selectedId, setSelectedId] = useState('platform-mark');
+  const [restoreKey] = useState(() => recipeScope && coverUrl ? { scope: recipeScope, coverUrl } : null);
+  const [working, setWorking] = useState(Boolean(restoreKey));
+  const [applied, setApplied] = useState(false);
+  const [savedStyle, setSavedStyle] = useState(() => recipeScope ? readArtworkStyle(recipeScope) : null);
+  const [styleStatus, setStyleStatus] = useState('');
+  const job = useRef(Boolean(restoreKey));
+  const backgroundFile = useRef<File | null>(null);
+  const logoFiles = useRef(new Map<string, File>());
   const [error, setError] = useState('');
   const active = logos.find(logo => logo.id === selectedId);
+  const builtin = logos.find(logo => logo.mark);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -45,11 +77,64 @@ function CoverArtworkEditor({ platform, onApply, onDone }: { platform: string; o
   }, []);
 
   useEffect(() => {
+    if (!restoreKey) return;
+    let cancelled = false;
+    async function restore() {
+      const decoded: ImageBitmap[] = [];
+      try {
+        const recipe = restoreKey && await readArtworkRecipe(restoreKey.scope, restoreKey.coverUrl);
+        if (!recipe || cancelled) return;
+        const image = await loadArtworkFile(recipe.background);
+        decoded.push(image);
+        const restored: ArtworkLogo[] = [];
+        const sourceFiles = new Map<string, File>();
+        for (const { file, ...layer } of recipe.layers) {
+          if (file) {
+            const bitmap = await loadArtworkFile(file);
+            decoded.push(bitmap);
+            sourceFiles.set(layer.id, file);
+            restored.push({ ...layer, image: bitmap });
+          } else if (layer.mark && detectArtworkMark(layer.mark)) restored.push(layer);
+        }
+        if (cancelled) return;
+        for (const bitmap of decoded.splice(0)) images.current.add(bitmap);
+        backgroundFile.current = recipe.background;
+        logoFiles.current = sourceFiles;
+        setBackground(image);
+        setLogos(restored);
+        setSelectedId(restored[0]?.id ?? '');
+      } catch {
+        // Browser storage can be unavailable; the published cover is not changed.
+      } finally {
+        for (const bitmap of decoded) bitmap.close();
+        if (!cancelled) { job.current = false; setWorking(false); }
+      }
+    }
+    void restore();
+    return () => { cancelled = true; };
+  }, [restoreKey]);
+
+  useEffect(() => {
     if (canvas.current) drawArtwork(canvas.current, background, logos);
   }, [background, logos]);
 
   function change(id: string, values: Partial<ArtworkLogo>) {
     setLogos(previous => previous.map(logo => logo.id === id ? { ...logo, ...values } : logo));
+  }
+  function chooseMark(value: string) {
+    if (value === 'none') {
+      const rest = logos.filter(logo => !logo.mark);
+      setLogos(rest);
+      if (active?.mark) setSelectedId(rest.at(-1)?.id ?? '');
+      return;
+    }
+    const mark = detectArtworkMark(value);
+    if (!mark || (!builtin && logos.length >= 3)) return;
+    const replacement = makePlatformLogo(mark);
+    setLogos(previous => builtin
+      ? previous.map(logo => logo.id === builtin.id ? { ...logo, name: replacement.name, mark } : logo)
+      : [replacement, ...previous]);
+    setSelectedId(replacement.id);
   }
   function move(event: PointerEvent<HTMLButtonElement>, logo: ArtworkLogo) {
     const rect = preview.current?.getBoundingClientRect();
@@ -67,11 +152,13 @@ function CoverArtworkEditor({ platform, onApply, onDone }: { platform: string; o
       images.current.add(image);
       if (isLogo) {
         const id = crypto.randomUUID();
+        logoFiles.current.set(id, file);
         setLogos(previous => [...previous, { id, name: file.name, image, x: 85, y: 80, size: 24,
           opacity: 100, tint: null, glow: 0, glowColor: '#ffffff' }]);
         setSelectedId(id);
       } else {
         if (background) { background.close(); images.current.delete(background); }
+        backgroundFile.current = file;
         setBackground(image);
       }
     } catch (reason) {
@@ -88,7 +175,26 @@ function CoverArtworkEditor({ platform, onApply, onDone }: { platform: string; o
     try {
       const file = await exportArtwork(background, logos);
       if (!mounted.current) return;
-      if (onApply) { await onApply(file); if (mounted.current) onDone(); }
+      if (onApply) {
+        const nextCoverUrl = await onApply(file);
+        if (recipeScope && nextCoverUrl && backgroundFile.current) {
+          try {
+            await saveArtworkRecipe(recipeScope, nextCoverUrl, {
+              background: backgroundFile.current,
+              layers: logos.map(logo => ({ id: logo.id, name: logo.name, mark: logo.mark,
+                x: logo.x, y: logo.y, size: logo.size, opacity: logo.opacity, tint: logo.tint,
+                glow: logo.glow, glowColor: logo.glowColor, file: logoFiles.current.get(logo.id) })),
+            });
+          } catch {
+            if (mounted.current) {
+              setApplied(true);
+              setError('Cover saved, but this browser could not keep the editable layers.');
+            }
+            return;
+          }
+        }
+        if (mounted.current) onDone();
+      }
       else {
         const url = URL.createObjectURL(file);
         const link = document.createElement('a');
@@ -135,13 +241,23 @@ function CoverArtworkEditor({ platform, onApply, onDone }: { platform: string; o
 
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="space-y-1.5">
+        <Label htmlFor={logoId + '-mark'}>Platform mark</Label>
+        <Select value={builtin?.mark ?? 'none'} onValueChange={chooseMark} disabled={working || (!builtin && logos.length >= 3)}>
+          <SelectTrigger id={logoId + '-mark'}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {Object.entries(platformArtworkMarks).map(([key, mark]) => <SelectItem key={key} value={key}>{mark.name}</SelectItem>)}
+            <SelectItem value="none">No platform mark</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+      <div className="space-y-1.5">
         <Label htmlFor={backgroundId}>Background image</Label>
         <Input id={backgroundId} type="file" accept="image/png,image/jpeg,image/webp" disabled={working}
           onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void selectFile(file, false); }} />
       </div>
       <div className="space-y-1.5">
-        <Label htmlFor={logoId}>Add a logo ({logos.length}/3)</Label>
-        <Input id={logoId} type="file" accept="image/png,image/jpeg,image/webp" disabled={!background || working || logos.length >= 3}
+        <Label htmlFor={logoId}>Upload a custom logo ({logos.length}/3 layers)</Label>
+        <Input id={logoId} type="file" accept="image/png,image/jpeg,image/webp" disabled={working || logos.length >= 3}
           onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void selectFile(file, true); }} />
       </div>
     </div>
@@ -153,10 +269,30 @@ function CoverArtworkEditor({ platform, onApply, onDone }: { platform: string; o
           aria-pressed={logo.id === active.id} className="max-w-full" onClick={() => setSelectedId(logo.id)}><span className="truncate">{logo.name}</span></Button>)}
         <Button type="button" size="icon-sm" variant="ghost" aria-label={'Remove ' + active.name} onClick={() => {
           const rest = logos.filter(logo => logo.id !== active.id);
-          active.image.close(); images.current.delete(active.image);
+          if (active.image) { active.image.close(); images.current.delete(active.image); }
+          logoFiles.current.delete(active.id);
           setLogos(rest); setSelectedId(rest.at(-1)?.id ?? '');
         }}><IconTrash aria-hidden /></Button>
       </div>
+      <div className="flex flex-wrap gap-2" aria-label="Cover style presets">
+        <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.whiteGlow)}>White corner glow</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.platformColor)}>{active.mark ? 'Platform color' : 'Original corner'}</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.centered)}>Centered white</Button>
+      </div>
+      {recipeScope && <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="outline" onClick={() => {
+          try {
+            saveArtworkStyle(recipeScope, active);
+            setSavedStyle(readArtworkStyle(recipeScope));
+            setStyleStatus('Logo style saved on this browser.');
+          } catch { setStyleStatus('This browser could not save the style.'); }
+        }}>Save logo style</Button>
+        <Button type="button" size="sm" variant="outline" disabled={!savedStyle}
+          onClick={() => {
+            if (savedStyle) { change(active.id, savedStyle); setStyleStatus('Saved style applied.'); }
+          }}>Use saved style</Button>
+        <span role="status" className="text-xs text-muted-foreground">{styleStatus}</span>
+      </div>}
       <div className="grid gap-3 sm:grid-cols-2">
         <Slider name="Horizontal position (%)" value={active.x} onChange={x => change(active.id, { x })} />
         <Slider name="Vertical position (%)" value={active.y} onChange={y => change(active.id, { y })} />
@@ -180,16 +316,14 @@ function CoverArtworkEditor({ platform, onApply, onDone }: { platform: string; o
       <p className="max-w-sm text-xs text-muted-foreground">{onApply
         ? 'Saves one WebP to Guild Media and sets it as the draft cover. Anyone with the image link can view it.'
         : 'Artwork is rendered on this device. Download it to keep a copy.'}</p>
-      <Button type="button" disabled={!background || working} onClick={() => void finish()}>
-        {working ? 'Working…' : onApply ? 'Use as cover' : 'Download WebP'}
+      <Button type="button" disabled={!background || working} onClick={() => applied ? onDone() : void finish()}>
+        {applied ? 'Done' : working ? 'Working…' : onApply ? 'Use as cover' : 'Download WebP'}
       </Button>
     </div>
   </div>;
 }
 
-export function CreatorArtworkDialog({ platform, onApply, disabled }: {
-  platform: string; onApply?: (blob: Blob) => Promise<void>; disabled?: boolean;
-}) {
+export function CreatorArtworkDialog({ platform, onApply, disabled, recipeScope, coverUrl }: CoverArtworkProps & { disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button type="button" variant="outline" size="sm" disabled={disabled}>
@@ -198,9 +332,9 @@ export function CreatorArtworkDialog({ platform, onApply, disabled }: {
     <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
       <DialogHeader>
         <DialogTitle>{platform} cover artwork</DialogTitle>
-        <DialogDescription>Layer logos on a 16:9 image. Use transparent logos for the cleanest glow.</DialogDescription>
+        <DialogDescription>Add a background, then adjust the platform mark or upload your own logo.</DialogDescription>
       </DialogHeader>
-      {open && <CoverArtworkEditor platform={platform} onApply={onApply} onDone={() => setOpen(false)} />}
+      {open && <CoverArtworkEditor platform={platform} onApply={onApply} recipeScope={recipeScope} coverUrl={coverUrl} onDone={() => setOpen(false)} />}
     </DialogContent>
   </Dialog>;
 }

@@ -568,6 +568,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                     onChange={coverUrl => updateSection(index, current => ({ ...current, coverUrl }))} />
                 </div>
                 <CreatorArtworkDialog platform={section.platform || 'Social profile'} disabled={busy || (!isFixture && !csrfToken)}
+                  recipeScope={!isFixture && accountId ? JSON.stringify([accountId, guildId]) : undefined} coverUrl={section.coverUrl}
                   onApply={isFixture || !csrfToken ? undefined : async blob => {
                     const coverUrl = await putCreatorCover(guildId, csrfToken, (section.platform + ' profile cover').trim(), blob);
                     setHub(current => {
@@ -577,6 +578,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                       return { ...current, sections: current.sections.map((item, i) => i === target ? { ...item, coverUrl } : item) };
                     });
                     setStatus('Cover added to the draft. Save the hub to keep it.');
+                    return coverUrl;
                   }} />
               </div>
               <Field label="Custom profile avatar URL" placeholder="https://..." value={section.avatarOverrideUrl ?? ''} max={500}
