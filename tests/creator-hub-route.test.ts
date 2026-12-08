@@ -90,7 +90,7 @@ describe('creator hub storage', () => {
     ].map(async url => {
       const response = await call(guildId, 'POST', { action: 'resolve', url });
       expect(response.status).toBe(200);
-      return (await response.json()).section;
+      return (await response.json() as { section: CreatorHub['sections'][number] }).section;
     }));
     const saved = await call(guildId, 'PUT', { hub: { title: 'Creator links', sections }, version: 0 });
     expect(saved.status).toBe(200);
