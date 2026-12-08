@@ -17,11 +17,14 @@ export function evaluateCommunityRoleChange(options: {
   protectedRoleIds: ReadonlySet<string>;
   ownedRoleIds: ReadonlySet<string>;
   operation: 'add' | 'remove';
+  // Only use for signed, owner-initiated selections of neutral color roles.
+  allowOwnerSelfSelection?: boolean;
 }): CommunityRoleDecision {
   const { guild, channels, bot, member, roleId, configuredRoleIds, protectedRoleIds, ownedRoleIds, operation } = options;
   if (!configuredRoleIds.has(roleId)) return { ok: false, reason: 'unconfigured_role' };
   if (protectedRoleIds.has(roleId)) return { ok: false, reason: 'protected_role' };
-  if (!channels || !bot?.user || !member?.user || bot.user.id === member.user.id || member.user.id === guild.owner_id) {
+  const ownerSelfSelection = options.allowOwnerSelfSelection === true && member?.user?.id === guild.owner_id;
+  if (!channels || !bot?.user || !member?.user || bot.user.id === member.user.id || (member.user.id === guild.owner_id && !ownerSelfSelection)) {
     return { ok: false, reason: channels && bot?.user && member?.user ? 'protected_member' : 'unverified_state' };
   }
   const roles = new Map(guild.roles.map((role) => [role.id, role]));
@@ -41,7 +44,7 @@ export function evaluateCommunityRoleChange(options: {
     const role = roles.get(id)!;
     return isRoleStrictlyLowerThan(highest, role) ? role : highest;
   }, everyone);
-  if (!isRoleStrictlyLowerThan(candidate, ceiling) || member.roles.some((id) => !isRoleStrictlyLowerThan(roles.get(id)!, ceiling))) {
+  if (!isRoleStrictlyLowerThan(candidate, ceiling) || (!ownerSelfSelection && member.roles.some((id) => !isRoleStrictlyLowerThan(roles.get(id)!, ceiling)))) {
     return { ok: false, reason: 'hierarchy' };
   }
 

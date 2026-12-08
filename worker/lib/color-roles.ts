@@ -216,9 +216,14 @@ export function buildColorRoleInventory(params: {
     })
     .map((ch) => ({ id: ch.id, name: ch.name ?? ch.id, type: ch.type }));
 
+  const positionCounts = new Map<number, number>();
+  for (const role of sortedRoles) positionCounts.set(role.position, (positionCounts.get(role.position) ?? 0) + 1);
+  const placementAnchors = botHasManageRoles ? sortedRoles.filter(role => role.position > 0 && positionCounts.get(role.position) === 1 &&
+    (role.id === ceiling.id || role.position < ceiling.position)).map(({ id, name, position }) => ({ id, name, position })) : [];
   return {
     channels: eligibleChannels,
     roles,
+    placementAnchors,
     canReadAuditLog: (botBits & (bits.ADMINISTRATOR | bits.VIEW_AUDIT_LOG)) !== 0n,
     reactionGatewayReady: params.reactionGatewayReady,
     reactionGatewayNote: params.reactionGatewayNote,
@@ -290,6 +295,7 @@ async function applyMemberColorMutation(params: {
   planFactory: (currentRoles: string[]) => ReturnType<typeof planColorRoleSelection>;
   startedAt: number;
   checkActive: () => Promise<boolean>;
+  signedSelfSelection?: boolean;
 }): Promise<{ ok: boolean; message: string; rateLimited?: boolean }> {
   const { env, fetcher, guildId, groupId, group, memberId, channelId, botId, eventTag, planFactory, startedAt, checkActive } = params;
   const memberPath = `/guilds/${guildId}/members/${memberId}`;
@@ -378,6 +384,7 @@ async function applyMemberColorMutation(params: {
       protectedRoleIds: new Set(),
       ownedRoleIds: owned,
       operation,
+      allowOwnerSelfSelection: params.signedSelfSelection,
     }).ok;
 
   if (plan.add.some((roleId) => !isAllowed(roleId, 'add')) || confirmedRemove.some((roleId) => !isAllowed(roleId, 'remove'))) {
@@ -513,6 +520,7 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
       botId: click.appId,
       eventTag: id,
       startedAt: now,
+      signedSelfSelection: true,
       checkActive: async () => Boolean(await env.DB.prepare(
         'SELECT 1 FROM color_role_groups g JOIN color_role_pages p ON p.guild_id=g.guild_id AND p.group_id=g.id ' +
         'WHERE g.guild_id=? AND g.id=? AND g.enabled=1 AND g.publishing_until<=? AND g.channel_id=? AND g.revision=? AND p.page_index=? AND p.message_id=?',

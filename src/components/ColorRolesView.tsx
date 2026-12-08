@@ -101,6 +101,9 @@ function readApiState(value: unknown): ApiState {
   if (!objectRecord(inventory) || !Array.isArray(inventory.channels) || !Array.isArray(inventory.roles) ||
     typeof inventory.canReadAuditLog !== 'boolean' || typeof inventory.reactionGatewayReady !== 'boolean' ||
     typeof inventory.reactionGatewayNote !== 'string' || !inventory.roles.every(readInventoryRole) ||
+    (inventory.placementAnchors !== undefined && (!Array.isArray(inventory.placementAnchors) ||
+      !inventory.placementAnchors.every(role => objectRecord(role) && typeof role.id === 'string' && colorRoleSnowflake(role.id) && typeof role.name === 'string' &&
+        typeof role.position === 'number' && Number.isSafeInteger(role.position)))) ||
     !inventory.channels.every(channel => objectRecord(channel) && typeof channel.id === 'string' &&
       colorRoleSnowflake(channel.id) && typeof channel.name === 'string' && (channel.type === 0 || channel.type === 5))) {
     throw new Error('Discord channels and roles could not be verified.');
@@ -124,7 +127,7 @@ const blankSettings = (): ColorRoleGroupSettings => ({
   transportMode: 'buttons',
   singleChoice: true,
   allowDeselect: true,
-  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE },
+  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, colorsPerPage: '10', swatchAppearance: 'filled' },
   options: [],
 });
 
@@ -154,6 +157,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const [selected, setSelected] = useState<ColorRoleGroup | null>(null);
   const [draft, setDraft] = useState<ColorRoleGroupSettings>(() => blankSettings());
   const [roleSearch, setRoleSearch] = useState('');
+  const [roleSort, setRoleSort] = useState('discord');
+  const [roleFilter, setRoleFilter] = useState('all');
   const [refreshCount, setRefreshCount] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -254,7 +259,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     };
     openGroup(null);
     setDraft(copy);
-    setNotice('Copied into a new draft. Choose its channel before saving.');
+    setNotice('Copied into a new draft. Choose a channel before publishing.');
     document.getElementById('cr-title')?.focus();
   };
 
@@ -273,21 +278,21 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     setDraft((prev) => ({ ...prev, paletteStyle: { ...prev.paletteStyle, [key]: value } }));
   };
 
-  const addExistingRole = (role: ColorRoleInventoryRole) => {
-    const maxTotal = colorRoleMaxTotalOptions(draft.transportMode);
-    if (draft.options.length >= maxTotal) {
-      setError(`${draft.transportMode === 'reactions' ? 'Reaction mode' : 'This group'} allows up to ${maxTotal} colors.`);
+  const addExistingRoles = (rolesToAdd: readonly ColorRoleInventoryRole[]) => {
+    const alreadySelected = new Set(draft.options.map(option => option.roleId));
+    const additions: ColorRoleOption[] = rolesToAdd.flatMap(role => {
+      if (!role.assignable || alreadySelected.has(role.id)) return [];
+      alreadySelected.add(role.id);
+      return [{ roleId: role.id, label: role.name.slice(0, 80), colorHexSnapshot: role.colorHex, roleColorStyle: role.roleColorStyle }];
+    });
+    if (!additions.length) return;
+    const maximum = colorRoleMaxTotalOptions(draft.transportMode);
+    if (draft.options.length + additions.length > maximum) {
+      setError('You can add up to ' + (maximum - draft.options.length) + ' more roles to this palette.');
       return;
     }
-    if (draft.options.some((o) => o.roleId === role.id)) return;
     setError('');
-    const nextOpt: ColorRoleOption = {
-      roleId: role.id,
-      label: role.name.slice(0, 80),
-      colorHexSnapshot: role.colorHex,
-      roleColorStyle: role.roleColorStyle,
-    };
-    updateDraft('options', [...draft.options, nextOpt]);
+    updateDraft('options', [...draft.options, ...additions]);
   };
 
   const moveOption = (index: number, delta: -1 | 1) => {
@@ -329,7 +334,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     setNotice('Previous palette order restored.');
   };
 
-  const refreshColors = async () => {
+  const refreshInventory = async (updateColorSnapshots: boolean) => {
     if (operation.current) return;
     operation.current = true;
     setBusy(true);
@@ -341,13 +346,17 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
         nextInventory = buildFixtureInventory();
         setState((prev) => (prev ? { ...prev, inventory: nextInventory } : prev));
       } else {
-        const res = await fetch(endpoint, { credentials: 'same-origin' });
-        if (!res.ok) throw new Error('Could not reload Discord roles.');
+        const res = await fetch(endpoint, { credentials: 'same-origin', cache: 'no-store' });
+        if (!res.ok) throw new Error('Could not reload Discord channels and roles.');
         const data = readApiState(await res.json());
         setState(data);
         nextInventory = data.inventory;
       }
-      if (!nextInventory) throw new Error('Discord channels and roles could not be verified. Try Refresh colors again.');
+      if (!nextInventory) throw new Error('Discord channels and roles could not be verified. Try refreshing again.');
+      if (!updateColorSnapshots) {
+        setNotice('Channel and role lists refreshed.');
+        return;
+      }
       const diffs = detectRoleColorDrift(draft.options, nextInventory.roles);
       const byId = new Map(nextInventory.roles.map((r) => [r.id, r]));
       updateDraft(
@@ -373,6 +382,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
 
   const handleCreateRoles = async (
     toCreate: Array<{ name: string; colorHex: string; emoji?: string }>,
+    placementAfterRoleId?: string,
   ) => {
     if (fixture) {
       const existingCustom = readFixtureCreated(fixtureRolesKey);
@@ -406,15 +416,18 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
       body: JSON.stringify({
         action: 'create-roles',
+        placementAfterRoleId,
         roles: toCreate.map((r) => ({ name: r.name, colorHex: r.colorHex })),
       }),
     });
     const body = (await res.json().catch(() => null)) as {
       created?: Array<{ id: string; name: string; position: number; colorHex: string | null }>;
       error?: string;
+      warnings?: string[];
     } | null;
 
     const createdList = body?.created ?? [];
+    const warnings = Array.isArray(body?.warnings) ? body.warnings.filter((warning): warning is string => typeof warning === 'string') : [];
     if (createdList.length > 0) {
       const createdInventory: ColorRoleInventoryRole[] = createdList.map((r) => ({
         id: r.id,
@@ -448,12 +461,12 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     if (!res.ok) {
       return { created: createdList, error: body?.error ?? 'Role creation stopped.' };
     }
-    setNotice(`Created ${createdList.length} neutral Discord color ${createdList.length === 1 ? 'role' : 'roles'}.`);
+    setNotice([`Created ${createdList.length} neutral Discord color ${createdList.length === 1 ? 'role' : 'roles'}.`, ...warnings].join(' '));
     return { created: createdList };
   };
 
   const handleRenderExactWebp = async (pageIndex: number, signal: AbortSignal) => {
-    const parsed = parseColorRoleSettings({ ...draft, channelId: draft.channelId || '100000000000000000' });
+    const parsed = parseColorRoleSettings(draft);
     if (!parsed) throw new Error('Complete all role options before rendering WebP.');
     const res = await fetch(endpoint, {
       method: 'POST',
@@ -485,7 +498,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     try {
       const settings = action === 'disable' ? null : parseColorRoleSettings(draft);
       if (action !== 'disable' && !settings) {
-        throw new Error('Check channel, title, roles, and unique reaction emojis before saving.');
+        throw new Error('Check the title, roles, and reaction emojis before saving.');
       }
       let nextGroup: ColorRoleGroup;
       let warnings: string[] = [];
@@ -494,7 +507,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       if (fixture) {
         if (action === 'disable' && !selected) return;
         const base = settings ?? selected!;
-        const pages = paginateColorRoleOptions(base.options, base.transportMode).map((_p, idx) => ({
+        const pages = paginateColorRoleOptions(base.options, base.transportMode, base.paletteStyle).map((_p, idx) => ({
           pageIndex: idx,
           messageId: action === 'publish' ? selected?.pages[idx]?.messageId ?? `93000000000000010${idx}` : selected?.pages[idx]?.messageId ?? null,
           attachmentName: `color-palette-p${idx + 1}.webp`,
@@ -573,7 +586,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
 
   const editable = fixture || Boolean(csrfToken);
   const draftIssues = validateColorRoleDraft(draft);
-  const pages = paginateColorRoleOptions(draft.options, draft.transportMode);
+  const pages = paginateColorRoleOptions(draft.options, draft.transportMode, draft.paletteStyle);
+  const numberedButtons = draft.transportMode === 'buttons' && (draft.paletteStyle.buttonLabelMode === 'number' || draft.paletteStyle.buttonLabelMode === 'both');
   const hasPendingPublication = Boolean(selected?.pages.some(page => !page.messageId && page.contentHash.startsWith('pending:')));
   const hasPublishedMessages = hasPendingPublication || Boolean(selected?.pages.some(page => page.messageId));
   const selectedReactionBlocked = draft.transportMode === 'reactions' && Boolean(inventory && !inventory.reactionGatewayReady);
@@ -587,7 +601,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   );
 
   const inventoryBlockReason = !inventory
-    ? 'Discord channels and roles could not be verified. Refresh colors to try again.'
+    ? 'Discord channels and roles could not be verified. Refresh Discord lists to try again.'
     : draft.channelId && !inventory.channels.some((channel) => channel.id === draft.channelId)
       ? 'The selected channel is no longer available for posting.'
       : unassignableSelected.length
@@ -595,6 +609,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
         : null;
   const publishBlockedReason = !editable ? 'Sign in again before publishing.'
     : inventoryBlockReason
+      ?? (!draft.channelId ? 'Choose a channel before publishing.' : null)
       ?? (!inventory?.canReadAuditLog ? 'Intendant needs View Audit Log in Discord before publishing.' : null)
       ?? (selectedReactionBlocked ? inventory?.reactionGatewayNote ?? 'The reaction receiver is unavailable.' : null)
       ?? draftIssues[0]
@@ -625,13 +640,30 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     }
   };
 
+  const selectedRoleIds = useMemo(() => new Set(draft.options.map(option => option.roleId)), [draft.options]);
   const filteredRoles = useMemo(() => {
-    const q = roleSearch.trim().toLowerCase();
-    return inventoryRoles.filter((r) => !q || r.name.toLowerCase().includes(q) || (r.colorHex ?? '').toLowerCase().includes(q));
-  }, [inventoryRoles, roleSearch]);
+    const terms = roleSearch.normalize('NFKC').trim().toLowerCase().split(/\s+/).filter(Boolean);
+    return inventoryRoles.filter(role => {
+      if (roleFilter === 'available' && (!role.assignable || selectedRoleIds.has(role.id))) return false;
+      if (roleFilter === 'colored' && !role.colorHex) return false;
+      const text = [
+        role.name, role.id, describeRoleColorHonesty(role.colorHex, role.roleColorStyle),
+      ].join(' ').normalize('NFKC').toLowerCase();
+      return terms.every(term => text.includes(term));
+    }).sort((left, right) => {
+      if (roleSort === 'discord') return right.position - left.position;
+      const alphabetical = () => left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: 'base' });
+      if (roleSort === 'color') {
+        return Number(Boolean(right.colorHex)) - Number(Boolean(left.colorHex)) ||
+          (left.colorHex ?? '').localeCompare(right.colorHex ?? '') || alphabetical();
+      }
+      return alphabetical() || right.position - left.position;
+    });
+  }, [inventoryRoles, roleFilter, roleSearch, roleSort, selectedRoleIds]);
 
+  const availableMatches = filteredRoles.filter(role => role.assignable && !selectedRoleIds.has(role.id));
   const groups = state?.groups ?? [];
-  const perPage = colorRolePageCapacity(draft.transportMode);
+  const perPage = colorRolePageCapacity(draft.transportMode, draft.paletteStyle);
 
   if (!state && !error) {
     return <div aria-busy="true" aria-label="Loading color roles"><Skeleton className="h-64 w-full" /></div>;
@@ -719,17 +751,22 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   <DiscordChannelPicker
                     id="cr-channel"
                     label="Channel"
+                    placeholder="Choose a channel for publishing"
                     value={draft.channelId}
                     choices={inventory?.channels ?? []}
                     unavailableLabel="Previously selected channel (unavailable)"
                     onChange={(val) => updateDraft('channelId', val)}
                     disabled={hasPublishedMessages}
                   />
-                  {hasPublishedMessages && (
-                    <p className="text-xs text-muted-foreground">
-                      Posted pages stay in their original channel. Create a new color set to post elsewhere.
-                    </p>
-                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">{hasPublishedMessages
+                      ? 'Posted pages stay in their original channel.'
+                      : 'You can save now and pick a channel later.'}</p>
+                    <div className="flex flex-wrap gap-1">
+                      {!hasPublishedMessages && draft.channelId && <Button type="button" size="sm" variant="ghost" onClick={() => updateDraft('channelId', '')}>Clear channel</Button>}
+                      <Button type="button" size="sm" variant="ghost" onClick={() => void refreshInventory(false)}>Refresh Discord lists</Button>
+                    </div>
+                  </div>
 
                   <div className="space-y-1.5">
                     <Label htmlFor="cr-title">Message title</Label>
@@ -804,20 +841,13 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       Color roles ({draft.options.length}/{colorRoleMaxTotalOptions(draft.transportMode)})
                     </CardTitle>
                     <p className="text-xs text-muted-foreground">
-                      Order here updates the palette image and controls only — Discord role hierarchy never changes.
+                      Reordering the palette does not change Discord role positions.
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void refreshColors()}>
+                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void refreshInventory(true)}>
                       Refresh colors
                     </Button>
-                    <ColorRolePresetDialog
-                      existingRoles={inventoryRoles}
-                      remainingSlots={Math.max(0, colorRoleMaxTotalOptions(draft.transportMode) - draft.options.length)}
-                      disabled={!editable || !inventory || draft.options.length >= colorRoleMaxTotalOptions(draft.transportMode)}
-                      busy={busy}
-                      onConfirmCreate={handleCreateRoles}
-                    />
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -828,6 +858,99 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       </AlertDescription>
                     </Alert>
                   )}
+
+                  <div className="space-y-2">
+                    <Label htmlFor="cr-role-search">Add existing Discord roles</Label>
+                    <Input
+                      id="cr-role-search"
+                      type="search"
+                      placeholder="Search by role name, hex, or ID"
+                      value={roleSearch}
+                      onChange={(e) => setRoleSearch(e.target.value)}
+                    />
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <Label htmlFor="cr-role-sort" className="text-xs">Sort roles</Label>
+                        <select id="cr-role-sort" value={roleSort} onChange={e => setRoleSort(e.target.value)}
+                          className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring">
+                          <option value="discord">Discord order</option>
+                          <option value="name">Name A–Z</option>
+                          <option value="color">Color hex</option>
+                        </select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="cr-role-filter" className="text-xs">Show roles</Label>
+                        <select id="cr-role-filter" value={roleFilter} onChange={e => setRoleFilter(e.target.value)}
+                          className="h-8 w-full rounded-md border border-input bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring">
+                          <option value="all">All roles</option>
+                          <option value="available">Available to add</option>
+                          <option value="colored">With a color</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p role="status" className="text-xs text-muted-foreground">{filteredRoles.length} of {inventoryRoles.length} roles</p>
+                      {roleSearch.trim() && availableMatches.length > 1 && availableMatches.length <= colorRoleMaxTotalOptions(draft.transportMode) - draft.options.length && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => { addExistingRoles(availableMatches); document.getElementById('cr-role-search')?.focus(); }}>
+                          Add {availableMatches.length} matching roles
+                        </Button>
+                      )}
+                    </div>
+                    <div role="group" aria-label="Matching Discord roles" className="max-h-56 space-y-1 overflow-y-auto rounded-md border p-1.5">
+                      {filteredRoles.length === 0 ? (
+                        <p className="p-2 text-xs text-muted-foreground">No matching roles found.</p>
+                      ) : (
+                        filteredRoles.map((role) => {
+                          const alreadyAdded = selectedRoleIds.has(role.id);
+                          return (
+                            <div key={role.id} className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-muted/50">
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span
+                                  className="size-4 shrink-0 rounded border"
+                                  style={
+                                    role.colorHex
+                                      ? { backgroundColor: role.colorHex }
+                                      : {
+                                          backgroundImage:
+                                            'repeating-linear-gradient(135deg, #6b7280 0 3px, #4b5563 3px 6px)',
+                                        }
+                                  }
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium">{role.name}</p>
+                                  <p className="truncate text-xs text-muted-foreground">
+                                    pos {role.position} · {describeRoleColorHonesty(role.colorHex, role.roleColorStyle)}
+                                    {!role.assignable && role.blockedReason ? ` · ${role.blockedReason}` : ''}
+                                  </p>
+                                </div>
+                              </div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                aria-label={alreadyAdded ? role.name + ' added' : role.assignable ? 'Add ' + role.name : role.name + ' blocked'}
+                                disabled={alreadyAdded || !role.assignable || busy}
+                                onClick={() => addExistingRoles([role])}
+                              >
+                                {alreadyAdded ? 'Added' : role.assignable ? 'Add' : 'Blocked'}
+                              </Button>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-y py-3">
+                    <p className="text-xs text-muted-foreground">Need more colors?</p>
+                    <ColorRolePresetDialog
+                      existingRoles={inventoryRoles}
+                      placementAnchors={inventory?.placementAnchors}
+                      remainingSlots={Math.max(0, colorRoleMaxTotalOptions(draft.transportMode) - draft.options.length)}
+                      disabled={!editable || !inventory || draft.options.length >= colorRoleMaxTotalOptions(draft.transportMode)}
+                      busy={busy}
+                      onConfirmCreate={handleCreateRoles}
+                    />
+                  </div>
 
                   {draft.options.length > 0 && (
                     <div className="space-y-2">
@@ -960,57 +1083,6 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     </div>
                   )}
 
-                  <div className="space-y-2 border-t pt-3">
-                    <Label htmlFor="cr-role-search">Add existing Discord roles</Label>
-                    <Input
-                      id="cr-role-search"
-                      placeholder="Filter server roles by name or hex…"
-                      value={roleSearch}
-                      onChange={(e) => setRoleSearch(e.target.value)}
-                    />
-                    <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border p-1.5">
-                      {filteredRoles.length === 0 ? (
-                        <p className="p-2 text-xs text-muted-foreground">No matching roles found.</p>
-                      ) : (
-                        filteredRoles.map((role) => {
-                          const alreadyAdded = draft.options.some((o) => o.roleId === role.id);
-                          return (
-                            <div key={role.id} className="flex items-center justify-between gap-2 rounded px-2 py-1.5 hover:bg-muted/50">
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span
-                                  className="size-4 shrink-0 rounded border"
-                                  style={
-                                    role.colorHex
-                                      ? { backgroundColor: role.colorHex }
-                                      : {
-                                          backgroundImage:
-                                            'repeating-linear-gradient(135deg, #6b7280 0 3px, #4b5563 3px 6px)',
-                                        }
-                                  }
-                                />
-                                <div className="min-w-0">
-                                  <p className="truncate text-sm font-medium">{role.name}</p>
-                                  <p className="truncate text-xs text-muted-foreground">
-                                    pos {role.position} · {describeRoleColorHonesty(role.colorHex, role.roleColorStyle)}
-                                    {!role.assignable && role.blockedReason ? ` · ${role.blockedReason}` : ''}
-                                  </p>
-                                </div>
-                              </div>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={alreadyAdded || !role.assignable || busy}
-                                onClick={() => addExistingRole(role)}
-                              >
-                                {alreadyAdded ? 'Added' : role.assignable ? 'Add' : 'Blocked'}
-                              </Button>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
                 </CardContent>
               </Card>
 
@@ -1033,6 +1105,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                         <SelectItem value="1">1 column</SelectItem>
                         <SelectItem value="2">2 columns</SelectItem>
                         <SelectItem value="3">3 columns</SelectItem>
+                        <SelectItem value="4">4 columns</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -1064,14 +1137,54 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     </Select>
                   </div>
 
+                  {draft.transportMode !== 'reactions' && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="cr-page-size">Colors per page</Label>
+                      <Select value={draft.paletteStyle.colorsPerPage ?? 'auto'}
+                        onValueChange={value => updateStyle('colorsPerPage', value as 'auto' | '10')}>
+                        <SelectTrigger id="cr-page-size"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="auto">Automatic</SelectItem>
+                          <SelectItem value="10">10 colors</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                  {draft.transportMode === 'buttons' && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="cr-button-labels">Button labels</Label>
+                      <Select value={draft.paletteStyle.buttonLabelMode ?? (draft.paletteStyle.showNumbers ? 'both' : 'name')}
+                        onValueChange={value => updateStyle('buttonLabelMode', value as 'name' | 'number' | 'both')}>
+                        <SelectTrigger id="cr-button-labels"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="number">Numbers only</SelectItem>
+                          <SelectItem value="name">Role names only</SelectItem>
+                          <SelectItem value="both">Numbers and names</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="cr-swatch-style">Swatches</Label>
+                    <Select value={draft.paletteStyle.swatchAppearance ?? 'chip'}
+                      onValueChange={value => updateStyle('swatchAppearance', value as 'chip' | 'filled')}>
+                      <SelectTrigger id="cr-swatch-style"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="chip">Color chip</SelectItem>
+                        <SelectItem value="filled">Filled tile</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:col-span-3">
                     <div className="flex items-center gap-2">
                       <Checkbox
                         id="cr-show-numbers"
-                        checked={draft.paletteStyle.showNumbers}
+                        checked={numberedButtons || draft.paletteStyle.showNumbers}
+                        disabled={numberedButtons}
                         onCheckedChange={(v) => updateStyle('showNumbers', v === true)}
                       />
-                      <Label htmlFor="cr-show-numbers">Show swatch numbers</Label>
+                      <Label htmlFor="cr-show-numbers">{numberedButtons ? 'Swatch numbers required for numbered buttons' : 'Show swatch numbers'}</Label>
                     </div>
                     <div className="flex items-center gap-2">
                       <Checkbox
