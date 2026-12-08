@@ -18,6 +18,7 @@ import {
   planColorRoleReaction,
   planColorRoleSelection,
   resolveRoleColorData,
+  validateColorRoleDraft,
   type ColorRoleGroupSettings,
   type ColorRoleInventoryRole,
   type ColorRoleOption,
@@ -25,6 +26,7 @@ import {
 import { deriveCommunityGuildKey, signCommunityEvent } from '../shared/community-ingest-auth';
 import { normalizeReactionRoleDispatch, reactionEmojiKey } from '../shared/reaction-role-events';
 import { sha256Hex } from '../worker/lib/crypto';
+import { colorPaletteLayout } from '../shared/color-palette-layout';
 import { renderColorPalettePageWebp } from '../worker/lib/color-palette-render';
 import type { FetchLike } from '../worker/lib/discord-api';
 import { handleColorRoles } from '../worker/routes/color-roles';
@@ -90,6 +92,72 @@ function makeDistinctEmojiOptions(count: number): ColorRoleOption[] {
 }
 
 describe('shared color roles validation, pagination, color honesty, and switching plans', () => {
+  it('uses one dropdown for a single image and never truncates an oversized draft', () => {
+    const settings: ColorRoleGroupSettings = {
+      title: 'One palette', description: '', channelId: channel, transportMode: 'select', singleChoice: true, allowDeselect: true,
+      privatePaging: true, showAllCards: true,
+      paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, artworkShape: 'single', colorsPerPage: '10', balanceRows: true },
+      options: makeOptions(25),
+    };
+    const valid = parseColorRoleSettings(settings)!;
+    expect(valid.paletteStyle.artworkShape).toBe('single');
+    expect(valid.privatePaging).toBeUndefined();
+    expect(valid.showAllCards).toBeUndefined();
+    expect(paginateColorRoleOptions(valid.options, 'select', valid.paletteStyle).map(page => page.options.length)).toEqual([25]);
+
+    const opts = buildColorRoleAllCardsMessage(valid, 'a'.repeat(32), 'b'.repeat(32)).payload.components[0].components
+      .flatMap(block => (block as { components?: Array<{ type: number; options?: { value: string }[] }> }).components ?? [])
+      .filter(control => control.type === 3).flatMap(control => control.options ?? []);
+    expect(opts.map(option => option.value)).toEqual(valid.options.map(option => option.roleId));
+    const oversized = { ...settings, options: makeOptions(26) };
+    expect(parseColorRoleSettings(oversized)).toBeNull();
+    expect(validateColorRoleDraft(oversized).join(' ')).toContain('up to 25 colors');
+    expect(oversized.options.length).toBe(26);
+    expect(parseColorRoleSettings({ ...settings, transportMode: 'buttons' })).toBeNull();
+  });
+
+  it('keeps Channel width palettes bounded and maps their controls to the exact visible page', () => {
+    for (const columns of [1, 2, 3, 4, 'auto'] as const) {
+      for (const density of ['compact', 'comfortable'] as const) {
+        for (const showHex of [true, false]) {
+          for (const balanceRows of [true, false]) {
+            for (const colorsPerPage of ['10', '12', '15', '20', '25', 'auto'] as const) {
+              const settings = parseColorRoleSettings({
+                title: 'Channel width palette', channelId: channel, transportMode: 'select', showAllCards: true,
+                paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, columns, density, showHex, balanceRows, colorsPerPage, artworkShape: 'channel' },
+                options: makeOptions(50),
+              })!;
+              expect(settings.paletteStyle.artworkShape).toBe('channel');
+              const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
+              expect(pages.length).toBeLessThanOrEqual(5);
+              expect(pages.flatMap(page => page.options.map(option => option.roleId))).toEqual(settings.options.map(option => option.roleId));
+              for (const page of pages) {
+                expect(colorPaletteLayout(settings.paletteStyle, page.options.length).height).toBeLessThanOrEqual(460);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const options = makeOptions(21);
+    const settings = parseColorRoleSettings({
+      title: 'Channel width palette', channelId: channel, transportMode: 'select', showAllCards: true, options,
+      paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, columns: 'auto', density: 'comfortable', showHex: true, artworkShape: 'channel' },
+    })!;
+    const stacked = buildColorRoleAllCardsMessage(settings, 'a'.repeat(32), 'b'.repeat(32));
+    const [container] = stacked.payload.components;
+    const menus = container.components.flatMap(block => (block as { components?: Array<{ type: number; options?: { value: string }[] }> }).components ?? []).filter(control => control.type === 3);
+    expect(menus.map(menu => menu.options?.length)).toEqual([12, 9]);
+    expect(menus[1].options?.[0].value).toBe(options[12].roleId);
+    expect(planColorRoleSelection({ settings, pageIndex: 1, choice: 's', values: [options[12].roleId], currentRoles: [] }).selectedRoleId).toBe(options[12].roleId);
+    expect(planColorRoleSelection({ settings, pageIndex: 0, choice: 's', values: [options[12].roleId], currentRoles: [] }).status).toBe('invalid');
+    const buttons = { ...settings, transportMode: 'buttons' as const };
+    expect(planColorRoleSelection({ settings: buttons, pageIndex: 1, choice: '0', currentRoles: [] }).selectedRoleId).toBe(options[12].roleId);
+    const legacy = { ...settings, paletteStyle: { ...settings.paletteStyle, artworkShape: 'tall' as const } };
+    expect(paginateColorRoleOptions(options, 'select', legacy.paletteStyle)).toHaveLength(1);
+  });
+
   it('resolves modern colors.primary_color with legacy color fallback and labels gradient/holographic/none honestly', () => {
     expect(resolveRoleColorData({ color: 0 })).toEqual({ colorInt: 0, colorHex: null, roleColorStyle: 'none' });
     expect(resolveRoleColorData({ color: 0x10b981, colors: null })).toEqual({

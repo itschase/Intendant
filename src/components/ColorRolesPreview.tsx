@@ -15,6 +15,7 @@ import { colorPaletteInk, colorPaletteLayout } from '../../shared/color-palette-
 import { reactionEmojiKey } from '../../shared/reaction-role-events';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 
 type Props = {
@@ -285,6 +286,16 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                     <span>Exact WebP output ({webpPreview.width} × {webpPreview.height})</span>
                     <div className="flex flex-wrap items-center gap-1">
+                      <Dialog>
+                        <DialogTrigger asChild>
+                          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs text-zinc-100">Enlarge image</Button>
+                        </DialogTrigger>
+                        <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-1.5rem)] w-[calc(100vw-1.5rem)] max-w-[1600px] gap-3 overflow-y-auto overscroll-contain p-3 sm:max-w-[1600px] sm:p-5">
+                          <DialogTitle className="pr-12">Exact palette image</DialogTitle>
+                          <img src={webpPreview.url} alt="" role="img" aria-label="Enlarged exact palette image"
+                            width={webpPreview.width} height={webpPreview.height} className="block h-auto w-full rounded-md" />
+                        </DialogContent>
+                      </Dialog>
                       {/^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(webpPreview.url) && (
                         <Button asChild size="sm" variant="ghost" className="h-7 px-2 text-xs text-zinc-100">
                           <a href={webpPreview.url} download={colorPageAttachmentName(safePageIndex)}>Download WebP</a>
@@ -342,7 +353,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                             }
                           />}
                           {showNumbers && (
-                            <span className={`shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold ${paletteTone.badge}`} style={filled ? { color: filled, backgroundColor: ink } : undefined}>
+                            <span className={`inline-flex min-w-6 shrink-0 items-center justify-center rounded px-1 py-0.5 text-xs leading-none font-bold tabular-nums ${paletteTone.badge}`} style={filled ? { color: filled, backgroundColor: ink } : undefined}>
                               {item.displayNumber}
                             </span>
                           )}

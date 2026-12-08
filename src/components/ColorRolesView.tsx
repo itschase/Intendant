@@ -131,7 +131,7 @@ const blankSettings = (): ColorRoleGroupSettings => ({
   transportMode: 'buttons',
   singleChoice: true,
   allowDeselect: true,
-  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, colorsPerPage: '10', swatchAppearance: 'filled', artworkShape: 'tall', balanceRows: true },
+  paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, colorsPerPage: '10', swatchAppearance: 'filled', artworkShape: 'channel', balanceRows: true },
   options: [],
 });
 
@@ -160,6 +160,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const [state, setState] = useState<ApiState>();
   const [selected, setSelected] = useState<ColorRoleGroup | null>(null);
   const [draft, setDraft] = useState<ColorRoleGroupSettings>(() => blankSettings());
+  const maximumOptions = draft.paletteStyle.artworkShape === 'single' ? 25 : colorRoleMaxTotalOptions(draft.transportMode);
   const [roleSearch, setRoleSearch] = useState('');
   const [roleSort, setRoleSort] = useState('discord');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -302,7 +303,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       return [{ roleId: role.id, label: role.name.slice(0, 80), colorHexSnapshot: role.colorHex, roleColorStyle: role.roleColorStyle }];
     });
     if (!additions.length) return;
-    const maximum = colorRoleMaxTotalOptions(draft.transportMode);
+    const maximum = maximumOptions;
     if (draft.options.length + additions.length > maximum) {
       setError('You can add up to ' + (maximum - draft.options.length) + ' more roles to this palette.');
       return;
@@ -421,7 +422,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
         colorHexSnapshot: r.colorHex,
         roleColorStyle: 'solid',
       }));
-      updateDraft('options', [...draft.options, ...additions].slice(0, colorRoleMaxTotalOptions(draft.transportMode)));
+      updateDraft('options', [...draft.options, ...additions].slice(0, maximumOptions));
       setNotice(`Created ${createdRoles.length} synthetic color ${createdRoles.length === 1 ? 'role' : 'roles'} in fixture.`);
       return { created: createdRoles };
     }
@@ -463,7 +464,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
           : prev,
       );
       const emojiByName = new Map(toCreate.map((c) => [c.name.trim().toLowerCase(), c.emoji]));
-      const maxTotal = colorRoleMaxTotalOptions(draft.transportMode);
+      const maxTotal = maximumOptions;
       const additions: ColorRoleOption[] = createdList.map((r) => ({
         roleId: r.id,
         label: r.name.slice(0, 80),
@@ -822,7 +823,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     <RadioGroup className="grid-cols-1 gap-2 sm:grid-cols-3" aria-labelledby="cr-mode-label"
                       value={draft.transportMode} onValueChange={(value) => setDraft(prev => ({ ...prev, transportMode: value as ColorTransportMode,
                         ...(value !== 'select' ? { showAllCards: undefined } : {}),
-                        ...(value === 'buttons' && prev.paletteStyle.colorsPerPage === '25' ? { paletteStyle: { ...prev.paletteStyle, colorsPerPage: '20' } } : {}),
+                        ...(value !== 'select' && prev.paletteStyle.artworkShape === 'single' ? { paletteStyle: { ...prev.paletteStyle, artworkShape: 'channel' } }
+                          : value === 'buttons' && prev.paletteStyle.colorsPerPage === '25' ? { paletteStyle: { ...prev.paletteStyle, colorsPerPage: '20' } } : {}),
                       }))}>
                       {(
                         [
@@ -869,7 +871,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                 <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
                   <div>
                     <CardTitle className="text-base">
-                      Color roles ({draft.options.length}/{colorRoleMaxTotalOptions(draft.transportMode)})
+                      Color roles ({draft.options.length}/{maximumOptions})
                     </CardTitle>
                     <p className="text-xs text-muted-foreground">
                       Reordering the palette does not change Discord role positions.
@@ -921,7 +923,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p role="status" className="text-xs text-muted-foreground">{filteredRoles.length} of {inventoryRoles.length} roles</p>
-                      {roleSearch.trim() && availableMatches.length > 1 && availableMatches.length <= colorRoleMaxTotalOptions(draft.transportMode) - draft.options.length && (
+                      {roleSearch.trim() && availableMatches.length > 1 && availableMatches.length <= maximumOptions - draft.options.length && (
                         <Button type="button" size="sm" variant="outline" onClick={() => { addExistingRoles(availableMatches); document.getElementById('cr-role-search')?.focus(); }}>
                           Add {availableMatches.length} matching roles
                         </Button>
@@ -976,8 +978,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     <ColorRolePresetDialog
                       existingRoles={inventoryRoles}
                       placementAnchors={inventory?.placementAnchors}
-                      remainingSlots={Math.max(0, colorRoleMaxTotalOptions(draft.transportMode) - draft.options.length)}
-                      disabled={!editable || !inventory || draft.options.length >= colorRoleMaxTotalOptions(draft.transportMode)}
+                      remainingSlots={Math.max(0, maximumOptions - draft.options.length)}
+                      disabled={!editable || !inventory || draft.options.length >= maximumOptions}
                       busy={busy}
                       onConfirmCreate={handleCreateRoles}
                     />
@@ -1140,16 +1142,18 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-1.5">
+                  {draft.paletteStyle.artworkShape !== 'single' && <div className="space-y-1.5">
                     <Label htmlFor="cr-artwork-shape">Card shape</Label>
-                    <Select value={draft.paletteStyle.artworkShape ?? 'standard'} onValueChange={value => updateStyle('artworkShape', value as 'standard' | 'tall')}>
+                    <Select value={draft.paletteStyle.artworkShape ?? 'standard'} onValueChange={value => updateStyle('artworkShape', value as 'standard' | 'tall' | 'channel')}>
                       <SelectTrigger id="cr-artwork-shape"><SelectValue /></SelectTrigger>
                       <SelectContent>
+                        <SelectItem value="channel">Consistent Discord width</SelectItem>
+                        <SelectItem value="tall">Taller card</SelectItem>
                         <SelectItem value="standard">Standard</SelectItem>
-                        <SelectItem value="tall">Fit Discord width</SelectItem>
                       </SelectContent>
                     </Select>
-                  </div>
+                    {draft.paletteStyle.artworkShape === 'channel' && <p className="text-xs text-muted-foreground">Fits more evenly in Discord. Uses up to {perPage} colors per card to keep images from narrowing.</p>}
+                  </div>}
                   <div className="space-y-1.5">
                     <Label htmlFor="cr-density">Spacing</Label>
                     <Select
@@ -1181,7 +1185,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   {draft.transportMode !== 'reactions' && (
                     <div className="space-y-1.5">
                       <Label htmlFor="cr-page-size">Colors per page</Label>
-                      <Select value={draft.paletteStyle.colorsPerPage ?? 'auto'}
+                      <Select value={draft.paletteStyle.artworkShape === 'single' ? '25' : draft.paletteStyle.colorsPerPage ?? 'auto'}
+                        disabled={draft.paletteStyle.artworkShape === 'single'}
                         onValueChange={value => updateStyle('colorsPerPage', value as ColorPalettePageSize)}>
                         <SelectTrigger id="cr-page-size"><SelectValue /></SelectTrigger>
                         <SelectContent>
@@ -1203,18 +1208,21 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   {draft.transportMode !== 'reactions' && (
                     <div className="space-y-1.5">
                       <Label htmlFor="cr-post-layout">Discord post layout</Label>
-                      <Select value={draft.showAllCards ? 'all' : draft.privatePaging ? 'one' : 'multiple'} onValueChange={value => setDraft(prev => ({ ...prev,
+                      <Select value={draft.paletteStyle.artworkShape === 'single' ? 'single' : draft.showAllCards ? 'all' : draft.privatePaging ? 'one' : 'multiple'} onValueChange={value => setDraft(prev => ({ ...prev,
                         privatePaging: value === 'one' ? true : undefined,
                         showAllCards: value === 'all' ? true : undefined,
-                        transportMode: value === 'all' ? 'select' : prev.transportMode,
+                        transportMode: value === 'all' || value === 'single' ? 'select' : prev.transportMode,
+                        paletteStyle: { ...prev.paletteStyle, artworkShape: value === 'single' ? 'single' : prev.paletteStyle.artworkShape === 'single' ? 'channel' : prev.paletteStyle.artworkShape },
                       }))}>
                         <SelectTrigger id="cr-post-layout"><SelectValue /></SelectTrigger>
                         <SelectContent>
+                          <SelectItem value="single">One image and dropdown</SelectItem>
                           <SelectItem value="one">One post with private pages</SelectItem>
                           <SelectItem value="all">Show all cards in one post</SelectItem>
                           <SelectItem value="multiple">One post per page</SelectItem>
                         </SelectContent>
                       </Select>
+                      {draft.paletteStyle.artworkShape === 'single' && <p className="text-xs text-muted-foreground">All colors in one image and dropdown. Maximum 25 colors.</p>}
                       {draft.showAllCards && <p className="text-xs text-muted-foreground">Uses one dropdown per card.</p>}
                     </div>
                   )}

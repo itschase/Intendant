@@ -74,6 +74,13 @@ function baseTypography(fontSize: number, fontWeight: 400 | 700, font: 'sans' | 
   };
 }
 
+function channelLabelFontSize(label: string, width: number, preferred: number) {
+  // Favor keeping short role names on one line without measuring extra glyph
+  // plans or scaling long names down to tiny type.
+  const length = Math.max(1, Array.from(label).length);
+  return Math.max(20, Math.min(preferred, Math.floor(width / (length * 0.59))));
+}
+
 function createRgbaSurface(width: number, height: number, bg: Rgb) {
   const stride = width * 4 + 1;
   const rows = new Uint8Array(stride * height);
@@ -223,7 +230,7 @@ export async function renderColorPalettePageWebp(params: {
   const style = settings.paletteStyle;
   const palette = BACKPLATES[style.backplateTone];
   const lightTheme = style.backplateTone === 'light';
-  const { width, fitDiscord, padX, padY, columns: cols, colGap, rowGap, headerHeight, tileHeight, height, tileWidth } =
+  const { width, fitDiscord, fitChannel, single, padX, padY, columns: cols, colGap, rowGap, headerHeight, tileHeight, height, tileWidth } =
     colorPaletteLayout(style, page.options.length);
 
   const { rows, paint } = createRgbaSurface(width, height, palette.bg);
@@ -255,7 +262,7 @@ export async function renderColorPalettePageWebp(params: {
     1,
   );
 
-  const swatchSize = fitDiscord ? (style.density === 'compact' ? 38 : 48) : (style.density === 'compact' ? 35 : 43);
+  const swatchSize = single ? 36 : fitDiscord ? (style.density === 'compact' ? 38 : 48) : (style.density === 'compact' ? 35 : 43);
   const startY = padY + headerHeight;
   const showNumbers = showColorRoleNumbers(settings.transportMode, style);
 
@@ -278,20 +285,20 @@ export async function renderColorPalettePageWebp(params: {
     fillRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, tileFill);
     strokeRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, filled ? ink : palette.border, filled ? 0.18 : 0.9);
 
-    if (cols === 4 && (filled || fitDiscord)) {
+    if (!single && cols === 4 && (filled || fitDiscord)) {
       const centerX = tx + Math.floor(tileWidth / 2);
       if (!filled) {
         const chip = 32;
         drawSwatch(paint, centerX - (showNumbers ? 44 : 16), ty + 8, chip, item, lightTheme);
       }
       if (showNumbers) {
-        const badge = { x: filled ? centerX - 25 : centerX - 4, y: ty + 8, w: 50, h: 34 };
+        const badge = { x: filled ? centerX - 25 : centerX - 4, y: ty + 8, w: 50, h: 35 };
         fillRoundedRect(paint, badge.x, badge.y, badge.w, badge.h, 8, filled ? ink : palette.badgeBg, 1);
-        await paintBannerText(paint, String(item.displayNumber), badge, filled ? tileFill : palette.badgeText, baseTypography(24, 700, 'mono'), 'center', 1);
+        await paintBannerText(paint, String(item.displayNumber), badge, filled ? tileFill : palette.badgeText, baseTypography(25, 700, 'mono'), 'center', 1);
       }
       const labelTop = showNumbers || !filled ? ty + 43 : ty + 12;
       const detailsHeight = style.showHex ? 24 : 0;
-      await paintBannerText(paint, item.label, { x: tx + 8, y: labelTop, w: tileWidth - 16, h: ty + tileHeight - labelTop - detailsHeight - 4 }, ink, baseTypography(29, 700, 'sans'), 'center', 1);
+      await paintBannerText(paint, item.label, { x: tx + 8, y: labelTop, w: tileWidth - 16, h: ty + tileHeight - labelTop - detailsHeight - 4 }, ink, baseTypography(fitChannel ? channelLabelFontSize(item.label, tileWidth - 16, 26) : 29, 700, 'sans'), 'center', 1);
       if (style.showHex) {
         const detail = `${item.colorHexSnapshot?.toUpperCase() ?? 'NO COLOR'}${item.roleColorStyle === 'gradient' ? ' GRAD' : item.roleColorStyle === 'holographic' ? ' HOLO' : ''}`;
         await paintBannerText(paint, detail, { x: tx + 8, y: ty + tileHeight - 24, w: tileWidth - 16, h: 21 }, ink, baseTypography(16, 400, 'mono'), 'center', 1);
@@ -309,20 +316,21 @@ export async function renderColorPalettePageWebp(params: {
     }
 
     if (showNumbers) {
-      const numWidth = filled ? 44 : item.displayNumber >= 10 ? 34 : 26;
-      const numHeight = filled ? 34 : 26;
+      const numWidth = filled ? 40 : item.displayNumber >= 10 ? 38 : 34;
+      const numHeight = filled ? 36 : 32;
       const ny = ty + Math.floor((tileHeight - numHeight) / 2);
       fillRoundedRect(paint, textLeft, ny, numWidth, numHeight, 6, filled ? ink : palette.badgeBg, 1);
+      if (!filled) strokeRoundedRect(paint, textLeft, ny, numWidth, numHeight, 6, palette.border);
       await paintBannerText(
         paint,
         String(item.displayNumber),
         { x: textLeft, y: ny, w: numWidth, h: numHeight },
         filled ? tileFill : palette.badgeText,
-        baseTypography(filled ? 23 : fitDiscord ? 19 : 15, 700, 'mono'),
+        baseTypography(filled ? 25 : 22, 700, 'mono'),
         'center',
         1,
       );
-      textLeft += numWidth + 8;
+      textLeft += numWidth + (fitChannel ? 6 : 8);
     }
 
     const textWidth = Math.max(40, tx + tileWidth - 10 - textLeft);
@@ -341,7 +349,7 @@ export async function renderColorPalettePageWebp(params: {
         labelText,
         { x: textLeft, y: centerY + 7, w: textWidth, h: Math.floor(labelHeight / 2) - 4 },
         ink,
-        baseTypography(filled ? 26 : fitDiscord ? 22 : style.density === 'compact' ? 18 : 20, 700, 'sans'),
+        baseTypography(fitChannel || single ? channelLabelFontSize(labelText, textWidth, filled ? 26 : 22) : filled ? 26 : fitDiscord ? 22 : style.density === 'compact' ? 18 : 20, 700, 'sans'),
         'left',
         1,
       );
@@ -360,7 +368,7 @@ export async function renderColorPalettePageWebp(params: {
         labelText,
         { x: textLeft, y: ty + 4, w: textWidth, h: tileHeight - 8 },
         ink,
-        baseTypography(filled ? 28 : fitDiscord ? 23 : style.density === 'compact' ? 19 : 21, 700, 'sans'),
+        baseTypography(fitChannel || single ? channelLabelFontSize(labelText, textWidth, filled ? 28 : 23) : filled ? 28 : fitDiscord ? 23 : style.density === 'compact' ? 19 : 21, 700, 'sans'),
         'left',
         1,
       );

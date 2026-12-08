@@ -1,6 +1,6 @@
 import { DISCORD_IS_COMPONENTS_V2_FLAG, DISCORD_LIMITS, parseColorHexToInt } from './embed-validation';
 import { reactionEmojiKey } from './reaction-role-events';
-import { colorPaletteLayout } from './color-palette-layout';
+import { colorPaletteLayout, discordChannelPaletteCapacity } from './color-palette-layout';
 
 export const COLOR_ROLE_GROUP_LIMIT = 10;
 export const COLOR_ROLE_BUTTONS_PER_PAGE = 20;
@@ -27,7 +27,7 @@ export interface ColorPaletteStyle {
   buttonLabelMode?: 'name' | 'number' | 'both';
   swatchAppearance?: 'chip' | 'filled';
   colorsPerPage?: ColorPalettePageSize;
-  artworkShape?: 'standard' | 'tall';
+  artworkShape?: 'standard' | 'tall' | 'channel' | 'single';
   balanceRows?: boolean;
 }
 
@@ -224,10 +224,12 @@ export function describeRoleColorHonesty(colorHex: string | null, style: ColorRo
 }
 
 export function colorRolePageCapacity(mode: ColorTransportMode, style?: ColorPaletteStyle): number {
-  if (mode === 'reactions') return COLOR_ROLE_REACTIONS_PER_PAGE;
-  const limit = mode === 'select' ? COLOR_ROLE_SELECT_PER_PAGE : COLOR_ROLE_BUTTONS_PER_PAGE;
+  if (mode === 'select' && style?.artworkShape === 'single') return COLOR_ROLE_SELECT_PER_PAGE;
+  const limit = mode === 'reactions' ? COLOR_ROLE_REACTIONS_PER_PAGE : mode === 'select' ? COLOR_ROLE_SELECT_PER_PAGE : COLOR_ROLE_BUTTONS_PER_PAGE;
+  if (mode === 'reactions' && style?.artworkShape !== 'channel') return limit;
   const size = colorPalettePageSizes.find(option => option === style?.colorsPerPage);
   const requested = size ? Math.min(Number(size), limit) : limit;
+  if (style?.artworkShape === 'channel') return Math.min(limit, discordChannelPaletteCapacity(style, requested));
   if (!style?.balanceRows) return requested;
   const { columns } = colorPaletteLayout(style, requested);
   const filled = Math.ceil(requested / columns) * columns;
@@ -313,7 +315,7 @@ export function parsePaletteStyle(raw: unknown): ColorPaletteStyle {
       ? { buttonLabelMode: input.buttonLabelMode } : {}),
     ...(input.swatchAppearance === 'filled' ? { swatchAppearance: 'filled' as const } : {}),
     ...(colorsPerPage ? { colorsPerPage } : {}),
-    ...(input.artworkShape === 'tall' ? { artworkShape: 'tall' as const } : {}),
+    ...((input.artworkShape === 'tall' || input.artworkShape === 'channel' || input.artworkShape === 'single') ? { artworkShape: input.artworkShape } : {}),
     ...(input.balanceRows === true ? { balanceRows: true } : {}),
   };
 }
@@ -337,6 +339,9 @@ export function parseColorRoleSettings(raw: unknown): ColorRoleGroupSettings | n
   ) {
     return null;
   }
+  const paletteStyle = parsePaletteStyle(value.paletteStyle);
+  const single = paletteStyle.artworkShape === 'single';
+  if (single && (transportMode !== 'select' || value.options.length > COLOR_ROLE_SELECT_PER_PAGE)) return null;
   const maxTotal = colorRoleMaxTotalOptions(transportMode);
   if (value.options.length < 1 || value.options.length > maxTotal) return null;
 
@@ -386,12 +391,12 @@ export function parseColorRoleSettings(raw: unknown): ColorRoleGroupSettings | n
     title,
     description,
     channelId,
-    ...(value.showAllCards === true && transportMode === 'select' ? { showAllCards: true as const }
-      : value.privatePaging === true && transportMode !== 'reactions' ? { privatePaging: true as const } : {}),
+    ...(!single && value.showAllCards === true && transportMode === 'select' ? { showAllCards: true as const }
+      : !single && value.privatePaging === true && transportMode !== 'reactions' ? { privatePaging: true as const } : {}),
     transportMode,
     singleChoice,
     allowDeselect,
-    paletteStyle: parsePaletteStyle(value.paletteStyle),
+    paletteStyle,
     options,
   };
 }
@@ -405,6 +410,10 @@ export function validateColorRoleDraft(settings: Partial<ColorRoleGroupSettings>
   const mode: ColorTransportMode = settings.transportMode === 'select' || settings.transportMode === 'reactions' ? settings.transportMode : 'buttons';
   const opts = settings.options ?? [];
   if (!opts.length) issues.push('Add at least one color role.');
+  if (settings.paletteStyle?.artworkShape === 'single') {
+    if (mode !== 'select') issues.push('One image uses one dropdown. Choose Dropdown to save this layout.');
+    if (opts.length > COLOR_ROLE_SELECT_PER_PAGE) issues.push('One image supports up to 25 colors. Remove colors or choose a layout with more pages.');
+  }
   const maxTotal = colorRoleMaxTotalOptions(mode);
   if (opts.length > maxTotal) issues.push(`${mode === 'reactions' ? 'Emoji reactions' : 'Color roles'} support up to ${maxTotal} colors per group.`);
   const seenRoles = new Set<string>();
@@ -767,7 +776,7 @@ export function planColorRoleReaction(params: {
   if (settings.transportMode !== 'reactions' || !emojiKey) {
     return { status: 'invalid', add: [], remove: [], selectedRoleId: null };
   }
-  const pages = paginateColorRoleOptions(settings.options, 'reactions');
+  const pages = paginateColorRoleOptions(settings.options, 'reactions', settings.paletteStyle);
   const page = pages[pageIndex];
   if (!page) {
     return { status: 'invalid', add: [], remove: [], selectedRoleId: null };
