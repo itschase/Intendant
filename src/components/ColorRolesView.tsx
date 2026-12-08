@@ -124,6 +124,7 @@ const blankSettings = (): ColorRoleGroupSettings => ({
   title: 'Display Name Color Roles',
   description: 'Pick a color for your display name. Selecting a new color replaces the previous one.',
   channelId: '',
+  privatePaging: true,
   transportMode: 'buttons',
   singleChoice: true,
   allowDeselect: true,
@@ -507,7 +508,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       if (fixture) {
         if (action === 'disable' && !selected) return;
         const base = settings ?? selected!;
-        const pages = paginateColorRoleOptions(base.options, base.transportMode, base.paletteStyle).map((_p, idx) => ({
+        const allPages = paginateColorRoleOptions(base.options, base.transportMode, base.paletteStyle);
+        const pages = (base.privatePaging ? allPages.slice(0, 1) : allPages).map((_p, idx) => ({
           pageIndex: idx,
           messageId: action === 'publish' ? selected?.pages[idx]?.messageId ?? `93000000000000010${idx}` : selected?.pages[idx]?.messageId ?? null,
           attachmentName: `color-palette-p${idx + 1}.webp`,
@@ -626,6 +628,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     'Channel: ' + (destinationName ? '#' + destinationName : 'Not verified'),
     'Layout: ' + deliveryMode + ' / ' + pages.length + (pages.length === 1 ? ' page / ' : ' pages / ') +
       draft.options.length + (draft.options.length === 1 ? ' role' : ' roles'),
+    ...(draft.privatePaging && draft.transportMode !== 'reactions' && pages.length > 1 ? ['Posts: one public panel with private browsing.'] : []),
     'Deselect: ' + (draft.allowDeselect ? 'Allowed' : 'Disabled'),
     ...(hasPendingPublication ? ['An earlier post was unconfirmed. The update checks for that message first.'] : []),
     publishBlockedReason ? 'Blocked: ' + publishBlockedReason : 'Ready for review. No message was sent.',
@@ -1150,6 +1153,18 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       </Select>
                     </div>
                   )}
+                  {draft.transportMode !== 'reactions' && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="cr-post-layout">Discord post layout</Label>
+                      <Select value={draft.privatePaging ? 'one' : 'multiple'} onValueChange={value => updateDraft('privatePaging', value === 'one' ? true : undefined)}>
+                        <SelectTrigger id="cr-post-layout"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="one">One post with private pages</SelectItem>
+                          <SelectItem value="multiple">One post per page</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
                   {draft.transportMode === 'buttons' && (
                     <div className="space-y-1.5">
                       <Label htmlFor="cr-button-labels">Button labels</Label>
@@ -1234,6 +1249,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       <p>
                         <strong>Deselect:</strong> {draft.allowDeselect ? 'Allowed' : 'Disabled (switch only)'}
                       </p>
+                      {draft.privatePaging && draft.transportMode !== 'reactions' && pages.length > 1 && <p>Members select Browse colors to page privately. Updating a multi-post panel edits its first post and removes the extra Intendant posts.</p>}
                       {hasPendingPublication && <p className="text-muted-foreground">Discord did not confirm an earlier post. Recovery checks for the existing message before sending.</p>}
                       {noColorSelected.length > 0 && (
                         <p className="text-xs text-muted-foreground">

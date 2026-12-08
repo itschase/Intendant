@@ -12,6 +12,8 @@ New palettes default to ten larger, filled swatches per page. Switch between chi
 
 Use **Add existing roles** to build from roles already in Discord. Swatch order is independent of Discord hierarchy. When creating preset roles, choose a placement role to insert the batch directly below it, in the displayed preset order. Intendant verifies the complete resulting order and won’t move protected roles or retry an unconfirmed move. If placement cannot be verified, the roles still exist; inspect their positions in **Roles & Permissions** before trying again.
 
+For a multi-page palette, pick **One post with private pages** under **Discord post layout**. Members use **Browse colors** and page through privately, without moving the public panel or affecting anyone else. On **Update messages**, Intendant reuses the first post and removes the extra posts it owns.
+
 ## Release checks
 
 - Apply the additive `0034_color_roles.sql` migration to the correct D1 database before deploying a Worker that serves this feature. Verify all four `color_role_*` tables exist. Rolling back the Worker does not remove the tables.

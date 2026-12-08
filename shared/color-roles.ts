@@ -38,6 +38,7 @@ export interface ColorRoleGroupSettings {
   title: string;
   description: string;
   channelId: string;
+  privatePaging?: true;
   transportMode: ColorTransportMode;
   singleChoice: boolean;
   allowDeselect: boolean;
@@ -372,6 +373,7 @@ export function parseColorRoleSettings(raw: unknown): ColorRoleGroupSettings | n
     title,
     description,
     channelId,
+    ...(value.privatePaging === true && transportMode !== 'reactions' ? { privatePaging: true as const } : {}),
     transportMode,
     singleChoice,
     allowDeselect,
@@ -427,17 +429,19 @@ export function parseColorComponentCustomId(customId: unknown): {
   revision: string;
   pageIndex: number;
   choice: string;
+  recipientId?: string;
 } | null {
   if (typeof customId !== 'string') return null;
-  const match = /^icr:([a-f0-9]{32}):([a-f0-9]{32}):(\d{1,2}):(\d{1,2}|s|x)$/.exec(customId);
-  if (!match) return null;
-  const pageIndex = Number.parseInt(match[3], 10);
+  const match = /^(icr|icp):([a-f0-9]{32}):([a-f0-9]{32}):(\d{1,2}):(\d{1,2}|s|x|o|p)(?::(\d{17,20}))?$/.exec(customId);
+  if (!match || (match[1] === 'icp') !== Boolean(match[6]) || (match[1] === 'icr' ? match[5] === 'p' : match[5] === 'o')) return null;
+  const pageIndex = Number.parseInt(match[4], 10);
   if (!Number.isSafeInteger(pageIndex) || pageIndex < 0 || pageIndex > 9) return null;
   return {
-    groupId: match[1],
-    revision: match[2],
+    groupId: match[2],
+    revision: match[3],
     pageIndex,
-    choice: match[4],
+    choice: match[5],
+    ...(match[6] ? { recipientId: match[6] } : {}),
   };
 }
 
@@ -492,6 +496,7 @@ export function buildColorRolePageMessage(params: {
   revision: string;
   pageIndex: number;
   disabled?: boolean;
+  display?: { style: 'public' } | { style: 'private'; recipientId: string; imageUrl: string };
 }): {
   payload: Record<string, unknown>;
   attachmentName: string;
@@ -506,7 +511,11 @@ export function buildColorRolePageMessage(params: {
   const totalPages = pages.length;
   const attachmentName = colorPageAttachmentName(page.pageIndex);
 
-  const heading = totalPages > 1
+  const display = params.display;
+  const customId = (pageIndex: number, choice: string) => display?.style === 'private'
+    ? `icp:${params.groupId}:${params.revision}:${pageIndex}:${choice}:${display.recipientId}`
+    : colorComponentCustomId(params.groupId, params.revision, pageIndex, choice);
+  const heading = totalPages > 1 && display?.style !== 'public'
     ? `**${params.settings.title}** · Page ${page.pageIndex + 1} of ${totalPages}`
     : `**${params.settings.title}**`;
 
@@ -543,13 +552,15 @@ export function buildColorRolePageMessage(params: {
       type: 12,
       items: [
         {
-          media: { url: `attachment://${attachmentName}` },
+          media: { url: display?.style === 'private' ? display.imageUrl : `attachment://${attachmentName}` },
         },
       ],
     },
   ];
 
-  if (!params.disabled) {
+  if (!params.disabled && display?.style === 'public') {
+    containerBlocks.push({ type: 1, components: [{ type: 2, style: 1, label: 'Browse colors', custom_id: customId(0, 'o') }] });
+  } else if (!params.disabled) {
     if (numberedButtonLegend) containerBlocks.push({ type: 10, content: numberedButtonLegend });
     if (params.settings.transportMode === 'buttons') {
       const buttons = page.options.map((opt, localIdx) => {
@@ -559,7 +570,7 @@ export function buildColorRolePageMessage(params: {
           style: 2,
           label: colorRoleButtonLabel(opt, params.settings.paletteStyle),
           ...(emoji ? { emoji } : {}),
-          custom_id: colorComponentCustomId(params.groupId, params.revision, page.pageIndex, String(localIdx)),
+          custom_id: customId(page.pageIndex, String(localIdx)),
         };
       });
       if (params.settings.allowDeselect) {
@@ -567,7 +578,7 @@ export function buildColorRolePageMessage(params: {
           type: 2,
           style: 2,
           label: 'Clear color',
-          custom_id: colorComponentCustomId(params.groupId, params.revision, page.pageIndex, 'x'),
+          custom_id: customId(page.pageIndex, 'x'),
         });
       }
       for (let idx = 0; idx < buttons.length; idx += DISCORD_LIMITS.ACTION_ROW_BUTTONS_MAX) {
@@ -599,7 +610,7 @@ export function buildColorRolePageMessage(params: {
         components: [
           {
             type: 3,
-            custom_id: colorComponentCustomId(params.groupId, params.revision, page.pageIndex, 's'),
+            custom_id: customId(page.pageIndex, 's'),
             placeholder: totalPages > 1
               ? `Choose a color (Page ${page.pageIndex + 1} of ${totalPages})`
               : 'Choose a color',
@@ -617,7 +628,7 @@ export function buildColorRolePageMessage(params: {
               type: 2,
               style: 2,
               label: 'Clear color',
-              custom_id: colorComponentCustomId(params.groupId, params.revision, page.pageIndex, 'x'),
+              custom_id: customId(page.pageIndex, 'x'),
             },
           ],
         });
@@ -625,6 +636,12 @@ export function buildColorRolePageMessage(params: {
     }
   }
 
+  if (display?.style === 'private' && !params.disabled && totalPages > 1) {
+    const navigation = [];
+    if (page.pageIndex > 0) navigation.push({ type: 2, style: 2, label: 'Previous', custom_id: customId(page.pageIndex - 1, 'p') });
+    if (page.pageIndex < totalPages - 1) navigation.push({ type: 2, style: 2, label: 'Next', custom_id: customId(page.pageIndex + 1, 'p') });
+    containerBlocks.push({ type: 1, components: navigation });
+  }
   const fallbackAccent = page.options.find((o) => o.colorHexSnapshot)?.colorHexSnapshot ?? null;
   const accentInt = parseColorHexToInt(params.settings.paletteStyle.accentColorHex ?? fallbackAccent ?? '');
 
@@ -891,6 +908,7 @@ export function computeColorPageDigest(params: {
     title: params.settings.title,
     description: params.settings.description,
     transportMode: params.settings.transportMode,
+    privatePaging: params.settings.privatePaging,
     singleChoice: params.settings.singleChoice,
     allowDeselect: params.settings.allowDeselect,
     paletteStyle: params.settings.paletteStyle,

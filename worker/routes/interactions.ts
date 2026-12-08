@@ -122,7 +122,7 @@ export async function handleDiscordInteraction(
     if (payload.data.custom_id.startsWith('irp:')) {
       return handleRolePanelComponent(payload, env, options.fetcher ?? fetch, options.context);
     }
-    if (payload.data.custom_id.startsWith('icr:')) {
+    if (payload.data.custom_id.startsWith('icr:') || payload.data.custom_id.startsWith('icp:')) {
       return handleColorRoleComponent(payload, env, options.fetcher ?? fetch, options.context);
     }
   }

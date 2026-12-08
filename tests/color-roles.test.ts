@@ -645,6 +645,17 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect((await callApi(retryPayload)).status).toBe(200);
     expect(countCreates()).toBe(createsBefore + 1);
 
+    const singleDraft = { ...draft25, title: 'One post', privatePaging: true as const };
+    const oneSaved = await (await callApi({ action: 'save', settings: singleDraft })).json() as { group: { id: string; revision: string } };
+    const oneBefore = countCreates();
+    const onePublished = await callApi({ action: 'publish', ...oneSaved.group, settings: singleDraft });
+    expect(onePublished.status).toBe(200);
+    const one = await onePublished.json() as { group: {pages: Array<{messageId: string}>} };
+    expect(countCreates()).toBe(oneBefore + 1);
+    expect(one.group.pages).toHaveLength(1);
+    expect(storedMessages.get(one.group.pages[0].messageId)?.attachments).toHaveLength(2);
+    expect(JSON.stringify(storedMessages.get(one.group.pages[0].messageId))).toContain('Browse colors');
+
     // Proof: NEVER sends Discord role reorder (PATCH /guilds/:id/roles)
     expect(calls.some((c) => c.method === 'PATCH' && c.path === `/guilds/${guild}/roles`)).toBe(false);
 
@@ -760,6 +771,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     let memberRoles = [higherColored];
     let audit: unknown[] = [];
     const responses: string[] = [];
+    const pageResponses: Array<Record<string, unknown>> = [];
     const writes: Array<{ method: string; role: string }> = [];
     const discordRoles = [
       { id: guild, name: '@everyone', permissions: '0', position: 0, color: 0 },
@@ -795,8 +807,13 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
       if (path.endsWith('/audit-logs')) {
         return Response.json({ audit_log_entries: audit });
       }
+      if (path === `/channels/${channel}/messages/${msgPage1}`) {
+        return Response.json({ id: msgPage1, channel_id: channel, author: { id: bot }, attachments: [1, 2].map(i => ({ filename: `color-palette-p${i}.webp`, url: `https://cdn.discordapp.com/attachments/${channel}/195000000000000040/color-palette-p${i}.webp?ex=111` })) });
+      }
       if (path.endsWith('/messages/@original')) {
-        responses.push(JSON.parse(String(init?.body)).content);
+        const body = JSON.parse(String(init?.body));
+        responses.push(body.content);
+        pageResponses.push(body);
         return new Response(null, { status: 204 });
       }
       if (path.includes('/reactions/') && init?.method === undefined) {
@@ -824,7 +841,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     });
 
     let seq = 0n;
-    const click = async (pageIndex: number, choice: string | number, opts: { id?: string; messageId?: string; revision?: string } = {}) => {
+    const click = async (pageIndex: number, choice: string | number, opts: { id?: string; messageId?: string; revision?: string; recipientId?: string; flags?: number } = {}) => {
       const id = opts.id ?? (BigInt(timestampSnowflake(now)) + ++seq).toString();
       const messageId = opts.messageId ?? (pageIndex === 0 ? msgPage1 : msgPage2);
       const body = JSON.stringify({
@@ -833,9 +850,9 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         application_id: bot,
         guild_id: guild,
         channel_id: channel,
-        data: { custom_id: `icr:${groupButtons}:${opts.revision ?? revButtons}:${pageIndex}:${choice}`, component_type: 2 },
+        data: { custom_id: `${opts.recipientId ? 'icp' : 'icr'}:${groupButtons}:${opts.revision ?? revButtons}:${pageIndex}:${choice}${opts.recipientId ? ':' + opts.recipientId : ''}`, component_type: 2 },
         token: 'tok',
-        message: { id: messageId, channel_id: channel, author: { id: bot } },
+        message: { id: messageId, channel_id: channel, author: { id: bot }, flags: opts.flags },
         member: { user: { id: actor } },
       });
       const ts = String(Math.floor(now / 1000));
@@ -859,7 +876,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         },
       );
       await queued;
-      return { id, status: res.status };
+      return { id, status: res.status, data: await res.json() as { type: number; data?: { flags: number } } };
     };
 
     // Stale message or revision ignored cleanly
@@ -920,6 +937,26 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(writes).toHaveLength(writesBeforeOwner + 1);
     expect(memberRoles).toEqual([higherColored, rRed]);
     actor = member;
+
+    // A one-post panel opens a private copy and updates only that member's copy.
+    await db.prepare('UPDATE color_role_groups SET settings_json=? WHERE guild_id=? AND id=?')
+      .bind(JSON.stringify({ ...buttonsSettings, privatePaging: true }), guild, groupButtons).run();
+    await db.prepare('DELETE FROM color_role_pages WHERE guild_id=? AND group_id=? AND page_index=1').bind(guild, groupButtons).run();
+    const beforeBrowse = writes.length;
+    const opened = await click(0, 'o');
+    expect(opened.data).toEqual({ type: 5, data: { flags: 64 } });
+    expect(JSON.stringify(pageResponses.at(-1))).toContain('color-palette-p1.webp');
+    expect(JSON.stringify(pageResponses.at(-1))).toContain(`icp:${groupButtons}:${revButtons}:1:p:${member}`);
+    const other = await click(1, 'p', { flags: 64, recipientId: owner });
+    expect(other.data.type).toBe(4);
+    const next = await click(1, 'p', { flags: 64, recipientId: member });
+    expect(next.data.type).toBe(6);
+    expect(JSON.stringify(pageResponses.at(-1))).toContain('color-palette-p2.webp');
+    expect(writes).toHaveLength(beforeBrowse);
+    memberRoles = [];
+    const picked = await click(1, 0, { flags: 64, recipientId: member });
+    expect(picked.data).toEqual({ type: 5, data: { flags: 64 } });
+    expect(writes.at(-1)).toEqual({ method: 'PUT', role: rGreen });
 
     // Valid legacy envelopes for this Color Roles message are suppressed until safely supported.
     memberRoles = [];
