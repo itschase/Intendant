@@ -14,11 +14,11 @@ const open = vi.fn();
 beforeAll(() => { Element.prototype.scrollIntoView ??= () => {}; });
 afterEach(() => { cleanup(); localStorage.clear(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
-function click(name: string) { fireEvent.click(screen.getByRole('button', { name, exact: true })); }
+function click(name: string) { fireEvent.click(screen.getByRole('button', { name })); }
 function fill(name: string, value: string) { fireEvent.change(screen.getByLabelText(name), { target: { value } }); }
 async function choose(label: string, value: string) {
   fireEvent.keyDown(screen.getByRole('combobox', { name: label }), { key: 'ArrowDown' });
-  fireEvent.click(await screen.findByRole('option', { name: value, exact: true }));
+  fireEvent.click(await screen.findByRole('option', { name: value }));
 }
 function start(title: string) {
   click('New launch'); fill('Launch name', title); fill('Target date', '2026-12-31');
