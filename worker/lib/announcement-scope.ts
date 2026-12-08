@@ -3,18 +3,16 @@ import type { Env } from '../types';
 
 const maxManagedGuilds = 100;
 
-export function readAnnouncementReceiverKey(env: Env, guildId: string): ArrayBuffer | null {
-  if (!isManagedAnnouncementGuild(env, guildId)) return null;
-  const value = env[`COMMUNITY_RECEIVER_KEY_${guildId}`];
-  if (typeof value !== 'string' || !/^[a-f0-9]{64}$/i.test(value)) return null;
-  return Uint8Array.from(value.match(/../g) ?? [], (byte) => parseInt(byte, 16)).buffer;
+export function readGatewayHostKey(env: Env): string | null {
+  const value = env.COMMUNITY_GATEWAY_KEY?.trim();
+  return value && /^[a-f0-9]{64}$/i.test(value) ? value : null;
 }
 
 export function hasExternalAnnouncementReceiver(env: Env, guildId?: string) {
   if ([env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
     .some((root) => typeof root === 'string' && root.length >= 32)) return true;
-  return guildId ? readAnnouncementReceiverKey(env, guildId) !== null
-    : [...parseManagedAnnouncementScope(env).guildIds].some(id => readAnnouncementReceiverKey(env, id) !== null);
+  return readGatewayHostKey(env) !== null &&
+    (guildId ? isManagedAnnouncementGuild(env, guildId) : hasManagedAnnouncementScope(env));
 }
 
 export interface ManagedAnnouncementScope {

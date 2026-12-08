@@ -3,7 +3,7 @@ import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { createDepartureWakeScheduler } from '../worker/lib/announcement-departure-wake';
-import { communityIntakePath, type AnnouncementWakeEnvelope } from '../shared/community-ingest-auth';
+import { communityIntakePath, deriveCommunityGuildKey, receiverPairingPath, signReceiverDiscovery, type AnnouncementWakeEnvelope } from '../shared/community-ingest-auth';
 import { createCommunityIntakeDelivery, connectGatewayWebSocket } from '../shared/community-gateway-adapters';
 import { GatewayDeliveryError, runGatewayCompanion } from '../shared/community-gateway-companion';
 import type { StatsMinuteEnvelope } from '../shared/community-stats';
@@ -173,11 +173,53 @@ async function checkReceiverPairing(config: ReturnType<typeof readCommunityHostC
   }
 }
 
+async function discoverPairedGuilds(endpoint: string, root: string) {
+  if (!/^[a-f0-9]{64}$/i.test(root)) throw new GatewayDeliveryError(401);
+  const url = new URL(endpoint);
+  if (url.protocol !== 'https:' || url.pathname !== communityIntakePath || url.username || url.password || url.search || url.hash) {
+    throw new Error('Invalid Intendant endpoint.');
+  }
+  const response = await fetch(new URL(receiverPairingPath, url.origin), {
+    method: 'POST', headers: await signReceiverDiscovery(root, Date.now()),
+    redirect: 'error', signal: AbortSignal.timeout(8000),
+  });
+  if (response.status !== 200) throw new GatewayDeliveryError(response.status);
+  const data = await response.json() as { version?: number; guildIds?: unknown[] };
+  if (data.version !== 1 || !Array.isArray(data.guildIds) || data.guildIds.length > 100 ||
+      !data.guildIds.every((id): id is string => typeof id === 'string' && /^\d{17,20}$/.test(id))) throw new Error('Invalid Intendant receiver directory.');
+  if (!data.guildIds.length) throw new GatewayDeliveryError(409);
+  return [...new Set(data.guildIds)];
+}
+
 async function main() {
   if (process.argv[2] !== '--run' && process.env.INTENDANT_GATEWAY_START === '1') {
     throw new Error('Specify --run explicitly to start the Gateway.');
   }
-  const config = readCommunityHostConfig(process.env);
+  const hostKey = process.env.INTENDANT_HOST_GATEWAY_KEY?.trim();
+  delete process.env.INTENDANT_HOST_GATEWAY_KEY;
+  let config: ReturnType<typeof readCommunityHostConfig>;
+  if (hostKey && (process.argv[2] === '--run' || process.argv[2] === '--pairing-check')) {
+    try {
+      const guilds = await discoverPairedGuilds(process.env.INTENDANT_COMMUNITY_ENDPOINT ?? '', hostKey);
+      if (process.argv[2] === '--pairing-check') {
+        console.log('PAIRING_STATUS 204');
+        return;
+      }
+      const keys = await Promise.all(guilds.map(async id => [id, Buffer.from(await deriveCommunityGuildKey(hostKey, id)).toString('hex')]));
+      config = readCommunityHostConfig({
+        ...process.env,
+        INTENDANT_COMMUNITY_GUILD_KEYS: JSON.stringify(Object.fromEntries(keys)),
+        INTENDANT_ANNOUNCEMENT_WAKE_GUILDS: guilds.join(','),
+        INTENDANT_REACTION_ROLE_GUILDS: '', INTENDANT_VOICE_STATS_GUILDS: '', INTENDANT_MESSAGE_STATS_GUILDS: '',
+      });
+    } catch (error) {
+      const detail = error instanceof GatewayDeliveryError ? String(error.status) : 'network';
+      if (process.argv[2] === '--pairing-check') console.log('PAIRING_STATUS ' + detail);
+      else if (process.env.INTENDANT_GATEWAY_TRAY === '1') console.log('INTENDANT_TRAY\tpairing_failed\t' + detail);
+      process.exitCode = 1;
+      return;
+    }
+  } else config = readCommunityHostConfig(process.env);
   if (process.argv[2] === '--pairing-check') {
     if (config.keys.size !== 1 || config.announcementGuilds.size !== 1) throw new Error('Pair one server at a time.');
     try {
@@ -246,7 +288,7 @@ async function main() {
     if (dropped) { console.error(JSON.stringify({ kind: 'stats_coverage_gap', droppedMinutes: dropped })); dropped = 0; }
   }, 1_000);
   try {
-    if (managed) {
+    if (managed && !hostKey) {
       try { await checkReceiverPairing(config, deliver); }
       catch (error) {
         reportTray('pairing_failed', error instanceof GatewayDeliveryError ? String(error.status) : 'network');

@@ -6,10 +6,38 @@ export const communityIntakePath = '/api/internal/community/events';
 export const communityClockWindowMs = 5 * 60_000;
 export const communityInboxRetentionMs = 7 * 24 * 60 * 60_000;
 
+export const receiverPairingPath = '/api/internal/community/receiver';
+const receiverPairingWindowMs = 90_000;
+
 const encoder = new TextEncoder();
 
 function importKey(value: BufferSource, usages: Array<'sign' | 'verify'>) {
   return crypto.subtle.importKey('raw', value, { name: 'HMAC', hash: 'SHA-256' }, false, usages);
+}
+
+function receiverChallenge(timestamp: string, nonce: string) {
+  return encoder.encode(['intendant-receiver-v1', 'POST', receiverPairingPath, timestamp, nonce].join('\n'));
+}
+
+export async function signReceiverDiscovery(root: string, now: number) {
+  const timestamp = String(now);
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+  const mac = await crypto.subtle.sign('HMAC', await importKey(encoder.encode(root), ['sign']), receiverChallenge(timestamp, nonce));
+  return {
+    'X-Intendant-Timestamp': timestamp,
+    'X-Intendant-Nonce': nonce,
+    'X-Intendant-Signature': Array.from(new Uint8Array(mac), n => n.toString(16).padStart(2, '0')).join(''),
+  };
+}
+
+export async function verifyReceiverDiscovery(root: string, request: Request, now: number) {
+  const timestamp = request.headers.get('X-Intendant-Timestamp') ?? '';
+  const nonce = request.headers.get('X-Intendant-Nonce') ?? '';
+  const signature = request.headers.get('X-Intendant-Signature') ?? '';
+  if (!/^\d{13}$/.test(timestamp) || Math.abs(now - Number(timestamp)) > receiverPairingWindowMs ||
+      !/^[a-f0-9]{32}$/.test(nonce) || !/^[a-f0-9]{64}$/.test(signature)) return false;
+  const mac = Uint8Array.from(signature.match(/../g) ?? [], n => parseInt(n, 16));
+  return crypto.subtle.verify('HMAC', await importKey(encoder.encode(root), ['verify']), mac, receiverChallenge(timestamp, nonce));
 }
 
 export async function deriveCommunityGuildKey(root: string, guildId: string) {

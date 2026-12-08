@@ -27,7 +27,7 @@ internal sealed class GatewayWindow : Form {
     static readonly string Credentials=Path.Combine(Root,"Credentials");
     static readonly string History=Path.Combine(State,"history.tsv");
     static readonly string Token=Path.Combine(Credentials,"discord-token.dpapi");
-    static readonly string Key=Path.Combine(Credentials,"guild-key.dpapi");
+    static readonly string Key=Path.Combine(Credentials,"website-gateway-key.dpapi");
     static readonly Color Bg=Color.FromArgb(21,22,24), Surface=Color.FromArgb(34,35,38),
        Edge=Color.FromArgb(76,77,83), Ink=Color.FromArgb(242,242,244), Muted=Color.FromArgb(188,190,196),
        Green=Color.FromArgb(151,223,167), Amber=Color.FromArgb(255,204,134);
@@ -42,7 +42,7 @@ internal sealed class GatewayWindow : Form {
     const uint Continuous=0x80000000, SystemRequired=1;
     readonly Label status=new Label(), sub=new Label();
     readonly DataGridView grid=new DataGridView();
-    readonly Button start, stop, token, pair;
+    readonly Button toggle, settings;
     readonly NotifyIcon tray=new NotifyIcon();
     readonly List<string> rows=new List<string>();
     readonly string logPath;
@@ -118,10 +118,9 @@ internal sealed class GatewayWindow : Form {
       health.Controls.Add(status,0,0);health.Controls.Add(sub,0,1);layout.Controls.Add(health,0,1);
 
       var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.LeftToRight,WrapContents=false,Padding=new Padding(0,7,0,0),Margin=new Padding(0)};
-      start=MakeButton("Start receiver",112,StartReceiver); stop=MakeButton("Stop",68,StopReceiver);
-      token=MakeButton("Bot token",101,ConfigureToken);
-      pair=MakeButton("Pair server",109,ConfigurePairing);
-      actions.Controls.AddRange(new Control[]{start,stop,token,pair,MakeButton("Open Intendant",127,OpenWeb),MakeButton("Hide to tray",110,HideWindow)});
+      toggle=MakeButton("Start receiver",133,()=>{if(child==null)StartReceiver();else StopReceiver();});
+      settings=MakeButton("Settings",104,()=>ShowSettings(!SetupComplete));
+      actions.Controls.AddRange(new Control[]{toggle,MakeButton("Open dashboard",133,OpenWeb),settings});
       layout.Controls.Add(actions,0,2);
       layout.Controls.Add(MakeLabel("Recent activity",11,Ink,true),0,3);
 
@@ -138,12 +137,14 @@ internal sealed class GatewayWindow : Form {
       layout.Controls.Add(grid,0,4);
       layout.Controls.Add(MakeLabel("Received = accepted by Intendant. For Discord posts, see Announcements > Delivery history.",9,Muted,false),0,5);
 
+      Shown+=(s,e)=>{if(!testing && !SetupComplete)BeginInvoke((Action)(()=>ShowSettings(true)));};
       tray.Icon=Icon;
       tray.Text="Intendant Gateway";
       var menu=new ContextMenuStrip();
       menu.Items.Add("Open Intendant Gateway",null,(s,e)=>ShowWindow());
       menu.Items.Add("Start receiver",null,(s,e)=>StartReceiver());
       menu.Items.Add("Stop receiver",null,(s,e)=>StopReceiver());
+      menu.Items.Add("Settings",null,(s,e)=>{ShowWindow();ShowSettings(false);});
       menu.Items.Add(new ToolStripSeparator());
       menu.Items.Add("Quit",null,(s,e)=>{exiting=true;Close();});
       tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowWindow();
@@ -163,32 +164,40 @@ internal sealed class GatewayWindow : Form {
       status.Text=title;status.ForeColor=color;sub.Text=detail;
       tray.Text="Intendant Gateway | "+title;
     }
+    bool SetupComplete { get { return File.Exists(Token) && File.Exists(Key); } }
     void Buttons() {
-      bool idle=child==null && !verifyingToken && !verifyingPair;
-      start.Enabled=idle && File.Exists(Token) && File.Exists(Key);
-      stop.Enabled=child!=null; token.Enabled=idle;pair.Enabled=idle;
-      pair.Text=File.Exists(Key)?"Server pairing":"Pair server";
+      toggle.Text=child==null?"Start receiver":"Stop receiver";
+      toggle.Enabled=child!=null || (SetupComplete && !verifyingToken && !verifyingPair);
+      settings.Text=SetupComplete?"Settings":"Finish setup";
+      settings.Enabled=!verifyingToken && !verifyingPair;
+    }
+    void ShowSettings(bool setup) {
+      if(verifyingToken || verifyingPair)return;
+      using(var dlg=new Form{Text=setup?"Set up Intendant Gateway":"Connection settings",ClientSize=new Size(562,232),FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,StartPosition=FormStartPosition.CenterParent,BackColor=Bg,ForeColor=Ink,Font=Font,ShowInTaskbar=false}) {
+        var title=new Label{Text=setup?"Connect Intendant Gateway":"Connection settings",Left=18,Top=16,Width=510,Height=33,Font=new Font("Segoe UI Semibold",17)};
+        var web=new Label{Text=File.Exists(Key)?"Intendant website  |  Paired":"1. Pair with the Intendant website",Left=18,Top=69,Width=380,Height=27};
+        var discord=new Label{Text=File.Exists(Token)?"Discord bot  |  Token saved":"2. Connect the Intendant Discord bot",Left=18,Top=125,Width=380,Height=27};
+        var webButton=MakeButton(File.Exists(Key)?"Gateway key":"Set up gateway key",161,()=>{dlg.Close();ConfigurePairing();});
+        var discordButton=MakeButton(File.Exists(Token)?"Discord token":"Verify Discord token",161,()=>{dlg.Close();ConfigureToken();});
+        webButton.Left=382;webButton.Top=65;discordButton.Left=382;discordButton.Top=121;
+        webButton.Enabled=discordButton.Enabled=child==null;
+        var check=MakeButton("Check pairing",133,()=>{dlg.Close();CheckSavedPairing();});
+        check.Left=410;check.Top=175;check.Visible=File.Exists(Key) && !setup;
+        dlg.Controls.AddRange(new Control[]{title,web,discord,webButton,discordButton,check,
+          new Label{Text=child==null?"The website key and the Discord token are saved separately.":"Stop the receiver before changing credentials.",Left=18,Top=172,Width=374,Height=46,ForeColor=Muted}});
+        dlg.ShowDialog(this);
+      }
     }
     void SetStoppedStatus() {
-      if(!File.Exists(Key)) StateLabel("Website pairing needed","Use Pair server to generate or verify an Intendant gateway key.",Amber);
-      else if(!File.Exists(Token)) StateLabel("Discord token needed","Website pairing is saved. Use Bot token to connect to Discord.",Amber);
+      if(!File.Exists(Key)) StateLabel("Setup needed","Pair with the Intendant website to find the servers managed by this deployment.",Amber);
+      else if(!File.Exists(Token)) StateLabel("Setup needed","Website pairing is saved. Connect the Intendant Discord bot next.",Amber);
       else StateLabel("Paired | receiver stopped","Start the receiver to listen for Discord events.",Muted);
       Buttons();
     }
     void HideWindow(){if(!testing)Hide();}
     void ShowWindow(){Show();WindowState=FormWindowState.Normal;Activate();}
-    void OpenWeb(){
-      try {
-        string guild,key;
-        string path=File.Exists(Key) && TryPair(ReadProtected(Key),out guild,out key)?"/app/servers/"+guild+"/announcements":"/app";
-        Process.Start(new ProcessStartInfo(Endpoint+path){UseShellExecute=true});
-      }catch{}
-    }
-    static bool TryPair(string value,out string guild,out string key) {
-      var match=Regex.Match(value??"",@"^itg1\.([0-9]{17,20})\.([a-fA-F0-9]{64})$");
-      guild=match.Success?match.Groups[1].Value:null;key=match.Success?match.Groups[2].Value:null;
-      return match.Success;
-    }
+    void OpenWeb(){try{Process.Start(new ProcessStartInfo(Endpoint+"/app"){UseShellExecute=true});}catch{}}
+    static bool IsGatewayKey(string key) { return Regex.IsMatch(key??"",@"^[a-fA-F0-9]{64}$"); }
     static string NewPairingKey() {
       byte[] data=new byte[32];
       try { using(var rng=RandomNumberGenerator.Create())rng.GetBytes(data);
@@ -203,51 +212,58 @@ internal sealed class GatewayWindow : Form {
     }
     async void ConfigurePairing() {
       if(child!=null || verifyingPair || verifyingToken)return;
-      string oldGuild="",unused;
-      if(File.Exists(Key))try{TryPair(ReadProtected(Key),out oldGuild,out unused);}catch{}
-      string value;
-      using(var dlg=new Form{Text="Pair an Intendant server",ClientSize=new Size(602,271),FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,StartPosition=FormStartPosition.CenterParent,BackColor=Bg,ForeColor=Ink,Font=Font,ShowInTaskbar=false})
-      using(var guildInput=new TextBox{Left=16,Top=42,Width=293,Text=oldGuild??"",BackColor=Surface,ForeColor=Ink,MaxLength=20,AccessibleName="Discord server ID"})
-      using(var keyInput=new TextBox{Left=16,Top=135,Width=564,UseSystemPasswordChar=true,BackColor=Surface,ForeColor=Ink,MaxLength=64,AccessibleName="Gateway key"})
-      using(var binding=new TextBox{Left=16,Top=88,Width=564,ReadOnly=true,BackColor=Surface,ForeColor=Ink,AccessibleName="Cloudflare secret name"})
-      using(var gen=new Button{Left=322,Top=39,Width=128,Height=29,Text="Generate key",ForeColor=Color.Black})
-      using(var copy=new Button{Left=16,Top=174,Width=124,Height=28,Text="Copy key",ForeColor=Color.Black})
-      using(var reset=new Button{Left=150,Top=174,Width=117,Height=28,Text="Reset pairing",ForeColor=Color.Black,Enabled=File.Exists(Key)})
-      using(var save=new Button{Left=386,Top=220,Width=117,Height=30,Text="Test and save",DialogResult=DialogResult.OK,ForeColor=Color.Black})
-      using(var cancel=new Button{Left=509,Top=220,Width=71,Height=30,Text="Cancel",DialogResult=DialogResult.Cancel,ForeColor=Color.Black}) {
-        dlg.Controls.Add(new Label{Text="Discord server ID",Left=16,Top=18,Width=570,Height=23});
-        dlg.Controls.Add(new Label{Text="Cloudflare Worker > Settings > Variables and Secrets > Add secret",Left=16,Top=65,Width=570,Height=22});
-        dlg.Controls.Add(new Label{Text="Gateway key (generate one or paste an existing key)",Left=16,Top=110,Width=564,Height=22});
-        dlg.Controls.Add(new Label{Text="Add the key as a Secret (not Text), then test. A failed test keeps the old pairing.",Left=16,Top=220,Width=345,Height=42,ForeColor=Muted});
-        dlg.Controls.AddRange(new Control[]{guildInput,keyInput,binding,gen,copy,reset,save,cancel});
-        Action update=()=>{bool valid=Regex.IsMatch(guildInput.Text,@"^[0-9]{17,20}$");
-          binding.Text=valid?"COMMUNITY_RECEIVER_KEY_"+guildInput.Text:"Enter the Discord server ID above";
-          save.Enabled=valid && Regex.IsMatch(keyInput.Text,@"^[a-fA-F0-9]{64}$");
-          copy.Enabled=Regex.IsMatch(keyInput.Text,@"^[a-fA-F0-9]{64}$");};
-        guildInput.TextChanged+=(s,e)=>update();keyInput.TextChanged+=(s,e)=>update();
-        gen.Click+=(s,e)=>{keyInput.Text=NewPairingKey();};
-        copy.Click+=(s,e)=>{try{Clipboard.SetText(keyInput.Text);}catch(ExternalException){MessageBox.Show(dlg,"Windows could not copy the key.","Copy key");}};
+      string value=null;
+      using(var dlg=new Form{Text="Intendant website gateway key",ClientSize=new Size(620,263),FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,StartPosition=FormStartPosition.CenterParent,BackColor=Bg,ForeColor=Ink,Font=Font,ShowInTaskbar=false})
+      using(var input=new TextBox{Left=18,Top=113,Width=580,UseSystemPasswordChar=true,BackColor=Surface,ForeColor=Ink,MaxLength=64,AccessibleName="Gateway key"})
+      using(var binding=new TextBox{Left=18,Top=71,Width=370,ReadOnly=true,BackColor=Surface,ForeColor=Ink,Text="COMMUNITY_GATEWAY_KEY",AccessibleName="Cloudflare secret name"})
+      using(var gen=new Button{Left=18,Top=153,Width=136,Height=30,Text="Generate key",ForeColor=Color.Black})
+      using(var copy=new Button{Left=164,Top=153,Width=107,Height=30,Text="Copy key",ForeColor=Color.Black})
+      using(var reset=new Button{Left=281,Top=153,Width=120,Height=30,Text="Reset pairing",ForeColor=Color.Black,Enabled=File.Exists(Key)})
+      using(var save=new Button{Left=395,Top=214,Width=120,Height=30,Text="Test and save",DialogResult=DialogResult.OK,ForeColor=Color.Black})
+      using(var cancel=new Button{Left=525,Top=214,Width=73,Height=30,Text="Cancel",DialogResult=DialogResult.Cancel,ForeColor=Color.Black}) {
+        dlg.Controls.Add(new Label{Text="Generate a key or enter one you already have.",Left=18,Top=16,Width=580,Height=24});
+        dlg.Controls.Add(new Label{Text="Cloudflare: Intendant Worker > Settings > Variables and Secrets",Left=18,Top=46,Width=580,Height=24});
+        dlg.Controls.Add(new Label{Text="Use this name and select Secret.",Left=400,Top=72,Width=196,Height=22,ForeColor=Muted});
+        dlg.Controls.Add(new Label{Text="Add the key value in Cloudflare before testing. The website selects the enabled servers.",Left=18,Top=210,Width=356,Height=44,ForeColor=Muted});
+        dlg.Controls.AddRange(new Control[]{input,binding,gen,copy,reset,save,cancel});
+        Action update=()=>{save.Enabled=copy.Enabled=IsGatewayKey(input.Text);};
+        input.TextChanged+=(s,e)=>update();
+        gen.Click+=(s,e)=>input.Text=NewPairingKey();
+        copy.Click+=(s,e)=>{try{Clipboard.SetText(input.Text);}catch(ExternalException){MessageBox.Show(dlg,"Windows could not copy the key.","Copy key");}};
         reset.Click+=(s,e)=>{dlg.Close();ResetPairing();};
         dlg.AcceptButton=save;dlg.CancelButton=cancel;update();
         if(dlg.ShowDialog(this)!=DialogResult.OK)return;
-        value="itg1."+guildInput.Text+"."+keyInput.Text.Trim();keyInput.Clear();
+        value=input.Text.Trim();input.Clear();
       }
-      string pairedGuild,pairedKey;
-      if(!TryPair(value,out pairedGuild,out pairedKey))return;
+      if(!IsGatewayKey(value))return;
       try {
         verifyingPair=true;Buttons();
         StateLabel("Checking gateway key","Intendant is verifying the signed request. No Discord event is sent.",Muted);
-        string result=await Task.Run(()=>GatewayChild.CheckPairing(pairedGuild,pairedKey));
+        string result=await Task.Run(()=>GatewayChild.CheckPairing(value));
         if(IsDisposed)return;
-        if(result!="204"){MessageBox.Show(this,PairingError(result),"Server pairing");return;}
-        SaveProtected(Key,value);Record("Server pairing verified and saved");
-      } catch { if(!IsDisposed)MessageBox.Show(this,"Intendant could not verify or save the pairing. The existing key was not changed.","Server pairing"); }
+        if(result!="204"){MessageBox.Show(this,PairingError(result),"Website pairing");return;}
+        SaveProtected(Key,value);Record("Intendant website paired");
+      } catch { if(!IsDisposed)MessageBox.Show(this,"Intendant could not verify or save the pairing. The existing key was not changed.","Website pairing"); }
       finally { verifyingPair=false;if(!IsDisposed)SetStoppedStatus(); }
+    }
+
+    async void CheckSavedPairing() {
+      if(verifyingPair || verifyingToken || !File.Exists(Key))return;
+      try {
+        verifyingPair=true;Buttons();
+        string value=ReadProtected(Key);
+        if(!IsGatewayKey(value))throw new InvalidDataException();
+        string verdict=await Task.Run(()=>GatewayChild.CheckPairing(value));
+        if(IsDisposed)return;
+        string message=verdict=="204"?"Intendant accepted the gateway key.":"Pairing check failed: "+PairingError(verdict);
+        Record(message);MessageBox.Show(this,message,"Website pairing");
+      } catch { if(!IsDisposed)MessageBox.Show(this,"The saved gateway key could not be checked. It was not changed.","Website pairing"); }
+      finally { verifyingPair=false;if(!IsDisposed)Buttons(); }
     }
     static string PairingError(string code) {
       if(code=="401")return "Intendant rejected the key. Check the Cloudflare secret value.";
-      if(code=="403" || code=="404")return "The server is not available for pairing. Check the named secret and server allowlist.";
-      if(code=="409")return "Server intake is off. Enable intake for this server before pairing.";
+      if(code=="403" || code=="404")return "Pairing is not configured on the Worker. Add COMMUNITY_GATEWAY_KEY as a Secret.";
+      if(code=="409")return "The key is correct, but no servers have event intake enabled on this deployment.";
       return "Intendant could not verify the key. Check the connection and try again.";
     }
     async void ConfigureToken() {
@@ -318,11 +334,11 @@ internal sealed class GatewayWindow : Form {
       if(child!=null || testing || verifyingToken || verifyingPair)return;
       if(!File.Exists(Key) || !File.Exists(Token)){SetStoppedStatus();return;}
       try {
-        string bot=ReadProtected(Token),guild,key;
-        if(!Regex.IsMatch(bot,@"^[A-Za-z0-9._-]{30,256}$") || !TryPair(ReadProtected(Key),out guild,out key))throw new InvalidDataException();
+        string bot=ReadProtected(Token),key=ReadProtected(Key);
+        if(!Regex.IsMatch(bot,@"^[A-Za-z0-9._-]{30,256}$") || !IsGatewayKey(key))throw new InvalidDataException();
         int id=++serial;blocked=false;
         child=new GatewayChild();
-        child.Start(bot,guild,key, line=>Dispatch(id,()=>Observe(line)), code=>Dispatch(id,()=>OnExit(code)));
+        child.Start(bot,key, line=>Dispatch(id,()=>Observe(line)), code=>Dispatch(id,()=>OnExit(code)));
         StateLabel("Connecting","Waiting for Discord to confirm the Gateway session.",Muted);Record("Receiver started");Buttons();
       } catch {StopChild();StateLabel("Receiver did not start","Check the credential files, Node.js and the app folder.",Amber);Record("Could not start receiver");Buttons();}
     }
@@ -348,7 +364,7 @@ internal sealed class GatewayWindow : Form {
       switch(p[1]) {
         case "connected":
           if(detail!="new" && detail!="resumed")return;
-          StateLabel("Connected to Discord","Listening for member events on the linked server.",Green);
+          StateLabel("Connected to Discord","Listening for member events on the servers enabled in Intendant.",Green);
           Record(detail=="new"?"Discord session connected":"Discord session resumed");break;
         case "intake_accepted":
           if(EventNames.TryGetValue(detail,out name))Record(name+" | received by Intendant");
@@ -413,10 +429,8 @@ internal sealed class GatewayWindow : Form {
       if(!IsIntendantBot(new Dictionary<string,object>{{"id",BotId},{"bot",true}}) ||
          IsIntendantBot(new Dictionary<string,object>{{"id","0000000000000000000"},{"bot",true}}))
         throw new Exception("Bot identity check accepted wrong identity");
-      string testGuild,testKey;
       string gen=NewPairingKey();
-      if(!TryPair("itg1.100000000000000001."+gen,out testGuild,out testKey) || testKey!=gen || gen==NewPairingKey() ||
-          TryPair("itg1.bad."+gen,out testGuild,out testKey))throw new Exception("Pairing credential validation failed");
+      if(!IsGatewayKey(gen) || gen==NewPairingKey() || IsGatewayKey("bad-key"))throw new Exception("Pairing credential validation failed");
       string sample=Path.Combine(State,"self-test-credential.dpapi");
       try {
         SaveProtected(sample,"MockOnly.NotValidOrSent_123456789");
@@ -440,38 +454,39 @@ internal sealed class GatewayWindow : Form {
       [DllImport("kernel32",SetLastError=true)]static extern bool SetInformationJobObject(IntPtr h,int c,ref Limits l,uint len);
       [DllImport("kernel32",SetLastError=true)]static extern bool AssignProcessToJobObject(IntPtr h,IntPtr p);
       [DllImport("kernel32")]static extern bool CloseHandle(IntPtr h);
-      static ProcessStartInfo GatewayInfo(string mode,string guild,string key) {
+      static ProcessStartInfo GatewayInfo(string mode,string key) {
         string node=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"nodejs","node.exe");
         if(!File.Exists(node))throw new FileNotFoundException();
         var info=new ProcessStartInfo(node,"\""+Path.Combine(Runtime,"intendant-community-gateway.mjs")+"\" "+mode){
           WorkingDirectory=Root,UseShellExecute=false,CreateNoWindow=true,RedirectStandardInput=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(string name in new[]{"NODE_OPTIONS","NODE_EXTRA_CA_CERTS","NODE_TLS_REJECT_UNAUTHORIZED","INTENDANT_MESSAGE_STATS_GUILDS","INTENDANT_VOICE_STATS_GUILDS","INTENDANT_REACTION_ROLE_GUILDS","INTENDANT_GATEWAY_START","INTENDANT_GATEWAY_TRAY","DISCORD_BOT_TOKEN"})info.EnvironmentVariables.Remove(name);
-        info.EnvironmentVariables["INTENDANT_GATEWAY_STATE_DIR"]=Path.Combine(State,"gateway",guild);
+        info.EnvironmentVariables["INTENDANT_GATEWAY_STATE_DIR"]=Path.Combine(State,"gateway");
         info.EnvironmentVariables["INTENDANT_COMMUNITY_ENDPOINT"]=Endpoint+"/api/internal/community/events";
-        info.EnvironmentVariables["INTENDANT_ANNOUNCEMENT_WAKE_GUILDS"]=guild;
-        info.EnvironmentVariables["INTENDANT_COMMUNITY_GUILD_KEYS"]="{\""+guild+"\":\""+key+"\"}";
+        info.EnvironmentVariables.Remove("INTENDANT_ANNOUNCEMENT_WAKE_GUILDS");
+        info.EnvironmentVariables.Remove("INTENDANT_COMMUNITY_GUILD_KEYS");
+        info.EnvironmentVariables["INTENDANT_HOST_GATEWAY_KEY"]=key;
         return info;
       }
-      public static string CheckPairing(string guild,string key) {
-        var info=GatewayInfo("--pairing-check",guild,key);
+      public static string CheckPairing(string key) {
+        var info=GatewayInfo("--pairing-check",key);
         string result="network";
         using(var p=new Process{StartInfo=info}) {
           p.OutputDataReceived+=(s,e)=>{
             if(e.Data!=null && Regex.IsMatch(e.Data,@"^PAIRING_STATUS ([1-5][0-9]{2}|network)$"))result=e.Data.Substring(15);};
           p.ErrorDataReceived+=(s,e)=>{};
           try { if(!p.Start())return "network"; }
-          finally { info.EnvironmentVariables.Remove("INTENDANT_COMMUNITY_GUILD_KEYS"); }
+          finally { info.EnvironmentVariables.Remove("INTENDANT_HOST_GATEWAY_KEY"); }
           p.StandardInput.Close();p.BeginOutputReadLine();p.BeginErrorReadLine();
           if(!p.WaitForExit(12000)){p.Kill();return "network";}
           p.WaitForExit();
           return result;
         }
       }
-      public void Start(string token,string guild,string key,Action<string> observe,Action<int> exit) {
+      public void Start(string token,string key,Action<string> observe,Action<int> exit) {
         job=CreateJobObject(IntPtr.Zero,null);
         var limits=new Limits();limits.basic.flags=0x2000;
         if(job==IntPtr.Zero || !SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf(typeof(Limits))))throw new InvalidOperationException();
-        var info=GatewayInfo("--run",guild,key);
+        var info=GatewayInfo("--run",key);
         info.EnvironmentVariables["INTENDANT_GATEWAY_TRAY"]="1";
         info.EnvironmentVariables["INTENDANT_GATEWAY_START"]="1";
         info.EnvironmentVariables["DISCORD_BOT_TOKEN"]=token;
@@ -480,7 +495,7 @@ internal sealed class GatewayWindow : Form {
         p.ErrorDataReceived+=(s,e)=>{}; // Never store raw child errors or third-party payloads.
         p.Exited+=(s,e)=>{try{exit(((Process)s).ExitCode);}catch(InvalidOperationException){}};
         try { if(!p.Start())throw new InvalidOperationException(); }
-        finally {info.EnvironmentVariables.Remove("DISCORD_BOT_TOKEN");info.EnvironmentVariables.Remove("INTENDANT_COMMUNITY_GUILD_KEYS");}
+        finally {info.EnvironmentVariables.Remove("DISCORD_BOT_TOKEN");info.EnvironmentVariables.Remove("INTENDANT_HOST_GATEWAY_KEY");}
         if(!AssignProcessToJobObject(job,p.Handle)){p.Kill();throw new InvalidOperationException();}
         p.BeginOutputReadLine();p.BeginErrorReadLine();
       }

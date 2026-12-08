@@ -6,7 +6,7 @@ import {
   communityClockWindowMs as clockWindow, communityInboxRetentionMs as retention,
   deriveCommunityGuildKey, isAnnouncementWakeEnvelope, verifyCommunitySignature,
 } from '../../shared/community-ingest-auth';
-import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild, readAnnouncementReceiverKey } from '../lib/announcement-scope';
+import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild, readGatewayHostKey } from '../lib/announcement-scope';
 import { createAnnouncementDispatchWake } from '../lib/announcement-dispatch-wake';
 import { runGuildAnnouncementTick } from '../lib/announcement-tick';
 import type { FetchLike } from '../lib/discord-api';
@@ -68,8 +68,8 @@ export async function handleCommunityIngest(
   );
   const guild = request.headers.get('X-Intendant-Guild') ?? '';
   const validGuild = /^\d{17,20}$/.test(guild);
-  const receiverKey = validGuild ? readAnnouncementReceiverKey(env, guild) : null;
-  if (!keyring.length && !receiverKey) return new Response(null, { status: 404 });
+  const receiverRoot = validGuild && isManagedAnnouncementGuild(env, guild) ? readGatewayHostKey(env) : null;
+  if (!keyring.length && !receiverRoot) return new Response(null, { status: 404 });
   const timestamp = request.headers.get('X-Intendant-Timestamp') ?? '';
   const signature = request.headers.get('X-Intendant-Signature') ?? '';
   if (!validGuild || !/^\d{13}$/.test(timestamp) ||
@@ -94,7 +94,7 @@ export async function handleCommunityIngest(
 
   const body = bytes.subarray(0, size);
   const mac = Uint8Array.from(signature.match(/../g) ?? [], (byte) => parseInt(byte, 16));
-  let verified = receiverKey !== null && await verifyCommunitySignature(receiverKey, guild, timestamp, body, mac);
+  let verified = receiverRoot !== null && await verifyCommunitySignature(await deriveCommunityGuildKey(receiverRoot, guild), guild, timestamp, body, mac);
   const verifiedByReceiver = verified;
   for (const root of keyring) {
     if (verified) break;
