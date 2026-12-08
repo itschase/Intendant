@@ -1,3 +1,4 @@
+import { handleBatchRoleDisplay } from './routes/batch-role-display';
 import { handleDeliveryDiagnostics } from './routes/delivery-diagnostics';
 import { scheduledTasksCron } from './lib/studio-schedule-delivery';
 import { handleCreatorTeams } from './routes/creator-teams';
@@ -262,6 +263,9 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (guildMatch && request.method === 'GET') {
         return handleGetGuildDetail(request, env, guildMatch[1], fetcher);
       }
+
+      const roleDisplayBatch = /^\/api\/guilds\/([^/]+)\/roles\/batch-display$/.exec(pathname);
+      if (roleDisplayBatch) return handleBatchRoleDisplay(request, env, roleDisplayBatch[1], fetcher);
 
       const rolesMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/roles$/);
       if (rolesMatch && request.method === 'GET') {
