@@ -2,7 +2,7 @@
 
 Open **Community → Role Panels → Color roles** in the server you want to manage. Choose existing eligible roles or review the colors from a preset before creating them. Palette order affects the picker, not Discord’s role hierarchy.
 
-**Save** keeps a draft without posting. Use the local preview to check the order and colors. **Preview exact WebP** requests the rendered Discord image on demand. Publish to a verified channel where Intendant can send messages and attach files. Use **Buttons** or **Dropdown**; eligible members can switch between colors in the same group without having unrelated roles removed.
+**Save** keeps a draft without posting. Use the local preview to check the order and colors. **Preview exact WebP** requests the rendered Discord image on demand. After reviewing it, use **Download WebP** to save the same lossless image for that page without rendering it again. Changing the page or editing the palette hides the previous download. Publish to a verified channel where Intendant can send messages and attach files. The publish review shows the verified channel and lets you copy the checklist without sending anything. Use **Buttons** or **Dropdown**; eligible members can switch between colors in the same group without having unrelated roles removed.
 
 ## Release checks
 

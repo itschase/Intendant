@@ -183,3 +183,78 @@ it('builds, reorders, previews phone width, creates checked preset roles, and wa
   });
   expect(stored[0].options.length).toBe(9);
 });
+
+it('downloads the exact displayed WebP bytes and invalidates the old download on edit', async () => {
+  const exactWebp = {
+    url: 'data:image/webp;base64,UklGRgAAAABXRUJQVlA4TA==',
+    width: 760,
+    height: 220,
+  };
+  const onRenderWebp = vi.fn(async () => exactWebp);
+  const preview = (settings: ColorRoleGroupSettings) => <ColorRolesPreview
+    guildId={guild} settings={settings} inventoryRoles={[]} fixture={false} onRenderWebp={onRenderWebp} />;
+  const view = render(preview(savedSettings));
+  expect(onRenderWebp).not.toHaveBeenCalled();
+  expect(screen.queryByRole('link', { name: 'Download WebP' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Preview exact WebP' }));
+  const download = await screen.findByRole('link', { name: 'Download WebP' });
+  expect(download).toHaveAttribute('download', 'color-palette-p1.webp');
+  expect(download).toHaveAttribute('href', exactWebp.url);
+  expect(screen.getByRole('img', { name: /Rendered lossless WebP/ })).toHaveAttribute('src', exactWebp.url);
+  expect(screen.queryByRole('button', { name: 'Preview exact WebP' })).not.toBeInTheDocument();
+  // The native download is not a renderer call; prevent jsdom's navigation.
+  download.addEventListener('click', event => event.preventDefault(), { once: true });
+  fireEvent.click(download);
+  expect(onRenderWebp).toHaveBeenCalledTimes(1);
+  view.rerender(preview({ ...savedSettings, title: 'Palette renamed' }));
+  expect(screen.queryByRole('link', { name: 'Download WebP' })).not.toBeInTheDocument();
+  expect(onRenderWebp).toHaveBeenCalledTimes(1);
+});
+
+it('copies publication preflight without publishing or requesting another check', async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({ groups: [], inventory: {
+    channels: [{ id: savedSettings.channelId, name: 'palette', type: 0 }],
+    roles: [], canReadAuditLog: true, reactionGatewayReady: false, reactionGatewayNote: 'Unavailable.',
+  } }));
+  vi.stubGlobal('fetch', fetchMock);
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    render(<ColorRolesView guildId={guild} csrfToken="fixture-token" fixture={false} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review & publish' }));
+    const dialog = within(await screen.findByRole('alertdialog', { name: 'Review color picker publication' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Copy review' }));
+    expect(await dialog.findByText('Review copied.')).toBeVisible();
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Channel: Not verified'));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('Blocked:'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(dialog.getByRole('button', { name: 'Post to Discord' })).toBeDisabled();
+  } finally {
+    if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
+
+it('shows an explicit recovery review for a saved unconfirmed Discord page', async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(Response.json({
+    groups: [{
+      ...savedSettings, id: 'a'.repeat(32), revision: 'b'.repeat(32), styleHash: 'fixture-style', enabled: false,
+      pages: [{ pageIndex: 0, messageId: null, attachmentName: 'color-palette-p1.webp', contentHash: 'pending:' + 'c'.repeat(32) + ':' + 'd'.repeat(64) }],
+    }],
+    inventory: {
+      channels: [{ id: savedSettings.channelId, name: 'palette', type: 0 }],
+      roles: [{ id: savedSettings.options[0].roleId, name: 'Blue', colorHex: '#2244ff', position: 1, roleColorStyle: 'solid', assignable: true, blockedReason: null }],
+      canReadAuditLog: true, reactionGatewayReady: false, reactionGatewayNote: 'Unavailable.',
+    },
+  }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ColorRolesView guildId={guild} csrfToken="fixture-token" fixture={false} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Existing color picker/ }));
+  expect(screen.queryByRole('button', { name: 'Save draft' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Review & recover' }));
+  const dialog = within(await screen.findByRole('alertdialog', { name: 'Review color picker publication' }));
+  expect(dialog.getByText(/Discord did not confirm an earlier post/)).toBeVisible();
+  expect(dialog.getByRole('button', { name: 'Check & recover' })).toBeEnabled();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});

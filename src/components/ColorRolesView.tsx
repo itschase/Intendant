@@ -158,6 +158,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [reviewCopyStatus, setReviewCopyStatus] = useState('');
   const operation = useRef(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
 
@@ -513,7 +514,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
         setNotice(
           fixture
             ? 'Fixture preview published. Nothing was posted to Discord.'
-            : `${selected?.pages.some((p) => p.messageId) ? 'Discord messages updated.' : 'Color picker posted.'}${warningNote}`,
+            : `${hasPublishedMessages ? 'Discord messages updated.' : 'Color picker posted.'}${warningNote}`,
         );
       }
     } catch (err) {
@@ -527,7 +528,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const editable = fixture || Boolean(csrfToken);
   const draftIssues = validateColorRoleDraft(draft);
   const pages = paginateColorRoleOptions(draft.options, draft.transportMode);
-  const hasPublishedMessages = Boolean(selected?.pages.some((p) => p.messageId));
+  const hasPendingPublication = Boolean(selected?.pages.some(page => !page.messageId && page.contentHash.startsWith('pending:')));
+  const hasPublishedMessages = hasPendingPublication || Boolean(selected?.pages.some(page => page.messageId));
   const selectedReactionBlocked = draft.transportMode === 'reactions' && Boolean(inventory && !inventory.reactionGatewayReady);
 
   const unassignableSelected = draft.options.filter(
@@ -551,6 +553,31 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       ?? (selectedReactionBlocked ? inventory?.reactionGatewayNote ?? 'The reaction receiver is unavailable.' : null)
       ?? draftIssues[0]
       ?? (!selected ? 'Save draft before publishing.' : null);
+
+  const confirmPublishLabel = fixture ? 'Apply in fixture'
+    : hasPendingPublication ? 'Check & recover'
+    : hasPublishedMessages ? selected?.enabled ? 'Confirm update' : 'Confirm enable'
+    : 'Post to Discord';
+  const destinationName = inventory?.channels.find(channel => channel.id === draft.channelId)?.name;
+  const deliveryMode = draft.transportMode === 'select' ? 'Dropdown' : draft.transportMode === 'buttons' ? 'Buttons' : 'Emoji reactions';
+  const reviewSummary = [
+    'Color Roles: ' + (draft.title.trim() || 'Untitled'),
+    'Channel: ' + (destinationName ? '#' + destinationName : 'Not verified'),
+    'Layout: ' + deliveryMode + ' / ' + pages.length + (pages.length === 1 ? ' page / ' : ' pages / ') +
+      draft.options.length + (draft.options.length === 1 ? ' role' : ' roles'),
+    'Deselect: ' + (draft.allowDeselect ? 'Allowed' : 'Disabled'),
+    ...(hasPendingPublication ? ['An earlier post was unconfirmed. The update checks for that message first.'] : []),
+    publishBlockedReason ? 'Blocked: ' + publishBlockedReason : 'Ready for review. No message was sent.',
+  ].join('\n');
+
+  const copyReview = async () => {
+    try {
+      await navigator.clipboard.writeText(reviewSummary);
+      setReviewCopyStatus('Review copied.');
+    } catch {
+      setReviewCopyStatus('Could not copy. You can select the review text.');
+    }
+  };
 
   const filteredRoles = useMemo(() => {
     const q = roleSearch.trim().toLowerCase();
@@ -1018,10 +1045,10 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   </Button>
                 )}
 
-                <AlertDialog>
+                <AlertDialog onOpenChange={open => { if (open) setReviewCopyStatus(''); }}>
                   <AlertDialogTrigger asChild>
                     <Button type="button" variant={selected ? 'default' : 'outline'} disabled={busy}>
-                      {hasPublishedMessages ? (selected?.enabled ? 'Update Discord messages' : 'Enable picker') : 'Review & publish'}
+                      {hasPendingPublication ? 'Review & recover' : hasPublishedMessages ? (selected?.enabled ? 'Update Discord messages' : 'Enable picker') : 'Review & publish'}
                     </Button>
                   </AlertDialogTrigger>
                   <AlertDialogContent className="max-h-[min(85dvh,44rem)] max-w-[calc(100vw-2rem)] overflow-y-auto sm:max-w-lg">
@@ -1035,12 +1062,14 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     </AlertDialogHeader>
 
                     <div className="space-y-2 text-sm">
+                      <p><strong>Channel:</strong> {destinationName ? '#' + destinationName : 'Not verified'}</p>
                       <p>
-                        <strong>Pages:</strong> {pages.length} ({draft.options.length} color {draft.options.length === 1 ? 'role' : 'roles'} in {draft.transportMode} mode)
+                        <strong>Pages:</strong> {pages.length} ({draft.options.length} color {draft.options.length === 1 ? 'role' : 'roles'} · {deliveryMode})
                       </p>
                       <p>
                         <strong>Deselect:</strong> {draft.allowDeselect ? 'Allowed' : 'Disabled (switch only)'}
                       </p>
+                      {hasPendingPublication && <p className="text-muted-foreground">Discord did not confirm an earlier post. Recovery checks for the existing message before sending.</p>}
                       {noColorSelected.length > 0 && (
                         <p className="text-xs text-muted-foreground">
                           {noColorSelected.length} selected role(s) have no color set in Discord and will show a “No color” swatch.
@@ -1058,6 +1087,11 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       )}
                     </div>
 
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button type="button" size="sm" variant="outline" onClick={() => void copyReview()}>Copy review</Button>
+                      {reviewCopyStatus && <p role="status" className="text-xs text-muted-foreground">{reviewCopyStatus}</p>}
+                    </div>
+
                     <AlertDialogFooter>
                       <AlertDialogCancel>Back</AlertDialogCancel>
                       <AlertDialogAction
@@ -1066,13 +1100,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                           if (!publishBlockedReason && !busy) void persist('publish');
                         }}
                       >
-                        {fixture
-                          ? 'Apply in fixture'
-                          : hasPublishedMessages
-                            ? selected?.enabled
-                              ? 'Confirm update'
-                              : 'Confirm enable'
-                            : 'Post to Discord'}
+                        {confirmPublishLabel}
                       </AlertDialogAction>
                     </AlertDialogFooter>
                   </AlertDialogContent>

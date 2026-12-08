@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   buildColorRolePageMessage,
+  colorPageAttachmentName,
   describeRoleColorHonesty,
   paginateColorRoleOptions,
   planColorRoleReaction,
@@ -272,11 +273,18 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                     alt={`Rendered lossless WebP color palette for page ${safePageIndex + 1}`}
                     className="w-full rounded-md border border-zinc-700"
                   />
-                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>Exact WebP output ({webpPreview.width}×{webpPreview.height})</span>
-                    <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-zinc-200" onClick={() => setWebp(null)}>
-                      Back to live layout
-                    </Button>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    <span>Exact WebP output ({webpPreview.width} × {webpPreview.height})</span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {/^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(webpPreview.url) && (
+                        <Button asChild size="sm" variant="ghost" className="h-7 px-2 text-xs text-zinc-100">
+                          <a href={webpPreview.url} download={colorPageAttachmentName(safePageIndex)}>Download WebP</a>
+                        </Button>
+                      )}
+                      <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs text-zinc-200" onClick={() => setWebp(null)}>
+                        Back to live layout
+                      </Button>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -417,7 +425,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                   {settings.transportMode === 'reactions' && (
                     <div className="space-y-1.5">
                       <p className="text-[11px] text-zinc-400">
-                        Bot seeds reactions below on publish. Click an emoji to simulate reacting:
+                        Preview only. Use Buttons or Dropdown to publish a color picker.
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {page.options.map((opt) => {
@@ -462,7 +470,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
             {webpError && <p className="text-destructive">{webpError}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {onRenderWebp && !fixture && page && page.options.length > 0 && builtPayload && (
+            {onRenderWebp && !fixture && !webpPreview && page && page.options.length > 0 && builtPayload && (
               <Button type="button" size="sm" variant="outline" disabled={renderingWebp} onClick={() => void triggerExactWebp()}>
                 {renderingWebp ? 'Rendering WebP…' : 'Preview exact WebP'}
               </Button>
