@@ -1118,6 +1118,17 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     </Select>
                   </div>
                   <div className="space-y-1.5">
+                    <Label htmlFor="cr-artwork-shape">Card shape</Label>
+                    <Select value={draft.paletteStyle.artworkShape ?? 'standard'} onValueChange={value => updateStyle('artworkShape', value as 'standard' | 'tall')}>
+                      <SelectTrigger id="cr-artwork-shape"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="standard">Standard</SelectItem>
+                        <SelectItem value="tall">Tall (1:3)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {draft.paletteStyle.artworkShape === 'tall' && <p className="text-xs text-muted-foreground">Tall artwork uses up to two columns for readability.</p>}
+                  </div>
+                  <div className="space-y-1.5">
                     <Label htmlFor="cr-density">Spacing</Label>
                     <Select
                       value={draft.paletteStyle.density}

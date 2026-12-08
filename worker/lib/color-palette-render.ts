@@ -1,4 +1,4 @@
-import { COLOR_PALETTE_WIDTH, colorPaletteInk, colorPaletteLayout } from '../../shared/color-palette-layout';
+import { colorPaletteInk, colorPaletteLayout } from '../../shared/color-palette-layout';
 import type { BannerTypography } from '../../shared/announcement-design';
 import {
   paginateColorRoleOptions,
@@ -223,8 +223,7 @@ export async function renderColorPalettePageWebp(params: {
   const style = settings.paletteStyle;
   const palette = BACKPLATES[style.backplateTone];
   const lightTheme = style.backplateTone === 'light';
-  const width = COLOR_PALETTE_WIDTH;
-  const { padX, padY, columns: cols, colGap, rowGap, headerHeight, tileHeight, height, tileWidth } =
+  const { width, tall, padX, padY, columns: cols, colGap, rowGap, headerHeight, tileHeight, height, tileWidth } =
     colorPaletteLayout(style, page.options.length);
 
   const { rows, paint } = createRgbaSurface(width, height, palette.bg);
@@ -239,7 +238,7 @@ export async function renderColorPalettePageWebp(params: {
   await paintBannerText(
     paint,
     headerLabel,
-    { x: padX, y: padY - 2, w: width - padX * 2 - 254, h: 32 },
+    { x: padX, y: padY - 2, w: width - padX * 2 - (tall ? 0 : 254), h: 32 },
     palette.text,
     baseTypography(24, 700, 'sans'),
     'left',
@@ -248,10 +247,10 @@ export async function renderColorPalettePageWebp(params: {
   await paintBannerText(
     paint,
     `${pageTag}${settings.singleChoice ? 'Pick one color' : 'Pick colors'}`,
-    { x: width - padX - 244, y: padY, w: 244, h: 28 },
+    tall ? { x: padX, y: padY + 32, w: width - padX * 2, h: 24 } : { x: width - padX - 244, y: padY, w: 244, h: 28 },
     palette.muted,
     baseTypography(17, 400, 'sans'),
-    'right',
+    tall ? 'left' : 'right',
     1,
   );
 
@@ -292,6 +291,8 @@ export async function renderColorPalettePageWebp(params: {
       continue;
     }
 
+    const centerY = ty + Math.floor((tileHeight - Math.min(88, tileHeight)) / 2);
+    const labelHeight = Math.min(88, tileHeight);
     let textLeft = tx + 12;
     if (!filled) {
       const sy = ty + Math.floor((tileHeight - swatchSize) / 2);
@@ -330,7 +331,7 @@ export async function renderColorPalettePageWebp(params: {
       await paintBannerText(
         paint,
         labelText,
-        { x: textLeft, y: ty + 7, w: textWidth, h: Math.floor(tileHeight / 2) - 4 },
+        { x: textLeft, y: centerY + 7, w: textWidth, h: Math.floor(labelHeight / 2) - 4 },
         ink,
         baseTypography(filled ? 26 : style.density === 'compact' ? 18 : 20, 700, 'sans'),
         'left',
@@ -339,7 +340,7 @@ export async function renderColorPalettePageWebp(params: {
       await paintBannerText(
         paint,
         subText,
-        { x: textLeft, y: ty + Math.floor(tileHeight / 2) + 1, w: textWidth, h: Math.floor(tileHeight / 2) - 6 },
+        { x: textLeft, y: centerY + Math.floor(labelHeight / 2) + 1, w: textWidth, h: Math.floor(labelHeight / 2) - 6 },
         mutedInk,
         baseTypography(14, 400, 'mono'),
         'left',

@@ -26,6 +26,7 @@ export interface ColorPaletteStyle {
   buttonLabelMode?: 'name' | 'number' | 'both';
   swatchAppearance?: 'chip' | 'filled';
   colorsPerPage?: ColorPalettePageSize;
+  artworkShape?: 'standard' | 'tall';
 }
 
 export interface ColorRoleOption {
@@ -306,6 +307,7 @@ export function parsePaletteStyle(raw: unknown): ColorPaletteStyle {
       ? { buttonLabelMode: input.buttonLabelMode } : {}),
     ...(input.swatchAppearance === 'filled' ? { swatchAppearance: 'filled' as const } : {}),
     ...(colorsPerPage ? { colorsPerPage } : {}),
+    ...(input.artworkShape === 'tall' ? { artworkShape: 'tall' as const } : {}),
   };
 }
 

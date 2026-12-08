@@ -59,6 +59,19 @@ describe('Color Roles full-width palette artwork', () => {
     expect([...data.rgba.subarray(pos, pos + 4)]).toEqual([218, 85, 206, 255]);
   });
 
+  it('renders an exact tall WebP at 1:3 and stays within two columns for a full card', async () => {
+    const tall: ColorRoleGroupSettings = { ...settings, paletteStyle: { ...settings.paletteStyle, columns: 4, artworkShape: 'tall' } };
+    const layout = colorPaletteLayout(tall.paletteStyle, 25);
+    expect(layout.columns).toBe(2);
+    const rendered = await renderColorPalettePageWebp({ settings: tall, pageIndex: 0 });
+    expect([rendered.width, rendered.height]).toEqual([512, 1536]);
+    const { rgba } = await decodeBannerWebp(rendered.bytes);
+    const x = layout.padX + layout.tileWidth - 10;
+    const y = layout.padY + layout.headerHeight + 12 * (layout.tileHeight + layout.rowGap) + 12;
+    const offset = (y * rendered.width + x) * 4;
+    expect([...rgba.subarray(offset, offset + 4)]).toEqual([26, 43, 60, 255]);
+  });
+
   it('uses the requested columns on smaller pages and contrasts text against each solid fill', () => {
     expect(colorPaletteLayout(settings.paletteStyle, 8).columns).toBe(1);
     expect(colorPaletteInk('#000000')).toBe('#FFFFFF');
