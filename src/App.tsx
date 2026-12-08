@@ -1958,6 +1958,7 @@ export default function App({
               }
             }}
             onNavigateSetup={() => handleSelectTab('setup')}
+            onOpenRoleOrder={() => navigateToRoute({ guildId: selectedGuildId, tab: 'server-operations', query: { ops: 'order' } })}
             onReviewRoleAudit={(roleId) => {
               if (!selectedGuildId || !activeRolesData?.userAuthority.authorized ||
                 activeRolesData.installationStatus !== 'installed' || isRoleConfigurationPaused ||

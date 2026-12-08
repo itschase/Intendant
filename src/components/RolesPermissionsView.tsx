@@ -43,6 +43,7 @@ import { PermissionAtlas } from './PermissionAtlas';
 import { RolePermissionComparison } from './RolePermissionComparison';
 import { RoleWorkflowPermissionReview } from './RoleWorkflowPermissionReview';
 import { formatLocalTime } from '@/lib/audit-format';
+import { buildDashboardPath } from '@/lib/routing';
 
 type RoleFilter = 'all' | 'manageable' | 'above_bot' | 'managed' | 'elevated';
 
@@ -61,6 +62,7 @@ interface RolesPermissionsViewProps {
   onSearchChange?: (q: string) => void;
   onRefresh: () => void;
   onNavigateSetup: () => void;
+  onOpenRoleOrder?: () => void;
   onReviewRoleAudit?: (roleId: string) => void;
 }
 
@@ -413,6 +415,7 @@ export function RolesPermissionsView({
   onSearchChange,
   onRefresh,
   onNavigateSetup,
+  onOpenRoleOrder,
   onReviewRoleAudit,
 }: RolesPermissionsViewProps) {
   const isDesktop = useIsDesktopLayout();
@@ -631,7 +634,16 @@ export function RolesPermissionsView({
         ) : null}
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenRoleOrder && hasAuthority && hasRoleObservation && !isHistorical && !isChecking &&
+            <Button size="sm" asChild>
+              <a href={buildDashboardPath({ guildId: rolesData.guild.id, tab: 'server-operations', query: { ops: 'order' } })}
+                onClick={event => {
+                  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+                  event.preventDefault();
+                  onOpenRoleOrder();
+                }}>Reorder Discord roles</a>
+            </Button>}
           <Button
             size="sm"
             variant="outline"

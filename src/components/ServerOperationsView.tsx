@@ -3,7 +3,7 @@ import type { GuildRolesResponse, GuildSummary, NavTab } from '../../shared/type
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import type { RouteQueryState } from '@/lib/routing';
 import { RoleDisplayBatch } from '@/components/RoleDisplayBatch';
-import { RoleOrderPlan } from '@/components/RoleOrderPlan';
+import { DiscordRoleOrder } from '@/components/DiscordRoleOrder';
 import { ServerFleetCompare } from '@/components/ServerFleetCompare';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -38,7 +38,7 @@ export function ServerOperationsView({ guild, guilds, inventory, loading, error,
       if (!applying && (value === 'display' || value === 'order' || value === 'fleet')) onViewChange(value);
     }}>
       <TabsList aria-label="Server operations" className="max-w-full">
-        <TabsTrigger value="display" className="px-2 text-xs sm:text-sm">Bulk display edits</TabsTrigger>
+        <TabsTrigger value="display" disabled={applying} className="px-2 text-xs sm:text-sm">Bulk display edits</TabsTrigger>
         <TabsTrigger value="order" disabled={applying} className="px-2 text-xs sm:text-sm">Role order</TabsTrigger>
         <TabsTrigger value="fleet" disabled={applying} className="px-2 text-xs sm:text-sm">Compare servers</TabsTrigger>
       </TabsList>
@@ -57,7 +57,8 @@ export function ServerOperationsView({ guild, guilds, inventory, loading, error,
           : !loading && !error && <p className="p-3 text-sm text-muted-foreground">Choose specific roles after checking their current permissions.</p>}
       </TabsContent>
       <TabsContent value="order" forceMount hidden={view !== 'order'}>
-        <RoleOrderPlan inventory={usable} stale={Boolean(loading || error)} />
+        <DiscordRoleOrder inventory={usable} stale={Boolean(loading || error)} fixture={fixture} csrfToken={csrfToken}
+          onRecheck={onRead} onBusyChange={setApplying} />
       </TabsContent>
       <TabsContent value="fleet" forceMount hidden={view !== 'fleet'}>
         <ServerFleetCompare guilds={guilds} adapter={adapter} onOpenWorkspace={onOpenWorkspace} />
