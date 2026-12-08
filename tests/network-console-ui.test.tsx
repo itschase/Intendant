@@ -199,3 +199,81 @@ it('checks the selected pair without sending a connection request and clears res
   expect(screen.queryByText('Both installations and your ownership are verified.')).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
+
+it('filters the existing connection list by status and peer or network name without extra requests', async () => {
+  const connectionWorkspace: NetworkWorkspace = { ...workspace, links: [...workspace.links,
+    { ownerGuildId: source, peerGuildId: owned, networkName: 'Our network', state: 'active', ownDirectory: true, mutualDirectory: true },
+    { ownerGuildId: managed, peerGuildId: source, networkName: 'Shared project', state: 'paused', ownDirectory: true, mutualDirectory: false },
+  ] };
+  const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith('/role-sync') ? { mappings: [] } : connectionWorkspace));
+  vi.stubGlobal('fetch', fetcher);
+  render(<NetworkConsoleView guildId={source} managedGuilds={guilds} csrfToken="fixture" />);
+  const connections = within(await screen.findByRole('region', { name: 'Connections' }));
+  await screen.findByText('No role mappings.');
+  expect(connections.getByRole('button', { name: 'All 4' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(connections.getByRole('button', { name: 'Requests 2' }));
+  expect(connections.getByRole('heading', { name: 'Incoming destination' })).toBeVisible();
+  expect(connections.queryByRole('heading', { name: 'Owned destination' })).not.toBeInTheDocument();
+  const search = connections.getByRole('searchbox', { name: 'Search connections' });
+  fireEvent.change(search, { target: { value: '  SHARED PROJECT ' } });
+  expect(connections.getByRole('status')).toHaveTextContent('No matching connections.');
+  fireEvent.click(connections.getByRole('button', { name: 'Paused 1' }));
+  expect(connections.getByRole('heading', { name: 'Managed destination' })).toBeVisible();
+  fireEvent.change(search, { target: { value: owned } });
+  expect(connections.getByRole('status')).toHaveTextContent('No matching connections.');
+  fireEvent.click(connections.getByRole('button', { name: 'Clear filters' }));
+  expect(search).toHaveValue('');
+  fireEvent.change(search, { target: { value: owned } });
+  expect(connections.getByRole('heading', { name: 'Owned destination' })).toBeVisible();
+  expect(connections.queryByRole('heading', { name: 'Managed destination' })).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('shows sharing and role sync separately for the exact connection without sending a change', async () => {
+  const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith('/role-sync') ? { mappings: [] } : {
+    ...workspace,
+    links: [...workspace.links, { ownerGuildId: source, peerGuildId: owned, networkName: 'Our network', state: 'active', ownDirectory: true, mutualDirectory: false }],
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  const view = render(<NetworkConsoleView guildId={source} managedGuilds={guilds} csrfToken="fixture" />);
+  const connected = within((await screen.findByRole('heading', { name: 'Owned destination' })).closest('article')!);
+  await screen.findByText('No role mappings.');
+  fireEvent.click(connected.getByText('Connection details'));
+  expect(connected.getByText(owned)).toBeVisible();
+  expect(connected.getByText('Not listed yet. Both owners must opt in.')).toBeVisible();
+  expect(connected.getByText('Requires a separate role mapping. Connecting alone does not change roles.')).toBeVisible();
+  const pendingConnection = within(screen.getByRole('heading', { name: 'Incoming destination' }).closest('article')!);
+  fireEvent.click(pendingConnection.getByText('Connection details'));
+  expect(pendingConnection.getByText('Not listed. This connection is inactive.')).toBeVisible();
+  expect(pendingConnection.getByText('Available after this connection is active.')).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'stale' } });
+  view.rerender(<NetworkConsoleView guildId={managed} managedGuilds={guilds} csrfToken={null} fixture />);
+  expect(screen.getByRole('searchbox', { name: 'Search connections' })).toHaveValue('');
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('opens the unconnected fixture network directly and can inspect its request', async () => {
+  const [{ default: App }, { FixturePreviewAdapter }, { FIXTURE_GUILDS }] = await Promise.all([
+    import('../src/App'), import('../src/fixture/fixture-adapter'), import('../src/fixture/fixture-data'),
+  ]);
+  vi.stubGlobal('matchMedia', vi.fn((media: string) => ({
+    matches: false, media, onchange: null, addListener: vi.fn(), removeListener: vi.fn(),
+    addEventListener: vi.fn(), removeEventListener: vi.fn(), dispatchEvent: vi.fn(),
+  })));
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const original = window.location.pathname;
+  try {
+    history.replaceState({}, '', '/app/servers/' + FIXTURE_GUILDS[0].id + '/networks');
+    render(<App adapter={new FixturePreviewAdapter('dual_operator', 'normal')} />);
+    const connections = within(await screen.findByRole('region', { name: 'Connections' }, { timeout: 9000 }));
+    fireEvent.click(connections.getByRole('button', { name: 'Requests 1' }));
+    fireEvent.click(connections.getByText('Connection details'));
+    expect(connections.getByText('Not listed. This connection is inactive.')).toBeVisible();
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    history.replaceState({}, '', original);
+  }
+}, 15_000);
