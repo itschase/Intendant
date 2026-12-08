@@ -294,6 +294,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const [reuseSource, setReuseSource] = useState<BannerEvent | ''>('');
   const [messageSource, setMessageSource] = useState<BannerEvent | ''>('');
   const [confirmMessageCopy, setConfirmMessageCopy] = useState(false);
+  const copyMessageButton = useRef<HTMLButtonElement>(null);
+  const messageHeading = useRef<HTMLDivElement>(null);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [resources, setResources] = useState<AnnouncementResources>();
   const [drafts, setDrafts] = useState<Partial<Record<BannerEvent, Draft>>>({});
@@ -722,7 +724,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             setupPath={adapter.mode!=='fixture' && !disableOnly && (draft.enabled||dirty) && resources?.channelsStatus==='not_installed'
               ? buildDashboardPath({guildId,tab:'setup'}) : undefined}/>}
         </CardContent></Card>
-        <Card className="overflow-visible"><CardHeader><CardTitle>Message</CardTitle>
+        <Card className="overflow-visible"><CardHeader><CardTitle ref={messageHeading} tabIndex={-1}>Message</CardTitle>
           {savedMessages.length > 0 && <details className="rounded-md border border-border p-3">
             <summary className="cursor-pointer text-sm font-medium">Copy a saved message</summary>
             <div className="mt-3 grid max-w-md gap-2">
@@ -731,7 +733,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
                 options={savedMessages.map(row => ({value: row.kind, label: eventInfo[row.kind].label}))}
                 placeholder="Choose an announcement" disabled={working}/>
               <p className="text-xs text-muted-foreground">Copies the message only. Your channel, banner, and delivery settings stay unchanged.</p>
-              <Button type="button" variant="outline" size="sm" className="justify-self-start"
+              <Button ref={copyMessageButton} type="button" variant="outline" size="sm" className="justify-self-start"
                 disabled={!sourceMessage || working} onClick={() => {
                   if (JSON.stringify(message) !== JSON.stringify(baseline.message)) setConfirmMessageCopy(true);
                   else copySavedMessage();
@@ -739,7 +741,12 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             </div>
           </details>}
           <AlertDialog open={confirmMessageCopy} onOpenChange={setConfirmMessageCopy}>
-            <AlertDialogContent>
+            <AlertDialogContent onCloseAutoFocus={event => {
+              event.preventDefault();
+              const button = copyMessageButton.current;
+              if (button && !button.disabled) button.focus();
+              else messageHeading.current?.focus();
+            }}>
               <AlertDialogHeader><AlertDialogTitle>Replace this message draft?</AlertDialogTitle>
                 <AlertDialogDescription>Your unsaved message edits will be replaced. Nothing is saved or sent.</AlertDialogDescription>
               </AlertDialogHeader>

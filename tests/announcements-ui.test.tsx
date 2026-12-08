@@ -117,9 +117,11 @@ it('copies only the saved message into another event draft and protects unsaved 
   fireEvent.click(copy);
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'Keep editing'}));
   expect(text()).toHaveValue('Existing Boost draft');
+  await waitFor(()=>expect(copy).toHaveFocus());
   fireEvent.click(copy);
   fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'Replace message'}));
   expect(text()).toHaveValue('Saved {member.name}');
+  await waitFor(()=>expect(screen.getByText('Message',{exact:true})).toHaveFocus());
   expect(destination()).toHaveTextContent(channel.name);
   expect(banner()).toBeChecked();
   expect(enabled('Boost')).not.toBeChecked();
