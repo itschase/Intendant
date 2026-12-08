@@ -139,6 +139,15 @@ it('uses the saved cadence and rate-limits one-server manual checks without resc
   await runCreatorHubRefresh(env, fetcher, now, now);
   expect(provider).toHaveBeenCalledTimes(checksBeforeDaily);
   expect(await readCreatorHubRefresh(db, separate)).toMatchObject({ cadenceDays: 3, nextCheckAt: new Date(now + 3 * day).toISOString() });
+  const fresh = 'Refresh even while paused';
+  source(fresh);
+  const pausedFetch = vi.fn<FetchLike>();
+  expect(await runCreatorHubRefresh(env, pausedFetch, now, now, paused)).toMatchObject({ checked: 1, failed: 0 });
+  expect(await readCreatorHubRefresh(db, paused)).toMatchObject({ enabled: false, nextCheckAt: null, lastCheckedAt: new Date(now).toISOString() });
+  const stored = await db.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(paused).first<string>('hub_json');
+  expect(JSON.parse(stored!).sections[0].cards[0].title).toBe(fresh);
+  expect(await runCreatorHubRefresh(env, pausedFetch, now + 1, now + 1, paused)).toMatchObject({ checked: 0 });
+  expect(pausedFetch).not.toHaveBeenCalled();
   expect(fetcher).not.toHaveBeenCalled();
 });
 

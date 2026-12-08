@@ -17,6 +17,7 @@ export interface ArtworkLogo {
   tint: string | null;
   glow: number;
   glowColor: string;
+  variant?: 'icon' | 'badge' | 'label';
 }
 
 export type ArtworkLogoStyle = Pick<ArtworkLogo, 'x' | 'y' | 'size' | 'opacity' | 'tint' | 'glow' | 'glowColor'>;
@@ -82,10 +83,13 @@ export function artworkPercent(value: number, extent: number) {
   return Math.round(Math.max(0, Math.min(100, extent > 0 ? value / extent * 100 : 0)));
 }
 
-export function coverCrop(width: number, height: number, targetWidth: number, targetHeight: number) {
-  const ratio = Math.max(targetWidth / width, targetHeight / height);
+export type ArtworkFraming = { zoom: number; x: number; y: number };
+export const defaultArtworkFraming: ArtworkFraming = { zoom: 100, x: 50, y: 50 };
+export function coverCrop(width: number, height: number, targetWidth: number, targetHeight: number, framing = defaultArtworkFraming) {
+  const ratio = Math.max(targetWidth / width, targetHeight / height) * Math.max(1, Math.min(3, framing.zoom / 100));
   const w = targetWidth / ratio, h = targetHeight / ratio;
-  return { x: (width - w) / 2, y: (height - h) / 2, w, h };
+  return { x: (width - w) * artworkPercent(framing.x, 100) / 100,
+    y: (height - h) * artworkPercent(framing.y, 100) / 100, w, h };
 }
 
 export async function loadArtworkFile(file: File) {
@@ -100,13 +104,13 @@ export async function loadArtworkFile(file: File) {
   return source;
 }
 
-export function drawArtwork(canvas: HTMLCanvasElement, image: ImageBitmap | null, logos: ArtworkLogo[]) {
+export function drawArtwork(canvas: HTMLCanvasElement, image: ImageBitmap | null, logos: ArtworkLogo[], framing = defaultArtworkFraming) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const width = canvas.width, height = canvas.height;
   ctx.clearRect(0, 0, width, height);
   if (image) {
-    const crop = coverCrop(image.width, image.height, width, height);
+    const crop = coverCrop(image.width, image.height, width, height, framing);
     ctx.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
   }
   for (const logo of logos) {
@@ -147,25 +151,48 @@ export function drawArtwork(canvas: HTMLCanvasElement, image: ImageBitmap | null
         source = tinted;
       }
     }
-    const x = Math.min(width - w, Math.max(0, width * logo.x / 100 - w / 2));
-    const y = Math.min(height - h, Math.max(0, height * logo.y / 100 - h / 2));
+
+    const variant = mark ? logo.variant : 'icon';
+    const pad = variant === 'badge' || variant === 'label' ? Math.max(6, Math.round(Math.min(w, h) * .16)) : 0;
+    const fontSize = Math.max(10, Math.round(h * .4));
+    ctx.save();
+    ctx.font = '700 ' + fontSize + 'px system-ui, sans-serif';
+    const hasLabel = variant === 'label' && !!mark && w + pad * 3 + ctx.measureText(mark.name).width < width;
+    const extra = hasLabel ? pad + Math.ceil(ctx.measureText(mark.name).width) : 0;
+    const panelWidth = w + pad * 2 + extra;
+    const panelHeight = h + pad * 2;
+    const x = Math.min(Math.max(0, width - panelWidth), Math.max(0, width * logo.x / 100 - panelWidth / 2));
+    const y = Math.min(Math.max(0, height - panelHeight), Math.max(0, height * logo.y / 100 - panelHeight / 2));
+    ctx.globalAlpha = logo.opacity / 100;
+    if (pad) {
+      ctx.beginPath();
+      ctx.roundRect(x, y, panelWidth, panelHeight, pad);
+      ctx.fillStyle = 'rgba(12, 13, 16, 0.88)';
+      ctx.fill();
+    }
+    if (hasLabel && mark) {
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(mark.name, x + w + pad * 2, y + panelHeight / 2);
+    }
+    ctx.restore();
     ctx.save();
     ctx.globalAlpha = logo.opacity / 100;
     if (logo.glow) {
       ctx.shadowColor = logo.glowColor;
       ctx.shadowBlur = logo.glow * width / ARTWORK_WIDTH;
     }
-    if (source) ctx.drawImage(source, x, y, w, h);
+    if (source) ctx.drawImage(source, x + pad, y + pad, w, h);
     ctx.restore();
   }
 }
 
-export async function exportArtwork(image: ImageBitmap, logos: ArtworkLogo[]) {
+export async function exportArtwork(image: ImageBitmap, logos: ArtworkLogo[], framing = defaultArtworkFraming) {
   const canvas = document.createElement('canvas');
   for (const width of [ARTWORK_WIDTH, 1024, 896]) {
     canvas.width = width;
     canvas.height = Math.round(width * ARTWORK_HEIGHT / ARTWORK_WIDTH);
-    drawArtwork(canvas, image, logos);
+    drawArtwork(canvas, image, logos, framing);
     for (const quality of [.96, .9, .82]) {
       const file = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', quality));
       if (file?.type !== 'image/webp') throw new Error('This browser cannot export WebP. Try Chrome or Edge.');
@@ -173,6 +200,21 @@ export async function exportArtwork(image: ImageBitmap, logos: ArtworkLogo[]) {
     }
   }
   throw new Error('This artwork is too detailed to save. Try a smaller background.');
+}
+
+export async function exportCreatorPreview(image: ImageBitmap, logos: ArtworkLogo[], framing = defaultArtworkFraming, square = false) {
+  const canvas = document.createElement('canvas');
+  const { encodeCreatorPreview } = await import('./creator-preview-encode');
+  for (const width of square ? [384, 256] : [1200, 1024, 896, 768, 640]) {
+    canvas.width = width;
+    canvas.height = square ? width : Math.round(width * ARTWORK_HEIGHT / ARTWORK_WIDTH);
+    drawArtwork(canvas, image, logos, framing);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) break;
+    const bytes = await encodeCreatorPreview(ctx.getImageData(0, 0, canvas.width, canvas.height));
+    if (bytes.byteLength <= ARTWORK_MAX_BYTES) return new Blob([bytes], { type: 'image/webp' });
+  }
+  throw new Error('This image is too detailed for a lossless WebP. Try a tighter crop.');
 }
 
 export function artworkDataUri(blob: Blob): Promise<string> {
@@ -184,15 +226,15 @@ export function artworkDataUri(blob: Blob): Promise<string> {
   });
 }
 
-export async function putCreatorCover(guildId: string, csrfToken: string, name: string, blob: Blob) {
+export async function putCreatorCover(guildId: string, csrfToken: string, name: string, blob: Blob, kind: GuildMediaAsset['kind'] = 'banner') {
   const response = await fetch('/api/guilds/' + encodeURIComponent(guildId) + '/media', {
     method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({ name, kind: 'banner', sourceType: 'generated_card', dataUri: await artworkDataUri(blob) }),
+    body: JSON.stringify({ name, kind, sourceType: 'generated_card', dataUri: await artworkDataUri(blob) }),
   });
   const result = await response.json().catch(() => null) as { asset?: GuildMediaAsset; error?: string } | null;
   if (!response.ok || !result?.asset?.discordFetchUrl) {
-    throw new Error(typeof result?.error === 'string' ? result.error : 'Could not save this cover. Your existing cover has not changed.');
+    throw new Error(typeof result?.error === 'string' ? result.error : 'Could not save the image. The existing image has not changed.');
   }
   return result.asset.discordFetchUrl;
 }

@@ -69,7 +69,7 @@ describe('creator hub Discord presentation', () => {
     expect(preview.errors).toEqual([]);
     expect(draft.componentsV2).toHaveLength(9);
     expect(draft.componentsV2[1]).toMatchObject({ id: 'hub-0', blocks: [
-      { type: 'text_display', content: expect.stringContaining('Creator 0') },
+      { type: 'section', texts: [expect.stringContaining('Creator 0')], accessory: { type: 'thumbnail', url: 'https://yt3.googleusercontent.com/profile.jpg' } },
       { type: 'action_row', buttons: [{ label: 'Creator 0 on YouTube' }] },
     ] });
     expect(JSON.stringify(draft.componentsV2[2])).toMatch(/Recent YouTube uploads[\s\S]*YouTube post 1[\s\S]*YouTube post 3/);
@@ -295,4 +295,23 @@ it('keeps evergreen YouTube art separate and gives the newest video one widescre
   const refreshed = createCreatorHubDraft({ ...clean, sections: [{ ...clean.sections[0], cards: [older] }, ...clean.sections.slice(1)] });
   expect(refreshed.componentsV2.find(block => block.id === 'hub-0')).toEqual(logoCard);
   expect(JSON.stringify(refreshed.componentsV2.find(block => block.id === 'hub-0-uploads'))).toContain(older.imageUrl);
+});
+
+it('retains both YouTube avatars alongside approved lead artwork in a five-account hub', () => {
+  const account = (i: number) => ({
+    platform: i < 2 ? 'YouTube' : ['Twitch', 'Kick', 'Instagram'][i - 2],
+    handle: 'creator' + i, mode: 'links' as const, accent: '#778899', subtitle: '',
+    profileUrl: 'https://example.com/profile/' + i, avatarUrl: 'https://example.com/photo-' + i + '.webp',
+    ...(i === 2 || i === 3 ? { coverUrl: 'https://example.com/cover-' + i + '.webp' } : {}),
+    cards: i < 2 ? [{ title: 'Video ' + i, description: '', buttonLabel: 'Watch',
+      url: 'https://www.youtube.com/watch?v=' + ['cg8F68vxWjk', 'uzhHbl1dnJc'][i],
+      imageUrl: 'https://example.com/lead-' + i + '.webp' }] : [],
+  });
+  const draft = createCreatorHubDraft(validateCreatorHub({ title: 'Socials', sections: Array.from({ length: 5 }, (_, i) => account(i)) }));
+  const result = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+  expect(result.valid).toBe(true);
+  const json = JSON.stringify(result.discordPayload);
+  for (let i = 0; i < 5; i++) expect(json).toContain('photo-' + i + '.webp');
+  expect(json).toContain('lead-0.webp');
+  expect(json).toContain('lead-1.webp');
 });

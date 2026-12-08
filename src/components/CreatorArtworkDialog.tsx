@@ -10,7 +10,7 @@ import { Slider as Range } from '@/components/ui/slider';
 import { detectArtworkMark, platformArtworkMarks } from '@/lib/creator-artwork-marks';
 import { readArtworkRecipe, saveArtworkRecipe } from '@/lib/creator-artwork-recipes';
 import {
-  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, drawArtwork, exportArtwork, loadArtworkFile, logoStylePresets, makePlatformLogo,
+  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, defaultArtworkFraming, drawArtwork, exportArtwork, exportCreatorPreview, loadArtworkFile, logoStylePresets, makePlatformLogo,
   readArtworkStyle, saveArtworkStyle, encodeArtworkStyleCode, decodeArtworkStyleCode, MAX_ARTWORK_STYLE_CODE_LENGTH,
   type ArtworkLogo, type ArtworkLogoStyle,
 } from '@/lib/creator-artwork';
@@ -98,14 +98,17 @@ type CoverArtworkProps = {
   onApply?: (blob: Blob) => Promise<string | void>;
   recipeScope?: string;
   coverUrl?: string;
+  target?: 'cover' | 'post';
+  loadSource?: () => Promise<File>;
 };
 
-function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }: CoverArtworkProps & { onDone: () => void }) {
+function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, target = 'cover', loadSource }: CoverArtworkProps & { onDone: () => void }) {
   const backgroundId = useId(), logoId = useId();
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const images = useRef(new Set<ImageBitmap>());
   const mounted = useRef(false);
+  const [framing, setFraming] = useState(defaultArtworkFraming);
   const [background, setBackground] = useState<ImageBitmap | null>(null);
   const [logos, setLogos] = useState<ArtworkLogo[]>(() => {
     const mark = detectArtworkMark(platform);
@@ -160,6 +163,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
         backgroundFile.current = recipe.background;
         logoFiles.current = sourceFiles;
         setBackground(image);
+        setFraming(recipe.framing ?? defaultArtworkFraming);
         setLogos(restored);
         setSelectedId(restored[0]?.id ?? '');
       } catch {
@@ -174,8 +178,8 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
   }, [restoreKey]);
 
   useEffect(() => {
-    if (canvas.current) drawArtwork(canvas.current, background, logos);
-  }, [background, logos]);
+    if (canvas.current) drawArtwork(canvas.current, background, logos, framing);
+  }, [background, logos, framing]);
 
   function change(id: string, values: Partial<ArtworkLogo>) {
     setLogos(previous => previous.map(logo => logo.id === id ? { ...logo, ...values } : logo));
@@ -201,11 +205,12 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
     change(logo.id, { x: artworkPercent(event.clientX - rect.left - drag.current.x, rect.width),
       y: artworkPercent(event.clientY - rect.top - drag.current.y, rect.height) });
   }
-  async function selectFile(file: File, isLogo: boolean) {
+  async function selectFile(source: File | (() => Promise<File>), isLogo: boolean) {
     if (job.current) return;
     job.current = true;
     setError(''); setWorking(true);
     try {
+      const file = typeof source === 'function' ? await source() : source;
       const image = await loadArtworkFile(file);
       if (!mounted.current) { image.close(); return; }
       images.current.add(image);
@@ -218,6 +223,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
       } else {
         if (background) { background.close(); images.current.delete(background); }
         backgroundFile.current = file;
+        setFraming(defaultArtworkFraming);
         setBackground(image);
       }
     } catch (reason) {
@@ -232,7 +238,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
     job.current = true;
     setError(''); setWorking(true);
     try {
-      const file = await exportArtwork(background, logos);
+      const file = await (target === 'post' ? exportCreatorPreview : exportArtwork)(background, logos, framing);
       if (!mounted.current) return;
       if (onApply) {
         const nextCoverUrl = await onApply(file);
@@ -242,7 +248,8 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
               background: backgroundFile.current,
               layers: logos.map(logo => ({ id: logo.id, name: logo.name, mark: logo.mark,
                 x: logo.x, y: logo.y, size: logo.size, opacity: logo.opacity, tint: logo.tint,
-                glow: logo.glow, glowColor: logo.glowColor, file: logoFiles.current.get(logo.id) })),
+                glow: logo.glow, glowColor: logo.glowColor, variant: logo.variant, file: logoFiles.current.get(logo.id) })),
+              framing,
             });
           } catch {
             if (mounted.current) {
@@ -257,7 +264,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
       else {
         const url = URL.createObjectURL(file);
         const link = document.createElement('a');
-        link.href = url; link.download = 'profile-cover.webp'; link.click();
+        link.href = url; link.download = target === 'post' ? 'post-preview.webp' : 'profile-cover.webp'; link.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
       }
     } catch (reason) {
@@ -270,7 +277,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
 
   return <div className="space-y-4">
     <div ref={preview} className="relative overflow-hidden rounded-md border bg-muted">
-      <canvas ref={canvas} width={ARTWORK_WIDTH} height={ARTWORK_HEIGHT} aria-label={platform + ' cover artwork preview'} className="block aspect-video w-full" />
+      <canvas ref={canvas} width={ARTWORK_WIDTH} height={ARTWORK_HEIGHT} aria-label={platform + (target === 'post' ? ' post artwork preview' : ' cover artwork preview')} className="block aspect-video w-full" />
       {!background && <div className="pointer-events-none absolute inset-0 grid place-content-center justify-items-center gap-2 text-sm text-muted-foreground">
         <IconPhoto className="size-6" aria-hidden="true" />Choose a background to start
       </div>}
@@ -298,6 +305,16 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
       </button>}
     </div>
 
+    {loadSource && <Button type="button" variant="outline" size="sm" disabled={working}
+      onClick={() => void selectFile(loadSource, false)}>Load current thumbnail</Button>}
+    {target === 'post' && background && <details className="rounded-md border px-3 py-2">
+      <summary className="cursor-pointer text-sm font-medium">Frame the thumbnail</summary>
+      <div className="mt-2 grid gap-3 sm:grid-cols-3">
+        <Slider name="Zoom (%)" value={framing.zoom} min={100} max={300} onChange={zoom => setFraming(value => ({ ...value, zoom }))} />
+        <Slider name="Crop left to right (%)" value={framing.x} onChange={x => setFraming(value => ({ ...value, x }))} />
+        <Slider name="Crop top to bottom (%)" value={framing.y} onChange={y => setFraming(value => ({ ...value, y }))} />
+      </div>
+    </details>}
     <div className="grid gap-3 sm:grid-cols-2">
       <div className="space-y-1.5">
         <Label htmlFor={logoId + '-mark'}>Platform mark</Label>
@@ -338,6 +355,11 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.platformColor)}>{active.mark ? 'Platform color' : 'Original corner'}</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.centered)}>Centered white</Button>
       </div>
+      {target === 'post' && active.mark && <div className="flex flex-wrap gap-2" aria-label="Platform logo variants">
+        {([['icon', 'Logo only'], ['badge', 'Logo badge'], ['label', 'Logo with platform name']] as const).map(([variant, label]) =>
+          <Button key={variant} type="button" size="sm" variant={(active.variant ?? 'icon') === variant ? 'secondary' : 'outline'}
+            aria-pressed={(active.variant ?? 'icon') === variant} onClick={() => change(active.id, { variant })}>{label}</Button>)}
+      </div>}
       {recipeScope && <div className="flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="outline" onClick={() => {
           try {
@@ -374,27 +396,27 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl }
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="max-w-sm text-xs text-muted-foreground">{onApply
-        ? 'Saves one WebP to Guild Media and sets it as the draft cover. Anyone with the image link can view it.'
+        ? target === 'post' ? 'Saves one lossless WebP for this post. Later posts use their own thumbnail.' : 'Saves one WebP to Guild Media and sets it as the draft cover. Anyone with the image link can view it.'
         : 'Artwork is rendered on this device. Download it to keep a copy.'}</p>
       <Button type="button" disabled={!background || working} onClick={() => applied ? onDone() : void finish()}>
-        {applied ? 'Done' : working ? 'Working…' : onApply ? 'Use as cover' : 'Download WebP'}
+        {applied ? 'Done' : working ? 'Working…' : onApply ? target === 'post' ? 'Use as post preview' : 'Use as cover' : 'Download WebP'}
       </Button>
     </div>
   </div>;
 }
 
-export function CreatorArtworkDialog({ platform, onApply, disabled, recipeScope, coverUrl }: CoverArtworkProps & { disabled?: boolean }) {
+export function CreatorArtworkDialog({ platform, onApply, disabled, recipeScope, coverUrl, target = 'cover', loadSource }: CoverArtworkProps & { disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button type="button" variant="outline" size="sm" disabled={disabled}>
-      <IconPlus aria-hidden />Design cover
+      <IconPlus aria-hidden />{target === 'post' ? 'Design post preview' : 'Design cover'}
     </Button></DialogTrigger>
     <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
       <DialogHeader>
-        <DialogTitle>{platform} cover artwork</DialogTitle>
-        <DialogDescription>Add a background, then adjust the platform mark or upload your own logo.</DialogDescription>
+        <DialogTitle>{platform} {target === 'post' ? 'post preview designer' : 'cover artwork'}</DialogTitle>
+        <DialogDescription>{target === 'post' ? 'Start with the current thumbnail or upload an image, then frame it and place a logo.' : 'Add a background, then adjust the platform mark or upload your own logo.'}</DialogDescription>
       </DialogHeader>
-      {open && <CoverArtworkEditor platform={platform} onApply={onApply} recipeScope={recipeScope} coverUrl={coverUrl} onDone={() => setOpen(false)} />}
+      {open && <CoverArtworkEditor platform={platform} onApply={onApply} recipeScope={recipeScope} coverUrl={coverUrl} target={target} loadSource={loadSource} onDone={() => setOpen(false)} />}
     </DialogContent>
   </Dialog>;
 }

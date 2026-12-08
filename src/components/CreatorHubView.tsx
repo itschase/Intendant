@@ -1,6 +1,6 @@
 import { CreatorHubTransferDialog } from '@/components/CreatorHubTransferDialog';
 import { CreatorArtworkDialog } from '@/components/CreatorArtworkDialog';
-import { putCreatorCover } from '@/lib/creator-artwork';
+import { exportCreatorPreview, loadArtworkFile, putCreatorCover } from '@/lib/creator-artwork';
 import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { Checkbox } from '@/components/ui/checkbox';
 import { DiscordPayloadPreview } from '@/components/DiscordPayloadPreview';
@@ -38,6 +38,14 @@ function Field({ label, value, onChange, max, placeholder }: {
     <Label htmlFor={id}>{label}</Label>
     <Input id={id} value={value} maxLength={max} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} />
   </div>;
+}
+
+function providerThumbnail(url: string | undefined) {
+  if (!url) return true;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' && ['i.ytimg.com', 'img.youtube.com'].includes(parsed.hostname);
+  } catch { return false; }
 }
 
 function OrderActions({ label, index, count, disabled, onMove, onRemove }: {
@@ -264,6 +272,54 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     finally { setBusy(false); }
   }
 
+  async function refreshProfileMedia(index: number, section: CreatorSection) {
+    if (busy || !csrfToken || isFixture) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await hubAction<{ avatarUrl?: string; cards: Array<{ url: string; imageUrl: string }> }>({
+        action: 'repair-media',
+        section: { profileUrl: section.profileUrl, cards: section.cards.filter(card => providerThumbnail(card.imageUrl)).map(({ url, imageUrl }) => ({ url, imageUrl })) },
+      });
+      const images = new Map(result.cards.map(card => [card.url, card.imageUrl]));
+      updateSection(index, current => current !== section ? current : {
+        ...current, ...(result.avatarUrl ? { avatarUrl: result.avatarUrl } : {}),
+        cards: current.cards.map(card => {
+          const imageUrl = images.get(card.url);
+          return imageUrl ? { ...card, imageUrl } : card;
+        }),
+      });
+      setStatus('Refreshed the available profile photo and thumbnails. Save to keep them.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function uploadProfilePhoto(index: number, section: CreatorSection, file: File) {
+    if (busy || !csrfToken || isFixture) return;
+    setBusy(true);
+    setError('');
+    let photo: ImageBitmap | undefined;
+    try {
+      photo = await loadArtworkFile(file);
+      const avatarOverrideUrl = await putCreatorCover(guildId, csrfToken, section.platform + ' profile photo',
+        await exportCreatorPreview(photo, [], undefined, true), 'avatar');
+      updateSection(index, current => current === section ? { ...current, avatarOverrideUrl } : current);
+      setStatus('Profile photo added to the draft.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { photo?.close(); setBusy(false); }
+  }
+
+  async function loadPostThumbnail(url: string) {
+    const response = await fetch(base + '/creator-hub', {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
+      body: JSON.stringify({ action: 'artwork-source', url }),
+    });
+    if (!response.ok) throw new Error('Could not load the thumbnail. Upload a background image instead.');
+    const blob = await response.blob();
+    return new File([blob], 'post-thumbnail', { type: blob.type });
+  }
+
   async function setRefreshSettings(enabled: boolean, cadenceDays?: 1 | 3 | 7) {
     if (busy || !saved?.sections.some(section => section.mode === 'automatic')) return;
     setBusy(true);
@@ -277,7 +333,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   }
 
   async function refreshNow() {
-    if (busy || dirty || !refresh?.enabled || !csrfToken || isFixture) return;
+    if (busy || dirty || !saved?.sections.some(section => section.mode === 'automatic') || !csrfToken || isFixture) return;
     setBusy(true);
     setError('');
     setStatus('');
@@ -521,11 +577,18 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               <option value={1}>Daily</option><option value={3}>Every 3 days</option><option value={7}>Weekly</option>
             </select></label>
             <Button variant="outline" onClick={() => void setRefreshSettings(!refresh?.enabled)}>{refresh?.enabled ? 'Pause updates' : 'Resume updates'}</Button>
-            <Button variant="outline" disabled={!refresh?.enabled || dirty || !csrfToken || isFixture} onClick={() => void refreshNow()}>Refresh now</Button>
+            <Button variant="outline" disabled={dirty || !csrfToken || isFixture} onClick={() => void refreshNow()}>Refresh now</Button>
             {refresh?.nextCheckAt && <span className="text-xs text-muted-foreground">Next check {new Date(refresh.nextCheckAt).toLocaleString()}</span>}
           </div>
         </div>}
-        {hub.sections.map((section, index) => <div key={index} id={sectionIdPrefix + '-account-' + index} tabIndex={-1}
+        {hub.sections.map((section, index) => {
+          const image = section.avatarOverrideUrl || section.avatarUrl;
+          const latest = visibleCreatorCards(section)[0];
+          const latestSource = latest && (section.mode === 'automatic' ? creatorEditorialCards(section).find(card => card.url === latest.url) : latest);
+          const editedImage = latest && section.cardOverrides?.find(override => override.url === latest.url)?.imageUrl;
+          const canDesign = latest && (section.mode !== 'automatic' || section.cardOverrides?.some(override => override.url === latest.url) ||
+            (section.cardOverrides?.length ?? 0) < MAX_CREATOR_OVERRIDES);
+          return <div key={index} id={sectionIdPrefix + '-account-' + index} tabIndex={-1}
           role="group" aria-label={'Account ' + (index + 1) + ' settings'} className="space-y-3 rounded-lg border bg-card p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-base font-semibold">{section.platform || `Account ${index + 1}`}</h2>
@@ -564,6 +627,53 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               value={/^#[\da-f]{6}$/i.test(section.accent) ? section.accent : socialPlatformColor(section.platform)}
               onChange={event => { const accent = event.target.value; updateSection(index, current => ({ ...current, accent })); }} />
             <Button type="button" size="sm" variant="outline" onClick={() => updateSection(index, current => ({ ...current, accent: socialPlatformColor(current.platform) }))}>Use platform color</Button>
+          </div>
+          <div className="space-y-3 rounded-md border bg-background/40 p-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2.5">
+                {image ? <img key={image} src={image} alt="" className="size-10 rounded-md bg-muted object-cover"
+                  referrerPolicy="no-referrer" onError={event => { event.currentTarget.hidden = true; }} />
+                  : <span aria-hidden className="flex size-10 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold">{(section.platform || '?').slice(0, 2).toUpperCase()}</span>}
+                <div className="min-w-0"><p className="text-sm font-medium">Profile photo</p>
+                  <p className="text-xs text-muted-foreground">{section.avatarOverrideUrl ? 'Custom photo' : section.avatarUrl ? 'From the platform' : 'No photo available'}</p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {parseCreatorFeedSource(section.profileUrl) && <Button type="button" variant="outline" size="sm" disabled={busy || !csrfToken || isFixture}
+                  onClick={() => void refreshProfileMedia(index, section)}>Refresh photo and thumbnails</Button>}
+                {section.avatarOverrideUrl && <Button type="button" variant="ghost" size="sm" disabled={busy}
+                  onClick={() => updateSection(index, current => ({ ...current, avatarOverrideUrl: undefined }))}>Use platform photo</Button>}
+              </div>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <label className="space-y-1.5 text-sm font-medium">Upload profile photo
+                <Input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy || !csrfToken || isFixture}
+                  onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadProfilePhoto(index, section, file); }} />
+              </label>
+            </div>
+            {latest && <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+              <div className="min-w-0">
+                <p className="text-sm font-medium">Featured post preview</p>
+                <p className="max-w-sm truncate text-xs text-muted-foreground" title={latest.title}>{latest.title}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {editedImage && <Button type="button" variant="ghost" size="sm" disabled={busy}
+                  onClick={() => overrideCard(index, latest.url, { imageUrl: undefined })}>Use original thumbnail</Button>}
+                <CreatorArtworkDialog target="post" platform={section.platform || 'Social profile'}
+                  disabled={!canDesign || busy || (!isFixture && !csrfToken)}
+                  recipeScope={!isFixture && accountId ? JSON.stringify([accountId, guildId]) : undefined}
+                  coverUrl={editedImage || (section.mode !== 'automatic' ? latest.imageUrl : undefined)}
+                  loadSource={!isFixture && csrfToken && latestSource?.imageUrl ? () => loadPostThumbnail(latestSource.imageUrl!) : undefined}
+                  onApply={isFixture || !csrfToken ? undefined : async blob => {
+                    const imageUrl = await putCreatorCover(guildId, csrfToken, section.platform + ' post preview', blob, 'thumbnail');
+                    if (section.mode === 'automatic') overrideCard(index, latest.url, { imageUrl });
+                    else updateSection(index, current => ({ ...current, cards: current.cards.map(card => card.url === latest.url ? { ...card, imageUrl } : card) }));
+                    setStatus('Designed preview added to the draft.');
+                    return imageUrl;
+                  }} />
+              </div>
+              {section.previewBannerUrl && <p className="basis-full text-xs text-muted-foreground">A fixed post strip is active. Clear it in Customize to display this thumbnail.</p>}
+            </div>}
           </div>
           <details className="rounded-md border px-3 py-2">
             <summary className="cursor-pointer text-sm font-medium">Customize {section.platform || 'account'}</summary>
@@ -662,7 +772,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
             <Button variant="outline" size="sm" disabled={section.cards.length >= MAX_CREATOR_CARDS}
               onClick={() => updateSection(index, (current) => ({ ...current, cards: [...current.cards, emptyCreatorCard()] }))}>Add post</Button>
           </div>}
-        </div>)}
+        </div>})}
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" disabled={hub.sections.length >= MAX_CREATOR_SECTIONS}
             onClick={() => draftChange((current) => ({ ...current, sections: [...current.sections, emptyCreatorSection()] }))}>Add manual account</Button>

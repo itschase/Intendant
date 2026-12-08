@@ -34,3 +34,11 @@ For a different server or browser, use **Transfer logo style** in **Design cover
 
 [Copy the Hub or open a one-time Embed Studio draft in another server.](creator-hub-transfer.md)
 **Save logo style** keeps the selected layer’s positioning, size, opacity, tint, and glow for reuse on a different cover in the same browser and server. Applying a saved style keeps that cover’s own logo. In the default YouTube Showcase layout, the latest video gets one wide image and a **Watch video** button; earlier uploads stay linked below it, separate from the profile’s permanent cover.
+
+### Refresh and design a featured post
+
+**Refresh photo and thumbnails** repairs available provider artwork for the selected account in the draft without changing the chosen posts or replacing custom artwork. **Refresh now** checks saved automatic feeds, even when scheduled updates are paused. For draft changes, save and use **Update Discord message** to apply them to the original post.
+
+Use **Design post preview** beside the featured post. Load its current supported thumbnail or choose a local image. Adjust the 16:9 crop, then drag a built-in platform logo, choose a logo badge or label, or upload your own. The editor saves a lossless WebP for that post only; a new upload keeps its own thumbnail. A fixed custom post strip still takes priority until cleared. Use an uploaded square photo or a public avatar URL for platforms that don't provide a verified avatar.
+
+Instagram can use manual post links and images without a connection. Automatic Instagram photos and recent previews require a connected professional account. See [creator feed setup](creator-hub-refresh.md).

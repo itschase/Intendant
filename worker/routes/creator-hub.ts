@@ -1,6 +1,7 @@
 import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
-import { creatorFeedConnectionReady, creatorFeedEnvForGuild, refreshCreatorFeed } from '../lib/creator-feed-provider';
+import { creatorFeedConnectionReady, creatorFeedEnvForGuild, refreshCreatorFeed, repairCreatorMedia } from '../lib/creator-feed-provider';
+import { readCreatorArtworkSource } from '../lib/creator-artwork-source';
 import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../lib/creator-hub-refresh';
 import { emptyCreatorHub, emptyCreatorSection, MAX_CREATOR_CARDS, validateCreatorHub, type CreatorSection } from '../../shared/creator-hub';
 import type { FetchLike } from '../lib/discord-api';
@@ -53,7 +54,7 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
   }
 
   if (request.method === 'POST') {
-    let input: { action?: unknown; url?: unknown; enabled?: unknown; publicationId?: unknown; version?: unknown; cadenceDays?: unknown } | null;
+    let input: { action?: unknown; url?: unknown; enabled?: unknown; publicationId?: unknown; version?: unknown; cadenceDays?: unknown; section?: unknown } | null;
     try { input = await boundedJson(request) as typeof input; } catch { input = null; }
     if (input?.action === 'resolve' && typeof input.url === 'string') {
       const source = parseCreatorFeedSource(input.url);
@@ -75,6 +76,28 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
         cards: result.posts.slice(0, MAX_CREATOR_CARDS).map(post => ({ title: normal(post.title, 80) || 'New video', description: '', url: post.url, buttonLabel: source.platform === 'Instagram' ? 'Open post' : 'Watch', ...(post.imageUrl && { imageUrl: post.imageUrl }) })) };
       return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [resolved] }).sections[0] });
     }
+    if (input?.action === 'repair-media') {
+      const section = input.section as { profileUrl?: unknown; cards?: unknown } | null;
+      if (typeof section?.profileUrl !== 'string' || !parseCreatorFeedSource(section.profileUrl) ||
+          !Array.isArray(section.cards) || section.cards.length > MAX_CREATOR_CARDS) {
+        return errorResponse(400, 'Choose a supported profile and up to three posts to repair.', 'CREATOR_MEDIA_INVALID');
+      }
+      const cards = section.cards.flatMap((item: unknown) => {
+        const card = item as { url?: unknown; imageUrl?: unknown } | null;
+        return typeof card?.url === 'string' && card.url.length <= 500 ? [{
+          url: card.url, ...(typeof card.imageUrl === 'string' && card.imageUrl.length <= 500 && { imageUrl: card.imageUrl }),
+        }] : [];
+      });
+      const result = await repairCreatorMedia(section.profileUrl, cards, fetcher, creatorFeedEnvForGuild(env, guildId));
+      if (!result?.avatarUrl && !result?.cards.length) {
+        return errorResponse(422, 'No verified media was available. Existing images were kept.', 'CREATOR_MEDIA_UNAVAILABLE');
+      }
+      return jsonResponse(result);
+    }
+    if (input?.action === 'artwork-source' && typeof input.url === 'string') {
+      return await readCreatorArtworkSource(input.url, fetcher) ??
+        errorResponse(422, 'This provider image is unavailable for editing. Upload an image instead.', 'CREATOR_ARTWORK_UNAVAILABLE');
+    }
     if (input?.action === 'update-publication' && typeof input.version === 'number' && Number.isSafeInteger(input.version) && input.version > 0) {
       const result = await updateBoundCreatorHub(env, guildId, input.version, fetcher);
       if (result !== 'updated') return errorResponse(result === 'failed' ? 502 : 409, result === 'failed' ? 'Discord could not update the message. No new message was sent.' : 'Reload the hub and check that the original Discord message is still linked.', 'CREATOR_UPDATE_UNAVAILABLE');
@@ -83,7 +106,7 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
     if (input?.action === 'refresh-now') {
       const now = Date.now();
       const report = await runCreatorHubRefresh(env, fetcher, now, now, guildId);
-      if (!report.checked) return errorResponse(409, 'Resume updates or wait at least 15 minutes between checks.', 'CREATOR_REFRESH_NOT_READY');
+      if (!report.checked) return errorResponse(409, 'Save an automatic profile or wait at least 15 minutes between checks.', 'CREATOR_REFRESH_NOT_READY');
       const row = await env.DB.prepare('SELECT version, hub_json FROM creator_hubs WHERE guild_id = ?').bind(guildId).first<{ version: number; hub_json: string }>();
       if (!row) return errorResponse(404, 'Creator Hub not found.', 'NOT_FOUND');
       return jsonResponse({ hub: validateCreatorHub(JSON.parse(row.hub_json)), version: row.version, refresh: await readCreatorHubRefresh(env.DB, guildId) });

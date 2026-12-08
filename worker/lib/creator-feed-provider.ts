@@ -3,7 +3,7 @@ import { MAX_CREATOR_CARDS } from '../../shared/creator-hub';
 import type { FetchLike } from './discord-api';
 import { fetchYouTubeChannelAvatar, resolveYouTubeChannel, safeYouTubeChannelAvatar } from './youtube-channel';
 import { getYouTubeRecentUploads } from './youtube-uploads';
-import { resolveYouTubeThumbnail, youtubeThumbnailUrl } from './youtube-thumbnail';
+import { resolveYouTubeThumbnail, youtubeThumbnailUrl, youtubeVideoIdFromThumbnail, youtubeVideoIdFromUrl } from './youtube-thumbnail';
 import { fetchTwitchCreatorFeed, twitchFeedConfigured, type TwitchFeedCredentials } from './creator-feed-twitch';
 
 import { fetchInstagramCreatorFeed, instagramFeedConfigured, type InstagramFeedCredentials } from './creator-feed-instagram';
@@ -59,6 +59,7 @@ export async function refreshCreatorFeed(
   cache?: { sourceUrl: string; profile: VerifiedCreatorFeedProfile },
   env?: CreatorFeedCredentials,
   previousYouTubeLeadThumbnail?: string,
+  forceMedia = false,
 ): Promise<CreatorFeedResult> {
   const source = parseCreatorFeedSource(profileUrl);
   if (!source) return { status: 'invalid', message: 'Enter a YouTube, Twitch, Kick, TikTok or Instagram profile URL, not a post link.' };
@@ -102,7 +103,9 @@ export async function refreshCreatorFeed(
     if (!uploads) {
       return { status: 'unavailable', platform: source.platform, message: 'Could not load recent YouTube uploads. Try again later.' };
     }
-    const avatarUrl = channel.avatarUrl ?? await fetchYouTubeChannelAvatar(channel.externalId, bounded);
+    const avatarUrl = forceMedia && cachedId
+      ? await fetchYouTubeChannelAvatar(channel.externalId, bounded) ?? channel.avatarUrl
+      : channel.avatarUrl ?? await fetchYouTubeChannelAvatar(channel.externalId, bounded);
     const author = uploads[0]?.authorName;
     const label = line((author && author !== channel.externalId ? author : channel.displayName), 80) || source.handle;
     const newest = uploads.filter(upload => Number.isFinite(Date.parse(upload.publishedAt))).slice(0, MAX_CREATOR_CARDS);
@@ -111,8 +114,10 @@ export async function refreshCreatorFeed(
     if (leadId) {
       const max = youtubeThumbnailUrl(leadId, 'maxresdefault');
       // A fallback may be from a temporary CDN failure; retry only during the next normal refresh.
-      leadThumbnail = previousYouTubeLeadThumbnail === max
-        ? previousYouTubeLeadThumbnail : await resolveYouTubeThumbnail(leadId, bounded);
+      const previousWasMax = !!previousYouTubeLeadThumbnail?.endsWith('/maxresdefault.jpg')
+        && youtubeVideoIdFromThumbnail(previousYouTubeLeadThumbnail) === leadId;
+      if (forceMedia || !previousWasMax) leadThumbnail = await resolveYouTubeThumbnail(leadId, bounded);
+      if (previousWasMax) leadThumbnail = max;
     }
     const posts = newest.map((upload, i) => {
       const max = youtubeThumbnailUrl(upload.id, 'maxresdefault');
@@ -130,4 +135,58 @@ export async function refreshCreatorFeed(
   } catch {
     return { status: 'unavailable', platform: source.platform, message: 'Could not load this YouTube profile right now. Try again later.' };
   }
+}
+
+/** Refresh artwork only: no draft, database, or Discord mutation. Preserve the editor's card choices. */
+export async function repairCreatorMedia(
+  profileUrl: string,
+  cards: readonly { url: string; imageUrl?: string }[],
+  fetcher: FetchLike,
+  env?: CreatorFeedCredentials,
+): Promise<{ avatarUrl?: string; cards: { url: string; imageUrl: string }[] } | null> {
+  const source = parseCreatorFeedSource(profileUrl);
+  if (!source || !creatorFeedConnectionReady(source.platform, env, source)) return null;
+  if (source.platform !== 'YouTube') {
+    const fresh = await refreshCreatorFeed(source.url, fetcher, undefined, env);
+    if (fresh.status !== 'ok') return null;
+    const canonical = (url: string) => {
+      try { const parsed = new URL(url); return parsed.origin.toLowerCase() + parsed.pathname.replace(/\/$/, ''); }
+      catch { return ''; }
+    };
+    const images = new Map(fresh.posts.filter(post => post.imageUrl).map(post => [canonical(post.url), post.imageUrl!]));
+    return {
+      ...(fresh.profile.avatarUrl && { avatarUrl: fresh.profile.avatarUrl }),
+      cards: cards.slice(0, MAX_CREATOR_CARDS).flatMap(card => {
+        const imageUrl = images.get(canonical(card.url));
+        return imageUrl ? [{ url: card.url, imageUrl }] : [];
+      }),
+    };
+  }
+  let remaining = MAX_CREATOR_PROVIDER_REQUESTS;
+  const bounded: FetchLike = (...args) => {
+    if (remaining-- <= 0) return Promise.reject(new Error('Creator media request budget reached'));
+    return fetcher(...args);
+  };
+  // Reserve one bounded probe per unique reviewed video before resolving the
+  // channel. That keeps a redirecting handle from starving thumbnail repairs.
+  const reviewed = cards.slice(0, MAX_CREATOR_CARDS).flatMap(card => {
+    const id = youtubeVideoIdFromUrl(card.url);
+    return id ? [{ ...card, id }] : [];
+  });
+  const probes = new Map<string, Promise<string>>();
+  for (const { id } of reviewed) {
+    if (!probes.has(id)) probes.set(id, resolveYouTubeThumbnail(id, bounded));
+  }
+  const [channel, repaired] = await Promise.all([
+    resolveYouTubeChannel(source.url, bounded),
+    Promise.all(reviewed.map(async card => {
+      const imageUrl = await probes.get(card.id);
+      const max = youtubeThumbnailUrl(card.id, 'maxresdefault');
+      // A transient CDN outage must not downgrade a previously verified maxres.
+      const hadMax = !!card.imageUrl?.endsWith('/maxresdefault.jpg') && youtubeVideoIdFromThumbnail(card.imageUrl) === card.id;
+      return { url: card.url, imageUrl: hadMax ? max : imageUrl! };
+    })),
+  ]);
+  const avatarUrl = channel.ok ? channel.avatarUrl ?? await fetchYouTubeChannelAvatar(channel.externalId, bounded) : undefined;
+  return { ...(avatarUrl && { avatarUrl }), cards: repaired };
 }

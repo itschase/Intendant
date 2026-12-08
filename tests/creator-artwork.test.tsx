@@ -153,3 +153,19 @@ it('uploads only the composite through the existing guild media route', async ()
     body: JSON.stringify({ name: 'YouTube cover', kind: 'banner', sourceType: 'generated_card', dataUri: 'data:image/webp;base64,Y292ZXI=' }),
   });
 });
+
+it('loads a current post thumbnail into the designer and activates its badge treatment', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1200, height: 675, close: vi.fn() })));
+  const loadSource = vi.fn(async () => new File(['thumb'], 'thumbnail.jpg', { type: 'image/jpeg' }));
+  render(<CreatorArtworkDialog platform="YouTube" target="post" loadSource={loadSource} onApply={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design post preview' }));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: 'Load current thumbnail' }));
+  await waitFor(() => expect(dialog.getByRole('button', { name: 'Use as post preview' })).toBeEnabled());
+  fireEvent.click(dialog.getByRole('button', { name: 'Logo badge' }));
+  expect(dialog.getByRole('button', { name: 'Logo badge' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(dialog.getByText('Frame the thumbnail'));
+  expect(dialog.getByRole('spinbutton', { name: 'Zoom (%)' })).toHaveValue(100);
+  expect(loadSource).toHaveBeenCalledTimes(1);
+});

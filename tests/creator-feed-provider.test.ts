@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { parseCreatorFeedSource } from '../shared/creator-feed-sources';
 import type { FetchLike } from '../worker/lib/discord-api';
-import { refreshCreatorFeed } from '../worker/lib/creator-feed-provider';
+import { refreshCreatorFeed, repairCreatorMedia } from '../worker/lib/creator-feed-provider';
 
 const channel = 'UC1234567890abcdefghijkl';
 const otherChannel = 'UC1111111111111111111111';
@@ -200,4 +200,26 @@ it('upgrades the same lead on the next regular refresh after a temporary thumbna
     .toMatchObject({ status: 'ok', posts: [{ imageUrl: max }] });
   expect(probes).toBe(2);
   expect(fetcher).toHaveBeenCalledTimes(5);
+});
+
+it('repairs exact saved YouTube videos and a canonical channel avatar without replacing post URLs', async () => {
+  const selected = 'https://youtu.be/44444444444?si=legacy';
+  const oldImage = 'https://img.youtube.com/vi/44444444444/hqdefault.jpg';
+  const max = 'https://i.ytimg.com/vi/44444444444/maxresdefault.jpg';
+  const fetcher = vi.fn<FetchLike>(async (input, init) => {
+    if (String(input) === max) {
+      expect(init).toMatchObject({ method: 'HEAD', redirect: 'manual' });
+      return new Response(null, { headers: { 'Content-Type': 'image/jpeg' } });
+    }
+    expect(String(input)).toBe(origin + '/channel/' + channel);
+    return new Response(html, { headers: { 'Content-Type': 'text/html' } });
+  });
+  expect(await repairCreatorMedia(origin + '/channel/' + channel, [
+    { url: selected, imageUrl: oldImage },
+    { url: 'https://www.youtube.com.evil.test/watch?v=44444444444' },
+  ], fetcher)).toEqual({
+    avatarUrl: 'https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s96-c-k-c0x00ffffff-no-rj',
+    cards: [{ url: selected, imageUrl: max }],
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
