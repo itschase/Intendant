@@ -208,6 +208,27 @@ it('builds, reorders, previews phone width, creates checked preset roles, and wa
   expect(stored[0].options.length).toBe(9);
 });
 
+it('keeps every color when switching to the one-dropdown layout and blocks an oversized draft', async () => {
+  const inventory = Array.from({ length: 26 }, (_, i) => ({ id: String(920000000000000100n + BigInt(i)), name: `Role ${i + 1}`, position: i + 1,
+    colorHex: '#2244ff', roleColorStyle: 'solid', assignable: true, blockedReason: null }));
+  const group = { ...savedSettings, options: inventory.map(r => ({ roleId: r.id, label: r.name, colorHexSnapshot: r.colorHex })),
+    id: 'd'.repeat(32), revision: 'e'.repeat(32), styleHash: 'fixture-style', enabled: false, pages: [] };
+  const fetchMock = vi.fn().mockResolvedValue(Response.json({ groups: [group], inventory: {
+    channels: [{ id: savedSettings.channelId, name: 'palette', type: 0 }], roles: inventory,
+    canReadAuditLog: true, reactionGatewayReady: false, reactionGatewayNote: 'Unavailable.',
+  } }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ColorRolesView guildId={guild} csrfToken="fixture-token" fixture={false} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Existing color picker/ }));
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Discord post layout' }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('option', { name: 'One image and dropdown' }));
+  expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Remove Role 26' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Role 26' }));
+  expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
 it('downloads the exact displayed WebP bytes and invalidates the old download on edit', async () => {
   const exactWebp = {
     url: 'data:image/webp;base64,UklGRgAAAABXRUJQVlA4TA==',
@@ -226,6 +247,12 @@ it('downloads the exact displayed WebP bytes and invalidates the old download on
   expect(download).toHaveAttribute('href', exactWebp.url);
   expect(screen.getByRole('img', { name: /Rendered lossless WebP/ })).toHaveAttribute('src', exactWebp.url);
   expect(screen.queryByRole('button', { name: 'Preview exact WebP' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Enlarge image' }));
+  const zoom = await screen.findByRole('dialog', { name: 'Exact palette image' });
+  expect(within(zoom).getByRole('img', { name: 'Enlarged exact palette image' })).toHaveAttribute('src', exactWebp.url);
+  expect(onRenderWebp).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(zoom).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Exact palette image' })).not.toBeInTheDocument());
   // The native download is not a renderer call; prevent jsdom's navigation.
   download.addEventListener('click', event => event.preventDefault(), { once: true });
   fireEvent.click(download);
