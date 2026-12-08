@@ -13,7 +13,7 @@ function checkedBlueprints(items: unknown): PortableBlueprint[] {
     let blueprint: PortableBlueprint;
     try { blueprint = parsePortableBlueprint(JSON.stringify(item)); }
     catch (cause) {
-      throw new Error('Pack item ' + (i + 1) + ': ' + (cause instanceof Error ? cause.message : 'Invalid blueprint.'));
+      throw new Error('Pack item ' + (i + 1) + ': ' + (cause instanceof Error ? cause.message : 'Invalid blueprint.'), { cause });
     }
     const key = JSON.stringify(blueprint);
     if (seen.has(key)) throw new Error('Pack item ' + (i + 1) + ' repeats a blueprint in this pack.');
