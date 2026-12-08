@@ -91,6 +91,9 @@ describe('creator hub storage', () => {
     const link = await call(otherGuild, 'POST', source, bindings);
     expect(await link.json()).toMatchObject({ section: { mode: 'links', platform: 'Instagram', cards: [] } });
     expect(mocks.fetchFeed).not.toHaveBeenCalled();
+    mocks.fetchFeed.mockResolvedValueOnce({ status: 'unavailable', platform: 'Instagram' });
+    const expired = await call(guildId, 'POST', source, bindings);
+    expect(await expired.json()).toMatchObject({ section: { platform: 'Instagram', mode: 'links', cards: [] } });
     mocks.fetchFeed.mockResolvedValueOnce({ status: 'ok', profile: { label: 'Example' }, posts: [
       { title: 'Photo', url: 'https://www.instagram.com/p/photo/' },
     ] });

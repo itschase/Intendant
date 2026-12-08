@@ -432,7 +432,7 @@ it('accepts confirmed Instagram media from the authorized resolver', async () =>
   fireEvent.change(await screen.findByRole('textbox', { name: 'Social profile URL' }), { target: { value: section.profileUrl } });
   fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
   expect(await screen.findByText('Latest posts loaded. Save to keep this profile up to date.')).toBeVisible();
-  expect(screen.getByRole('link', { name: 'New photo' })).toHaveAttribute('href', section.cards[0].url);
+  expect(within(screen.getByTestId('discord-message-preview')).getByRole('link', { name: 'New photo' })).toHaveAttribute('href', section.cards[0].url);
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ action: 'resolve', url: section.profileUrl });
 });
