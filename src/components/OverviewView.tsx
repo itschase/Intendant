@@ -1,3 +1,5 @@
+import { workspaceTasks } from '@/lib/workspace-tasks';
+import type { RouteQueryState } from '@/lib/routing';
 import {
   IconArrowRight as ArrowRight,
   IconInbox as Inbox,
@@ -33,7 +35,7 @@ interface OverviewViewProps {
   isRefreshing: boolean;
   actionError: string | null;
   onRefreshDiagnostics: () => void;
-  onNavigate: (tab: NavTab) => void;
+  onNavigate: (tab: NavTab, query?: RouteQueryState) => void;
   onOpenIssue?: (issueId: string) => void;
   onSelectAudit: (record: AuditRecord) => void;
   onInviteBot?: () => void;
@@ -253,11 +255,11 @@ export function OverviewView({
       {detail.userAuthority.authorized && <section aria-labelledby="overview-shortcuts" className="space-y-2">
         <h2 id="overview-shortcuts" className="text-base font-semibold">Quick actions</h2>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" size="sm" onClick={() => onNavigate('embeds')}>Build a message</Button>
-          <Button variant="outline" size="sm" onClick={() => onNavigate('creator-hub')}>Manage creator posts</Button>
+          <Button variant="outline" size="sm" onClick={() => onNavigate(workspaceTasks.compose.tab, workspaceTasks.compose.query)}>Build a message</Button>
+          <Button variant="outline" size="sm" onClick={() => onNavigate(workspaceTasks.creatorPosts.tab, workspaceTasks.creatorPosts.query)}>Manage creator posts</Button>
           {detail.userAuthority.reason === 'owner' && <>
-            <Button variant="outline" size="sm" onClick={() => onNavigate('announcements')}>Edit welcome and goodbye</Button>
-            <Button variant="outline" size="sm" onClick={() => onNavigate('networks')}>Connect servers</Button>
+            <Button variant="outline" size="sm" onClick={() => onNavigate(workspaceTasks.announcements.tab, workspaceTasks.announcements.query)}>Edit welcome and goodbye</Button>
+            <Button variant="outline" size="sm" onClick={() => onNavigate(workspaceTasks.network.tab, workspaceTasks.network.query)}>Connect servers</Button>
           </>}
         </div>
       </section>}

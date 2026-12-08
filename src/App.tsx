@@ -1838,7 +1838,7 @@ export default function App({
       }
       const scope = String(session?.user?.id) + ':' + selectedGuildId + ':' + String(isFixture);
       if (activeTab === 'channel-directory') {
-        return <ChannelDirectoryView key={scope} guildId={selectedGuildId} guildName={guildDetail.guild.name} adapter={adapter} />;
+        return <ChannelDirectoryView key={scope + ':' + (routeQuery.channelCheck ?? 'all')} initialPermission={routeQuery.channelCheck} guildId={selectedGuildId} guildName={guildDetail.guild.name} adapter={adapter} />;
       }
       if (activeTab === 'launch-desk') {
         return <LaunchDeskView key={scope} guildId={selectedGuildId} accountId={session?.user?.id} isFixture={isFixture} onDirtyChange={reportLaunchDraft}
@@ -2752,7 +2752,7 @@ export default function App({
             isRefreshing={refreshing}
             actionError={actionError}
             onRefreshDiagnostics={() => void handleRefreshDiagnostics()}
-            onNavigate={handleSelectTab}
+            onNavigate={(tab, query) => requestStudioNavigation({ kind: 'tab', tab, studio: query?.studio, query })}
             onOpenIssue={(issueId) =>
               navigateToRoute({
                 guildId: guildDetail.guild.id,
@@ -3014,7 +3014,7 @@ export default function App({
                 <WorkspaceFinder labels={SECTION_LABELS} guilds={guilds} guildId={selectedGuildId} activeTab={activeTab}
                   accountId={session?.user?.id} fixture={isFixture}
                   onSelectTab={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)}
-                  onSelectStudioSection={(studio, trigger) => requestStudioNavigation({ kind: 'tab', tab: 'embeds', studio }, trigger)}
+                  onSelectTask={(tab, query, trigger) => requestStudioNavigation({ kind: 'tab', tab, studio: query.studio, query }, trigger)}
                   onSelectGuild={(guildId, trigger) => requestStudioNavigation({ kind: 'guild', guildId }, trigger)} />
                 {selectedGuildId && guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.authorized &&
                   <RelatedWorkspaces guildId={selectedGuildId} tab={activeTab} labels={SECTION_LABELS}

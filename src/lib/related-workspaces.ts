@@ -1,3 +1,4 @@
+import { workspaceTasks, type WorkspaceTaskId } from './workspace-tasks';
 import { managedMessages } from './managed-messages';
 import type { RouteQueryState } from './routing';
 import type { NavTab } from '../../shared/types';
@@ -41,24 +42,31 @@ export function relatedWorkspaces(tab: NavTab): readonly NavTab[] {
 }
 
 type WorkspaceAction = { label: string; tab: NavTab; query: RouteQueryState };
+const fromTask = (id: WorkspaceTaskId, label?: string): WorkspaceAction => {
+  const task = workspaceTasks[id];
+  return { label: label ?? task.label, tab: task.tab, query: task.query };
+};
+
 const actions: Partial<Record<NavTab, readonly WorkspaceAction[]>> = {
-  overview: [
-    { label: 'Review source problems', tab: 'creator-sources', query: { sourceView: 'attention' } },
-    { label: 'Compare managed servers', tab: 'server-operations', query: { ops: 'fleet' } },
-  ],
-  'creator-hub': [{ label: 'Review source problems', tab: 'creator-sources', query: { sourceView: 'attention' } }],
-  social: [{ label: 'Find overlapping alerts', tab: 'creator-sources', query: { sourceView: 'review' } }],
-  'campaign-briefs': [{ label: 'Check schedule conflicts', tab: 'publishing-calendar', query: { calendar: 'conflicts' } }],
-  'launch-desk': [{ label: 'Check schedule conflicts', tab: 'publishing-calendar', query: { calendar: 'conflicts' } }],
-  embeds: [{ label: 'Check schedule conflicts', tab: 'publishing-calendar', query: { calendar: 'conflicts' } }],
-  'publishing-calendar': [{ label: 'Open Studio schedules', tab: 'embeds', query: { studio: 'scheduled' } }],
-  roles: [{ label: 'Review role order', tab: 'server-operations', query: { ops: 'order' } }],
-  networks: [{ label: 'Compare managed servers', tab: 'server-operations', query: { ops: 'fleet' } }],
+  overview: [fromTask('sourceProblems'), fromTask('fleet')],
+  setup: [fromTask('channels'), fromTask('openDiagnostics')],
+  'creator-hub': [fromTask('sourceProblems'), fromTask('prepareAlerts')],
+  social: [fromTask('alertOverlap'), fromTask('prepareAlerts')],
+  'campaign-briefs': [fromTask('scheduleConflicts')],
+  'launch-desk': [fromTask('scheduleConflicts')],
+  embeds: [fromTask('scheduleConflicts'), fromTask('embedPermissions')],
+  'publishing-calendar': [fromTask('scheduled', 'Open Studio schedules')],
+  roles: [fromTask('roleOrder', 'Review role order'), fromTask('roleDisplay')],
+  networks: [fromTask('fleet')],
+  announcements: [fromTask('attachmentPermissions'), fromTask('openDiagnostics')],
+  'operator-review': [fromTask('openDiagnostics'), fromTask('scheduleConflicts')],
+  'channel-directory': [fromTask('compose'), fromTask('scheduled', 'Open Studio schedules')],
+  notifications: [fromTask('openDiagnostics'), fromTask('discordActivity')],
 };
 
 export function relatedWorkspaceActions(tab: NavTab): readonly WorkspaceAction[] {
   const entries = actions[tab] ?? [];
   return managedMessages.some(message => message.route === tab)
-    ? [...entries, { label: 'Open managed messages', tab: 'embeds', query: { studio: 'managed' } }]
+    ? [...entries, fromTask('managed', 'Open managed messages')]
     : entries;
 }

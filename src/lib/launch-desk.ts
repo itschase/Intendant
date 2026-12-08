@@ -1,3 +1,4 @@
+import { workspaceTasks } from './workspace-tasks';
 import type { NavTab } from '../../shared/types';
 import type { RouteQueryState } from './routing';
 
@@ -19,15 +20,17 @@ export type LaunchState = 'todo' | 'prepared' | 'checked';
 type LaunchView = { id: string; label: string; query: RouteQueryState };
 const viewOptions: Partial<Record<LaunchWorkspace, readonly LaunchView[]>> = {
   embeds: [
-    { id: 'compose', label: 'Compose', query: { studio: 'compose' } },
-    { id: 'templates', label: 'Templates', query: { studio: 'templates' } },
-    { id: 'scheduled', label: 'Scheduled', query: { studio: 'scheduled' } },
-    { id: 'sent', label: 'Sent receipts', query: { studio: 'sent' } },
+    { id: 'compose', label: 'Compose', query: workspaceTasks.compose.query },
+    { id: 'templates', label: 'Templates', query: workspaceTasks.templates.query },
+    { id: 'scheduled', label: 'Scheduled', query: workspaceTasks.scheduled.query },
+    { id: 'sent', label: 'Sent receipts', query: workspaceTasks.sent.query },
+    { id: 'managed', label: 'Managed messages', query: workspaceTasks.managed.query },
   ],
-  'publishing-calendar': [{ id: 'conflicts', label: 'Schedule conflicts', query: { calendar: 'conflicts' } }],
+  'publishing-calendar': [{ id: 'conflicts', label: 'Schedule conflicts', query: workspaceTasks.scheduleConflicts.query }],
+  issues: [{ id: 'open', label: 'Open diagnostics', query: workspaceTasks.openDiagnostics.query }],
   'creator-sources': [
-    { id: 'attention', label: 'Needs attention', query: { sourceView: 'attention' } },
-    { id: 'overlaps', label: 'Overlapping alerts', query: { sourceView: 'review' } },
+    { id: 'attention', label: 'Needs attention', query: workspaceTasks.sourceProblems.query },
+    { id: 'overlaps', label: 'Overlapping alerts', query: workspaceTasks.alertOverlap.query },
   ],
 };
 export function launchViews(workspace: LaunchWorkspace) { return viewOptions[workspace] ?? []; }

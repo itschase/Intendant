@@ -52,7 +52,11 @@ export type ModerationActionFilter = 'all' | 'warn' | 'timeout' | 'untimeout' | 
 export const creatorSourceViews = ['ready-alert', 'ready-hub', 'configured', 'attention', 'review'] as const;
 export type CreatorSourceView = typeof creatorSourceViews[number];
 
+export const channelChecks = ['canSend', 'canEmbed', 'canAttach', 'canManageWebhooks'] as const;
+export type ChannelCheck = typeof channelChecks[number];
+
 export interface RouteQueryState {
+  channelCheck?: ChannelCheck;
   calendar?: 'conflicts';
   sourceView?: CreatorSourceView;
   ops?: 'display' | 'order' | 'fleet';
@@ -212,6 +216,9 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
     if (q) query.q = q;
     if (archived === '1' || archived === 'true') query.archived = true;
     if (preview === 'mobile') query.preview = 'mobile';
+  } else if (tab === 'channel-directory') {
+    const permission = params.get('check');
+    if (channelChecks.some(check => check === permission)) query.channelCheck = permission as ChannelCheck;
   } else if (tab === 'publishing-calendar') {
     if (params.get('calendar') === 'conflicts') query.calendar = 'conflicts';
   } else if (tab === 'creator-sources') {
@@ -219,7 +226,7 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
     if (creatorSourceViews.some(view => view === source)) query.sourceView = source as CreatorSourceView;
   } else if (tab === 'server-operations') {
     const ops = params.get('ops');
-    if (ops === 'order' || ops === 'fleet') query.ops = ops;
+    if (ops === 'display' || ops === 'order' || ops === 'fleet') query.ops = ops;
   } else if (tab === 'social') {
     const provider = params.get('provider');
     if (provider && VALID_SOCIAL_PROVIDERS.has(provider)) {
@@ -464,12 +471,14 @@ export function buildDashboardPath(input: {
       if (q.studio) params.set('studio', q.studio);
       if (q.studio === 'scheduled' && isSafeRecordId(q.schedule)) params.set('schedule', q.schedule);
       if (q.preview === 'mobile') params.set('preview', 'mobile');
+    } else if (input.tab === 'channel-directory') {
+      if (q.channelCheck && channelChecks.includes(q.channelCheck)) params.set('check', q.channelCheck);
     } else if (input.tab === 'publishing-calendar') {
       if (q.calendar === 'conflicts') params.set('calendar', 'conflicts');
     } else if (input.tab === 'creator-sources') {
       if (q.sourceView && creatorSourceViews.includes(q.sourceView)) params.set('view', q.sourceView);
     } else if (input.tab === 'server-operations') {
-      if (q.ops === 'order' || q.ops === 'fleet') params.set('ops', q.ops);
+      if (q.ops === 'display' || q.ops === 'order' || q.ops === 'fleet') params.set('ops', q.ops);
     } else if (input.tab === 'social') {
       if (q.provider && VALID_SOCIAL_PROVIDERS.has(q.provider)) params.set('provider', q.provider);
     }

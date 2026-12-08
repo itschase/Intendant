@@ -248,3 +248,25 @@ it('opens the owner of a managed message and preserves the dirty Studio guard', 
   expect(back).toHaveAttribute('href', '/app/servers/100000000000000001/embeds?studio=managed');
   expect(publish).not.toHaveBeenCalled();
 });
+
+it('can browse exact tasks and selects the channel check without reading Discord automatically', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: () => {}, removeEventListener: () => {} }));
+  const guild = FIXTURE_GUILDS[0];
+  history.replaceState({}, '', '/app/servers/' + guild.id + '/overview');
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const check = vi.spyOn(adapter, 'getGuildRoles');
+  render(<App adapter={adapter} />);
+  await screen.findByRole('heading', { name: guild.name }, { timeout: 8000 });
+  fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tasks' }));
+  expect(screen.getByRole('option', { name: /Managed messages/ })).toBeVisible();
+  expect(screen.queryByRole('option', { name: /DiagnosticsCurrent/ })).toBeNull();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Search workspaces and servers' }), { target: { value: 'allow embeds' } });
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search workspaces and servers' }), { key: 'Enter' });
+  expect(await screen.findByRole('heading', { name: 'Channel Directory' }, { timeout: 8000 })).toBeVisible();
+  expect(location.search).toBe('?check=canEmbed');
+  expect(check).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Check channels' }));
+  expect(await screen.findByRole('combobox', { name: 'Permission' })).toHaveTextContent('Use embeds');
+  expect(check).toHaveBeenCalledExactlyOnceWith(guild.id);
+});
