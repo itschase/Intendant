@@ -28,7 +28,7 @@ it('opens a mobile preview dialog without replacing the draft', async () => {
   render(<ColorRolesView guildId={guild} csrfToken={null} fixture />);
   const title = await screen.findByLabelText('Message title');
   fireEvent.change(title, { target: {value: 'Keep this draft'} });
-  fireEvent.click(screen.getByRole('button', { name: 'Preview', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: /^Preview$/ }));
   const dialog = await screen.findByRole('dialog', {name: 'Color Roles preview'});
   expect(within(dialog).getByText('Keep this draft')).toBeVisible();
   fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
