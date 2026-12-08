@@ -3,6 +3,7 @@ import type { GuildSummary, NavTab } from '../../shared/types';
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { fleetNeedsAttention, fleetReadFailure, fleetRetryDeadline, FLEET_CHECK_LIMIT, gapLabels, inspectFleetResult, managedFleetServers, remainingFleetSeconds, type FleetObservation } from '@/lib/server-fleet';
 import { DiscordChannelPicker } from '@/components/DiscordChannelPicker';
+import { ServerRoleDrift } from '@/components/ServerRoleDrift';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Button } from '@/components/ui/button';
 
@@ -51,6 +52,8 @@ export function ServerFleetCompare({ guilds, adapter, onOpenWorkspace }: Props) 
     const guild = eligible.find(row => row.id === id);
     return guild ? [{ guild, result: results[id] }] : [];
   });
+  const checkedForRoleDrift = cards.flatMap(({ guild, result }) => result?.state === 'verified' && result.roleSnapshot
+    ? [{ id: guild.id, name: guild.name, snapshot: result.roleSnapshot }] : []);
   const filtered = issuesOnly ? cards.filter(({ result }) => fleetNeedsAttention(result)) : cards;
   const setResult = (id: string, result: FleetObservation) => {
     if (active.current) setResults(previous => ({ ...previous, [id]: result }));
@@ -135,6 +138,7 @@ export function ServerFleetCompare({ guilds, adapter, onOpenWorkspace }: Props) 
           : <p className="text-sm text-muted-foreground">{result ? statusLabel[result.state] : 'Not checked'}</p>}
       </li>)}
     </ul>}
+    {!running && checkedForRoleDrift.length >= 2 && <ServerRoleDrift choices={checkedForRoleDrift} />}
     {issuesOnly && selectedIds.length > 0 && !filtered.length && <p className="text-sm text-muted-foreground">No gaps in this check.</p>}
   </section>;
 }

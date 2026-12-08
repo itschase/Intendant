@@ -1,4 +1,5 @@
 import type { GuildRolesResponse, GuildSummary, UserAuthorityReason } from '../../shared/types';
+import { snapshotRoleDrift, type RoleDriftSnapshot } from '@/lib/server-role-drift';
 import { AdapterError } from '@/lib/data-adapter';
 
 export const FLEET_CHECK_LIMIT = 4;
@@ -31,6 +32,7 @@ type Verified = {
   authority: string;
   installation: GuildRolesResponse['installationStatus'];
   checkedAt: string;
+  roleSnapshot?: RoleDriftSnapshot | null;
   manageRoles: boolean | null;
   administrator: boolean | null;
   roles: { manageable: number; hierarchy: number; managed: number; missingPermission: number; unknown: number } | null;
@@ -80,7 +82,7 @@ export function inspectFleetResult(value: GuildRolesResponse, guildId: string): 
 
   const observation: Verified = {
     state: 'verified', authority: authorityLabels[authority], checkedAt: value.checkedAt,
-    installation: value.installationStatus, roles, channels,
+    installation: value.installationStatus, roles, channels, roleSnapshot: snapshotRoleDrift(value),
     manageRoles: value.installationStatus === 'installed' ? value.botRoleContext.botHasManageRoles : null,
     administrator: value.installationStatus === 'installed' ? value.botRoleContext.botHasAdministrator : null,
   };

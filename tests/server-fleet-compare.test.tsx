@@ -126,3 +126,28 @@ it('uses the retry delay when guild authority verification returns a wrapped thr
     'Discord is rate limiting verification. Try again in about 55 seconds.');
   expect(fleetReadFailure(error)).toEqual({ observation: { state: 'limited' }, retryDelay: 55 });
 });
+
+it('compares the selected checked role settings without requesting more Discord data', async () => {
+  const adapter = fixture();
+  const guilds = await adapter.listGuilds();
+  const read = vi.spyOn(adapter, 'getGuildRoles');
+  render(<ServerFleetCompare guilds={guilds} adapter={adapter} onOpenWorkspace={vi.fn()} />);
+  await select('Alder Community');
+  await select('Birch Workshop');
+  expect(screen.queryByText('Compare role settings')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Check selected servers' }));
+  expect(await screen.findByText('Check finished for 2 servers.')).toBeVisible();
+  fireEvent.click(screen.getByText('Compare role settings'));
+  const scope = screen.getByRole('region', { name: 'Cross-server role settings' });
+  fireEvent.keyDown(within(scope).getByRole('combobox', { name: 'Reference server' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Alder Community' }));
+  fireEvent.keyDown(within(scope).getByRole('combobox', { name: 'Compare with' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Birch Workshop' }));
+  expect(within(scope).getByText(/^Missing here: \d+$/)).toBeVisible();
+  expect(within(scope).getByText(/^Only here: \d+$/)).toBeVisible();
+  fireEvent.change(within(scope).getByLabelText('Find a role'), { target: { value: 'not-an-existing-role' } });
+  expect(within(scope).getByText('No roles match this view.')).toBeVisible();
+  expect(read.mock.calls).toEqual([[alder], [birch]]);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove Birch Workshop from comparison' }));
+  expect(screen.queryByText('Compare role settings')).toBeNull();
+});

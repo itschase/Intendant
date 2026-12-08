@@ -28,6 +28,12 @@ A preview is valid for five minutes. Apply rechecks the selection, the role and 
 
 At the cap, a manager's preview makes up to 15 Discord requests; apply makes up to 25, including the fresh checks. Neither runs in the background. Each apply uses one aggregate Activity entry and no new Worker binding, migration or persistent connection.
 
+## Compare role settings across servers
+
+In **Server Operations > Compare servers**, check the servers you want to review. Open **Compare role settings** and choose the reference and target. Compare missing or extra roles, color, separate display, mentionability, direct permission bits, and relative rank among shared roles. Duplicate role names are flagged, not matched. Tied ranks are not compared. Managed roles and the default role are excluded. The report does not calculate channel permissions or member access.
+
+Search or filter the result, or download the differences as a text report with no Discord IDs. The comparison stays in the browser and reuses the two checked inventories. Changing filters or downloading does not call Discord, store a server snapshot, or modify either server.
+
 ## Public references and decisions
 
 - [Discord permissions and hierarchy](https://docs.discord.com/developers/topics/permissions#permission-hierarchy) and the [Guild API](https://docs.discord.com/developers/resources/guild#modify-guild-role) define the management ceiling and distinct display/position changes. Acceptance: do not let client-side sorting move roles; reject foreign, missing, default, bot-held, managed and out-of-hierarchy IDs in the write endpoint.
