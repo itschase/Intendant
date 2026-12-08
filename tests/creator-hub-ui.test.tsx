@@ -405,3 +405,34 @@ it('drags a managed profile in the preview without separating YouTube uploads or
     else Reflect.deleteProperty(document, 'elementFromPoint');
   }
 });
+
+it('shows Instagram authorization honestly and keeps fixture Instagram link-only', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId="623456789012345671" csrfToken={null} isFixture />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Social profile URL' }), { target: { value: 'https://instagram.com/example/' } });
+  expect(screen.getByText(/Recent posts require a connected professional account/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+  expect(await screen.findByText(/Instagram profile added as a link/)).toBeVisible();
+  expect(screen.getByRole('link', { name: '@example on Instagram' })).toHaveAttribute('href', 'https://www.instagram.com/example/');
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('accepts confirmed Instagram media from the authorized resolver', async () => {
+  const section = {
+    platform: 'Instagram', handle: '@example', profileUrl: 'https://www.instagram.com/example/',
+    accent: '#E1306C', subtitle: '', mode: 'automatic',
+    cards: [{ title: 'New photo', description: '', url: 'https://www.instagram.com/p/abc/', buttonLabel: 'Open post' }],
+  };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ hub: { title: 'Creator links', sections: [] }, version: 0 }))
+    .mockResolvedValueOnce(Response.json({ section }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Social profile URL' }), { target: { value: section.profileUrl } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+  expect(await screen.findByText('Latest posts loaded. Save to keep this profile up to date.')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'New photo' })).toHaveAttribute('href', section.cards[0].url);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ action: 'resolve', url: section.profileUrl });
+});

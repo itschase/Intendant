@@ -13,7 +13,7 @@ import {
   MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, MAX_CREATOR_PROFILE_LINKS, moveCreatorItem, validateCreatorHub,
   visibleCreatorCards, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
-import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
+import { creatorFeedProviderHint, parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { EmbedMessageDraft, EmbedPublicationRecord } from '../../shared/types';
 import { EmbedPreview } from '@/components/EmbedPreview';
@@ -222,8 +222,12 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   async function resolveProfile(url: string): Promise<CreatorSection> {
     const parsed = parseCreatorFeedSource(url);
     if (!parsed) throw new Error('Enter a supported social profile URL.');
-    if (isFixture) return { ...emptyCreatorSection(), accent: socialPlatformColor(parsed.platform), platform: parsed.platform, handle: parsed.handle, profileUrl: parsed.url,
-      mode: parsed.automatic ? 'automatic' : 'links', cards: parsed.automatic ? sampleHub.hub.sections[0].cards : [] };
+    if (isFixture) {
+      const demoFeed = parsed.automatic && parsed.platform !== 'Instagram';
+      return { ...emptyCreatorSection(), accent: socialPlatformColor(parsed.platform), platform: parsed.platform,
+        handle: parsed.handle, profileUrl: parsed.url, mode: demoFeed ? 'automatic' : 'links',
+        cards: demoFeed ? sampleHub.hub.sections[0].cards : [] };
+    }
     if (!csrfToken) throw new Error('Sign in to check this profile.');
     if (profileCheckActive.current) throw new Error('Wait for the other profile check to finish.');
     profileCheckActive.current = true;
@@ -249,7 +253,13 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
         profileLinks: current.profileLinks?.filter(link => parseCreatorFeedSource(link.url)?.url !== parsed.url),
       }));
       setSourceUrl('');
-      setStatus(result.section.mode === 'automatic' ? 'Latest posts loaded. Save to keep this profile up to date.' : parsed.platform === 'Twitch' ? 'Twitch profile added as a link. Connect Twitch to import broadcasts.' : 'Profile added as a link. Add featured posts manually for this platform.');
+      if (result.section.mode === 'automatic') {
+        setStatus(result.section.cards.length ? 'Latest posts loaded. Save to keep this profile up to date.' : 'Automatic feed connected. No recent posts returned.');
+      } else if (parsed.platform === 'Instagram') {
+        setStatus('Instagram profile added as a link. ' + creatorFeedProviderHint('Instagram'));
+      } else {
+        setStatus(parsed.platform === 'Twitch' ? 'Twitch profile added as a link. Connect Twitch to import broadcasts.' : 'Profile added as a link. Add featured posts manually for this platform.');
+      }
     } catch (reason) { setProfileError(getError(reason)); }
     finally { setBusy(false); }
   }
@@ -450,7 +460,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               {profileError || (duplicateProfile ? 'This profile is already in the hub.' : hub.sections.length >= MAX_CREATOR_SECTIONS
                 ? 'All five profile cards are in use. Add more destinations under Extra social links.'
                 : candidateProfile ? candidateProfile.platform + ' · @' + candidateProfile.handle +
-                  (candidateProfile.automatic ? '' : ' · Profile link; add featured posts manually.')
+                  (candidateProfile.platform === 'Instagram' ? ' · Recent posts require a connected professional account.' : candidateProfile.automatic ? '' : ' · Profile link; add featured posts manually.')
                 : 'YouTube, Twitch, Kick, TikTok, or Instagram')}
             </p>
           </div>
