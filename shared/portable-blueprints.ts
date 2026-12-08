@@ -46,24 +46,32 @@ function portableBrand(raw: unknown): BrandKitInput {
 
 function portableHub(raw: unknown): CreatorHub {
   const hub = validateCreatorHub(raw);
-  if (!hub.sections.length) throw new Error('The Creator Hub has no social accounts.');
-  return { ...hub, ...(hub.coverUrl && { coverUrl: portableLink(hub.coverUrl) }), sections: hub.sections.map(section => ({
-    ...section, profileUrl: section.profileUrl ? portableLink(section.profileUrl) : '',
-    ...(section.avatarUrl && { avatarUrl: portableLink(section.avatarUrl) }),
-    ...(section.coverUrl && { coverUrl: portableLink(section.coverUrl) }),
-    ...(section.cardOverrides && { cardOverrides: section.cardOverrides.map(override => ({
-      ...override, url: portableLink(override.url),
-      ...(override.imageUrl && { imageUrl: portableLink(override.imageUrl) }),
-    })) }),
-    ...(section.pinnedCards && { pinnedCards: section.pinnedCards.map(card => ({
-      ...card, url: portableLink(card.url),
-      ...(card.imageUrl && { imageUrl: portableLink(card.imageUrl) }),
-    })) }),
-    cards: section.cards.map(card => ({
-      ...card, url: portableLink(card.url),
-      ...(card.imageUrl && { imageUrl: portableLink(card.imageUrl) }),
+  if (!hub.sections.length && !hub.profileLinks?.length) throw new Error('The Creator Hub has no social accounts or links.');
+  return {
+    ...hub,
+    ...(hub.coverUrl && { coverUrl: portableLink(hub.coverUrl) }),
+    ...(hub.profileLinks && { profileLinks: hub.profileLinks.map(link => ({ ...link, url: portableLink(link.url) })) }),
+    sections: hub.sections.map(section => ({
+      ...section, profileUrl: section.profileUrl ? portableLink(section.profileUrl) : '',
+      ...(section.avatarUrl && { avatarUrl: portableLink(section.avatarUrl) }),
+      ...(section.avatarOverrideUrl && { avatarOverrideUrl: portableLink(section.avatarOverrideUrl) }),
+      ...(section.previewBannerUrl && { previewBannerUrl: portableLink(section.previewBannerUrl) }),
+      ...(section.coverUrl && { coverUrl: portableLink(section.coverUrl) }),
+      ...(section.cardOverrides && { cardOverrides: section.cardOverrides.map(override => ({
+        ...override,
+        url: portableLink(override.url),
+        ...(override.imageUrl && { imageUrl: portableLink(override.imageUrl) }),
+      })) }),
+      ...(section.pinnedCards && { pinnedCards: section.pinnedCards.map(card => ({
+        ...card, url: portableLink(card.url),
+        ...(card.imageUrl && { imageUrl: portableLink(card.imageUrl) }),
+      })) }),
+      cards: section.cards.map(card => ({
+        ...card, url: portableLink(card.url),
+        ...(card.imageUrl && { imageUrl: portableLink(card.imageUrl) }),
+      })),
     })),
-  })) };
+  };
 }
 
 export function prepareBlueprintHub(hub: CreatorHub): CreatorHub {
@@ -82,7 +90,7 @@ export function makeBrandBlueprint({ name, colors, cta, layout, assets }: BrandK
   return { schema, version: 1, kind: 'brand-kit', data: portableBrand({ name, colors, cta, layout, assets }) };
 }
 
-export function makeCreatorBlueprint(hub: CreatorHub): PortableBlueprint {
+export function makeCreatorBlueprint(hub: CreatorHub): Extract<PortableBlueprint, { kind: 'creator-hub' }> {
   return { schema, version: 1, kind: 'creator-hub', data: portableHub(hub) };
 }
 
