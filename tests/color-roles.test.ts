@@ -674,6 +674,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(descending().map(r => r.id)).toEqual([...before.slice(0, 3).map(r => r.id), placed.created[0].id, ...before.slice(3).map(r => r.id)]);
     const patchCount = calls.filter(c => c.method === 'PATCH' && c.path === `/guilds/${guild}/roles`).length;
     expect(patchCount).toBe(1);
+    baseRoles.filter(r => r.id !== guild).sort((a, b) => a.position - b.position).forEach((r, i) => { r.position = i + 2; });
     refusePlacement = true;
     const unconfirmed = await (await callApi({ action: 'create-roles', placementAfterRoleId: anchor.id, roles: [{name: 'Unconfirmed swatch', colorHex: '#334456'}] })).json() as {created: Array<{id: string}>; warnings: string[]};
     expect(unconfirmed.created).toHaveLength(1);
