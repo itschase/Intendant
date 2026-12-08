@@ -13,3 +13,5 @@ Briefs are kept on this browser only (12 per account/server; active and archived
 **Saved briefs** groups active work by Overdue, Today, Upcoming and No target date, using the local day in your browser. Pick a date filter to focus the list or switch to Archived. Opening a saved brief still prompts before discarding unsaved edits. The target date does not schedule publication.
 
 **Month** groups saved target dates by day. Use Previous, Next or This month to browse. **Download month (.ics)** exports titles and all-day dates for active briefs in the displayed month. It omits archived briefs, unsaved changes, notes, copy, and links. Importing the file into a calendar is up to you; there is no sync, reminder, or Discord action.
+
+**Export brief** downloads one saved brief as JSON. The file includes the layout, target date, message, and links, without IDs or checklist completion. Private notes are excluded unless you choose to include them. **Import brief** previews that file and opens a separate unsaved draft, never replacing a saved brief. Importing doesn't stage a bundle or send anything.
