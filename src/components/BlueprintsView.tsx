@@ -1,8 +1,9 @@
-import { useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import type { BrandKitRevision } from '../../shared/brand-kits';
 import { CONTENT_BUNDLE_PLATFORM_LABELS, type ContentBundle, type ContentBundleDraft } from '../../shared/content-bundles';
 import type { CreatorHub } from '../../shared/creator-hub';
-import { BLUEPRINT_COLLECTION_LIMIT, blueprintTitle, stageBlueprintFile, type StagedBlueprint } from '@/lib/blueprint-collection';
+import { BLUEPRINT_COLLECTION_LIMIT, blueprintTitle, type StagedBlueprint } from '@/lib/blueprint-collection';
+import { BLUEPRINT_PACK_LIMIT, buildBlueprintPack, readBlueprintFile } from '@/lib/blueprint-pack';
 import { BLUEPRINT_LIMIT, makeBrandBlueprint, makeBundleBlueprint, makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub,
   type PortableBlueprint } from '../../shared/portable-blueprints';
 import { applyBlueprint, loadBlueprintHub, loadBlueprintBundles, makeBlueprintPreview } from '@/lib/blueprint-workspace';
@@ -30,6 +31,8 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
   const [bundleId, setBundleId] = useState('');
   const [kitId, setKitId] = useState('');
   const [blueprint, setBlueprint] = useState<PortableBlueprint>();
+  const [pack, setPack] = useState<PortableBlueprint[]>([]);
+  const [packMessage, setPackMessage] = useState('');
   const [collection, setCollection] = useState<StagedBlueprint[]>([]);
   const [selectedId, setSelectedId] = useState<number>();
   const [collectionMessage, setCollectionMessage] = useState('');
@@ -51,6 +54,19 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
   const activeBundle = bundles?.find(bundle => bundle.id === bundleId);
   const sourceReady = source === 'brand-kit' ? !!activeKit : source === 'content-bundle' ? !!activeBundle : !!hub?.sections.length;
   const destination = guildName ?? 'this server';
+
+  const matchingPackItem = !!blueprint && pack.some(item => JSON.stringify(item) === JSON.stringify(blueprint));
+  const packJson = useMemo(() => pack.length ? buildBlueprintPack(pack) : '', [pack]);
+
+  function addToPack() {
+    if (!blueprint || matchingPackItem || pack.length >= BLUEPRINT_COLLECTION_LIMIT) return;
+    try {
+      const next = [...pack, blueprint];
+      buildBlueprintPack(next);
+      setPack(next);
+      setPackMessage(blueprintTitle(blueprint) + ' added to pack.');
+    } catch (error) { setExportError(errorMessage(error)); }
+  }
 
   async function loadSource() {
     if (exporting) return;
@@ -133,11 +149,26 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
     setBusy(true); setCollectionMessage('');
     try {
       const capacity = BLUEPRINT_COLLECTION_LIMIT - collection.length;
-      const total = files.length;
-      const staged = await Promise.all(Array.from({ length: Math.min(capacity, total) }, (_, index) =>
-        stageBlueprintFile(files[index], ++nextId.current)));
+      const staged: StagedBlueprint[] = [];
+      let processed = 0;
+      while (processed < files.length && processed < BLUEPRINT_COLLECTION_LIMIT && staged.length < capacity) {
+        const file = files[processed++];
+        try {
+          if (file.size > BLUEPRINT_PACK_LIMIT) throw new Error('Blueprint file is too large.');
+          const { packed, items } = readBlueprintFile(await file.text());
+          const remaining = capacity - staged.length;
+          if (items.length > remaining) throw new Error(
+            'Pack contains ' + items.length + ' items but only ' + remaining + (remaining === 1 ? ' slot is' : ' slots are') + ' free. No items staged.');
+          staged.push(...items.map((item, i): StagedBlueprint => ({
+            id: ++nextId.current, filename: packed ? file.name + ' (' + (i + 1) + '/' + items.length + ')' : file.name,
+            kind: 'valid', blueprint: item, state: 'staged',
+          })));
+        } catch (error) {
+          staged.push({ id: ++nextId.current, filename: file.name, kind: 'invalid', problem: errorMessage(error) });
+        }
+      }
       setCollection(previous => [...previous, ...staged]);
-      const overflow = total - staged.length;
+      const overflow = files.length - processed;
       if (overflow) setCollectionMessage(overflow + (overflow === 1 ? ' file was' : ' files were') +
         ' not staged. Remove an item to make room.');
     } finally { operation.current = false; setBusy(false); }
@@ -181,9 +212,30 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
         {blueprint && <div className="space-y-2">
           <Label htmlFor="blueprint-output">Portable JSON</Label>
           <Textarea id="blueprint-output" value={json} rows={6} readOnly className="font-mono text-xs" />
-          <a className="text-sm font-medium underline" download={`intendant-${blueprint.kind}-v1.json`}
-            href={'data:application/json;charset=utf-8,' + encodeURIComponent(json)}>Download JSON</a>
+          <div className="flex flex-wrap items-center gap-3">
+            <a className="text-sm font-medium underline" download={`intendant-${blueprint.kind}-v1.json`}
+              href={'data:application/json;charset=utf-8,' + encodeURIComponent(json)}>Download JSON</a>
+            <Button type="button" variant="outline" size="sm" onClick={addToPack}
+              disabled={matchingPackItem || pack.length >= BLUEPRINT_COLLECTION_LIMIT}>
+              {matchingPackItem ? 'In pack' : 'Add to pack'}
+            </Button>
+          </div>
         </div>}
+        {!!pack.length && <section className="space-y-2 border-t pt-3" aria-labelledby="blueprint-pack-heading">
+          <h2 id="blueprint-pack-heading" className="font-medium">Export pack ({pack.length}/{BLUEPRINT_COLLECTION_LIMIT})</h2>
+          <ul className="divide-y divide-border">
+            {pack.map((item, i) => <li key={i} className="flex items-start justify-between gap-2 py-1 text-sm">
+              <span className="min-w-0 break-words">{blueprintTitle(item)}</span>
+              <Button type="button" variant="ghost" size="sm" aria-label={'Remove ' + blueprintTitle(item) + ' from pack'} onClick={() => {
+                setPack(items => items.filter((_, index) => index !== i));
+                setPackMessage(blueprintTitle(item) + ' removed from pack.');
+              }}>Remove</Button>
+            </li>)}
+          </ul>
+          <a className="text-sm font-medium underline" download="intendant-blueprint-pack-v1.json"
+            href={'data:application/json;charset=utf-8,' + encodeURIComponent(packJson)}>Download pack</a>
+        </section>}
+        <p className="sr-only" role="status">{packMessage}</p>
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Import</CardTitle></CardHeader><CardContent className="space-y-3">
         <div className="space-y-1"><Label htmlFor="blueprint-file">Blueprint files</Label>
@@ -192,7 +244,7 @@ function BlueprintsWorkspace({ guildId, guildName, csrfToken, isFixture = false 
               void stageFiles(event.target.files);
               event.target.value = '';
             }} />
-          <p id="blueprint-file-help" className="text-xs text-muted-foreground">Up to eight files, 24 KB each. Files stay in this tab.</p>
+          <p id="blueprint-file-help" className="text-xs text-muted-foreground">Stage up to eight blueprints from files or packs. Review each item separately.</p>
         </div>
         {collectionMessage && <p role="status" className="text-sm text-muted-foreground">{collectionMessage}</p>}
         {collection.length > 0 && <section aria-labelledby="blueprint-collection-title" className="space-y-2">
