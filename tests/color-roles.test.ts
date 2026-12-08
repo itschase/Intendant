@@ -421,6 +421,8 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     let unavailable = false;
     let loseCreateReply = false;
     let hideRecentMessages = false;
+    let placementTest = false;
+    let refusePlacement = false;
     const storedMessages = new Map<string, Record<string, unknown>>();
 
     const fetcher: FetchLike = vi.fn(async (url, init) => {
@@ -431,7 +433,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
       calls.push({ method, path, isFormData, bodyText });
 
       if (path === `/guilds/${guild}` && method === 'GET') {
-        return Response.json({ id: guild, owner_id: owner, roles: baseRoles });
+        return Response.json({ id: guild, owner_id: owner, roles: baseRoles.map(r => ({ managed: false, ...r })) });
       }
       if (path === `/guilds/${guild}/roles` && method === 'POST') {
         createRoleCounter++;
@@ -442,9 +444,15 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         expect(parsed.permissions).toBe('0');
         expect(parsed.hoist).toBe(false);
         expect(parsed.mentionable).toBe(false);
-        const created = { id: makeRoleId(500 + createRoleCounter), name: parsed.name, position: 2, color: parsed.color, permissions: '0' };
+        const created = { id: makeRoleId(500 + createRoleCounter), name: parsed.name, position: placementTest ? 1 : 2, color: parsed.color, permissions: '0' };
         baseRoles.push(created);
         return Response.json(created, { status: 200 });
+      }
+      if (path === `/guilds/${guild}/roles` && method === 'PATCH' && placementTest) {
+        if (refusePlacement) return new Response(null, { status: 429 });
+        const changes = JSON.parse(bodyText) as Array<{ id: string; position: number }>;
+        for (const move of changes) baseRoles.find(r => r.id === move.id)!.position = move.position;
+        return Response.json(baseRoles.map(r => ({ managed: false, ...r })));
       }
       if (path === `/guilds/${guild}/channels`) {
         return Response.json([{ id: channel, name: 'colors', type: 0, permission_overwrites: [] }]);
@@ -649,6 +657,28 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     })).json()) as { group: { enabled: boolean }; controlsRemoved: boolean };
     expect(disabled.group.enabled).toBe(false);
     expect(disabled.controlsRemoved).toBe(false);
+
+    // Only an explicit preset placement request can reorder roles.
+    placementTest = true;
+    stopCreateWith429 = false;
+    const descending = () => [...baseRoles].sort((a, b) => b.position - a.position);
+    baseRoles.filter(r => r.id !== guild).sort((a, b) => a.position - b.position).forEach((r, i) => { r.position = i + 2; });
+    const before = descending();
+    const anchor = before[2];
+    const postCount = () => calls.filter(c => c.method === 'POST' && c.path === `/guilds/${guild}/roles`).length;
+    const beforeInvalid = postCount();
+    expect((await callApi({ action: 'create-roles', placementAfterRoleId: guild, roles: [{name: 'Rejected anchor', colorHex: '#334455'}] })).status).toBe(400);
+    expect(postCount()).toBe(beforeInvalid);
+    const placed = await (await callApi({ action: 'create-roles', placementAfterRoleId: anchor.id, roles: [{name: 'Placed swatch', colorHex: '#334455'}] })).json() as {created: Array<{id: string}>; warnings?: string[]};
+    expect(placed.warnings).toBeUndefined();
+    expect(descending().map(r => r.id)).toEqual([...before.slice(0, 3).map(r => r.id), placed.created[0].id, ...before.slice(3).map(r => r.id)]);
+    const patchCount = calls.filter(c => c.method === 'PATCH' && c.path === `/guilds/${guild}/roles`).length;
+    expect(patchCount).toBe(1);
+    refusePlacement = true;
+    const unconfirmed = await (await callApi({ action: 'create-roles', placementAfterRoleId: anchor.id, roles: [{name: 'Unconfirmed swatch', colorHex: '#334456'}] })).json() as {created: Array<{id: string}>; warnings: string[]};
+    expect(unconfirmed.created).toHaveLength(1);
+    expect(unconfirmed.warnings[0]).toContain('did not confirm');
+    expect(calls.filter(c => c.method === 'PATCH' && c.path === `/guilds/${guild}/roles`)).toHaveLength(patchCount + 1);
   });
 
   it('processes signed button/select interactions with audit preservation, higher-role notice, dedupe, and fail-closed reactions', async () => {

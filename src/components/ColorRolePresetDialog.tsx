@@ -20,6 +20,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 
 type EditablePresetRow = {
   id: string;
@@ -31,10 +32,11 @@ type EditablePresetRow = {
 
 type Props = {
   existingRoles: readonly ColorRoleInventoryRole[];
+  placementAnchors?: ReadonlyArray<{ id: string; name: string; position: number }>;
   disabled?: boolean;
   busy?: boolean;
   remainingSlots?: number;
-  onConfirmCreate: (roles: Array<{ name: string; colorHex: string; emoji?: string }>) => Promise<{
+  onConfirmCreate: (roles: Array<{ name: string; colorHex: string; emoji?: string }>, placementAfterRoleId?: string) => Promise<{
     created: Array<{ id: string; name: string; position: number; colorHex: string | null; emoji?: string }>;
     error?: string;
   }>;
@@ -51,11 +53,13 @@ function rowsForPreset(presetId: typeof COLOR_ROLE_PRESETS[number]['id']): Edita
   }));
 }
 
-export function ColorRolePresetDialog({ existingRoles, disabled, busy, remainingSlots = 25, onConfirmCreate }: Props) {
+export function ColorRolePresetDialog({ existingRoles, placementAnchors, disabled, busy, remainingSlots = 25, onConfirmCreate }: Props) {
   const [open, setOpen] = useState(false);
   const [presetId, setPresetId] = useState<typeof COLOR_ROLE_PRESETS[number]['id']>('essentials');
   const [rows, setRows] = useState<EditablePresetRow[]>(() => rowsForPreset('essentials'));
   const [confirmStep, setConfirmStep] = useState(false);
+  const [placementAfterRoleId, setPlacementAfterRoleId] = useState('');
+  const anchor = placementAnchors?.find(role => role.id === placementAfterRoleId);
   const [submitting, setSubmitting] = useState(false);
   const inFlight = useRef(false);
   const [error, setError] = useState('');
@@ -106,7 +110,7 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, remaining
   }, [checkedRows, conflictMap, remainingSlots]);
 
   const handleCreate = async () => {
-    if (validationIssue || inFlight.current || busy) return;
+    if (validationIssue || inFlight.current || busy || (placementAfterRoleId && !anchor)) return;
     inFlight.current = true;
     setSubmitting(true);
     setError('');
@@ -116,7 +120,7 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, remaining
         colorHex: normalizeHexInput(r.hex)!,
         emoji: reactionEmojiKey(r.emoji) ? r.emoji.trim() : undefined,
       }));
-      const result = await onConfirmCreate(payload);
+      const result = await onConfirmCreate(payload, anchor?.id);
       if (result.error) {
         setError(result.error);
         // Remove already created rows cleanly so re-trying won't duplicate them
@@ -127,6 +131,7 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, remaining
       }
       setOpen(false);
       setConfirmStep(false);
+      setPlacementAfterRoleId('');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Role creation failed.');
     } finally {
@@ -139,7 +144,7 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, remaining
     <Dialog open={open} onOpenChange={(next) => {
       if (!next && inFlight.current) return;
       setOpen(next);
-      if (!next) { setConfirmStep(false); setError(''); }
+      if (!next) { setConfirmStep(false); setError(''); setPlacementAfterRoleId(''); }
     }}>
       <DialogTrigger asChild>
         <Button type="button" variant="outline" size="sm" disabled={disabled || busy}>
@@ -173,6 +178,18 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, remaining
               <p className="text-xs text-muted-foreground">
                 {COLOR_ROLE_PRESETS.find((p) => p.id === presetId)?.description}
               </p>
+
+              {placementAnchors && placementAnchors.length > 0 && (
+                <div className="space-y-1 rounded-md border p-3">
+                  <Label htmlFor="cr-create-placement">New roles go under</Label>
+                  <select id="cr-create-placement" value={placementAfterRoleId} onChange={event => setPlacementAfterRoleId(event.target.value)}
+                    className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring">
+                    <option value="">Discord default</option>
+                    {placementAnchors.map(role => <option key={role.id} value={role.id}>{role.name} (position {role.position})</option>)}
+                  </select>
+                  <p className="text-xs text-muted-foreground">Only newly created roles move. Existing roles keep their relative order.</p>
+                </div>
+              )}
 
               <div className="space-y-2">
                 {rows.map((row, idx) => {
@@ -279,6 +296,11 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, remaining
           ) : (
             <div className="space-y-3">
               <p className="text-sm font-medium">Confirm {checkedRows.length} new Discord {checkedRows.length === 1 ? 'role' : 'roles'}:</p>
+              <p className="text-sm text-muted-foreground">
+                {anchor ? <>Immediately below <strong>{anchor.name}</strong>, in the order shown. Existing roles keep their relative order.</>
+                  : placementAfterRoleId ? 'That position is no longer available. Go back and choose again.'
+                  : 'Leave the new roles where Discord creates them.'}
+              </p>
               <ul className="space-y-1.5 rounded-md border p-2 text-sm">
                 {checkedRows.map((row) => (
                   <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 rounded px-2 py-1">
@@ -306,12 +328,12 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, remaining
         <DialogFooter className="gap-2 pt-2">
           {!confirmStep ? (
             <>
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+              <Button type="button" variant="outline" onClick={() => { setOpen(false); setPlacementAfterRoleId(''); }}>
                 Cancel
               </Button>
               <Button
                 type="button"
-                disabled={Boolean(validationIssue)}
+                disabled={Boolean(validationIssue) || Boolean(placementAfterRoleId && !anchor)}
                 onClick={() => {
                   setError('');
                   setConfirmStep(true);
@@ -325,7 +347,7 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, remaining
               <Button type="button" variant="outline" disabled={submitting} onClick={() => setConfirmStep(false)}>
                 Back to edit
               </Button>
-              <Button type="button" disabled={submitting} onClick={() => void handleCreate()}>
+              <Button type="button" disabled={submitting || Boolean(placementAfterRoleId && !anchor)} onClick={() => void handleCreate()}>
                 {submitting ? 'Creating roles…' : `Create ${checkedRows.length} roles in Discord`}
               </Button>
             </>

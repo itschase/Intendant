@@ -21,6 +21,8 @@ import {
   readColorGroupPages,
 } from '../lib/color-roles';
 import { renderColorPalettePageWebp } from '../lib/color-palette-render';
+import { planColorRolePlacement } from '../lib/color-role-placement';
+import { sortRoles } from '../lib/discord-role-operation';
 import { sha256Hex } from '../lib/crypto';
 import {
   createDiscordBotMessage,
@@ -156,6 +158,7 @@ export async function handleColorRoles(
     settings?: unknown;
     pageIndex?: unknown;
     roles?: unknown;
+    placementAfterRoleId?: unknown;
   } | null;
   try {
     body = read.text ? JSON.parse(read.text) : null;
@@ -249,6 +252,10 @@ export async function handleColorRoles(
       return errorResponse(403, 'Intendant needs Manage Roles in Discord to create color roles.', 'MISSING_MANAGE_ROLES');
     }
 
+    const anchor = body.placementAfterRoleId;
+    if (anchor !== undefined && (!colorRoleSnowflake(anchor) || !inventory.placementAnchors?.some(role => role.id === anchor))) {
+      return errorResponse(400, 'Choose a placement role at or below Intendant’s top role, or leave placement at Discord default.', 'COLOR_ROLE_PLACEMENT_INVALID');
+    }
     const existingNames = new Set(live.guild.roles.map((r) => r.name.trim().toLowerCase()));
     const conflicting = requested.filter((r) => existingNames.has(r.name.toLowerCase()));
     if (conflicting.length > 0) {
@@ -290,6 +297,7 @@ export async function handleColorRoles(
             stoppedEarly: true,
             remainingCount: requested.length - i - 1,
             error: result.error,
+            ...(anchor && created.length ? { warnings: ['Placement was skipped because not all roles were created. Use Roles & Permissions to place the roles already created.'] } : {}),
           },
           { status: result.statusCode === 429 ? 429 : created.length > 0 ? 207 : result.statusCode },
         );
@@ -304,7 +312,37 @@ export async function handleColorRoles(
       });
     }
 
-    return jsonResponse({ created, failed: [], stoppedEarly: false, remainingCount: 0 });
+    const warnings: string[] = [];
+    if (typeof anchor === 'string') {
+      // Recheck the owner, bot access, anchor and the entire hierarchy after all creation calls.
+      const current = await fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher);
+      const currentInventory = buildColorRoleInventory({ live: current, guildId, ownerId: auth.session.user_id, botId: env.DISCORD_CLIENT_ID,
+        reactionGatewayReady: reactionGateway.ready, reactionGatewayNote: reactionGateway.note });
+      const roles = sortRoles(guildId, current.guild?.roles);
+      const previous = sortRoles(guildId, live.guild.roles);
+      const ids = created.map(role => role.id);
+      const original = roles?.filter(role => !ids.includes(role.id));
+      const matches = previous && original && previous.length === original.length && previous.every((role, i) => role.id === original[i].id);
+      const plan = currentInventory?.placementAnchors?.some(role => role.id === anchor) && matches && roles && current.botMember &&
+        ids.every(id => currentInventory.roles.some(role => role.id === id && role.assignable))
+        ? planColorRolePlacement(roles, guildId, current.botMember.roles, anchor, ids) : null;
+      if (!plan) {
+        warnings.push('Roles were created, but Intendant could not safely place them below the selected role. Check the order in Roles & Permissions.');
+      } else {
+        const response = plan.patch.length ? await panelDiscordFetch(env, fetcher, `/guilds/${guildId}/roles`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', 'X-Audit-Log-Reason': 'Intendant color role preset placement' },
+          body: JSON.stringify(plan.patch),
+        }) : null;
+        const after = !plan.patch.length ? roles : response?.ok ? sortRoles(guildId, await response.json().catch(() => null)) : null;
+        if (after?.length === plan.expectedIds.length && after.every((role, index) => role.id === plan.expectedIds[index])) {
+          for (const role of created) role.position = after.find(item => item.id === role.id)!.position;
+        } else {
+          warnings.push('Roles were created, but Discord did not confirm their exact order. Refresh Roles & Permissions before moving them again.');
+        }
+      }
+    }
+    return jsonResponse({ created, failed: [], stoppedEarly: false, remainingCount: 0, ...(warnings.length ? { warnings } : {}) });
   }
 
   // Validate group ID & optimistic concurrency revision for save/publish/disable

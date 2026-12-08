@@ -74,6 +74,7 @@ export interface ColorRoleInventoryRole {
 export interface ColorRoleInventory {
   channels: Array<{ id: string; name: string; type: number }>;
   roles: ColorRoleInventoryRole[];
+  placementAnchors?: Array<{ id: string; name: string; position: number }>;
   canReadAuditLog: boolean;
   reactionGatewayReady: boolean;
   reactionGatewayNote: string;

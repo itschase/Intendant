@@ -10,6 +10,8 @@ Server owners can select their own color through the signed Discord buttons or d
 
 New palettes default to ten larger, filled swatches per page. Switch between chip and filled tiles, choose up to four columns, and set how many colors go on each page under palette styling. Filled tiles use light or dark text based on the color. Buttons can show names, numbers, or both. Number-only buttons keep the number visible on the image and include a text key. Use **Update messages** to apply these changes to panels already on Discord. Discord controls the width of its message gallery; the uploaded image itself is lossless WebP at 1,024 pixels wide.
 
+Use **Add existing roles** to build from roles already in Discord. Swatch order is independent of Discord hierarchy. When creating preset roles, choose a placement role to insert the batch directly below it, in the displayed preset order. Intendant verifies the complete resulting order and won’t move protected roles or retry an unconfirmed move. If placement cannot be verified, the roles still exist; inspect their positions in **Roles & Permissions** before trying again.
+
 ## Release checks
 
 - Apply the additive `0034_color_roles.sql` migration to the correct D1 database before deploying a Worker that serves this feature. Verify all four `color_role_*` tables exist. Rolling back the Worker does not remove the tables.

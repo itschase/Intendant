@@ -216,9 +216,14 @@ export function buildColorRoleInventory(params: {
     })
     .map((ch) => ({ id: ch.id, name: ch.name ?? ch.id, type: ch.type }));
 
+  const positionCounts = new Map<number, number>();
+  for (const role of sortedRoles) positionCounts.set(role.position, (positionCounts.get(role.position) ?? 0) + 1);
+  const placementAnchors = botHasManageRoles ? sortedRoles.filter(role => role.position > 0 && positionCounts.get(role.position) === 1 &&
+    (role.id === ceiling.id || role.position < ceiling.position)).map(({ id, name, position }) => ({ id, name, position })) : [];
   return {
     channels: eligibleChannels,
     roles,
+    placementAnchors,
     canReadAuditLog: (botBits & (bits.ADMINISTRATOR | bits.VIEW_AUDIT_LOG)) !== 0n,
     reactionGatewayReady: params.reactionGatewayReady,
     reactionGatewayNote: params.reactionGatewayNote,

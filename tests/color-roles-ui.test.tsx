@@ -373,3 +373,45 @@ it('defaults new palettes to filled swatches and ten colors per page without alt
   expect(numbers).toBeChecked();
   expect(numbers).toBeDisabled();
 });
+
+it('previews verified role placement before creating and surfaces partial placement without retrying', async () => {
+  const ownerRole = '910000000000000001';
+  const otherRole = '910000000000000002';
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ groups: [], inventory: {
+      channels: [], roles: [], canReadAuditLog: true, reactionGatewayReady: false, reactionGatewayNote: 'Unavailable.',
+      placementAnchors: [{ id: ownerRole, name: 'Community Manager', position: 9 }, { id: otherRole, name: 'Supporter', position: 4 }],
+    } }))
+    .mockResolvedValueOnce(Response.json({
+      created: [{ id: '920000000000000100', name: 'Crimson', position: 1, colorHex: '#ef4444' }],
+      warnings: ['Created new roles, but their positions could not be verified.'],
+    }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ColorRolesView guildId={guild} csrfToken="test" fixture={false} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Create preset color roles' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Create color roles' }));
+  const placement = dialog.getByLabelText('New roles go under');
+  expect(placement).toHaveValue('');
+  expect(dialog.getAllByRole('option').map(option => option.textContent)).toEqual(['Discord default', 'Community Manager (position 9)', 'Supporter (position 4)']);
+  fireEvent.change(placement, { target: { value: ownerRole } });
+  fireEvent.click(dialog.getByRole('button', { name: /^Preview / }));
+  expect(dialog.getByText(/Immediately below/)).toHaveTextContent('Community Manager');
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  fireEvent.click(dialog.getByRole('button', { name: /Create \d+ roles in Discord/ }));
+  expect(await screen.findByText(/positions could not be verified/)).toBeVisible();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ action: 'create-roles', placementAfterRoleId: ownerRole });
+  expect(screen.getByLabelText('Label for Crimson')).toHaveValue('Crimson');
+});
+
+it('adds matching eligible existing roles together in the chosen display order without changing Discord', async () => {
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ColorRolesView guildId={guild} csrfToken={null} fixture />);
+  const search = await screen.findByLabelText('Add existing Discord roles');
+  fireEvent.change(screen.getByLabelText('Sort roles'), { target: { value: 'name' } });
+  fireEvent.change(search, { target: { value: 'er' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add 2 matching roles' }));
+  expect(screen.getAllByLabelText(/^Label for /).map(input => (input as HTMLInputElement).value)).toEqual(['Amber', 'Emerald']);
+  expect(fetchMock).not.toHaveBeenCalled();
+});
