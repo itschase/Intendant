@@ -62,3 +62,18 @@ Use the same fixture on port 4182 to review the combined branch. No production w
 | Workspace recovery | A render failure offers one local retry without reloading the whole dashboard. A failed module load asks for a manual refresh and warns about unsaved edits. |
 
 No new background jobs, Discord delivery actions, or Durable Object bindings were added.
+
+## Operator tools follow-up
+
+Run the fixture on port 4183. Use the synthetic server to check each flow without a live Discord write.
+
+| Workflow | Check |
+| --- | --- |
+| Review Queue > Runbooks | Start from a template or add your own steps. Check off steps, reload, and start another run. Progress stays in this browser, for this account and server. |
+| Campaign Briefs | Export one saved brief. Notes are off by default. Import a file to review it, then open a new draft without overwriting anything. |
+| Brand Kits | Change draft colors and compare with the saved kit. Inspect the effective colors for a placement; the preview does not fetch remote artwork. |
+| Announcements | Copy a saved message into another event. Review the draft; its destination, enabled setting, and banner should not change. |
+| Network Console | Filter and search connections. Details explain directory sharing and role sync without changing either setting. |
+| Your servers and Find | Star a server to put it first. Open another workspace and check that Find shows recently visited pages after pins; clear that history without removing pins. |
+
+No new jobs, Worker bindings, migrations, or polling.
