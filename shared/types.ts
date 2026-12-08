@@ -60,7 +60,10 @@ export type NavTab =
   | 'creator-sources'
   | 'campaign-briefs'
   | 'operator-review'
-  | 'fan-subscriptions';
+  | 'fan-subscriptions'
+  | 'channel-directory'
+  | 'launch-desk'
+  | 'publishing-calendar';
 
 export interface PermissionDiagnosticItem {
   key: string;

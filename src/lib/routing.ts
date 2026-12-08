@@ -34,6 +34,9 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'campaign-briefs',
   'operator-review',
   'fan-subscriptions',
+  'channel-directory',
+  'launch-desk',
+  'publishing-calendar',
 ] as const;
 
 export type IssueStatusFilter = 'all' | IssueLifecycleStatus;

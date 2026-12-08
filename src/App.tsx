@@ -112,6 +112,9 @@ const SECTION_LABELS: Record<NavTab, string> = {
   'campaign-briefs': 'Campaign Briefs',
   'operator-review': 'Review Queue',
   'fan-subscriptions': 'Fan Subscriptions',
+  'channel-directory': 'Channel Directory',
+  'launch-desk': 'Launch Desk',
+  'publishing-calendar': 'Publishing Calendar',
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
@@ -134,6 +137,13 @@ function lazyDashboardRoute<Props extends object>(
     return <DashboardRouteBoundary label={label}><Route {...props} /></DashboardRouteBoundary>;
   };
 }
+
+const ChannelDirectoryView = lazyDashboardRoute('Channel Directory', async () =>
+  (await import('@/components/ChannelDirectoryView')).ChannelDirectoryView);
+const LaunchDeskView = lazyDashboardRoute('Launch Desk', async () =>
+  (await import('@/components/LaunchDeskView')).LaunchDeskView);
+const PublishingCalendarView = lazyDashboardRoute('Publishing Calendar', async () =>
+  (await import('@/components/PublishingCalendarView')).PublishingCalendarView);
 
 const ActivityView = lazyDashboardRoute('Activity', async () =>
   (await import('@/components/ActivityView')).ActivityView);
@@ -281,8 +291,12 @@ export default function App({
   const reportCampaignDraft = useCallback((guildId: string, dirty: boolean) => {
     setCampaignDraftGuild(current => dirty ? guildId : current === guildId ? null : current);
   }, []);
+  const [launchDraftGuild, setLaunchDraftGuild] = useState<string | null>(null);
+  const reportLaunchDraft = useCallback((guildId: string, dirty: boolean) => {
+    setLaunchDraftGuild(current => dirty ? guildId : current === guildId ? null : current);
+  }, []);
   const [pendingStudioLeave, setPendingStudioLeave] = useState<{
-    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs'; intent: {kind:'home'} | {kind:'tab';tab:NavTab;studio?:RouteQueryState['studio']} | {kind:'guild';guildId:string};
+    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs' | 'launch-desk'; intent: {kind:'home'} | {kind:'tab';tab:NavTab;studio?:RouteQueryState['studio']} | {kind:'guild';guildId:string};
   } | null>(null);
   const studioLeaveTrigger = useRef<HTMLElement | null>(null);
   const studioLeaveConfirmed = useRef(false);
@@ -489,6 +503,7 @@ export default function App({
       setPendingStudioLeave(null);
       setStudioDraftScope(null);
       setCampaignDraftGuild(null);
+      setLaunchDraftGuild(null);
       setViewError(err);
       setGuildDetail(null);
       setRolesData(null);
@@ -1235,9 +1250,12 @@ export default function App({
   const studioLeaveDestination = studioLeaveIntent?.kind==='home' ? 'Your servers'
     : studioLeaveIntent?.kind==='tab' ? SECTION_LABELS[studioLeaveIntent.tab]
     : studioLeaveIntent?.kind==='guild' ? guilds.find(guild=>guild.id===studioLeaveIntent.guildId)?.name : null;
+  const currentDraftGuild = activeTab === 'embeds' ? studioDraftScope?.guildId
+    : activeTab === 'campaign-briefs' ? campaignDraftGuild
+    : activeTab === 'launch-desk' ? launchDraftGuild : null;
   const canConfirmStudioLeave = Boolean(session?.authenticated && !viewError && selectedGuildId &&
     pendingStudioLeave?.tab===activeTab && pendingStudioLeave.guildId===selectedGuildId && pendingStudioLeave.userId===session.user?.id &&
-    (activeTab==='embeds' ? studioDraftScope?.guildId===selectedGuildId : campaignDraftGuild===selectedGuildId));
+    currentDraftGuild === selectedGuildId);
 
   function applyStudioNavigation(intent: StudioLeaveIntent) {
     if (intent.kind==='home') returnToServerHome();
@@ -1247,8 +1265,8 @@ export default function App({
 
   function requestStudioNavigation(intent: StudioLeaveIntent, trigger?: HTMLElement) {
     const leavesEditor = intent.kind==='home' || (intent.kind==='tab' ? intent.tab!==activeTab : intent.guildId!==selectedGuildId);
-    const currentDraftGuild = activeTab==='embeds' ? studioDraftScope?.guildId : campaignDraftGuild;
-    if (!leavesEditor || (activeTab!=='embeds' && activeTab!=='campaign-briefs') ||
+
+    if (!leavesEditor || (activeTab!=='embeds' && activeTab!=='campaign-briefs' && activeTab!=='launch-desk') ||
         !session?.authenticated || !session.user || viewError || !selectedGuildId || currentDraftGuild!==selectedGuildId) {
       applyStudioNavigation(intent);
       return;
@@ -1822,6 +1840,27 @@ export default function App({
           }
         />
       );
+    }
+
+    if (activeTab === 'channel-directory' || activeTab === 'launch-desk' || activeTab === 'publishing-calendar') {
+      if (!guildDetail || guildDetail.guild.id !== selectedGuildId) {
+        return <DashboardLoadingSkeleton label="Checking server access" />;
+      }
+      if (!guildDetail.userAuthority.authorized) {
+        return <AccessDeniedState serverLabel={guildDetail.guild.name} message="You need permission to manage this server." />;
+      }
+      const scope = String(session?.user?.id) + ':' + selectedGuildId + ':' + String(isFixture);
+      if (activeTab === 'channel-directory') {
+        return <ChannelDirectoryView key={scope} guildId={selectedGuildId} guildName={guildDetail.guild.name} adapter={adapter} />;
+      }
+      if (activeTab === 'launch-desk') {
+        return <LaunchDeskView key={scope} guildId={selectedGuildId} accountId={session?.user?.id} isFixture={isFixture}
+          onOpenWorkspace={tab => requestStudioNavigation({ kind: 'tab', tab })} />;
+      }
+      return <PublishingCalendarView key={scope}
+        workspace={embedsData?.guild.id === selectedGuildId ? embedsData : null} loading={loadingEmbeds} error={embedsError}
+        onLoad={() => void loadEmbedsWorkspace(selectedGuildId)}
+        onOpenStudio={() => requestStudioNavigation({ kind: 'tab', tab: 'embeds', studio: 'scheduled' })} />;
     }
 
     if (activeTab === 'campaign-briefs') {
@@ -3086,10 +3125,11 @@ export default function App({
             studioLeaveConfirmed.current=false;
           }}>
             <AlertDialogHeader>
-              <AlertDialogTitle>{activeTab==='campaign-briefs' ? 'Leave Campaign Briefs?' : 'Leave Embed Studio?'}</AlertDialogTitle>
+              <AlertDialogTitle>{activeTab==='launch-desk' ? 'Leave Launch Desk?' : activeTab==='campaign-briefs' ? 'Leave Campaign Briefs?' : 'Leave Embed Studio?'}</AlertDialogTitle>
               <AlertDialogDescription>
                 {studioLeaveDestination ? `Going to ${studioLeaveDestination} discards ` : 'Leaving discards '}
-                {activeTab==='campaign-briefs' ? 'unsaved changes to this brief. Your saved briefs stay unchanged.'
+                {activeTab==='launch-desk' ? 'unsaved changes to this launch. Your saved launches stay unchanged.'
+                  : activeTab==='campaign-briefs' ? 'unsaved changes to this brief. Your saved briefs stay unchanged.'
                   : `${studioDraftScope?.count===1 ? 'one unsaved draft' : `changes in ${studioDraftScope?.count ?? 0} unsaved drafts`} from this Studio. Saved drafts and published revisions stay unchanged.`}
               </AlertDialogDescription>
             </AlertDialogHeader>
