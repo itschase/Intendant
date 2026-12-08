@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -42,6 +42,21 @@ it('locks one local owner and persists the resume checkpoint across restarts', a
       await after.save(null);
       expect(await after.load()).toBeNull();
     } finally { await after?.close(); }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('recovers a dead desktop owner without taking a live lock or losing the checkpoint', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'intendant-gateway-abrupt-stop-'));
+  try {
+    const old = await openSingleHostState(root);
+    await old.save({ sessionId: 'fixture', sequence: 17, resumeUrl: 'wss://gateway.discord.gg' });
+    await expect(openSingleHostState(root, 7, true)).rejects.toThrow(/owns this directory/);
+    await old.close();
+    await writeFile(join(root, 'gateway.lock'), '2147483647');
+    const recovered = await openSingleHostState(root, 7, true);
+    try {
+      expect(await recovered.load()).toMatchObject({ sessionId: 'fixture', sequence: 17 });
+    } finally { await recovered.close(); }
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

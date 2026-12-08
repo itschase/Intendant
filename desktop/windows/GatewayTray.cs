@@ -77,7 +77,7 @@ internal sealed class GatewayWindow : Form {
               try {
                 if(SetThreadExecutionState(Continuous|SystemRequired)==0)app.Record("Windows did not accept the keep-awake request");
                 if(!hidden)app.Show();
-                else if(File.Exists(Token) && File.Exists(Key))app.StartReceiver();
+                if(app.SetupComplete)app.StartReceiver();
                 Application.Run(context);
               } finally { notification.Unregister(null);SetThreadExecutionState(Continuous); }
             }
@@ -311,15 +311,16 @@ internal sealed class GatewayWindow : Form {
       save.Click+=async(s,e)=>{
         string value=input.Text.Trim();
         if(preview || busy || !IsGatewayKey(value))return;
+        bool savedNow=false;
         try{
           busy=true;verifyingPair=true;Buttons();gen.Enabled=reset.Enabled=input.Enabled=cancel.Enabled=false;update();
           statusHint.Text="Checking the signed request with Intendant. No Discord message is sent.";
           string result=await Task.Run(()=>GatewayChild.CheckPairing(value));
           if(result!="204"){statusHint.Text=PairingError(result);return;}
-          SaveProtected(Key,value);Record("Intendant website paired");
+          SaveProtected(Key,value);savedNow=true;Record("Intendant website paired");
           input.Clear();busy=false;dlg.Close();
         }catch{statusHint.Text="Pairing could not be verified or saved. Your previous key was not changed.";}
-        finally{busy=false;verifyingPair=false;if(!dlg.IsDisposed){gen.Enabled=reset.Enabled=input.Enabled=cancel.Enabled=true;update();}if(!IsDisposed)SetStoppedStatus();}
+        finally{busy=false;verifyingPair=false;if(!dlg.IsDisposed){gen.Enabled=reset.Enabled=input.Enabled=cancel.Enabled=true;update();}if(!IsDisposed){SetStoppedStatus();if(savedNow && SetupComplete)StartReceiver();}}
       };
       update();
       return dlg;
@@ -357,15 +358,16 @@ internal sealed class GatewayWindow : Form {
         if(dlg.ShowDialog(this)!=DialogResult.OK)return;
         string value=input.Text.Trim();input.Clear();
         if(!Regex.IsMatch(value,@"^[A-Za-z0-9._-]{30,256}$")){MessageBox.Show(this,"That does not look like a Discord bot token. Nothing changed.","Bot token");return;}
+        bool savedNow=false;
         try {
           verifyingToken=true;Buttons();
           StateLabel("Checking bot token","Verifying the token directly with Discord.",Muted);
           string error=await VerifyBotToken(value);
           if(IsDisposed)return;
           if(error!=null) { MessageBox.Show(this,error,"Bot token");return; }
-          SaveProtected(Token,value);Record("Intendant bot token verified and saved on this PC");
+          SaveProtected(Token,value);savedNow=true;Record("Intendant bot token verified and saved on this PC");
         } catch { if(!IsDisposed)MessageBox.Show(this,"The credential could not be verified or saved. The existing token was not changed.","Bot token"); }
-        finally { verifyingToken=false;if(!IsDisposed)SetStoppedStatus(); }
+        finally { verifyingToken=false;if(!IsDisposed){SetStoppedStatus();if(savedNow && SetupComplete)StartReceiver();} }
       }
     }
     static async Task<string> VerifyBotToken(string token) {

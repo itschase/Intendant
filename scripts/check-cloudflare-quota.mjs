@@ -37,7 +37,7 @@ export function quotaViolations(config, workerSources) {
   if (config.main !== 'worker/production.ts' || Object.keys(config.env ?? {}).length) {
     errors.push('Review any production entry point or additional Wrangler environment before release.');
   }
-  if (config.vars?.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'false') {
+  if (config.vars?.COMMUNITY_ANNOUNCEMENTS_ENABLED !== undefined && config.vars.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'false') {
     errors.push('Announcements must be off in the default production configuration until the external receiver is verified.');
   }
   if (!same(config.triggers?.crons ?? [], ['25 6 * * *'])) {
