@@ -15,13 +15,14 @@ type Edit = { name: string; hoist: boolean };
 type Props = {
   inventory: GuildRolesResponse; fixture: boolean; csrfToken: string | null; onRecheck: () => void;
   submit?: typeof submitRoleDisplay;
+  onApplyPending?: (pending: boolean) => void;
 };
 
 export function RoleDisplayBatch(props: Props) {
   return <RoleDisplayEditor key={props.inventory.guild.id + ':' + props.inventory.checkedAt} {...props} />;
 }
 
-function RoleDisplayEditor({ inventory, fixture, csrfToken, onRecheck, submit = submitRoleDisplay }: Props) {
+function RoleDisplayEditor({ inventory, fixture, csrfToken, onRecheck, onApplyPending, submit = submitRoleDisplay }: Props) {
   const id = useId();
   const [search, setSearch] = useState('');
   const [draft, setDraft] = useState<Record<string, Edit>>({});
@@ -76,7 +77,10 @@ function RoleDisplayEditor({ inventory, fixture, csrfToken, onRecheck, submit = 
     setNotice('');
     setResult(undefined);
     // Once a write is attempted, a fresh inventory is required before any new batch.
-    if (mode === 'apply') setNeedsRecheck(true);
+    if (mode === 'apply') {
+      setNeedsRecheck(true);
+      onApplyPending?.(true);
+    }
     try {
       const next: DisplayResult = fixture
         ? { items: changes.map(change => ({ id: change.id, status: 'ready', detail: 'Sample preview. Nothing will change in Discord.' })) }
@@ -92,7 +96,11 @@ function RoleDisplayEditor({ inventory, fixture, csrfToken, onRecheck, submit = 
         setNotice(cause.message);
       } else if (mode === 'apply') setNotice('The outcome is not confirmed. Recheck these roles before trying again.');
       else setNotice(cause instanceof Error ? cause.message : 'Could not review the plan.');
-    } finally { busy.current = false; setChecking(false); }
+    } finally {
+      busy.current = false;
+      setChecking(false);
+      if (mode === 'apply') onApplyPending?.(false);
+    }
   }
 
   if (!allowed) return <p role="status" className="rounded-md border p-4 text-sm text-muted-foreground">

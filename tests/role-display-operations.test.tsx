@@ -20,7 +20,8 @@ it('only applies a reviewed set of exact role fields after confirmation', async 
   const submit = vi.fn().mockResolvedValueOnce({ items: [{ id: role.id, status: 'ready', detail: 'Checked' }] })
     .mockResolvedValueOnce({ items: [{ id: role.id, status: 'ready', detail: 'Checked' }] })
     .mockResolvedValueOnce({ items: [{ id: role.id, status: 'applied', detail: 'Discord accepted the edit' }] });
-  render(<RoleDisplayBatch inventory={inventory} fixture={false} csrfToken="mock" onRecheck={() => {}} submit={submit} />);
+  const pending = vi.fn();
+  render(<RoleDisplayBatch inventory={inventory} fixture={false} csrfToken="mock" onRecheck={() => {}} submit={submit} onApplyPending={pending} />);
   expect(screen.queryByRole('checkbox', { name: 'Community Admin' })).toBeNull();
   expect(screen.queryByRole('checkbox', { name: 'Intendant' })).toBeNull();
   selectAndEdit('Team Moderator');
@@ -38,6 +39,7 @@ it('only applies a reviewed set of exact role fields after confirmation', async 
   fireEvent.click(screen.getByRole('button', { name: 'Apply reviewed changes' }));
   expect(await screen.findByText('Applied: Discord accepted the edit')).toBeVisible();
   expect(submit.mock.calls[2]).toEqual([inventory.guild.id, 'mock', 'apply', submit.mock.calls[1][3]]);
+  expect(pending.mock.calls).toEqual([[true], [false]]);
   expect(screen.getByRole('button', { name: 'Preview changes' })).toBeDisabled();
 });
 
