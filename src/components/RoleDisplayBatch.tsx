@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import type { GuildRoleItem, GuildRolesResponse } from '../../shared/types';
-import { canPlanRoleDisplay, displayRoleEligible, roleDisplayLimit, submitRoleDisplay, type DisplayOperation, type DisplayResult } from '@/lib/role-display-operations';
+import { canPlanRoleDisplay, displayRoleEligible, roleDisplayLimit, RoleDisplayThrottle, submitRoleDisplay, type DisplayOperation, type DisplayResult } from '@/lib/role-display-operations';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -38,7 +38,7 @@ function RoleDisplayEditor({ inventory, fixture, csrfToken, onRecheck, submit = 
   const selected = roles.filter(role => Object.hasOwn(draft, role.id));
   const invalid = selected.filter(role => {
     const name = draft[role.id].name.trim();
-    return !name || [...name].length > 100 || /\p{Cc}/u.test(name);
+    return !name || [...name].length > 100 || /[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]/u.test(name);
   });
   const changes = selected.flatMap((role): DisplayOperation[] => {
     const next = draft[role.id];
@@ -86,7 +86,11 @@ function RoleDisplayEditor({ inventory, fixture, csrfToken, onRecheck, submit = 
       if (next.retryAfterSeconds || next.items.some(row => row.status === 'blocked' || row.status === 'unknown')) setNeedsRecheck(true);
     } catch (cause) {
       // Network errors may happen after Discord accepts a write.
-      if (mode === 'apply') setNotice('The outcome is not confirmed. Recheck these roles before trying again.');
+      if (cause instanceof RoleDisplayThrottle) {
+        if (cause.retryAfterSeconds) setRetryUntil(Date.now() + cause.retryAfterSeconds * 1000);
+        setNeedsRecheck(true);
+        setNotice(cause.message);
+      } else if (mode === 'apply') setNotice('The outcome is not confirmed. Recheck these roles before trying again.');
       else setNotice(cause instanceof Error ? cause.message : 'Could not review the plan.');
     } finally { busy.current = false; setChecking(false); }
   }

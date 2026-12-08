@@ -36,6 +36,12 @@ export function readDisplayResult(raw: unknown, changes: readonly DisplayOperati
   return { items, retryAfterSeconds: retry, ...('auditRecorded' in raw && raw.auditRecorded === false && { auditRecorded: false }) };
 }
 
+export class RoleDisplayThrottle extends Error {
+  constructor(readonly retryAfterSeconds?: number) {
+    super('Discord asked us to wait. Nothing will retry automatically.');
+  }
+}
+
 export async function submitRoleDisplay(
   guildId: string, csrfToken: string, mode: 'preview' | 'apply', changes: readonly DisplayOperation[],
 ): Promise<DisplayResult> {
@@ -45,7 +51,10 @@ export async function submitRoleDisplay(
     body: JSON.stringify({ mode, changes }),
   });
   if (!response.ok) {
-    if (response.status === 429) throw new Error('Discord asked us to wait. Check roles again later; nothing will retry automatically.');
+    const delay = Number(response.headers.get('Retry-After'));
+    if (response.status === 429 || (response.status === 503 && Number.isFinite(delay) && delay > 0)) {
+      throw new RoleDisplayThrottle(Number.isFinite(delay) && delay > 0 ? Math.ceil(delay) : undefined);
+    }
     if (response.status === 401 || response.status === 403) throw new Error('Current owner access could not be verified. Recheck the server.');
     throw new Error(mode === 'apply' ? 'The outcome is not confirmed. Recheck the roles before trying again.' : 'Could not check this plan. Recheck the roles and try again.');
   }
