@@ -500,6 +500,12 @@ describe('Intendant UI flows and state isolation', () => {
     const checkArea = screen.getByRole('group', { name: 'Filter by check area' });
     fireEvent.click(within(checkArea).getByRole('button', { name: 'Installation' }));
     expect(screen.queryByRole('heading', { name: /Move Intendant to the top/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare report' }));
+    const reportDialog = screen.getByRole('dialog', { name: 'Diagnostics report' });
+    const report = within(reportDialog).getByLabelText('Report preview') as HTMLTextAreaElement;
+    expect(report.value).toContain('Findings included: 0');
+    expect(report.value).not.toMatch(/Alder Community|Birch Workshop/);
+    fireEvent.click(within(reportDialog).getByRole('button', { name: 'Close' }));
     fireEvent.click(within(checkArea).getByRole('button', { name: 'Permissions' }));
     expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
     fireEvent.click(within(checkArea).getByRole('button', { name: 'All checks' }));
