@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import {
   colorRoleMaxTotalOptions,
   colorRolePageCapacity,
@@ -42,6 +43,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
@@ -163,8 +165,20 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const [roleFilter, setRoleFilter] = useState('all');
   const [refreshCount, setRefreshCount] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setInlineError] = useState('');
+  const [notice, setInlineNotice] = useState('');
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
+  const setError = useCallback((message: string) => {
+    setInlineError(message);
+    if (message) toast.error(message, { position: 'top-center' });
+  }, []);
+  const setNotice = useCallback((message: string, warning = false) => {
+    setInlineNotice(message);
+    if (message) {
+      if (warning) toast.warning(message, { position: 'top-center' });
+      else toast.success(message, { position: 'top-center' });
+    }
+  }, []);
   const [reviewCopyStatus, setReviewCopyStatus] = useState('');
   const operation = useRef(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -233,7 +247,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       },
     );
     return () => controller.abort();
-  }, [endpoint, getFixtureInventory, refreshCount, storageKey]);
+  }, [endpoint, getFixtureInventory, refreshCount, setError, storageKey]);
 
   const openGroup = (group: ColorRoleGroup | null) => {
     setSelected(group);
@@ -463,7 +477,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     if (!res.ok) {
       return { created: createdList, error: body?.error ?? 'Role creation stopped.' };
     }
-    setNotice([`Created ${createdList.length} neutral Discord color ${createdList.length === 1 ? 'role' : 'roles'}.`, ...warnings].join(' '));
+    setNotice([`Created ${createdList.length} neutral Discord color ${createdList.length === 1 ? 'role' : 'roles'}.`, ...warnings].join(' '), warnings.length > 0);
     return { created: createdList };
   };
 
@@ -570,6 +584,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
           controlsRemoved
             ? 'Color picker paused and controls removed. Member roles were kept.'
             : 'Color picker paused. Some Discord controls could not be updated.',
+          !controlsRemoved,
         );
       } else {
         const warningNote = warnings.length ? ` Warnings: ${warnings.join(' ')}` : '';
@@ -577,6 +592,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
           fixture
             ? 'Fixture preview published. Nothing was posted to Discord.'
             : `${hasPublishedMessages ? 'Discord messages updated.' : 'Color picker posted.'}${warningNote}`,
+          warnings.length > 0,
         );
       }
     } catch (err) {
@@ -674,8 +690,11 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     return <div aria-busy="true" aria-label="Loading color roles"><Skeleton className="h-64 w-full" /></div>;
   }
 
+  const preview = <ColorRolesPreview settings={draft} inventoryRoles={inventoryRoles} guildId={guildId}
+    pageIds={selected?.pages} fixture={fixture} onRenderWebp={editable && inventory && !busy ? handleRenderExactWebp : undefined} />;
+
   return (
-    <section className="space-y-4" aria-labelledby="color-roles-heading">
+    <section className="space-y-4 pb-16 lg:pb-0" aria-labelledby="color-roles-heading">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="color-roles-heading" className="text-xl font-semibold">
@@ -713,6 +732,17 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
 
       {state && (
         <div className="space-y-4">
+          <Dialog open={mobilePreviewOpen} onOpenChange={setMobilePreviewOpen}>
+            <DialogTrigger asChild>
+              <Button type="button" variant="secondary" className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 shadow-md lg:hidden">
+                Preview
+              </Button>
+            </DialogTrigger>
+            <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] gap-2 overflow-y-auto overscroll-contain p-3 sm:max-w-lg">
+              <DialogTitle className="sr-only">Color Roles preview</DialogTitle>
+              <div className="pt-8">{preview}</div>
+            </DialogContent>
+          </Dialog>
           {groups.length > 0 && (
             <div className="flex flex-wrap items-center gap-2" aria-label="Saved color sets">
               {groups.map((g) => (
@@ -737,14 +767,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
 
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <div className="order-first min-w-0 lg:order-last lg:sticky lg:top-4">
-              <ColorRolesPreview
-                settings={draft}
-                inventoryRoles={inventoryRoles}
-                guildId={guildId}
-                pageIds={selected?.pages}
-                fixture={fixture}
-                onRenderWebp={editable && inventory && !busy ? handleRenderExactWebp : undefined}
-              />
+              {preview}
             </div>
 
             <fieldset disabled={busy} className="min-w-0 space-y-4">

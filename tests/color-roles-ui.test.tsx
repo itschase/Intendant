@@ -2,6 +2,8 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 import { DEFAULT_COLOR_PALETTE_STYLE, type ColorRoleGroupSettings } from '../shared/color-roles';
 import { ColorRolesPreview } from '../src/components/ColorRolesPreview';
 import { ColorRolesView } from '../src/components/ColorRolesView';
@@ -19,6 +21,19 @@ afterEach(() => {
   localStorage.removeItem(createdRolesKey);
   localStorage.removeItem(gatewayKey);
   vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
+
+it('opens a mobile preview dialog without replacing the draft', async () => {
+  render(<ColorRolesView guildId={guild} csrfToken={null} fixture />);
+  const title = await screen.findByLabelText('Message title');
+  fireEvent.change(title, { target: {value: 'Keep this draft'} });
+  fireEvent.click(screen.getByRole('button', { name: 'Preview', exact: true }));
+  const dialog = await screen.findByRole('dialog', {name: 'Color Roles preview'});
+  expect(within(dialog).getByText('Keep this draft')).toBeVisible();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(title).toHaveValue('Keep this draft');
 });
 
 it('roundtrips Role Panels Color Roles deep links cleanly', () => {
@@ -68,6 +83,7 @@ it('fails closed on invalid inventory and offers retry without posting', async (
   vi.stubGlobal('fetch', fetchMock);
   render(<ColorRolesView guildId={guild} csrfToken="fixture-token" fixture={false} />);
   await screen.findByText('Discord channels and roles could not be verified.');
+  expect(toast.error).toHaveBeenCalledWith('Discord channels and roles could not be verified.', { position: 'top-center' });
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Review & publish' }));
   expect(screen.getByRole('button', { name: 'Post to Discord' })).toBeDisabled();
@@ -176,6 +192,7 @@ it('builds, reorders, previews phone width, creates checked preset roles, and wa
 
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
   await screen.findByText('Draft saved.');
+  expect(toast.success).toHaveBeenCalledWith('Draft saved.', { position: 'top-center' });
 
   fireEvent.click(screen.getByRole('button', { name: 'Review & publish' }));
   const reviewDialog = within(await screen.findByRole('alertdialog', { name: 'Review color picker publication' }));

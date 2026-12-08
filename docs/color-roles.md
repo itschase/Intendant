@@ -14,6 +14,8 @@ Use **Add existing roles** to build from roles already in Discord. Swatch order 
 
 Under **Discord post layout**, choose **One post with private pages** for a private Previous/Next picker, or **Show all cards in one post** to stack all the swatches with a dropdown below each card. Choose 10, 12, 15, 20, or, for dropdowns, 25 colors per card. Only the first card shows your description. **Card shape** offers standard 1,024-pixel-wide artwork and a tall 512 × 1,536 (1:3) option in either post layout. When updating an existing multi-post palette, Intendant reuses its first post and removes the extra posts it owns.
 
+On a phone, use the floating **Preview** button to open the preview from anywhere in the editor. Closing it returns you to the same place. Save and error notifications appear without scrolling to the top.
+
 ## Release checks
 
 - Apply the additive `0034_color_roles.sql` migration to the correct D1 database before deploying a Worker that serves this feature. Verify all four `color_role_*` tables exist. Rolling back the Worker does not remove the tables.
