@@ -20,6 +20,7 @@ import { allowanceForPhotoShadows, announcementBackgroundPreview, announcementPr
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { buildDashboardPath } from '@/lib/routing';
@@ -291,6 +292,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const historyDetails = useRef<HTMLDetailsElement>(null);
   const historySummary = useRef<HTMLElement>(null);
   const [reuseSource, setReuseSource] = useState<BannerEvent | ''>('');
+  const [messageSource, setMessageSource] = useState<BannerEvent | ''>('');
+  const [confirmMessageCopy, setConfirmMessageCopy] = useState(false);
+  const copyMessageButton = useRef<HTMLButtonElement>(null);
+  const messageHeading = useRef<HTMLDivElement>(null);
   const [workspace, setWorkspace] = useState<Workspace>();
   const [resources, setResources] = useState<AnnouncementResources>();
   const [drafts, setDrafts] = useState<Partial<Record<BannerEvent, Draft>>>({});
@@ -331,6 +336,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     const design = (state.artwork || row.disabled_artwork) && parseAnnouncementArtwork(state.design);
     return design ? [{ event, design }] : [];
   }), [kind, workspace?.eventRules]);
+  const savedMessages = (workspace?.eventRules ?? []).filter(row => row.kind !== kind && isBannerEvent(row.kind));
+  const sourceMessage = savedMessages.find(row => row.kind === messageSource);
   const baseline = useMemo(() => fromSaved(kind, saved), [kind, saved]);
   const draft = drafts[kind] ?? baseline;
   const { artwork, design: artworkDraft, channelId, message } = draft;
@@ -381,6 +388,13 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     setNotice('');
     setSaveError('');
   }
+  function copySavedMessage() {
+    if (!sourceMessage || working) return;
+    update({ message: fromSaved(sourceMessage.kind, sourceMessage).message });
+    setNotice(eventInfo[sourceMessage.kind].label + ' message copied to this draft.');
+    setMessageSource('');
+    setConfirmMessageCopy(false);
+  }
   function updateArtwork(patch: Partial<AnnouncementArtworkSettings>) {
     const key=Object.keys(patch).sort().join(',');
     const previous=artGesture.current,at=performance.now();
@@ -429,7 +443,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   }
   function selectEvent(event: string) {
     if (!isBannerEvent(event) || event === kind || working) return;
-    setKind(event); setReuseSource(''); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
+    setKind(event); setReuseSource(''); setMessageSource(''); setConfirmMessageCopy(false); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
     try { sessionStorage.setItem(tabKey,event); } catch { /* Selection still works. */ }
   }
   useEffect(() => {
@@ -516,14 +530,12 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     : channelIssue;
   const draftDetails=[draftDestinationIssue,messageIssue,artwork&&!artworkSettings?'Correct the invalid settings in Banner.':''].filter((issue):issue is string=>Boolean(issue));
   const draftLabel=disableOnly?'Ready to turn off'
-    : !draft.enabled?'Draft off'
     : checkingDestinations?'Checking destinations'
     : destinationsUnavailable?'Destinations unavailable'
     : draftDestinationIssue?'Destination needs attention'
     : draftDetails.length?'Message or banner needs attention'
     : dirty?'Draft ready to save':'Saved settings on';
-  const draftSteps=disableOnly?['Save to turn this announcement off.']
-    : draft.enabled ? draftDetails : [];
+  const draftSteps=disableOnly?[]:draftDetails;
   async function uploadBackground(blob: Blob, filename:string) {
     if (adapter.mode === 'fixture') {
       const id=crypto.randomUUID(), local=URL.createObjectURL(blob);
@@ -680,7 +692,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       </TabsList>
       <TabsContent key={kind} value={kind} className="grid min-w-0 gap-4">
         <Card><CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-          <CardTitle>{eventInfo[kind].label} announcement</CardTitle>
+          <div className="space-y-1.5">
+            <CardTitle>{eventInfo[kind].label} announcement</CardTitle>
+            <CardDescription>{eventInfo[kind].description}</CardDescription>
+          </div>
           <label className="flex select-none items-center gap-2 text-sm font-medium">
             <Switch className="rounded-full [&_[data-slot=switch-thumb]]:rounded-full [&_[data-slot=switch-thumb]]:data-[state=checked]:translate-x-3" aria-label={eventInfo[kind].label+' announcement'} checked={draft.enabled} disabled={working} onCheckedChange={checked=>update({enabled:checked})}/>
             {draft.enabled?'On':'Off'}
@@ -695,11 +710,11 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             placeholder={resources?.channelsStatus==='available'?(destinations.length?'Choose a channel':kind==='ban'?'No eligible private channels':'No writable channels'):resources?'Channels unavailable':'Loading channels'}
             unavailableLabel="Previously selected channel (unavailable)" choices={destinations}/>
           {resources && resources.channelsStatus!=='available' && <p className="text-xs text-muted-foreground">{resources.channelsNote || 'Discord channels are not available.'}</p>}
-          {kind==='ban' && <p className="text-xs text-muted-foreground">Choose a private moderation channel that hides messages from @everyone.</p>}
+          {kind==='ban' && <p className="text-xs text-muted-foreground">Use a channel hidden from @everyone.</p>}
           {(kind==='join' || kind==='ban') && <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
             <div>
-              <p className="text-sm font-medium">Also send in direct message</p>
-              <p className="text-xs text-muted-foreground">Optional. Sends a private copy when the member allows server DMs.</p>
+              <p className="text-sm font-medium">Also send a DM</p>
+              <p className="text-xs text-muted-foreground">Sends a copy if the member allows DMs.</p>
             </div>
             <Switch className="rounded-full [&_[data-slot=switch-thumb]]:rounded-full [&_[data-slot=switch-thumb]]:data-[state=checked]:translate-x-3"
               aria-label={eventInfo[kind].label+' direct message'} checked={draft.dmEnabled} disabled={working}
@@ -709,7 +724,38 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             setupPath={adapter.mode!=='fixture' && !disableOnly && (draft.enabled||dirty) && resources?.channelsStatus==='not_installed'
               ? buildDashboardPath({guildId,tab:'setup'}) : undefined}/>}
         </CardContent></Card>
-        <Card className="overflow-visible"><CardHeader><CardTitle>Message</CardTitle></CardHeader>
+        <Card className="overflow-visible"><CardHeader><CardTitle ref={messageHeading} tabIndex={-1}>Message</CardTitle>
+          {savedMessages.length > 0 && <details className="rounded-md border border-border p-3">
+            <summary className="cursor-pointer text-sm font-medium">Copy a saved message</summary>
+            <div className="mt-3 grid max-w-md gap-2">
+              <StudioSelect label="Copy message from" value={sourceMessage ? messageSource : ''}
+                onChange={value => setMessageSource(isBannerEvent(value) ? value : '')}
+                options={savedMessages.map(row => ({value: row.kind, label: eventInfo[row.kind].label}))}
+                placeholder="Choose an announcement" disabled={working}/>
+              <p className="text-xs text-muted-foreground">Copies the message only. Your channel, banner, and delivery settings stay unchanged.</p>
+              <Button ref={copyMessageButton} type="button" variant="outline" size="sm" className="justify-self-start"
+                disabled={!sourceMessage || working} onClick={() => {
+                  if (JSON.stringify(message) !== JSON.stringify(baseline.message)) setConfirmMessageCopy(true);
+                  else copySavedMessage();
+                }}>Copy to message draft</Button>
+            </div>
+          </details>}
+          <AlertDialog open={confirmMessageCopy} onOpenChange={setConfirmMessageCopy}>
+            <AlertDialogContent onCloseAutoFocus={event => {
+              event.preventDefault();
+              const button = copyMessageButton.current;
+              if (button && !button.disabled) button.focus();
+              else messageHeading.current?.focus();
+            }}>
+              <AlertDialogHeader><AlertDialogTitle>Replace this message draft?</AlertDialogTitle>
+                <AlertDialogDescription>Your unsaved message edits will be replaced. Nothing is saved or sent.</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter><AlertDialogCancel>Keep editing</AlertDialogCancel>
+                <AlertDialogAction disabled={!sourceMessage || working} onClick={copySavedMessage}>Replace message</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </CardHeader>
           <CardContent className="min-w-0"><fieldset disabled={working} className="min-w-0"><AnnouncementMessageBuilder key={kind} value={message} onChange={next=>update({message:next})} variables={sampleVariables.values} hasArtwork={artwork} mediaAssets={resources?.mediaAssets} bannerPreviewUrl={artwork && imagePreview?.key===artworkPreviewKey ? imagePreview.url : undefined}/></fieldset></CardContent>
         </Card>
         <Card className="overflow-visible"><CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">

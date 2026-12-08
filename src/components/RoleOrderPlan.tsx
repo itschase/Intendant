@@ -1,0 +1,161 @@
+import { type DragEvent, type ReactNode, useId, useRef, useState } from 'react';
+import { IconGripVertical } from '@tabler/icons-react';
+import type { GuildRolesResponse } from '../../shared/types';
+import { Badge } from '@/components/ui/badge';
+import { RoleOrderPresets } from '@/components/RoleOrderPresets';
+import { Button } from '@/components/ui/button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import {
+  alphabetizeRoleSegments, changedRoleRanks, createRoleOrderPlan, formatRoleOrderPlan, makeRoleReorderPlan, movePlannedRoleToIndex, roleSegmentBounds, type PlannedRole, type RoleReorderPlan,
+} from '@/lib/role-order-plan';
+
+type Props = {
+  inventory: GuildRolesResponse | null;
+  stale?: boolean;
+  lockedRoleIds?: readonly string[];
+  busy?: boolean;
+  presetKey?: string | null;
+  renderApply?: (plan: RoleReorderPlan, toolDisabled: boolean) => ReactNode;
+};
+
+export function RoleOrderPlan({ inventory, stale = false, lockedRoleIds, busy = false, renderApply, presetKey }: Props) {
+  const id = useId();
+  const original = inventory && !stale ? createRoleOrderPlan(inventory, { lockedRoleIds }) : null;
+  const scope = original && inventory
+    ? JSON.stringify([inventory.guild.id, inventory.checkedAt, original.map(row => [row.role.id, row.role.name, row.role.position, row.anchor])])
+    : null;
+
+  return <section aria-labelledby={id} className="space-y-3 rounded-xl border p-4">
+    <div>
+      <h2 id={id} className="font-semibold text-balance">Role order plan</h2>
+      <p className="mt-1 text-sm text-muted-foreground">Arrange role positions. Planning alone does not change Discord.</p>
+    </div>
+    {original && scope ? <DraftOrder key={scope} original={original} busy={busy} renderApply={renderApply} presetKey={presetKey} /> : <p className="rounded-md bg-muted p-3 text-sm">
+      {stale || !inventory ? 'Check current roles before starting a plan.'
+        : !inventory.userAuthority.authorized ? 'Your server access could not be verified.'
+        : inventory.userAuthority.reason !== 'owner' && !lockedRoleIds ? 'Check your Manage Roles access before planning.'
+        : 'A fresh role check and verified bot hierarchy are required.'}
+    </p>}
+  </section>;
+}
+
+function DraftOrder({ original, busy, renderApply, presetKey }: { original: PlannedRole[]; busy: boolean; renderApply?: Props['renderApply']; presetKey?: string | null }) {
+  const dragRole = useRef<string | null>(null);
+  const [dragOver, setDragOver] = useState<string | null>(null);
+  const [rankPicker, setRankPicker] = useState<string | null>(null);
+  const [draft, setDraft] = useState<PlannedRole[] | null>(null);
+  const [previous, setPrevious] = useState<PlannedRole[] | null>(null);
+  const [message, setMessage] = useState('');
+  const rows = draft ?? original;
+  const changes = changedRoleRanks(original, rows);
+  const hasMoves = rows.some((row, i) => !row.anchor && rows[i + 1] && !rows[i + 1].anchor);
+  function change(next: PlannedRole[], feedback: string) {
+    if (busy) return;
+    if (next.every((row, i) => row.role.id === rows[i].role.id)) {
+      setMessage('No order changes.');
+      return;
+    }
+    setPrevious(rows);
+    setDraft(next);
+    setMessage(feedback);
+  }
+
+  function move(role: PlannedRole['role'], index: number) {
+    change(movePlannedRoleToIndex(rows, role.id, index), role.name + ' moved to rank ' + (index + 1) + '.');
+  }
+
+  function allowDrop(event: DragEvent, index: number) {
+    if (busy || !dragRole.current) return;
+    const origin = rows.findIndex(row => row.role.id === dragRole.current);
+    const bounds = roleSegmentBounds(rows, origin);
+    if (!bounds || origin === index || index < bounds[0] || index > bounds[1]) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    setDragOver(rows[index].role.id);
+  }
+
+  return <div className="space-y-3">
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" type="button" variant="outline" disabled={busy || !hasMoves}
+        onClick={() => change(alphabetizeRoleSegments(rows), 'Sorted movable groups by name.')}>Sort movable groups A–Z</Button>
+      {presetKey && <RoleOrderPresets key={presetKey} storeKey={presetKey} current={original} draft={rows} busy={busy}
+        onLoad={(next, name) => change(next, 'Loaded saved order: ' + name + '.')} />}
+      <Button size="sm" type="button" variant="ghost" disabled={busy || !previous} onClick={() => {
+        setDraft(previous); setPrevious(null); setMessage('Last change undone.');
+      }}>Undo</Button>
+      <Button size="sm" type="button" variant="ghost" disabled={busy || !changes.length} onClick={() => {
+        setDraft(null); setPrevious(null); setMessage('Restored the current Discord order.');
+      }}>Reset plan</Button>
+    </div>
+    <p className="text-xs text-muted-foreground">Highest role first. Drag a role or choose a rank. Fixed roles stay in place and cannot be crossed.</p>
+    <p role="status" className="sr-only">{message}</p>
+    <ol aria-label="Proposed role hierarchy" className="max-h-96 divide-y overflow-y-auto rounded-md border">
+      {rows.map(({ role, anchor }, index) => {
+        const bounds = roleSegmentBounds(rows, index);
+        const draggable = !busy && !!bounds && bounds[0] !== bounds[1];
+        return <li key={role.id}
+        className={'flex flex-wrap items-center justify-between gap-2 p-2.5' + (dragOver === role.id ? ' bg-accent' : '')}
+        onDragOver={event => allowDrop(event, index)}
+        onDragLeave={event => {
+          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragOver(null);
+        }}
+        onDrop={event => {
+          if (busy || !dragRole.current) return;
+          event.preventDefault();
+          const moved = rows.find(entry => entry.role.id === dragRole.current);
+          if (moved) move(moved.role, index);
+          dragRole.current = null;
+          setDragOver(null);
+        }}>
+        <div className="flex min-w-0 items-start gap-2">
+          <span aria-hidden="true" draggable={draggable} className={"flex w-12 shrink-0 items-center gap-0.5 text-sm tabular-nums text-muted-foreground" + (draggable ? " cursor-grab active:cursor-grabbing" : "")}
+            onDragStart={event => {
+              if (!draggable) { event.preventDefault(); return; }
+              dragRole.current = role.id;
+              event.dataTransfer.effectAllowed = 'move';
+              event.dataTransfer.setData('application/x-intendant-role', 'move');
+            }} onDragEnd={() => {
+              dragRole.current = null;
+              setDragOver(null);
+            }}>{draggable && <IconGripVertical className="size-4 shrink-0" />}{index + 1}.</span>
+          <div className="min-w-0">
+            <p className="break-words text-sm font-medium"><span className="sr-only">Rank {index + 1}: </span><span>{role.name}</span></p>
+            {anchor && <Badge variant="secondary" className="mt-0.5 whitespace-normal">{anchor}</Badge>}
+          </div>
+        </div>
+        {!anchor && <div className="flex flex-wrap gap-1">
+          {(() => {
+            if (!bounds || bounds[0] === bounds[1]) return null;
+            const ranks = rankPicker === role.id ? Array.from({ length: bounds[1] - bounds[0] + 1 }, (_, offset) => bounds[0] + offset) : [];
+            return <Select value={String(index)} disabled={busy} onOpenChange={open => setRankPicker(open ? role.id : null)} onValueChange={value => move(role, Number(value))}>
+              <SelectTrigger aria-label={'Move to rank: ' + role.name} size="sm"><SelectValue>Rank {index + 1}</SelectValue></SelectTrigger>
+              <SelectContent>{ranks.map(rank => <SelectItem key={rank} value={String(rank)}>Rank {rank + 1}</SelectItem>)}</SelectContent>
+            </Select>;
+          })()}
+          {([-1, 1] as const).map(direction => {
+            const neighbor = rows[index + direction];
+            const blocked = busy || !neighbor || !!neighbor.anchor;
+            const label = direction < 0 ? 'Move up' : 'Move down';
+            return <Button key={direction} type="button" size="sm" variant="ghost" aria-label={label + ': ' + role.name}
+              aria-disabled={blocked} className="aria-disabled:opacity-45" onClick={() => {
+                if (!blocked) move(role, index + direction);
+              }}>{label}</Button>;
+          })}
+        </div>}
+        </li>;
+      })}
+    </ol>
+    {!!changes.length && <div className="space-y-2 rounded-md border p-3">
+      <p className="text-sm font-medium">Rank changes ({changes.length})</p>
+      <ul aria-label="Role rank changes" className="max-h-40 space-y-1 overflow-y-auto text-sm">
+        {changes.map(({ role, before, after }) => <li key={role.id} className="flex min-w-0 flex-wrap justify-between gap-2">
+          <span className="break-words">{role.name}</span>
+          <span className="whitespace-nowrap tabular-nums">{before} → {after}</span>
+        </li>)}
+      </ul>
+      <a className="inline-flex text-sm font-medium underline underline-offset-2" download="intendant-role-order-plan.txt"
+        href={'data:text/plain;charset=utf-8,' + encodeURIComponent(formatRoleOrderPlan(rows, original))}>Download plan</a>
+    </div>}
+    {renderApply?.(makeRoleReorderPlan(original, rows), busy || !changes.length)}
+  </div>;
+}

@@ -1,4 +1,3 @@
-import { queueCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
@@ -15,6 +14,7 @@ import { EmbedPreview } from '@/components/EmbedPreview';
 import { CreatorHubReview } from '@/components/CreatorHubReview';
 import { CreatorHubSourceEditor } from '@/components/CreatorHubSourceEditor';
 import { CreatorHubBatchEditor } from '@/components/CreatorHubBatchEditor';
+import { CreatorHubBundlePicker } from '@/components/CreatorHubBundlePicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -45,11 +45,13 @@ function OrderActions({ label, index, count, disabled, onMove, onRemove }: {
 
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 
-export function CreatorHubView(props: { guildId: string; csrfToken: string | null; isFixture?: boolean }) {
-  return <CreatorHubWorkspace key={`${props.guildId}:${!!props.isFixture}`} {...props} />;
+type CreatorHubProps = { guildId: string; accountId?: string; csrfToken: string | null; isFixture?: boolean; onOpenBundles?: () => void };
+
+export function CreatorHubView(props: CreatorHubProps) {
+  return <CreatorHubWorkspace key={`${props.guildId}:${props.accountId ?? ''}:${!!props.isFixture}`} {...props} />;
 }
 
-function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: string; csrfToken: string | null; isFixture?: boolean }) {
+function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenBundles }: CreatorHubProps) {
   const fixture = isFixture ? fixtureHubs.get(guildId) ?? sampleHub : null;
   const [hub, setHub] = useState<CreatorHub | null>(fixture?.hub ?? null);
   const [version, setVersion] = useState(fixture?.version ?? 0);
@@ -349,6 +351,8 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
       <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
         <CreatorHubReview hub={cleanHub} saved={cleanSaved} validationError={reviewError} onEdit={focusReviewEdit} />
         <h2 className="text-base font-semibold">Discord preview</h2>
+        {cleanSaved && accountId && onOpenBundles && <CreatorHubBundlePicker
+          hub={cleanSaved} guildId={guildId} accountId={accountId} isFixture={isFixture} dirty={dirty} onOpenBundles={onOpenBundles} />}
         {cleanHub?.sections.some(section => visibleCreatorCards(section).some(card => card.imageUrl)) &&
           <details className="rounded-md border px-3 py-2">
             <summary className="cursor-pointer text-sm font-medium">Open content cards</summary>
@@ -363,8 +367,6 @@ function CreatorHubWorkspace({ guildId, csrfToken, isFixture }: { guildId: strin
                         onError={event => { event.currentTarget.hidden = true; }} className="aspect-video w-full object-cover" />}
                       <span className="block p-2 text-sm font-medium">{card.title}</span>
                       </a>
-                      <Button variant="ghost" size="sm" asChild><a href={buildDashboardPath({ guildId, tab: 'content-bundles' })}
-                        onClick={event => { if (!queueCreatorBundle(guildId, !!isFixture, { title: card.title, platform: section.platform, url: card.url })) { event.preventDefault(); setError('Could not carry this post into Content Bundles.'); } }}>Use in a bundle</a></Button>
                     </div>)}
                   </div>
                 </section>)}

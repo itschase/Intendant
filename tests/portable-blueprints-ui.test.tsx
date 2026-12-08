@@ -7,6 +7,7 @@ import { BlueprintsView } from '../src/components/BlueprintsView';
 import { makeBrandBlueprint, makeBundleBlueprint, makeCreatorBlueprint } from '../shared/portable-blueprints';
 import { fetchBrandPlacement } from '../src/lib/brand-kits-client';
 import { loadBrandWorkspace } from '../src/lib/brand-kits-workspace';
+import { BLUEPRINT_PACK_LIMIT, buildBlueprintPack, readBlueprintFile } from '../src/lib/blueprint-pack';
 import { fixtureHubs, sampleHub } from '../src/lib/creator-hub-fixture';
 
 afterEach(() => { Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView'); cleanup(); localStorage.clear(); fixtureHubs.clear(); vi.unstubAllGlobals(); });
@@ -302,16 +303,76 @@ it('limits staged entries and never reads an oversized or overflow file', async 
   const fetcher = vi.fn();
   vi.stubGlobal('fetch', fetcher);
   render(<BlueprintsView guildId="dest" guildName="Destination" />);
-  const oversized = { name: 'big.json', size: 30 * 1024, text: vi.fn(async () => '{}') };
+  const oversized = { name: 'big.json', size: BLUEPRINT_PACK_LIMIT + 1, text: vi.fn(async () => '{}') };
   const overflow = blueprintFile('overflow.json', brand);
   addBlueprintFiles(oversized, ...Array.from({ length: 7 }, (_, i) => blueprintFile('extra-' + i + '.json', brand)), overflow);
   expect(await screen.findByRole('heading', { name: 'Staged files (8/8)' })).toBeInTheDocument();
   expect(screen.getByLabelText('Blueprint files')).toBeDisabled();
   expect(screen.getByText(/1 file was not staged/)).toBeInTheDocument();
-  expect(screen.getByText('Blueprint must be 24 KB or smaller.')).toBeInTheDocument();
+  expect(screen.getByText('Blueprint file is too large.')).toBeInTheDocument();
   expect(oversized.text).not.toHaveBeenCalled();
   expect(overflow.text).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Remove big.json' }));
   expect(screen.getByLabelText('Blueprint files')).toBeEnabled();
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('exports a pack of independently selected snapshots and stages it without destination reads or writes', async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ kits: [{ ...brand.data, id: 'source_private_id', version: 4 }], canEdit: true }))
+    .mockResolvedValueOnce(Response.json({ bundles: [{ ...portableBundle.data, id: 'another_private_id', version: 2 }] }))
+    .mockResolvedValueOnce(Response.json({ bundles: [] }));
+  vi.stubGlobal('fetch', fetcher);
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const { rerender } = render(<BlueprintsView guildId="source" guildName="Source server" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load saved settings' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Prepare JSON' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add to pack' }));
+  expect(screen.getByRole('button', { name: 'In pack' })).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Source' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Content Bundle' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Load saved settings' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Prepare JSON' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add to pack' }));
+  const href = screen.getByRole('link', { name: 'Download pack' }).getAttribute('href')!;
+  const json = decodeURIComponent(href.split(',')[1]);
+  expect(readBlueprintFile(json)).toEqual({ packed: true, items: [brand, portableBundle] });
+  expect(json).not.toContain('private_id');
+  expect(fetcher).toHaveBeenCalledTimes(2);
+
+  rerender(<BlueprintsView guildId="dest" guildName="Destination" csrfToken="fixture" />);
+  expect(screen.queryByRole('link', { name: 'Download pack' })).toBeNull();
+  addBlueprintFiles({ name: 'launch.json', size: json.length, text: async () => json });
+  expect(await screen.findByRole('heading', { name: 'Staged files (2/8)' })).toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('button', { name: 'Apply to Destination' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Select launch.json (2/2)' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Preview import' }));
+  expect(await screen.findByRole('button', { name: 'Apply to Destination' })).toBeEnabled();
+  expect(fetcher.mock.calls.map(call => call[0])).toEqual([
+    '/api/guilds/source/brand-kits', '/api/guilds/source/content-bundles', '/api/guilds/dest/content-bundles',
+  ]);
+  expect(fetcher.mock.calls.every(call => call[1].method === undefined)).toBe(true);
+});
+
+it('does not partially stage a pack when a later item is invalid or there is not enough room', async () => {
+  render(<BlueprintsView guildId="dest" guildName="Destination" isFixture />);
+  addBlueprintFiles(blueprintFile('unsafe.json', {
+    schema: 'intendant-blueprint-pack', version: 1, items: [brand, { ...brand, version: 99 }],
+  }));
+  expect(await screen.findByText(/Pack item 2: This blueprint version is not supported/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Select unsafe/ })).toBeNull();
+  addBlueprintFiles(...Array.from({ length: 6 }, (_, i) => blueprintFile('extra-' + i + '.json', brand)));
+  expect(await screen.findByRole('heading', { name: 'Staged files (7/8)' })).toBeInTheDocument();
+  const pack = buildBlueprintPack([brand, portableBundle]);
+  addBlueprintFiles({ name: 'over-capacity.json', size: pack.length, text: async () => pack });
+  expect(await screen.findByText(/only 1 slot is free. No items staged/)).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Select over-capacity/ })).toBeNull();
+});
+
+it('rejects duplicate, oversized and unsupported packs while retaining legacy single files', () => {
+  expect(readBlueprintFile(JSON.stringify(brand))).toEqual({ packed: false, items: [brand] });
+  expect(() => buildBlueprintPack([brand, brand])).toThrow('repeats a blueprint');
+  expect(() => readBlueprintFile(' '.repeat(BLUEPRINT_PACK_LIMIT + 1))).toThrow('too large');
+  expect(() => readBlueprintFile(JSON.stringify({ schema: 'intendant-blueprint-pack', version: 2 }))).toThrow('version');
 });

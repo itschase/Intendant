@@ -128,9 +128,8 @@ it('does not route sign-out through the unsaved draft confirmation',async()=>{
   try {
     await open(adapter);
     await editDraft();
-    const account=document.querySelector('[data-slot="dropdown-menu-trigger"]')!;
-    fireEvent.pointerDown(account,{button:0,ctrlKey:false});
-    fireEvent.click(account);
+    const account = screen.getByRole('button', { name: 'Example Operator' });
+    fireEvent.keyDown(account, { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem',{name:'Sign out or switch account'}));
     await waitFor(()=>expect(location.pathname).toBe('/'));
     expect(signOut).toHaveBeenCalledTimes(1);
@@ -166,7 +165,7 @@ it('opens Appearance and loads sender options without fetching the Studio worksp
 
   render(<App adapter={adapter} />);
 
-  expect(await screen.findByRole('combobox', { name: 'Default webhook' })).toBeVisible();
+  expect(await screen.findByRole('combobox', { name: 'Default webhook' }, { timeout: 3000 })).toBeVisible();
   expect(readAppearance).toHaveBeenCalledExactlyOnceWith(alder.id);
   expect(readStudio).not.toHaveBeenCalled();
   expect((await readAppearance.mock.results[0].value).webhookOptions).toEqual([

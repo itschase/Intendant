@@ -144,3 +144,78 @@ it('opens the exact Studio section by task without losing a composing draft', as
   fireEvent.keyDown(finder, { key: 'Enter' });
   expect(await screen.findByRole('textbox', { name: 'Message content above embeds' })).toHaveValue('Keep this draft across Studio sections');
 });
+
+it('offers recently visited workspaces after pins and never records a canceled navigation', () => {
+  const tab = vi.fn();
+  const base = { labels, guilds: FIXTURE_GUILDS, guildId: FIXTURE_GUILDS[0].id, accountId: '100000000000000101', onSelectTab: tab, onSelectGuild: vi.fn() };
+  const view = render(<WorkspaceFinder {...base} activeTab="embeds" />);
+  const reveal = () => fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+  reveal();
+  fireEvent.click(screen.getByRole('button', { name: 'Pin this workspace' }));
+  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' });
+  view.rerender(<WorkspaceFinder {...base} activeTab="announcements" />);
+  view.rerender(<WorkspaceFinder {...base} activeTab="overview" />);
+  reveal();
+  const options = () => screen.getAllByRole('option');
+  expect(options()[0]).toHaveTextContent('Embed StudioPinned');
+  expect(options()[1]).toHaveTextContent('AnnouncementsRecent');
+
+  fireEvent.click(screen.getByRole('option', { name: /Diagnostics/ }));
+  expect(tab).toHaveBeenCalledWith('issues', expect.any(HTMLElement));
+  // The app did not commit this navigation (e.g. Keep editing in a draft guard).
+  reveal();
+  expect(screen.getByRole('option', { name: /Diagnostics/ })).not.toHaveTextContent('Recent');
+  fireEvent.click(screen.getByRole('button', { name: 'Clear recent' }));
+  expect(screen.getByRole('option', { name: /Announcements/ })).not.toHaveTextContent('Recent');
+  expect(options()[0]).toHaveTextContent('Pinned');
+});
+
+it('keeps workspace history scoped to server, account, and preview mode', () => {
+  const base = { labels, guilds: FIXTURE_GUILDS, guildId: FIXTURE_GUILDS[0].id, accountId: '100000000000000101', fixture: true, onSelectTab: vi.fn(), onSelectGuild: vi.fn() };
+  const view = render(<WorkspaceFinder {...base} activeTab="issues" />);
+  view.rerender(<WorkspaceFinder {...base} activeTab="overview" />);
+  const reveal = () => fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+  reveal();
+  expect(screen.getByRole('option', { name: /Diagnostics/ })).toHaveTextContent('Recent');
+  for (const change of [{ guildId: FIXTURE_GUILDS[1].id }, { accountId: '100000000000000102' }, { fixture: false }]) {
+    view.rerender(<WorkspaceFinder {...base} {...change} activeTab="overview" />);
+    reveal();
+    expect(screen.getByRole('option', { name: /Diagnostics/ })).not.toHaveTextContent('Recent');
+    expect(screen.queryByRole('button', { name: 'Clear recent' })).not.toBeInTheDocument();
+  }
+});
+
+it('filters by the sidebar categories and keeps keyboard selection on the visible result', () => {
+  const { tab, trigger } = open();
+  fireEvent.click(trigger);
+  const input = screen.getByRole('combobox', { name: 'Search workspaces and servers' });
+  const categories = screen.getByRole('group', { name: 'Browse by category' });
+  const messages = within(categories).getByRole('button', { name: 'Messages' });
+  fireEvent.click(messages);
+  expect(messages).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getAllByRole('option')).toHaveLength(2);
+  expect(screen.queryByRole('option', { name: /Diagnostics/ })).not.toBeInTheDocument();
+  fireEvent.change(input, { target: { value: 'welcome' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(tab).toHaveBeenCalledWith('announcements', trigger);
+  fireEvent.click(trigger);
+  expect(within(screen.getByRole('group', { name: 'Browse by category' })).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('can reach a collapsed sidebar destination from Find and reveals its current section', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: () => {}, removeEventListener: () => {} }));
+  window.history.replaceState({}, '', '/app/servers/' + FIXTURE_GUILDS[0].id + '/overview');
+  render(<App adapter={new FixturePreviewAdapter('dual_operator', 'normal')} />);
+  const messages = await screen.findByRole('button', { name: 'Messages' }, { timeout: 3000 });
+  expect(messages).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(messages);
+  expect(messages).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Announcements' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+  const categories = screen.getByRole('group', { name: 'Browse by category' });
+  fireEvent.click(within(categories).getByRole('button', { name: 'Messages' }));
+  fireEvent.click(screen.getByRole('option', { name: /Announcements/ }));
+  expect(window.location.pathname).toContain('/announcements');
+  expect(messages).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: 'Announcements' })).toHaveAttribute('aria-current', 'page');
+});

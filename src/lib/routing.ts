@@ -34,6 +34,10 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'campaign-briefs',
   'operator-review',
   'fan-subscriptions',
+  'channel-directory',
+  'launch-desk',
+  'publishing-calendar',
+  'server-operations',
 ] as const;
 
 export type IssueStatusFilter = 'all' | IssueLifecycleStatus;
@@ -46,6 +50,7 @@ export type MemberTypeFilter = 'all' | 'human' | 'bot';
 export type ModerationActionFilter = 'all' | 'warn' | 'timeout' | 'untimeout' | 'kick' | 'ban' | 'unban';
 
 export interface RouteQueryState {
+  ops?: 'display' | 'order' | 'fleet';
   q?: string;
   status?: IssueStatusFilter;
   severity?: IssueSeverityFilter;
@@ -61,6 +66,7 @@ export interface RouteQueryState {
   page?: number;
   preview?: 'desktop' | 'mobile';
   studio?: 'compose' | 'templates' | 'scheduled' | 'sent';
+  schedule?: string;
   archived?: boolean;
   provider?: SocialProviderId;
 }
@@ -194,11 +200,16 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
     const q = sanitizeSearchQuery(params.get('q'));
     const archived = params.get('archived');
     const studio = params.get('studio');
+    const schedule = params.get('schedule');
+    if (studio === 'scheduled' && isSafeRecordId(schedule)) query.schedule = schedule;
     if (studio === 'compose' || studio === 'templates' || studio === 'scheduled' || studio === 'sent') query.studio = studio;
     const preview = params.get('preview');
     if (q) query.q = q;
     if (archived === '1' || archived === 'true') query.archived = true;
     if (preview === 'mobile') query.preview = 'mobile';
+  } else if (tab === 'server-operations') {
+    const ops = params.get('ops');
+    if (ops === 'order' || ops === 'fleet') query.ops = ops;
   } else if (tab === 'social') {
     const provider = params.get('provider');
     if (provider && VALID_SOCIAL_PROVIDERS.has(provider)) {
@@ -441,7 +452,10 @@ export function buildDashboardPath(input: {
     } else if (input.tab === 'embeds') {
       if (q.archived) params.set('archived', '1');
       if (q.studio) params.set('studio', q.studio);
+      if (q.studio === 'scheduled' && isSafeRecordId(q.schedule)) params.set('schedule', q.schedule);
       if (q.preview === 'mobile') params.set('preview', 'mobile');
+    } else if (input.tab === 'server-operations') {
+      if (q.ops === 'order' || q.ops === 'fleet') params.set('ops', q.ops);
     } else if (input.tab === 'social') {
       if (q.provider && VALID_SOCIAL_PROVIDERS.has(q.provider)) params.set('provider', q.provider);
     }

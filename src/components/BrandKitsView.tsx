@@ -4,6 +4,7 @@ import { brandAssets, brandLayouts, brandSurfaces, diffBrandStyle, isBrandTarget
   type BrandWorkspace } from '../../shared/brand-kits';
 import { paletteFields } from '../../shared/color-palettes';
 import { loadBrandVersions, loadBrandWorkspace, writeBrandAction, type BrandAction } from '@/lib/brand-kits-workspace';
+import { BrandMessageProof } from '@/components/BrandMessageProof';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -44,6 +45,8 @@ function BrandKitsWorkspace({ guildId, csrfToken, isFixture = false }: Props) {
   const eligible = placements.filter(p => kit && p.version < kit.version);
   const before = history.find(item => item.version === Number(comparison));
   const changes = kit && before ? diffBrandStyle(before, kit) : [];
+  const pinSource = pin && kit ? (pin.original && !pin.useLatest ? pin.original.kit : kit) : undefined;
+  const pinProof = pin && pinSource ? resolveBrandStyle(pinSource, { ...pin.values, colors: pin.colors ? pin.values.colors ?? pinSource.colors : undefined }) : undefined;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -123,7 +126,7 @@ function BrandKitsWorkspace({ guildId, csrfToken, isFixture = false }: Props) {
         <div className="grid gap-3 sm:grid-cols-2">
           <div className="space-y-1"><Label htmlFor="brand-name">Name</Label><Input id="brand-name" value={editor.draft.name} maxLength={64} required
             onChange={e => setEditor({ ...editor, draft: { ...editor.draft, name: e.target.value } })} /></div>
-          <div className="space-y-1"><Label htmlFor="brand-cta">CTA label</Label><Input id="brand-cta" value={editor.draft.cta} maxLength={80}
+          <div className="space-y-1"><Label htmlFor="brand-cta">Button label</Label><Input id="brand-cta" value={editor.draft.cta} maxLength={80}
             onChange={e => setEditor({ ...editor, draft: { ...editor.draft, cta: e.target.value } })} /></div>
           <LayoutField id="brand-layout" value={editor.draft.layout} onChange={layout => setEditor({ ...editor, draft: { ...editor.draft, layout: layout ?? 'stacked' } })} />
         </div>
@@ -135,6 +138,10 @@ function BrandKitsWorkspace({ guildId, csrfToken, isFixture = false }: Props) {
             if (e.target.value) assets[asset] = e.target.value; else delete assets[asset];
             setEditor({ ...editor, draft: { ...editor.draft, assets } });
           }} /></div>)}</div>
+        <div className={editor.original ? 'grid gap-3 sm:grid-cols-2' : undefined}>
+          <BrandMessageProof label="Draft preview" style={editor.draft} />
+          {editor.original && <BrandMessageProof label={'Saved v' + editor.original.version} style={editor.original} />}
+        </div>
         <div className="flex flex-wrap gap-2"><Button disabled={busy} type="submit">Save version</Button>
           <Button type="button" variant="outline" disabled={busy} onClick={() => setEditor(undefined)}>Cancel</Button></div>
       </form></CardContent></Card>}
@@ -142,7 +149,8 @@ function BrandKitsWorkspace({ guildId, csrfToken, isFixture = false }: Props) {
       <CardTitle>{kit.name} · v{kit.version}</CardTitle>
       {data?.canEdit && <Button variant="outline" disabled={busy || kit.version >= 30} onClick={() => { setEditor({ draft: copyDraft(kit), original: kit }); setPin(undefined); }}>New version</Button>}
     </div></CardHeader><CardContent className="space-y-3">
-      <KitPreview kit={kit} />
+      <KitAssetLinks kit={kit} />
+      {!editor && <BrandMessageProof label="Saved preview" style={kit} />}
       {historyError && <p role="alert" className="text-sm text-destructive">{historyError}</p>}
       {history.length > 1 && <div className="space-y-2">
         <Label htmlFor="brand-compare">Compare with</Label>
@@ -152,7 +160,7 @@ function BrandKitsWorkspace({ guildId, csrfToken, isFixture = false }: Props) {
             <SelectItem key={item.version} value={String(item.version)}>v{item.version} · {item.createdAt.slice(0, 10)}</SelectItem>)}</SelectContent>
         </Select>
         {before && <div className="space-y-2"><p className="text-sm text-muted-foreground">{changes.length ? changes.join(', ') : 'No differences'}</p>
-          <KitPreview kit={before} /></div>}
+          <BrandMessageProof label={'Previous v' + before.version} style={before} /><KitAssetLinks kit={before} /></div>}
       </div>}
     </CardContent></Card>}
     {kit && <Card><CardHeader><div className="flex flex-wrap items-center justify-between gap-3">
@@ -204,8 +212,8 @@ function BrandKitsWorkspace({ guildId, csrfToken, isFixture = false }: Props) {
                   const values = { ...pin.values };
                   if (value) values.cta = pin.original?.kit.cta ?? kit.cta; else delete values.cta;
                   setPin({ ...pin, values });
-                }} /><Label htmlFor="brand-custom-cta">Custom CTA label</Label></div>
-                {pin.values.cta !== undefined && <Input aria-label="Placement CTA label" value={pin.values.cta} maxLength={80}
+                }} /><Label htmlFor="brand-custom-cta">Custom button label</Label></div>
+                {pin.values.cta !== undefined && <Input aria-label="Placement button label" value={pin.values.cta} maxLength={80}
                   onChange={e => setPin({ ...pin, values: { ...pin.values, cta: e.target.value } })} />}</div>
               <LayoutField id="brand-placement-layout" inherit value={pin.values.layout} onChange={layout => {
                 const values = { ...pin.values };
@@ -231,6 +239,7 @@ function BrandKitsWorkspace({ guildId, csrfToken, isFixture = false }: Props) {
             })}</div>
           </div>
         </details>
+        {pinProof && <BrandMessageProof label="Placement preview" style={pinProof} />}
         <div className="flex flex-wrap gap-2"><Button type="submit" disabled={busy}>Save placement</Button>
           <Button type="button" variant="outline" disabled={busy} onClick={() => setPin(undefined)}>Cancel</Button>
           {pin.original && <Button type="button" variant="ghost" disabled={busy} onClick={() => {
@@ -267,14 +276,9 @@ function ColorFields({ prefix, values, onChange }: {
   })}</div>;
 }
 
-function KitPreview({ kit }: { kit: BrandKitRevision }) {
-  const color = kit.colors.gradientEnd ? `linear-gradient(130deg, ${kit.colors.background}, ${kit.colors.gradientEnd})` : kit.colors.background;
-  return <figure className="min-w-0 rounded-md border border-border p-3" style={{ background: color, color: kit.colors.foreground }}>
-    <figcaption className="flex flex-wrap items-center gap-2 text-sm font-medium"><span className="size-2 rounded-full" style={{ background: kit.colors.accent }} />
-      {kit.name} · v{kit.version} · {layoutNames[kit.layout]}</figcaption>
-    {kit.cta && <p className="mt-2 break-words text-sm">{kit.cta}</p>}
-    {brandAssets.some(asset => kit.assets[asset]) && <ul className="mt-2 flex flex-wrap gap-3 text-sm">
-      {brandAssets.map(asset => kit.assets[asset] && <li key={asset}><a href={kit.assets[asset]} target="_blank" rel="noreferrer" className="underline">{assetNames[asset]}</a></li>)}
-    </ul>}
-  </figure>;
+function KitAssetLinks({ kit }: { kit: BrandKitRevision }) {
+  if (!brandAssets.some(asset => kit.assets[asset])) return null;
+  return <ul aria-label="Saved art links" className="flex flex-wrap gap-3 text-sm">
+    {brandAssets.map(asset => kit.assets[asset] && <li key={asset}><a href={kit.assets[asset]} target="_blank" rel="noreferrer" className="underline">{assetNames[asset]}</a></li>)}
+  </ul>;
 }

@@ -1,4 +1,5 @@
 import { clearCreatorBundle, readCreatorBundle } from '@/lib/creator-bundle-handoff';
+import { clearCreatorSelection, readCreatorSelection } from '@/lib/creator-selection-handoff';
 import { clearCampaignBundle, readCampaignBundle } from '@/lib/campaign-briefs';
 import { getBundlePreflight, moveBundleAlternate, type BundleField } from '@/lib/content-bundle-preflight';
 import { readFixtureContentBundles, writeFixtureContentBundles } from '@/lib/content-bundles-fixture';
@@ -38,6 +39,7 @@ export function ContentBundlesView(props: Props) {
 function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: Props) {
   const campaignScope = { guildId, accountId, isFixture };
   const [incomingCampaign, setIncomingCampaign] = useState(() => readCampaignBundle(campaignScope));
+  const [incomingSelection, setIncomingSelection] = useState(() => readCreatorSelection(campaignScope));
   const endpoint = '/api/guilds/' + encodeURIComponent(guildId) + '/content-bundles';
   const [bundles, setBundles] = useState<ContentBundle[]>(() => isFixture ? readFixtureContentBundles(guildId) : []);
   const [edit, setEdit] = useState<Edit>(blankBundle);
@@ -131,6 +133,26 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
     clearCreatorBundle(guildId, isFixture);
     setIncomingPost(null);
     setStatus('Post added as the primary link. Add another platform, then save.');
+  }
+
+  function handleCreatorSelection(dismiss: boolean) {
+    if (!incomingSelection || (!dismiss && (hasDraft || busy || !ready || attempt?.uncertain))) return;
+    const latest = readCreatorSelection(campaignScope);
+    if (!latest || JSON.stringify(latest) !== JSON.stringify(incomingSelection)) {
+      setIncomingSelection(latest);
+      setError(latest ? 'The Hub selection changed. Review the new list.' : 'This Hub selection expired. Pick the posts again in Creator Hub.');
+      return;
+    }
+    if (!clearCreatorSelection(campaignScope, latest.id)) {
+      setError('Could not clear the queued selection. Try again.');
+      return;
+    }
+    if (!dismiss) {
+      const links = latest.draft.links.length === 1 ? [...latest.draft.links, blankLink()] : latest.draft.links;
+      start({ ...latest.draft, description: '', links });
+      setStatus('Hub posts copied into a new bundle.');
+    }
+    setIncomingSelection(null);
   }
 
   function visibleBlocker(field: BundleField, linkId?: string) {
@@ -269,6 +291,23 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
         <Button variant="ghost" onClick={dismissCampaign}>Dismiss campaign</Button>
       </div>
       {hasDraft && <p className="text-xs text-muted-foreground">Start a blank bundle to use this campaign without replacing your current edits.</p>}
+    </aside>}
+    {incomingSelection && <aside className="space-y-2 rounded-lg border bg-card p-4" aria-label="Posts from Creator Hub">
+      <h2 className="font-semibold">Posts from Creator Hub</h2>
+      <p className="text-sm font-medium">{incomingSelection.draft.title}</p>
+      <ol className="space-y-1 text-sm">
+        {[...incomingSelection.draft.links.filter(link => link.id === incomingSelection.draft.primaryId),
+          ...incomingSelection.draft.links.filter(link => link.id !== incomingSelection.draft.primaryId)].map(link =>
+          <li key={link.id} className="min-w-0 break-words">
+            <a className="underline underline-offset-4" href={link.url} target="_blank" rel="noreferrer">{link.label}</a>
+            {' · '}{CONTENT_BUNDLE_PLATFORM_LABELS[link.platform]}{link.id === incomingSelection.draft.primaryId ? ' · Primary' : ''}
+          </li>)}
+      </ol>
+      <div className="flex flex-wrap gap-2">
+        <Button onClick={() => handleCreatorSelection(false)} disabled={hasDraft || busy || !ready || !!attempt?.uncertain}>Create bundle draft</Button>
+        <Button variant="ghost" onClick={() => handleCreatorSelection(true)}>Dismiss Hub selection</Button>
+      </div>
+      {hasDraft && <p className="text-xs text-muted-foreground">Start a blank bundle to use these posts without replacing your edits.</p>}
     </aside>}
     {incomingPost && <aside className="space-y-2 rounded-lg border bg-card p-4" aria-label="Incoming creator post">
       <h2 className="font-semibold">Start a bundle from this post</h2>

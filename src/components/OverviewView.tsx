@@ -97,13 +97,19 @@ export function OverviewView({
   onInviteBot,
 }: OverviewViewProps) {
   const installInfo = installationBadge(detail.botAccess.installationStatus);
-  const recentAudit = detail.auditEvents.slice(0, 4);
-  const activePersistedIssue =
-    detail.issues?.find((i) => i.status === 'open' || i.status === 'reopened') ?? null;
-  const primaryAttention = detail.attention[0] ?? null;
-  const isUnavailable = detail.botAccess.installationStatus === 'unavailable';
-  const lastVerifiedTimestamp =
-    detail.botAccess.lastSuccessfulCheckAt ?? detail.botAccess.checkedAt;
+  const recentAudit = detail.auditEvents.filter(record => record.guildId === detail.guild.id).slice(0, 4);
+  const openIssues = (detail.issues ?? []).filter(issue => issue.guildId === detail.guild.id &&
+    (issue.status === 'open' || issue.status === 'reopened'));
+  const priority = { error: 0, warning: 1, unknown: 2 };
+  const primaryAttention = [...detail.attention].sort((a, b) => priority[a.severity] - priority[b.severity])[0] ?? null;
+  const activePersistedIssue = primaryAttention
+    ? openIssues.find(issue => issue.ruleKey === primaryAttention.id || issue.title === primaryAttention.title)
+    : undefined;
+  const installation = detail.botAccess.installationStatus;
+  const isUnavailable = installation === 'unavailable' || installation === 'unknown';
+  const lastVerifiedTimestamp = isUnavailable ? detail.botAccess.lastSuccessfulCheckAt : detail.botAccess.checkedAt;
+  const accessVerified = installation === 'installed' && detail.botAccess.hasAdministratorGrant === true &&
+    !!detail.botAccess.lastSuccessfulCheckAt && !isRefreshing && !actionError;
   const bannerUrl = buildDiscordGuildBannerUrl(detail.guild.id, detail.guild.bannerHash);
 
   return (
@@ -136,8 +142,7 @@ export function OverviewView({
             <p className="text-sm font-normal leading-relaxed text-muted-foreground">
               {isUnavailable ? 'Last successful check ' : 'Last checked '}
               <span className="tabular-nums text-foreground">
-                {detail.botAccess.lastSuccessfulCheckAt
-                  ? formatLocalTime(lastVerifiedTimestamp, isFixture)
+                {lastVerifiedTimestamp ? formatLocalTime(lastVerifiedTimestamp, isFixture)
                   : 'Not verified yet'}
               </span>
               {isUnavailable ? ' (latest attempt unavailable)' : null}
@@ -229,14 +234,33 @@ export function OverviewView({
           </AlertDescription>
         </Alert>
       ) : (
-        <div className="rounded-lg border border-border bg-card px-4 py-3 text-sm font-normal leading-relaxed text-muted-foreground">
-          <span className="font-medium text-foreground">No server issues flagged.</span>{' '}
-          Installation and Administrator are verified. {detail.botAccess.roleHierarchy?.rolesAboveBot === 0
-            ? 'Intendant’s role is at the top.'
-            : 'Check Setup for role placement.'}
-        </div>
+        <section aria-label="Current checks" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">{openIssues.length
+              ? openIssues.length + (openIssues.length === 1 ? ' open finding' : ' open findings')
+              : accessVerified ? 'Bot installed with Administrator' : 'Bot access not verified'}</p>
+            <p className="text-sm text-muted-foreground">{openIssues.length
+              ? 'Review the last recorded findings before changing settings.'
+              : accessVerified ? 'Channel access and message delivery are checked separately.'
+                : 'Open Setup to check installation and permissions.'}</p>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => onNavigate(openIssues.length ? 'issues' : 'setup')}>
+            {openIssues.length ? 'Review findings' : 'Check setup'}
+          </Button>
+        </section>
       )}
 
+      {detail.userAuthority.authorized && <section aria-labelledby="overview-shortcuts" className="space-y-2">
+        <h2 id="overview-shortcuts" className="text-base font-semibold">Quick actions</h2>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" size="sm" onClick={() => onNavigate('embeds')}>Build a message</Button>
+          <Button variant="outline" size="sm" onClick={() => onNavigate('creator-hub')}>Manage creator posts</Button>
+          {detail.userAuthority.reason === 'owner' && <>
+            <Button variant="outline" size="sm" onClick={() => onNavigate('announcements')}>Edit welcome and goodbye</Button>
+            <Button variant="outline" size="sm" onClick={() => onNavigate('networks')}>Connect servers</Button>
+          </>}
+        </div>
+      </section>}
       <section aria-labelledby="server-status-heading" className="rounded-lg border border-border bg-card">
         <div className="px-5 py-3.5">
           <h2 id="server-status-heading" className="text-[17px] sm:text-[18px] leading-[1.35] font-semibold text-foreground">

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { CreatorHub, CreatorHubResponse } from '../../shared/creator-hub';
+import type { CreatorHubResponse } from '../../shared/creator-hub';
 import type { SocialWorkspaceResponse } from '../../shared/types';
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { collectCreatorSources, reviewCreatorSource, saveCreatorSourceDraft, type CreatorSourceFilter } from '@/lib/creator-sources';
@@ -8,15 +8,19 @@ import { readGuildWithRetry } from '@/lib/guild-read-retry';
 import { buildDashboardPath } from '@/lib/routing';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { CreatorSourceEvidence } from '@/components/CreatorSourceEvidence';
+import { creatorAlertEvidence, creatorHubEvidence } from '@/lib/creator-source-operations';
 import { StatusBadge } from '@/components/StatusBadge';
 
 type Props = { guildId: string; isFixture?: boolean; adapter: Pick<IntendantAdapter, 'getSocialWorkspace'> };
-type Data = { hub: CreatorHub | null; social: SocialWorkspaceResponse | null };
-const filters: Array<{ key: CreatorSourceFilter; label: string }> = [
+type Data = { hub: CreatorHubResponse | null; social: SocialWorkspaceResponse | null; loadedAt: number };
+type Filter = CreatorSourceFilter | 'attention';
+const filters: Array<{ key: Filter; label: string }> = [
   { key: 'all', label: 'All sources' },
   { key: 'ready-alert', label: 'Ready for an alert' },
   { key: 'ready-hub', label: 'Ready for Hub' },
   { key: 'configured', label: 'In both' },
+  { key: 'attention', label: 'Needs attention' },
   { key: 'review', label: 'Review overlaps' },
 ];
 
@@ -28,33 +32,49 @@ function GuildSourceLibrary({ guildId, isFixture, adapter }: Props) {
   const [data, setData] = useState<Data | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<CreatorSourceFilter>('all');
+  const [filter, setFilter] = useState<Filter>('all');
   const [error, setError] = useState<string | null>(null);
   const hubPath = buildDashboardPath({ guildId, tab: 'creator-hub' });
   const socialPath = buildDashboardPath({ guildId, tab: 'social' });
 
+  function reload() {
+    setData(null); setError(null); setLoadAttempt(n => n + 1);
+  }
+
   useEffect(() => {
     const controller = new AbortController();
-    const hubPromise = isFixture ? Promise.resolve((fixtureHubs.get(guildId) ?? sampleHub).hub)
+    const hubPromise = isFixture ? Promise.resolve(fixtureHubs.get(guildId) ?? sampleHub)
       : readGuildWithRetry('/api/guilds/' + encodeURIComponent(guildId) + '/creator-hub',
         response => response.json() as Promise<CreatorHubResponse>,
         (path, init) => fetch(path, { ...init, signal: controller.signal }))
-        .then(response => response.hub).catch(() => null);
+        .catch(() => null);
     const socialPromise = adapter.getSocialWorkspace(guildId)
       .then(workspace => workspace.guild.id === guildId ? workspace : null).catch(() => null);
     void Promise.all([hubPromise, socialPromise]).then(([hub, social]) => {
-      if (!controller.signal.aborted) setData({ hub, social });
+      if (!controller.signal.aborted) setData({ hub, social, loadedAt: Date.now() });
     });
     return () => controller.abort();
   }, [guildId, isFixture, adapter, loadAttempt]);
 
   const allEntries = useMemo(() => {
-    const hub = data?.hub ?? null;
-    const social = data?.social ?? null;
-    return collectCreatorSources(hub, social).map(entry => ({ entry, review: reviewCreatorSource(entry, hub, social) }));
-  }, [data]);
+    if (!data) return [];
+    const hub = data.hub?.hub ?? null;
+    const social = data.social;
+    const alerts = new Map(social?.rules.filter(rule => rule.guildId === guildId).map(rule => [rule.id, rule]));
+    return collectCreatorSources(hub, social).map(entry => {
+      const hubEvidence = creatorHubEvidence(entry, data.hub?.refresh, data.loadedAt);
+      const alertEvidence = new Map(entry.alerts.flatMap(alert => {
+        const rule = alerts.get(alert.id);
+        return social && rule ? [[alert.id, creatorAlertEvidence(rule, social, data.loadedAt)] as const] : [];
+      }));
+      const review = reviewCreatorSource(entry, hub, social);
+      const matchingFilters = new Set<Filter>(review.filters);
+      if (hubEvidence?.state === 'attention' || [...alertEvidence.values()].some(row => row.state === 'attention')) matchingFilters.add('attention');
+      return { entry, review, hubEvidence, alertEvidence, matchingFilters };
+    });
+  }, [data, guildId]);
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const entries = allEntries.filter(({ entry, review }) => review.filters.has(filter) && terms.every(term =>
+  const entries = allEntries.filter(({ entry, matchingFilters }) => matchingFilters.has(filter) && terms.every(term =>
     [entry.name, entry.platform, entry.address, ...entry.alerts.flatMap(alert => [alert.name, alert.channelName])]
       .some(value => value?.toLowerCase().includes(term))));
 
@@ -68,21 +88,24 @@ function GuildSourceLibrary({ guildId, isFixture, adapter }: Props) {
   }
 
   return <section className="space-y-5" aria-labelledby="creator-sources-title">
-    <header className="space-y-1">
-      <h1 id="creator-sources-title" className="text-2xl font-semibold tracking-tight">Creator Sources</h1>
-      <p className="text-sm text-muted-foreground">Reuse a configured profile. Creator Hub updates one message; Social Alerts sends new notifications.</p>
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div className="space-y-1">
+        <h1 id="creator-sources-title" className="text-2xl font-semibold tracking-tight">Creator Sources</h1>
+        <p className="text-sm text-muted-foreground">Reuse a configured profile. Creator Hub updates one message; Social Alerts sends new notifications.</p>
+      </div>
+      {data?.hub && data.social && <Button type="button" size="sm" variant="outline" onClick={reload}>Reload source status</Button>}
     </header>
     {!data ? <p role="status" className="text-sm text-muted-foreground">Loading configured sources.</p> : null}
     {data && (!data.hub || !data.social) ? <div className="flex flex-wrap items-center gap-3">
       <p role="status" className="text-sm text-muted-foreground">{!data.hub && !data.social ? 'Could not load configured sources.' : (data.hub ? 'Social Alerts' : 'Creator Hub') + ' could not be loaded. Showing sources that are available.'}</p>
-      <Button size="sm" variant="outline" onClick={() => { setData(null); setLoadAttempt(n => n + 1); }}>Retry</Button>
+      <Button size="sm" variant="outline" onClick={reload}>Retry</Button>
     </div> : null}
     {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     {allEntries.length > 0 && <div className="space-y-2">
       <Input className="max-w-md" type="search" aria-label="Search creator sources" placeholder="Search sources, alerts, or channels" value={search} onChange={event => setSearch(event.target.value)} />
       <div role="group" aria-label="Filter creator sources" className="flex flex-wrap gap-2">
         {filters.map(({ key, label }) => <Button key={key} size="sm" variant={filter === key ? 'secondary' : 'outline'}
-          aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} <span className="text-muted-foreground">{allEntries.filter(row => row.review.filters.has(key)).length}</span></Button>)}
+          aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} <span className="text-muted-foreground">{allEntries.filter(row => row.matchingFilters.has(key)).length}</span></Button>)}
       </div>
     </div>}
     {!entries.length && allEntries.length ? <p className="text-sm text-muted-foreground">No sources match this selection.</p> : null}
@@ -94,7 +117,7 @@ function GuildSourceLibrary({ guildId, isFixture, adapter }: Props) {
       </div>
     </div> : null}
     <div className="grid items-start gap-3 lg:grid-cols-2">
-      {entries.map(({ entry, review }) => {
+      {entries.map(({ entry, review, hubEvidence, alertEvidence }) => {
         const profile = entry.profileUrl;
         return <article key={entry.key} aria-label={entry.platform + ': ' + entry.name} className="min-w-0 space-y-3 rounded-lg border bg-card p-4">
           <header className="space-y-1">
@@ -107,6 +130,7 @@ function GuildSourceLibrary({ guildId, isFixture, adapter }: Props) {
               : profile && review.readyHub ? <Button variant="outline" size="sm" asChild><a href={hubPath} onClick={event => stage(event, 'creator-hub', profile)}>Prepare Hub profile</a></Button> : null}
             {profile && review.readyAlert ? <Button variant="outline" size="sm" asChild><a href={socialPath} onClick={event => stage(event, 'social', profile)}>Prepare alert</a></Button> : null}
           </div>
+          {hubEvidence && <CreatorSourceEvidence title="Hub feed" observation={hubEvidence} />}
           {entry.alerts.length > 0 ? <ul className="space-y-2 border-t pt-2" aria-label="Existing alerts">
             {entry.alerts.map(alert => <li key={alert.id} className="space-y-1 text-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -115,6 +139,7 @@ function GuildSourceLibrary({ guildId, isFixture, adapter }: Props) {
               </div>
               <p className="break-words text-xs text-muted-foreground">{alert.events.map(event => event.label).join(', ')}
                 {alert.threadId && ' · Thread ' + alert.threadId}</p>
+              {alertEvidence.has(alert.id) && <CreatorSourceEvidence title="Social alert" observation={alertEvidence.get(alert.id)!} />}
               {review.overlap.has(alert.id) &&
                 <p className="text-xs text-muted-foreground">Repeats {review.overlap.get(alert.id)?.join(', ')} at the same destination as another enabled alert.</p>}
             </li>)}

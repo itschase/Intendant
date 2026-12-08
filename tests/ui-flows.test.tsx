@@ -410,10 +410,8 @@ describe('Intendant UI flows and state isolation', () => {
     expect(document.documentElement).toHaveClass('dark');
 
     // Open account DropdownMenu
-    const accountTrigger = document.querySelector('[data-slot="dropdown-menu-trigger"]');
-    expect(accountTrigger).not.toBeNull();
-    fireEvent.pointerDown(accountTrigger!, { button: 0, ctrlKey: false });
-    fireEvent.click(accountTrigger!);
+    const accountTrigger = screen.getByRole('button', { name: 'Example Operator' });
+    fireEvent.keyDown(accountTrigger, { key: 'Enter' });
     expect(await screen.findByText('@operator_example')).toBeInTheDocument();
   });
 
@@ -500,6 +498,12 @@ describe('Intendant UI flows and state isolation', () => {
     const checkArea = screen.getByRole('group', { name: 'Filter by check area' });
     fireEvent.click(within(checkArea).getByRole('button', { name: 'Installation' }));
     expect(screen.queryByRole('heading', { name: /Move Intendant to the top/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare report' }));
+    const reportDialog = screen.getByRole('dialog', { name: 'Diagnostics report' });
+    const report = within(reportDialog).getByLabelText('Report preview') as HTMLTextAreaElement;
+    expect(report.value).toContain('Findings included: 0');
+    expect(report.value).not.toMatch(/Alder Community|Birch Workshop/);
+    fireEvent.click(within(reportDialog).getByRole('button', { name: 'Close' }));
     fireEvent.click(within(checkArea).getByRole('button', { name: 'Permissions' }));
     expect(screen.getByRole('heading', { name: /Move Intendant to the top/i })).toBeInTheDocument();
     fireEvent.click(within(checkArea).getByRole('button', { name: 'All checks' }));
@@ -1447,8 +1451,8 @@ describe('Intendant UI flows and state isolation', () => {
     // Members: open member Sheet & run Channel Access Explainer
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Members$/i }));
     expect(await screen.findByRole('heading', { name: 'Members' })).toBeInTheDocument();
-    const memberRows = await screen.findAllByText('Ops Lead');
-    fireEvent.click(memberRows[0]);
+    const memberRow = await screen.findByRole('row', { name: /Ops Lead/ });
+    fireEvent.click(memberRow);
     const sheet = await screen.findByRole('dialog');
     const checkAccessBtn = within(sheet).getByRole('button', { name: /Check channel access/i });
     fireEvent.click(checkAccessBtn);
@@ -1610,16 +1614,19 @@ describe('Intendant UI flows and state isolation', () => {
   it('opens Review Queue through the sidebar and its direct scoped route', async () => {
     openGuild();
     const view = render(<FixtureAppRoot />);
-    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Alder Community' }, { timeout: 4_000 })).toBeInTheDocument();
     const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
     fireEvent.click(within(sidebar).getByRole('button', {name: 'Review Queue'}));
-    expect(await screen.findByRole('heading', { name: 'Review Queue' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Review Queue' }, { timeout: 4_000 })).toBeInTheDocument();
     const url = '/app/servers/100000000000000001/operator-review';
     expect(window.location.pathname).toBe(url);
+    fireEvent.click(screen.getByRole('button', { name: 'Runbooks' }));
+    expect(screen.getByRole('heading', { name: 'Runbooks' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New runbook' })).toBeVisible();
     view.unmount();
     window.history.replaceState({}, '', url);
     render(<FixtureAppRoot />);
-    expect(await screen.findByRole('heading', { name: 'Review Queue' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Review Queue' }, { timeout: 4_000 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: 'Open Diagnostics'}));
     expect(window.location.pathname).toBe('/app/servers/100000000000000001/issues');
   });

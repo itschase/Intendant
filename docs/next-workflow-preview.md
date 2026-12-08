@@ -62,3 +62,65 @@ Use the same fixture on port 4182 to review the combined branch. No production w
 | Workspace recovery | A render failure offers one local retry without reloading the whole dashboard. A failed module load asks for a manual refresh and warns about unsaved edits. |
 
 No new background jobs, Discord delivery actions, or Durable Object bindings were added.
+
+## Operator tools follow-up
+
+Run the fixture on port 4183. Use the synthetic server to check each flow without a live Discord write.
+
+| Workflow | Check |
+| --- | --- |
+| Review Queue > Runbooks | Start from a template or add your own steps. Check off steps, reload, and start another run. Progress stays in this browser, for this account and server. |
+| Campaign Briefs | Export one saved brief. Notes are off by default. Import a file to review it, then open a new draft without overwriting anything. |
+| Brand Kits | Change draft colors and compare with the saved kit. Inspect the effective colors for a placement; the preview does not fetch remote artwork. |
+| Announcements | Copy a saved message into another event. Review the draft; its destination, enabled setting, and banner should not change. |
+| Network Console | Filter and search connections. Details explain directory sharing and role sync without changing either setting. |
+| Your servers and Find | Star a server to put it first. Open another workspace and check that Find shows recently visited pages after pins; clear that history without removing pins. |
+
+No new jobs, Worker bindings, migrations, or polling.
+
+## Workspace workflows follow-up
+
+This batch stacks on `review/intendant-operator-tools`. Run the fixture on port 4184. Use Alder or Birch test data; no Discord sends or production changes are required.
+
+| Workspace | Try it |
+| --- | --- |
+| Embed Studio > Compose > Draft shelf | Save two drafts. Change the current message and try opening the other draft; confirm or cancel the replacement. Reload and reopen a saved draft. Pick the destination and sender again before sending. |
+| Creator Hub > Build bundle | Select posts from more than one profile and choose which opens first. Review in Content Bundles and load into a blank draft. Edit, save, and send remain separate actions. |
+| Network Console > Connection plan | Shortlist servers you manage. Review an unverified or uninstalled server and one with an existing link. Check an eligible pair in the regular connection form before choosing to connect or request approval. |
+| Setup > Setup plan | Add and prioritize goals. Follow an actionable step and check the exported handoff. Completing a personal checklist does not verify the bot or delivery. |
+| Blueprints > Export | Add a saved Brand Kit and Content Bundle to one pack. Stage it in another server; preview and apply one item at a time. An invalid or oversized pack does not leave half its items staged. |
+| Diagnostics > Prepare report | Filter the loaded checks, pick the findings, and preview the file. Names, IDs, audit evidence, raw errors, and message content are omitted. A report is not a Discord delivery test. |
+
+Draft Shelf, Setup Plan, and Connection Plan use browser storage scoped to the account and server. The Creator Hub handoff is limited to the current tab and expires after 30 minutes. No new dependency, migration, polling, scheduled job, or Worker binding is needed.
+
+## Site expansion follow-up
+
+The next stack adds three separately addressable pages without a new Worker endpoint.
+
+| Where | What to verify |
+| --- | --- |
+| Server > Channel Directory | Check channels, try a channel name/link/ID, and filter for missing permissions. No request runs on entry. An unavailable check must not present old permissions as current. |
+| Creators > Launch Desk | Save a dated launch, reorder tasks, and jump to a linked workflow. Marking progress is personal, not Discord delivery evidence. Test canceling a navigation away from unsaved edits. |
+| Messages > Publishing Calendar | Load saved Studio jobs; try Upcoming, Needs attention and History. Switch local time and UTC. Check overdue or paused entries without resuming or sending anything. |
+| Header > Related workspaces | Open an adjacent workspace from a real link. A regular click uses the dashboard navigation guard; the link can also be opened in a separate tab. |
+| Find and Sidebar | Browse by category; collapse inactive sections. An active workspace stays visible. |
+| Overview and Activity | Follow an operator shortcut and filter loaded activity by action and outcome. No synthetic statistics are shown. |
+| Roles & Permissions > Permission Atlas | Filter by direct grants and distinguish role manageability from what the role grants. Review changes without editing a member or a role. |
+
+Channel Directory and Publishing Calendar make reads only when requested. Launch Desk is local to this browser, account and server. None adds polling, background jobs, a migration or a Discord write.
+
+### Launch playbooks
+
+In **Creators > Launch Desk**, pick a starter checklist for a creator launch, a network announcement, or an alert rollout. Review the steps and use them as a new draft. To reuse a saved launch on another server, choose **Export playbook**, review the file, and import it from the other server's Launch Desk. A playbook only carries the title, step names, and workspace types. Target dates, Discord receipt links, saved progress, server IDs, and delivery settings do not transfer. Always review free-text labels before sharing. Import is local and does not save or send anything until you explicitly save the resulting draft.
+
+### Publishing Calendar conflict review
+
+Load a server’s saved schedules, then open **Review conflicts**. Pick how far to look ahead and the minimum spacing you want between posts to the same channel or thread. The review groups nearby runs and labels projected daily or weekly repeats. Local time and UTC show the same underlying runs. Paused, late, ended, invalid, and other-server jobs are not projected. At most 250 eligible schedules are evaluated; a partial review is labeled.
+
+**Review schedule** opens only that saved schedule in Embed Studio. You can return to all schedules without reloading. The calendar never pauses, resumes, sends, or modifies a job, and uses the Studio data already loaded for the current server.
+
+### Creator source evidence
+
+**Creator Sources** now shows the last saved Hub feed check next to the alert's provider, destination, and delivery evidence. **Needs attention** finds explicit problems, such as failed checks, a revoked connection, or a verified destination lacking permissions. A link-only profile, paused alert, missing thread observation, or missing delivery receipt is not treated as a confirmed failure. Check and delivery timestamps are separate; a previous receipt is not proof that today's alert will work.
+
+**Reload source status** reads the two existing workspaces. Filters and evidence interactions do not call providers, retry alerts, or enable refresh. Open the relevant Hub or alert for any change.

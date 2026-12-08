@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import { AnnouncementsView } from '../src/components/AnnouncementsView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
@@ -89,6 +89,45 @@ it('stores an inline Classic embed and reopens it without a manual template',asy
   first.unmount(); open(); await tabs();
   expect(screen.getByRole('tab',{name:'Classic embed'})).toHaveAttribute('aria-selected','true');
   expect(screen.getByLabelText('Embed title')).toHaveValue('Hello {member.name}');
+});
+
+it('copies only the saved message into another event draft and protects unsaved text', async () => {
+  const {channel,open,id}=await setup();
+  open(); await tabs();
+  expect(screen.getByText('Greet a member when they join the server.')).toBeInTheDocument();
+  expect(screen.queryByText('Copy a saved message')).not.toBeInTheDocument();
+  await waitFor(()=>expect(destination()).toBeEnabled());
+  await choose('Destination','#'+channel.name);
+  fireEvent.change(text(),{target:{value:'Saved {member.name}'}});
+  fireEvent.click(enabled('Welcome'));
+  fireEvent.click(save());
+  await screen.findByText('Welcome saved. No message was sent.');
+  const storageKey='intendant:fixture:announcements:'+id;
+  const original=localStorage.getItem(storageKey);
+  fireEvent.change(text(),{target:{value:'Unpublished Welcome change'}});
+
+  show('Boost');
+  expect(screen.getByText('Thank a member when they start boosting the server.')).toBeInTheDocument();
+  await choose('Destination','#'+channel.name);
+  fireEvent.click(banner());
+  fireEvent.change(text(),{target:{value:'Existing Boost draft'}});
+  fireEvent.click(screen.getByText('Copy a saved message'));
+  await choose('Copy message from','Welcome');
+  const copy=screen.getByRole('button',{name:'Copy to message draft'});
+  fireEvent.click(copy);
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'Keep editing'}));
+  expect(text()).toHaveValue('Existing Boost draft');
+  await waitFor(()=>expect(copy).toHaveFocus());
+  fireEvent.click(copy);
+  fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button',{name:'Replace message'}));
+  expect(text()).toHaveValue('Saved {member.name}');
+  await waitFor(()=>expect(screen.getByText('Message',{exact:true})).toHaveFocus());
+  expect(destination()).toHaveTextContent(channel.name);
+  expect(banner()).toBeChecked();
+  expect(enabled('Boost')).not.toBeChecked();
+  expect(localStorage.getItem(storageKey)).toBe(original);
+  show('Welcome');
+  expect(text()).toHaveValue('Unpublished Welcome change');
 });
 
 it('copies artwork without overwriting the destination, message, or enable state',async()=>{

@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent } from 'react';
+import { CampaignHandoffDialog } from '@/components/CampaignHandoffDialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -14,6 +15,7 @@ import {
 } from '@/lib/campaign-briefs';
 import { agendaSections, formatCampaignDate, groupCampaignAgenda, localCampaignDay, type AgendaSection } from '@/lib/campaign-agenda';
 import { buildCampaignCalendar, campaignDateExportables, moveCampaignMonth } from '@/lib/campaign-calendar';
+import { copyHandoffAsDraft } from '@/lib/campaign-handoff';
 import { readCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { buildDashboardPath } from '@/lib/routing';
 import { CONTENT_BUNDLE_PLATFORM_LABELS, parseContentBundleDraft, type ContentBundleLink, type ContentBundlePlatform } from '../../shared/content-bundles';
@@ -24,7 +26,7 @@ type Props = {
   isFixture?: boolean;
   onDirtyChange?: (guildId: string, dirty: boolean) => void;
 };
-type BriefAction = { type: 'open'; brief: CampaignBrief | 'new' } | { type: 'duplicate'; source: CampaignBrief };
+type BriefAction = { type: 'open'; brief: CampaignBrief | 'new' } | { type: 'duplicate' | 'import'; source: CampaignBrief };
 const checks = Object.entries(CAMPAIGN_CHECKS) as [CampaignCheck, string][];
 const formats = Object.entries(CAMPAIGN_FORMATS) as [CampaignFormat, string][];
 const platforms = Object.entries(CONTENT_BUNDLE_PLATFORM_LABELS) as [ContentBundlePlatform, string][];
@@ -60,6 +62,7 @@ function BriefsWorkspace(scope: Props) {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [preview, setPreview] = useState(false);
+  const [handoff, setHandoff] = useState<'import' | CampaignBrief | null>(null);
   const [removing, setRemoving] = useState(false);
   const [switchTo, setSwitchTo] = useState<BriefAction | null>(null);
   const moveControlPrefix = useId();
@@ -126,9 +129,9 @@ function BriefsWorkspace(scope: Props) {
     if (action.type === 'open') { open(action.brief); return; }
     setSwitchTo(null);
     const latest = readCampaignBriefs(scope);
-    const source = latest?.find(brief => brief.id === action.source.id);
+    const source = action.type === 'import' ? action.source : latest?.find(brief => brief.id === action.source.id);
     if (!latest || !source || source.revision !== action.source.revision) {
-      setError('Could not copy this brief. Reopen the saved brief and try again.');
+      setError(action.type === 'import' ? 'Could not access saved briefs in this browser.' : 'Could not copy this brief. Reopen the saved brief and try again.');
       setBriefs(latest);
       return;
     }
@@ -137,14 +140,25 @@ function BriefsWorkspace(scope: Props) {
       setBriefs(latest);
       return;
     }
-    const copy = duplicateCampaignBrief(source);
+    const copy = action.type === 'import' ? copyHandoffAsDraft(source) : duplicateCampaignBrief(source);
     setEdit(copy);
     setSaved(null);
     setFormBaseline('');
     setOrderAnnouncement('');
     setShowArchived(false);
     setError('');
-    setStatus('Copy created. Save it as a new brief when ready.');
+    setStatus(action.type === 'import' ? 'Imported as a new draft. Save it when ready.' : 'Copy created. Save it as a new brief when ready.');
+  }
+
+  function openExport() {
+    if (!saved || dirty) return;
+    const latest = readCampaignBriefs(scope)?.find(brief => brief.id === saved.id);
+    if (!latest || latest.revision !== saved.revision) {
+      setError('This brief changed in another tab. Reopen it before exporting.');
+      setBriefs(readCampaignBriefs(scope));
+      return;
+    }
+    setHandoff(latest);
   }
 
   function requestAction(action: BriefAction) {
@@ -249,7 +263,10 @@ function BriefsWorkspace(scope: Props) {
         <h1 id="campaign-briefs-title" className="text-2xl font-semibold tracking-tight">Campaign Briefs</h1>
         <p className="text-sm text-muted-foreground">Plan releases, then review each Discord delivery in Content Bundles. Briefs stay in this browser.</p>
       </div>
-      <Button type="button" variant="outline" onClick={() => requestOpen('new')} disabled={!briefs || briefs.length >= MAX_CAMPAIGN_BRIEFS}>New brief</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" onClick={() => setHandoff('import')} disabled={!briefs || briefs.length >= MAX_CAMPAIGN_BRIEFS}>Import brief</Button>
+        <Button type="button" variant="outline" onClick={() => requestOpen('new')} disabled={!briefs || briefs.length >= MAX_CAMPAIGN_BRIEFS}>New brief</Button>
+      </div>
     </header>
     {!briefs ? <p role="alert" className="rounded-lg border bg-card p-4 text-sm">
       {scope.accountId ? 'Could not read campaign briefs from this browser.' : 'Sign in to save briefs for this server.'}
@@ -383,12 +400,17 @@ function BriefsWorkspace(scope: Props) {
                 saved.archived ? 'Brief restored.' : 'Brief archived. Saved bundles and sent messages are unchanged.')}>{saved.archived ? 'Restore brief' : 'Archive brief'}</Button>}
               {saved && <Button type="button" variant="outline" disabled={briefs.length >= MAX_CAMPAIGN_BRIEFS}
                 onClick={() => requestAction({ type: 'duplicate', source: saved })}>Duplicate brief</Button>}
+              {saved && !dirty && <Button type="button" variant="outline" onClick={openExport}>Export brief</Button>}
               {saved?.archived && <Button type="button" variant="ghost" onClick={() => setRemoving(true)}>Delete archived brief</Button>}
             </div>
           </form>
         </CardContent>
       </Card>
     </div>}
+    {handoff === 'import' ? <CampaignHandoffDialog mode="import" onClose={() => setHandoff(null)} onImport={source => {
+      setHandoff(null);
+      requestAction({ type: 'import', source });
+    }} /> : handoff ? <CampaignHandoffDialog mode="export" brief={handoff} onClose={() => setHandoff(null)} /> : null}
     <Dialog open={preview} onOpenChange={setPreview}>
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
         <DialogHeader className="pr-8"><DialogTitle>Review campaign draft</DialogTitle>

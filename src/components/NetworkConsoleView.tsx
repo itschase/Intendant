@@ -9,18 +9,21 @@ import { Skeleton } from './ui/skeleton';
 import { Switch } from './ui/switch';
 import NetworkRoleSync from './NetworkRoleSync';
 import { NetworkRoleHistoryView } from './NetworkRoleHistoryView';
+import { NetworkConnectionPlan } from './NetworkConnectionPlan';
+import { connectionPlanKey } from '../lib/network-connection-plan';
 
 type ManagedServer = Pick<GuildSummary, 'id' | 'name' | 'authorityReason' | 'installationStatus'>;
-type Change = NetworkChange | { action: 'connect'; peerGuildId: string };
+type ConnectionFilter = 'all' | NetworkWorkspace['links'][number]['state'];
 type Props = {
   guildId: string;
   csrfToken: string | null;
+  accountId?: string;
   fixture?: boolean;
   managedGuilds: readonly ManagedServer[];
   onOpenPeer?: (guildId: string) => void;
 };
 
-function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer }: Props) {
+function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds, onOpenPeer }: Props) {
   const endpoint = `/api/guilds/${encodeURIComponent(guildId)}/network`;
   const [workspace, setWorkspace] = useState<NetworkWorkspace | null>(() => fixture ? {
     ownedName: 'Community network',
@@ -35,15 +38,24 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
   const [name, setName] = useState(workspace?.ownedName ?? '');
   const [target, setTarget] = useState('');
   const [working, setWorking] = useState(false);
-  const [checkResult, setCheckResult] = useState('');
+  const [checkMode, setCheckMode] = useState<'connect' | 'invite' | null>(null);
+  const [plannedTarget, setPlannedTarget] = useState<string | null>(null);
+  const [connectionFilter, setConnectionFilter] = useState<ConnectionFilter>('all');
+  const [connectionSearch, setConnectionSearch] = useState('');
   useEffect(() => {
     if (fixture) return;
     const request = new AbortController();
     fetch(endpoint, { signal: request.signal })
       .then(async (response) => {
-        const result = await response.json();
+        const result = await response.json().catch(() => null);
         if (request.signal.aborted) return;
-        if (!response.ok) throw new Error(result.error || 'Could not load your network.');
+        if (response.status === 401 || response.status === 403) {
+          setWorkspace(null);
+          setTarget('');
+          setCheckMode(null);
+          setPlannedTarget(null);
+        }
+        if (!response.ok || !result) throw new Error(result?.error || 'Could not load your network.');
         setWorkspace(result);
         setName(result.ownedName ?? '');
       })
@@ -53,11 +65,11 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
     return () => request.abort();
   }, [endpoint, fixture, retry]);
 
-  async function apply(input: Change) {
+  async function apply(input: NetworkChange) {
     if (fixture || working || !csrfToken) return;
     setWorking(true);
     setError('');
-    setCheckResult('');
+    setCheckMode(null);
     try {
       const response = await fetch(endpoint, {
         method: 'POST',
@@ -79,15 +91,14 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
     if (fixture || working) return;
     setWorking(true);
     setError('');
-    setCheckResult('');
+    setCheckMode(null);
     try {
       const response = await fetch(endpoint + '?verifyPeer=' + encodeURIComponent(peerGuildId));
       const result = await response.json();
       if (!response.ok || result?.ready !== true || (result.mode !== 'connect' && result.mode !== 'invite')) {
         throw new Error(result?.error || 'Could not verify installations.');
       }
-      setCheckResult(result.mode === 'connect' ? 'Both installations and your ownership are verified.'
-        : 'Both installations are verified. The other server owner must approve.');
+      setCheckMode(result.mode);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not verify installations.');
     } finally {
@@ -95,24 +106,40 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
     }
   }
 
-  const form = (event: FormEvent<HTMLFormElement>, change: Change) => {
+  const form = (event: FormEvent<HTMLFormElement>, change: NetworkChange) => {
     event.preventDefault();
     void apply(change);
   };
   const blocked = fixture || working || !csrfToken;
   const names = new Map(managedGuilds.map(server => [server.id, server]));
-  const ownsSource = names.get(guildId)?.authorityReason === 'owner';
+  const source = names.get(guildId);
+  const ownsSource = source?.authorityReason === 'owner';
+  const planKey = connectionPlanKey(accountId, guildId, Boolean(fixture));
   const alreadyLinked = new Set(workspace?.links.map(link => link.ownerGuildId === guildId ? link.peerGuildId : link.ownerGuildId));
   const otherManaged = managedGuilds.filter(server => server.id !== guildId && ['owner', 'administrator', 'manage_guild'].includes(server.authorityReason));
   const candidates = otherManaged.filter(server => server.installationStatus === 'installed' && !alreadyLinked.has(server.id))
     .sort((a,b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const choices = candidates.map(server => ({ id: server.id, name: server.name, detail: server.authorityReason === 'owner' ? 'Owner' : 'Owner approval required' }));
   const selected = candidates.find(server => server.id === target);
-  const direct = ownsSource && selected?.authorityReason === 'owner';
-  const activeLinks = workspace?.links.filter((link) => link.state === 'active') ?? [];
+  const direct = checkMode ? checkMode === 'connect' : ownsSource && selected?.authorityReason === 'owner';
+  const needsPlanCheck = Boolean(selected && plannedTarget === selected.id && !checkMode);
+  const links = workspace?.links ?? [];
+  const activeLinks = links.filter(link => link.state === 'active');
+  const filters = [
+    { value: 'all', label: 'All', count: links.length },
+    { value: 'active', label: 'Connected', count: activeLinks.length },
+    { value: 'pending', label: 'Requests', count: links.filter(link => link.state === 'pending').length },
+    { value: 'paused', label: 'Paused', count: links.filter(link => link.state === 'paused').length },
+  ] as const;
+  const search = connectionSearch.trim().toLowerCase();
+  const displayedLinks = links.filter(link => {
+    if (connectionFilter !== 'all' && link.state !== connectionFilter) return false;
+    const other = link.ownerGuildId === guildId ? link.peerGuildId : link.ownerGuildId;
+    return [names.get(other)?.name, other, link.networkName].some(value => value?.toLowerCase().includes(search));
+  });
   return <div className="space-y-6" aria-busy={working || (!fixture && !workspace && !error)}>
     <header><h1 className="text-2xl font-semibold tracking-tight">Server Network</h1>
-      <p className="text-sm text-muted-foreground">Connect servers with approval from each owner.</p></header>
+      <p className="text-sm text-muted-foreground">Connect servers you own, or request approval from another owner.</p></header>
     {fixture ? <p className="text-sm text-muted-foreground">Preview</p> : null}
     {error && <div className="space-y-2" role="alert">
       <p className="text-sm text-destructive">{error}</p>
@@ -131,30 +158,67 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
         </form>
         {workspace.ownedName && <form className="space-y-2" onSubmit={event => {
           event.preventDefault();
-          if (selected) void apply({ action: direct ? 'connect' : 'invite', peerGuildId: selected.id });
+          if (selected && !needsPlanCheck) void apply({ action: direct ? 'connect' : 'invite', peerGuildId: selected.id });
         }}>
-          <DiscordChannelPicker kind="server" label="Server to connect" className="max-w-md"
-            choices={choices} value={selected?.id ?? ''} onChange={id => { setTarget(id); setCheckResult(''); setError(''); }} disabled={working} />
-          {selected && <p className="text-sm text-muted-foreground">{direct
-            ? 'You own both servers. Connect them now without switching servers.'
-            : 'This sends a request for the other server owner to approve.'}</p>}
+          <DiscordChannelPicker id="network-server-to-connect" kind="server" label="Server to connect" className="max-w-md"
+            choices={choices} value={selected?.id ?? ''} onChange={id => { setTarget(id); setPlannedTarget(null); setCheckMode(null); setError(''); }} disabled={working} />
+          {selected && <p className="text-sm text-muted-foreground">{needsPlanCheck ? 'Check installations before connecting this planned server.' : direct
+            ? 'You own both servers. No request is needed.'
+            : 'The other server owner must approve your request.'}</p>}
           {!choices.length && <p className="text-sm text-muted-foreground">{!otherManaged.length
             ? 'No other servers you manage are available.'
             : otherManaged.some(server => server.installationStatus !== 'installed' && !alreadyLinked.has(server.id))
               ? 'Intendant must be installed and verified on another server before you can connect it.'
               : 'Your other installed servers already have a connection or a pending request.'}</p>}
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="outline" disabled={blocked || !selected}>{direct ? 'Connect servers' : 'Request connection'}</Button>
+            <Button type="submit" variant="outline" disabled={blocked || !selected || needsPlanCheck}>{direct ? 'Connect servers' : 'Request connection'}</Button>
             {selected && !fixture && <Button type="button" variant="ghost" disabled={working}
               onClick={() => void checkInstallations(selected.id)}>Check installations</Button>}
           </div>
-          {selected && checkResult && <p role="status" className="text-sm text-muted-foreground">{checkResult}</p>}
+          {selected && checkMode && <p role="status" className="text-sm text-muted-foreground">{checkMode === 'connect'
+            ? 'Both installations and your ownership are verified.'
+            : 'Both installations are verified. The other server owner must approve.'}</p>}
         </form>}
       </section>
-      <section className="space-y-3">
-        <h2 className="font-semibold">Connections</h2>
+      {planKey && source && ownsSource && <NetworkConnectionPlan key={planKey} storageKey={planKey} source={source}
+        servers={managedGuilds} workspace={workspace} disabled={working}
+        onReview={id => {
+          if (!candidates.some(candidate => candidate.id === id)) return;
+          setTarget(id);
+          setPlannedTarget(id);
+          setCheckMode(null);
+          setError('');
+          document.getElementById('network-server-to-connect')?.focus();
+        }}
+        onConnections={id => {
+          setConnectionFilter('all');
+          setConnectionSearch(id);
+          document.getElementById('network-connection-search')?.focus();
+        }} />}
+      <section aria-labelledby="network-connections" className="space-y-3">
+        <h2 id="network-connections" className="font-semibold">Connections</h2>
         {workspace.links.length === 0 && <p className="text-sm text-muted-foreground">No connected servers or pending requests.</p>}
-        {workspace.links.map((link) => {
+        {links.length > 0 && <>
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter connections">
+            {filters.map(({ value, label, count }) => (
+              <Button key={value} type="button" variant={connectionFilter === value ? 'secondary' : 'ghost'}
+                size="sm" aria-pressed={connectionFilter === value} onClick={() => setConnectionFilter(value)}>
+                {label} <span className="tabular-nums text-muted-foreground">{count}</span>
+              </Button>
+            ))}
+          </div>
+          <div className="space-y-1.5 sm:max-w-sm">
+            <Label htmlFor="network-connection-search">Search connections</Label>
+            <Input id="network-connection-search" type="search" value={connectionSearch} placeholder="Server name or ID"
+              onChange={event => setConnectionSearch(event.target.value)} />
+          </div>
+          {displayedLinks.length === 0 && <div role="status" className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            <p>No matching connections.</p>
+            <Button type="button" variant="ghost" size="sm"
+              onClick={() => { setConnectionSearch(''); setConnectionFilter('all'); }}>Clear filters</Button>
+          </div>}
+        </>}
+        {displayedLinks.map((link) => {
           const outbound = link.ownerGuildId === guildId;
           const otherGuildId = outbound ? link.peerGuildId : link.ownerGuildId;
           const direction = outbound ? 'outbound' : 'inbound';
@@ -166,10 +230,28 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
                 {!names.has(otherGuildId) && <p className="text-sm text-muted-foreground">Server {otherGuildId}</p>}</div>
               <p className="text-sm text-muted-foreground">{link.state === 'pending' ? (outbound ? 'Awaiting peer approval' : 'Incoming request') : link.state === 'active' ? 'Connected' : 'Paused'}</p>
             </div>
+            <details className="text-sm">
+              <summary className="w-fit cursor-pointer font-medium">Connection details</summary>
+              <dl className="mt-2 grid gap-3 rounded-lg bg-muted/40 p-3 sm:grid-cols-2">
+                <div className="min-w-0"><dt className="font-medium">Network</dt>
+                  <dd className="break-words text-muted-foreground">{link.networkName}</dd></div>
+                <div><dt className="font-medium">Server ID</dt>
+                  <dd className="break-all tabular-nums text-muted-foreground">{otherGuildId}</dd></div>
+                <div><dt className="font-medium">Directory</dt>
+                  <dd className="text-muted-foreground">{link.state !== 'active' ? 'Not listed. This connection is inactive.'
+                    : link.mutualDirectory ? (outbound ? 'The peer server name is shared with opted-in peers.' : 'This server name is shared with opted-in peers.')
+                    : link.ownDirectory ? 'Not listed yet. Both owners must opt in.'
+                    : 'Not listed. Listing a server is optional.'}</dd></div>
+                <div><dt className="font-medium">Role sync</dt>
+                  <dd className="text-muted-foreground">{link.state === 'active'
+                    ? 'Requires a separate role mapping. Connecting alone does not change roles.'
+                    : 'Available after this connection is active.'}</dd></div>
+              </dl>
+            </details>
             {link.state === 'active' && <div className="flex flex-wrap items-center gap-2">
               <Switch id={id} disabled={blocked} checked={link.ownDirectory} onCheckedChange={(enabled) => void apply({ ...details, action: 'directory', enabled })} />
               <Label htmlFor={id}>{outbound ? 'Allow peer in directory' : 'List this server in the network directory'}</Label>
-              <span className="text-xs text-muted-foreground">{link.mutualDirectory ? 'Visible to opted-in peers' : link.ownDirectory ? 'Awaiting other owner' : 'Private'}</span>
+              <span className="text-xs text-muted-foreground">{link.mutualDirectory ? 'Listed' : link.ownDirectory ? 'Waiting for the other owner' : 'Not listed'}</span>
             </div>}
             <div className="flex flex-wrap gap-2">
               {link.state === 'pending' && !outbound && <Button disabled={blocked} onClick={() => void apply({ ...details, action: 'accept' })}>Approve connection</Button>}
@@ -200,5 +282,5 @@ function NetworkConsole({ guildId, csrfToken, fixture, managedGuilds, onOpenPeer
 }
 
 export default function NetworkConsoleView(props: Props) {
-  return <NetworkConsole key={`${props.guildId}:${Boolean(props.fixture)}`} {...props} />;
+  return <NetworkConsole key={`${props.accountId}:${props.guildId}:${Boolean(props.fixture)}`} {...props} />;
 }

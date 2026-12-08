@@ -56,6 +56,12 @@ export function formatActionLabel(action: string): string {
       return 'Staff-channel test notification';
     case 'notifications.digest_send':
       return 'Staff-channel digest delivery';
+    case 'role.reorder':
+      return 'Discord role order changed';
+    case 'role.membership_batch':
+      return 'Bulk member role changes';
+    case 'role.display_batch':
+      return 'Bulk role display edits';
     case 'appearance.update':
       return 'Workspace appearance updated';
     case 'appearance.reset':

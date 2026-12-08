@@ -15,6 +15,7 @@ import type {
   IssueSeverity,
 } from '../../shared/types';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import { DiagnosticsHandoff } from '@/components/DiagnosticsHandoff';
 import { DeliveryDesk } from '@/components/DeliveryDesk';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -232,6 +233,8 @@ export default function IssuesView({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {detail.userAuthority.authorized && <DiagnosticsHandoff key={String(accountId) + ':' + detail.guild.id + ':' + String(isFixture)}
+            detail={detail} issues={filteredIssues} fixture={isFixture} refreshing={isRefreshing} checkFailed={!!actionError} />}
           <Button variant="outline" size="sm" onClick={onOpenActivity}>
             View audit activity
           </Button>
