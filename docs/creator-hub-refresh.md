@@ -32,3 +32,7 @@ This integration is off until the operator configures all four values in the Wor
 | `CREATOR_INSTAGRAM_ACCESS_TOKEN` | The Instagram user access token. Set as a **Worker secret**, not a plain variable, frontend setting, or repository value. |
 
 Add or reselect the profile in Creator Hub after authorization, verify the imported cards, and save. The provider checks the token's username first, then reads at most one small page of recent media; the Hub shows up to three public post links. Photo and carousel previews use the provided cover, and videos use their thumbnail rather than the video itself. CDN image links may expire; each existing feed refresh renews available URLs. The token is never stored in the Hub or put into a request URL. There is no new timer or automatic token renewal; rotate or revoke the secret with the approved Meta app workflow. If a check fails or the account does not match, the last saved cards are preserved.
+
+### YouTube alert recovery and usage
+
+YouTube uses signed push subscriptions. The Worker registers and renews leases for enabled upload settings. A five-minute reconciliation trigger checks at most four due sources per run, limiting active leases to one fallback feed read per 15 minutes. It can attempt at most four deliveries per run and uses the same upload IDs as push. Only public videos published in the last two hours are eligible for this automatic catch-up, and only for settings that already existed when the video was published. No paid API, new Durable Object, or historical backfill.
