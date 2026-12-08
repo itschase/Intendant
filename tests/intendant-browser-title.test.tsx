@@ -24,3 +24,25 @@ it('uses short workspace titles on direct links, navigation, and account home', 
   fireEvent.click(screen.getAllByRole('link', { name: 'Intendant home' })[0]);
   await waitFor(() => expect(document.title).toBe('Intendant'));
 });
+
+it('keeps Color Roles and Creator Hub addressable in the same dashboard', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: () => {}, removeEventListener: () => {} }));
+  const guild = FIXTURE_GUILDS[0];
+  window.history.replaceState({}, '', '/app/servers/' + guild.id + '/role-panels/color-roles');
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<App adapter={adapter} />);
+  const colorRoles = await screen.findByRole('tab', { name: 'Color roles' }, { timeout: 8000 });
+  expect(colorRoles.getAttribute('aria-selected')).toBe('true');
+  expect(document.title).toBe('Intendant | Color Roles');
+  fireEvent.click(screen.getByRole('button', { name: 'Creator Hub' }));
+  expect(await screen.findByRole('heading', { name: 'Creator Hub' }, { timeout: 8000 })).toBeTruthy();
+  expect(document.title).toBe('Intendant | Creator Hub');
+  fireEvent.click(screen.getByRole('button', { name: 'Role Panels' }));
+  const option = await screen.findByRole('tab', { name: 'Color roles' }, { timeout: 8000 });
+  fireEvent.keyDown(option, { key: 'Enter' });
+  await waitFor(() => expect(document.title).toBe('Intendant | Color Roles'));
+  expect(window.location.search).toContain('panelTab=color-roles');
+  expect(fetcher).not.toHaveBeenCalled();
+});

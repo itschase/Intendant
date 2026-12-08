@@ -230,9 +230,10 @@ export default function App({
     initialRoute.kind === 'server' ? initialRoute.guildId : null,
   );
   useEffect(() => {
-    const name = selectedGuildId ? SECTION_LABELS[activeTab] : undefined;
+    const colorRoles = activeTab === 'role-panels' && routeQuery.panelTab === 'color-roles';
+    const name = selectedGuildId ? colorRoles ? 'Color Roles' : SECTION_LABELS[activeTab] : undefined;
     document.title = name ? 'Intendant | ' + name : 'Intendant';
-  }, [activeTab, selectedGuildId]);
+  }, [activeTab, routeQuery.panelTab, selectedGuildId]);
   const [guildDetail, setGuildDetail] = useState<GuildDetail | null>(null);
   const [rolesData, setRolesData] = useState<GuildRolesResponse | null>(null);
   const [roleAuditTarget, setRoleAuditTarget] = useState<{ guildId:string; roleId:string } | null>(null);
