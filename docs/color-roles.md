@@ -4,6 +4,8 @@ Open **Community → Role Panels → Color roles** in the server you want to man
 
 **Save** keeps a draft without posting. Use the local preview to check the order and colors. **Preview exact WebP** requests the rendered Discord image on demand. After reviewing it, use **Download WebP** to save the same lossless image for that page without rendering it again. Changing the page or editing the palette hides the previous download. Publish to a verified channel where Intendant can send messages and attach files. The publish review shows the verified channel and lets you copy the checklist without sending anything. Use **Buttons** or **Dropdown**; eligible members can switch between colors in the same group without having unrelated roles removed.
 
+Use **Undo order reset** to restore your custom swatch order without undoing label edits. **Duplicate palette** copies the settings and swatches into an unsaved draft. Choose a channel and save it explicitly before publishing; the original palette and message stay unchanged.
+
 ## Release checks
 
 - Apply the additive `0034_color_roles.sql` migration to the correct D1 database before deploying a Worker that serves this feature. Verify all four `color_role_*` tables exist. Rolling back the Worker does not remove the tables.
