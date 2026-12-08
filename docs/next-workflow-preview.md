@@ -77,3 +77,18 @@ Run the fixture on port 4183. Use the synthetic server to check each flow withou
 | Your servers and Find | Star a server to put it first. Open another workspace and check that Find shows recently visited pages after pins; clear that history without removing pins. |
 
 No new jobs, Worker bindings, migrations, or polling.
+
+## Workspace workflows follow-up
+
+This batch stacks on `review/intendant-operator-tools`. Run the fixture on port 4184. Use Alder or Birch test data; no Discord sends or production changes are required.
+
+| Workspace | Try it |
+| --- | --- |
+| Embed Studio > Compose > Draft shelf | Save two drafts. Change the current message and try opening the other draft; confirm or cancel the replacement. Reload and reopen a saved draft. Pick the destination and sender again before sending. |
+| Creator Hub > Build bundle | Select posts from more than one profile and choose which opens first. Review in Content Bundles and load into a blank draft. Edit, save, and send remain separate actions. |
+| Network Console > Connection plan | Shortlist servers you manage. Review an unverified or uninstalled server and one with an existing link. Check an eligible pair in the regular connection form before choosing to connect or request approval. |
+| Setup > Setup plan | Add and prioritize goals. Follow an actionable step and check the exported handoff. Completing a personal checklist does not verify the bot or delivery. |
+| Blueprints > Export | Add a saved Brand Kit and Content Bundle to one pack. Stage it in another server; preview and apply one item at a time. An invalid or oversized pack does not leave half its items staged. |
+| Diagnostics > Prepare report | Filter the loaded checks, pick the findings, and preview the file. Names, IDs, audit evidence, raw errors, and message content are omitted. A report is not a Discord delivery test. |
+
+Draft Shelf, Setup Plan, and Connection Plan use browser storage scoped to the account and server. The Creator Hub handoff is limited to the current tab and expires after 30 minutes. No new dependency, migration, polling, scheduled job, or Worker binding is needed.
