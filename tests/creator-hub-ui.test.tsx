@@ -370,3 +370,38 @@ it('adds TikTok as the fifth profile from a pasted URL, prefills identity, and s
   expect(screen.getByText('Example creator on TikTok')).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
 });
+it('drags a managed profile in the preview without separating YouTube uploads or publishing', async () => {
+  const fixtureGuild = '931456789012345678';
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Social profile URL' }), { target: { value: 'tiktok.com/@secondcreator' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+  const preview = screen.getByTestId('discord-message-preview');
+  const first = within(preview).getByRole('button', { name: /Edit or drag YouTube/i });
+  const second = await within(preview).findByRole('button', { name: /Edit or drag TikTok/i });
+  expect(within(preview).getAllByRole('button', { name: /Edit or drag/i })).toHaveLength(2);
+  fireEvent.click(second);
+  expect(screen.getByRole('group', { name: 'Account 2 settings' })).toHaveFocus();
+
+  const target = first.closest<HTMLElement>('[data-studio-canvas-block]')!;
+  Object.defineProperty(second, 'setPointerCapture', { value: vi.fn() });
+  vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: 10, bottom: 50, height: 40 } as DOMRect);
+  const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  Object.defineProperty(document, 'elementFromPoint', { value: () => target, configurable: true });
+  try {
+    fireEvent.pointerDown(second, { button: 0, isPrimary: true, pointerId: 1, clientX: 15, clientY: 70 });
+    fireEvent.pointerMove(second, { isPrimary: true, pointerId: 1, clientX: 15, clientY: 12 });
+    expect(target).toHaveAttribute('data-drop-edge', 'before');
+    fireEvent.pointerUp(second, { isPrimary: true, pointerId: 1, clientX: 15, clientY: 12 });
+    const [moved, nowSecond] = within(preview).getAllByRole('button', { name: /Edit or drag/i });
+    expect(moved).toHaveAccessibleName(/TikTok/);
+    expect(nowSecond).toHaveAccessibleName(/YouTube/);
+    expect(preview.textContent?.indexOf('Recent YouTube uploads')).toBeGreaterThan(preview.textContent?.indexOf('on YouTube') ?? 0);
+    expect(within(screen.getByRole('group', { name: 'Account 1 settings' })).getByRole('heading', { name: 'TikTok' })).toBeVisible();
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    if (original) Object.defineProperty(document, 'elementFromPoint', original);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
+});

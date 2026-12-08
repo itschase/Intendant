@@ -14,6 +14,7 @@ import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { EmbedPublicationRecord } from '../../shared/types';
 import { EmbedPreview } from '@/components/EmbedPreview';
+import { useStudioPreviewEditor } from '@/components/StudioPreviewEditor';
 import { CreatorHubReview } from '@/components/CreatorHubReview';
 import { CreatorHubSourceEditor } from '@/components/CreatorHubSourceEditor';
 import { CreatorHubBatchEditor } from '@/components/CreatorHubBatchEditor';
@@ -144,6 +145,35 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       messageMode: 'components_v2', draft: createCreatorHubDraft(cleanHub), variables: {}, mediaAssets: [],
     });
   }, [cleanHub]);
+
+  const previewEditor = useStudioPreviewEditor(
+    preview?.rendered.componentsV2 ?? [],
+    (blocks) => {
+      if (!hub || busy) return;
+      const indices = blocks.flatMap(block => {
+        const index = profilePreviewIndex(block.id);
+        return index === undefined ? [] : [index];
+      });
+      if (indices.length !== hub.sections.length || new Set(indices).size !== indices.length ||
+        indices.some(index => index >= hub.sections.length)) return;
+      draftChange(current => current.sections === hub.sections
+        ? { ...current, sections: indices.map(index => current.sections[index]) }
+        : current);
+    },
+    id => {
+      const index = profilePreviewIndex(id);
+      if (index !== undefined && !busy) focusReviewEdit(index);
+    },
+    {
+      allowBlock: block => !busy && profilePreviewIndex(block.id) !== undefined,
+      labelBlock: block => {
+        const index = profilePreviewIndex(block.id);
+        const section = index === undefined ? undefined : hub?.sections[index];
+        return section ? section.platform + ' ' + section.handle + ' profile' : undefined;
+      },
+      siblingsOnly: true,
+    },
+  );
 
   function draftChange(update: (current: CreatorHub) => CreatorHub) {
     setStatus('');
@@ -364,7 +394,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     {hub && <div className="grid items-start gap-5 xl:grid-cols-2">
       <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
         {preview ? <><EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
-          onPreviewWidthChange={setPreviewWidth} /><DiscordPayloadPreview validation={preview} /></> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
+          onPreviewWidthChange={setPreviewWidth} studioEditor={previewEditor} /><DiscordPayloadPreview validation={preview} /></> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
         <CreatorHubReview hub={cleanHub} saved={cleanSaved} validationError={reviewError} onEdit={focusReviewEdit} />
         {cleanSaved && accountId && onOpenBundles && <CreatorHubBundlePicker
           hub={cleanSaved} guildId={guildId} accountId={accountId} isFixture={isFixture} dirty={dirty} onOpenBundles={onOpenBundles} />}
@@ -621,6 +651,11 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       </fieldset>
     </div>}
   </section>;
+}
+
+function profilePreviewIndex(id: string): number | undefined {
+  const match = /^hub-(\d+)$/.exec(id);
+  return match ? Number(match[1]) : undefined;
 }
 
 function getError(reason: unknown) {
