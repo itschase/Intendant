@@ -378,8 +378,8 @@ it('drags a managed profile in the preview without separating YouTube uploads or
   fireEvent.change(screen.getByRole('textbox', { name: 'Social profile URL' }), { target: { value: 'tiktok.com/@secondcreator' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
   const preview = screen.getByTestId('discord-message-preview');
-  const first = within(preview).getByRole('button', { name: /Edit or drag YouTube/i });
   const second = await within(preview).findByRole('button', { name: /Edit or drag TikTok/i });
+  const first = within(preview).getByRole('button', { name: /Edit or drag YouTube/i });
   expect(within(preview).getAllByRole('button', { name: /Edit or drag/i })).toHaveLength(2);
   fireEvent.click(second);
   expect(screen.getByRole('group', { name: 'Account 2 settings' })).toHaveFocus();
