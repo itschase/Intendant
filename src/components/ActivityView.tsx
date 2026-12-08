@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/empty';
 import { Input } from '@/components/ui/input';
 import { Separator } from '@/components/ui/separator';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Table,
@@ -115,6 +116,9 @@ export function ActivityView({
   const [localSearch, setLocalSearch] = useState('');
   const [localPage, setLocalPage] = useState(1);
   const guildId = detail.guild.id;
+  const [selectedAction, setSelectedAction] = useState<{ guildId: string; action: string } | null>(null);
+  if (selectedAction && selectedAction.guildId !== guildId) setSelectedAction(null);
+  const actionFilter = selectedAction?.guildId === guildId ? selectedAction.action : '';
   const [nativeFilters, setNativeFilters] = useState<NativeAuditFilters>(() => ({
     ...emptyNativeFilters(guildId),
     ...(controlledSource === 'discord' && initialRoleAuditTarget && /^[0-9]{17,20}$/.test(initialRoleAuditTarget)
@@ -159,22 +163,23 @@ export function ActivityView({
     else setLocalPage(next);
   };
 
-  const filtered = useMemo(() => {
+  const records = useMemo(() => detail.auditEvents.filter(record => record.guildId === guildId), [detail.auditEvents, guildId]);
+  const actions = useMemo(() => [...new Set(records.map(record => record.action))].filter(Boolean)
+    .sort((a, b) => formatActionLabel(a).localeCompare(formatActionLabel(b))), [records]);
+  const matchingSearch = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    return detail.auditEvents.filter((item) => {
-      if (outcomeFilter !== 'all' && item.outcome !== outcomeFilter) {
-        return false;
-      }
-      if (!query) return true;
-      const actionLabel = formatActionLabel(item.action).toLowerCase();
-      return (
-        actionLabel.includes(query) ||
-        item.actorLabel.toLowerCase().includes(query) ||
-        item.summary.toLowerCase().includes(query)
-      );
+    return records.filter(item => {
+      if (actionFilter && item.action !== actionFilter) return false;
+      return !query || [formatActionLabel(item.action), item.actorLabel, item.summary]
+        .some(value => value.toLowerCase().includes(query));
     });
-  }, [detail.auditEvents, outcomeFilter, searchQuery]);
-
+  }, [records, actionFilter, searchQuery]);
+  const resultCounts = useMemo(() => {
+    const counts = new Map<AuditOutcome, number>();
+    for (const entry of matchingSearch) counts.set(entry.outcome, (counts.get(entry.outcome) ?? 0) + 1);
+    return counts;
+  }, [matchingSearch]);
+  const filtered = outcomeFilter === 'all' ? matchingSearch : matchingSearch.filter(item => item.outcome === outcomeFilter);
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const safePage = Math.min(Math.max(currentPage, 1), totalPages);
   const pagedRecords = useMemo(() => {
@@ -197,17 +202,11 @@ export function ActivityView({
     });
   }, [scopedDiscordAudit?.entries, nativeSearchQuery, nativeActionFilter, nativeActorId, nativeTargetId]);
 
-  const filterButtons: Array<{ value: FilterOption; label: string }> = [
-    { value: 'all', label: 'All' },
-    { value: 'ok', label: 'Passed' },
-    { value: 'missing_permissions', label: 'Missing permissions' },
-    { value: 'disabled', label: 'Diagnostics off' },
-    { value: 'denied', label: 'Denied' },
-    { value: 'unknown', label: 'Unknown' },
+  const filterButtons: readonly FilterOption[] = [
+    'all', 'ok', 'missing_permissions', 'disabled', 'denied', 'not_installed', 'unavailable', 'unknown',
   ];
 
-  const hasActiveFilters = outcomeFilter !== 'all' || searchQuery.trim() !== '';
-
+  const hasActiveFilters = outcomeFilter !== 'all' || searchQuery.trim() !== '' || actionFilter !== '';
   return (
     <div className="space-y-6">
       <div className="space-y-1.5">
@@ -253,24 +252,46 @@ export function ActivityView({
         </div>
 
         <TabsContent value="intendant" className="space-y-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="intendant-audit-action" className="text-sm font-medium">Action</label>
+              <Select value={actionFilter ? 'action:' + actionFilter : 'all'} onValueChange={value => {
+                setSelectedAction(value === 'all' ? null : { guildId, action: value.slice(7) });
+                setPage(1);
+              }}>
+                <SelectTrigger id="intendant-audit-action" className="max-w-64"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All actions</SelectItem>
+                  {actionFilter && !actions.includes(actionFilter) && <SelectItem value={'action:' + actionFilter}>
+                    {formatActionLabel(actionFilter)} (not loaded)
+                  </SelectItem>}
+                  {actions.map(action => <SelectItem key={action} value={'action:' + action}>{formatActionLabel(action)}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <p role="status" className="text-sm tabular-nums text-muted-foreground">
+              {filtered.length} of {records.length} loaded records
+            </p>
+          </div>
           <div
             role="group"
             aria-label="Filter activity by result"
             className="flex flex-wrap items-center gap-1.5"
           >
             {filterButtons.map((btn) => {
-              const active = outcomeFilter === btn.value;
+              const active = outcomeFilter === btn;
+              const count = btn === 'all' ? matchingSearch.length : resultCounts.get(btn) ?? 0;
               return (
                 <Button
-                  key={btn.value}
+                  key={btn}
                   type="button"
                   variant={active ? 'default' : 'outline'}
                   size="sm"
-                  onClick={() => setOutcomeFilter(btn.value)}
+                  onClick={() => { setOutcomeFilter(btn); if (!onOutcomeFilterChange) setPage(1); }}
                   aria-pressed={active}
                   className="text-sm font-medium"
                 >
-                  {btn.label}
+                  {btn === 'all' ? 'All' : outcomeLabel(btn)} <span aria-hidden="true" className="tabular-nums opacity-70">{count}</span>
                 </Button>
               );
             })}
@@ -300,6 +321,7 @@ export function ActivityView({
                       onClick={() => {
                         setOutcomeFilter('all');
                         setSearchQuery('');
+                        setSelectedAction(null);
                       }}
                     >
                       Clear filters
