@@ -47,7 +47,7 @@ it('opens from Diagnostics, previews selected findings before download, and make
     actionError={null} onRefresh={onRefresh} onOpenSetup={() => {}} onOpenActivity={() => {}} />);
   fireEvent.click(screen.getByRole('button', { name: 'Prepare report' }));
   const modal = screen.getByRole('dialog', { name: 'Diagnostics report' });
-  expect(within(modal).getByLabelText('Report preview')).toHaveValue(expect.stringContaining('Findings included: 1'));
+  expect((within(modal).getByLabelText('Report preview') as HTMLTextAreaElement).value).toContain('Findings included: 1');
   const optional = within(modal).getByRole('checkbox', { name: /Diagnostics disabled/ });
   expect(optional).not.toBeChecked();
   fireEvent.click(optional);
