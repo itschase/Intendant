@@ -9,14 +9,15 @@ import type {
   GuildDetail,
   InstallPermissionMode,
   PermissionCheckStatus,
-  NavTab,
 } from '../../shared/types';
 import { isSafeDiscordAuthorizeUrl } from '@/lib/discord-urls';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
-import { createSetupProgress, readSetupProgress, setupGoalItems, setupProgressKey, writeSetupProgress, type SetupGoalKey } from '@/lib/setup-progress';
+import { createSetupProgress, readSetupProgress, setupGoalItems, setupProgressKey, writeSetupProgress } from '@/lib/setup-progress';
+import { setupGoals, type SetupPlanEvidence } from '@/lib/setup-plan';
+import { SetupPlan } from '@/components/SetupPlan';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -45,17 +46,6 @@ interface SetupViewProps {
   onInviteOpened?: (mode: InstallPermissionMode, guildId: string) => void;
   onRoleSetupOpened: () => void;
 }
-
-const setupGoals = [
-  { key: 'announcements', title: 'Welcome and goodbye', tab: 'announcements', action: 'Open Announcements', ownerOnly: true,
-    next: 'Draft a message and choose its channel. Check delivery before relying on member events.' },
-  { key: 'creator', title: 'Creator Hub', tab: 'creator-hub', action: 'Open Creator Hub', ownerOnly: false,
-    next: 'Add creator profiles and preview the hub. Posting it needs a Discord channel Intendant can write to.' },
-  { key: 'network', title: 'Server Network', tab: 'networks', action: 'Open Server Network', ownerOnly: true,
-    next: 'Choose another installed server you manage. If you do not own it, its owner must approve the connection.' },
-  { key: 'roles', title: 'Role Panels', tab: 'role-panels', action: 'Open Role Panels', ownerOnly: true,
-    next: 'Choose the roles members can claim. Intendant needs Manage Roles, and those roles must be below its highest role.' },
-] as const satisfies readonly { key: SetupGoalKey; title: string; tab: NavTab; action: string; ownerOnly: boolean; next: string }[];
 
 function permissionTone(status: PermissionCheckStatus): {
   tone: StatusTone;
@@ -219,7 +209,7 @@ export function SetupView({
       <section aria-labelledby="setup-next-heading" className="rounded-lg border border-border bg-card p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
-            <h2 id="setup-next-heading" className="text-balance text-[17px] font-semibold">Next setup step</h2>
+            <h2 id="setup-next-heading" tabIndex={-1} className="rounded-sm text-balance text-[17px] font-semibold focus-visible:ring-2 focus-visible:ring-ring">Next setup step</h2>
             <div className="space-y-1" aria-live="polite">
               <p className="text-sm font-medium">{recovery.title}</p>
               <p className="text-pretty text-sm text-muted-foreground">{recovery.detail}</p>
@@ -252,6 +242,13 @@ export function SetupView({
         authorityUnavailable={authorityUnavailable}
         isOwner={detail.userAuthority.reason === 'owner'}
         isInstalled={isInstalled}
+        planEvidence={{
+          isOwner: hasAuthority && detail.userAuthority.reason === 'owner',
+          installation: isInstalled ? 'installed' : isNotInstalled ? 'not_installed' : 'unverified',
+          administrator: isInstalled ? detail.botAccess.hasAdministratorGrant : null,
+          rolesAboveBot,
+        }}
+        onReviewPrerequisite={jumpTo}
       />
 
       <section
@@ -684,7 +681,7 @@ export function SetupView({
 }
 
 function SetupGoalChecklist({
-  guildId, storageKey, hasAuthority, authorityUnavailable, isOwner, isInstalled,
+  guildId, storageKey, hasAuthority, authorityUnavailable, isOwner, isInstalled, planEvidence, onReviewPrerequisite,
 }: {
   guildId: string;
   storageKey: string | null;
@@ -692,6 +689,8 @@ function SetupGoalChecklist({
   authorityUnavailable: boolean;
   isOwner: boolean;
   isInstalled: boolean;
+  planEvidence: SetupPlanEvidence;
+  onReviewPrerequisite: (target: string) => void;
 }) {
   const prefix = useId();
   const defaultGoal = useRef<HTMLButtonElement>(null);
@@ -721,7 +720,7 @@ function SetupGoalChecklist({
       <h2 id="setup-goals-heading" tabIndex={-1} className="rounded-sm text-[17px] font-semibold text-balance focus-visible:ring-2 focus-visible:ring-ring">What are you setting up?</h2>
       <div role="group" aria-label="Setup goals" className="flex flex-wrap gap-2">
         {setupGoals.map(item => (
-          <Button key={item.key} type="button" size="sm" variant={item.key === goal.key ? 'secondary' : 'outline'}
+          <Button key={item.key} id={prefix + '-setup-goal-' + item.key} type="button" size="sm" variant={item.key === goal.key ? 'secondary' : 'outline'}
             ref={item.key === 'announcements' ? defaultGoal : undefined}
             aria-pressed={item.key === goal.key} onClick={() => update({ ...progress, selected: item.key })}>
             {item.title}
@@ -783,6 +782,18 @@ function SetupGoalChecklist({
           </AlertDialog>
         )}
       </div>
+      {hasAuthority && <SetupPlan
+        storageKey={storageKey ? storageKey + ':plan' : null}
+        guildId={guildId}
+        evidence={planEvidence}
+        selected={goal.key}
+        checked={progress.checked}
+        onReviewGoal={key => {
+          update({ ...progress, selected: key });
+          onReviewPrerequisite(prefix + '-setup-goal-' + key);
+        }}
+        onReviewPrerequisite={onReviewPrerequisite}
+      />}
     </section>
   );
 }
