@@ -41,11 +41,11 @@ export function readRunbooks(key: string | null): Runbook[] | null {
           checked.some(existing => existing.id === row.id) || !validLine(row.title, 64) ||
           !Number.isSafeInteger(row.revision) || row.revision < 1 ||
           !Array.isArray(row.steps) || row.steps.length < 1 || row.steps.length > maxRunbookSteps ||
-          row.steps.some(step => !validLine(step, 100)) ||
+          row.steps.some((step: unknown) => !validLine(step, 100)) ||
           new Set(row.steps.map((step: string) => step.toLowerCase())).size !== row.steps.length ||
           !Array.isArray(row.done) || row.done.length > row.steps.length ||
           new Set(row.done).size !== row.done.length ||
-          row.done.some(step => typeof step !== 'string' || !row.steps.includes(step))) return null;
+          row.done.some((step: unknown) => typeof step !== 'string' || !row.steps.includes(step))) return null;
       const { id, title, steps, done, revision } = row;
       checked.push({ id, title, steps, done, revision });
     }

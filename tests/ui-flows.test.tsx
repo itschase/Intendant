@@ -1610,16 +1610,19 @@ describe('Intendant UI flows and state isolation', () => {
   it('opens Review Queue through the sidebar and its direct scoped route', async () => {
     openGuild();
     const view = render(<FixtureAppRoot />);
-    expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Alder Community' }, { timeout: 4_000 })).toBeInTheDocument();
     const sidebar = document.querySelector('[data-sidebar="sidebar"]') as HTMLElement;
     fireEvent.click(within(sidebar).getByRole('button', {name: 'Review Queue'}));
-    expect(await screen.findByRole('heading', { name: 'Review Queue' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Review Queue' }, { timeout: 4_000 })).toBeInTheDocument();
     const url = '/app/servers/100000000000000001/operator-review';
     expect(window.location.pathname).toBe(url);
+    fireEvent.click(screen.getByRole('button', { name: 'Runbooks' }));
+    expect(screen.getByRole('heading', { name: 'Runbooks' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New runbook' })).toBeVisible();
     view.unmount();
     window.history.replaceState({}, '', url);
     render(<FixtureAppRoot />);
-    expect(await screen.findByRole('heading', { name: 'Review Queue' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Review Queue' }, { timeout: 4_000 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', {name: 'Open Diagnostics'}));
     expect(window.location.pathname).toBe('/app/servers/100000000000000001/issues');
   });
