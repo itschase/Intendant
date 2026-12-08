@@ -111,14 +111,32 @@ export function readCommunityHostConfig(env: HostsEnv) {
       (reactionGuilds.size ? guildReactionsIntent : 0) };
 }
 
-export async function openSingleHostState(storage: string, intents = baseIntents) {
+export async function openSingleHostState(storage: string, intents = baseIntents, recoverStale = false) {
   await mkdir(storage, { recursive: true, mode: 0o700 });
   const lockPath = join(storage, 'gateway.lock');
   const path = join(storage, 'checkpoint.json');
-  const lock = await open(lockPath, 'wx', 0o600).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'EEXIST') throw new Error('Another Gateway process owns this directory, or left a stale lock.');
-    throw error;
-  });
+  const busy = () => new Error('Another Gateway process owns this directory, or left a stale lock.');
+  let lock;
+  try { lock = await open(lockPath, 'wx', 0o600); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    if (!recoverStale) throw busy();
+    const guardPath = join(storage, 'gateway-recovery.lock');
+    const guard = await open(guardPath, 'wx', 0o600).catch(() => { throw busy(); });
+    try {
+      const raw = (await readFile(lockPath, 'utf8').catch(() => '')).trim();
+      if (!/^\d{1,10}$/.test(raw) || Number(raw) < 1 || Number(raw) > 0x7fffffff) throw busy();
+      let ownerMissing = false;
+      try { process.kill(Number(raw), 0); }
+      catch (probe) { ownerMissing = (probe as NodeJS.ErrnoException).code === 'ESRCH'; }
+      if (!ownerMissing) throw busy();
+      await unlink(lockPath);
+      lock = await open(lockPath, 'wx', 0o600);
+    } finally {
+      await guard.close();
+      await unlink(guardPath);
+    }
+  }
   try { await lock.writeFile(String(process.pid)); } catch (error) {
     await lock.close();
     await unlink(lockPath);
@@ -245,7 +263,7 @@ async function main() {
   const reportTray = (kind: string, detail: string) => {
     if (managed) console.log('INTENDANT_TRAY\t' + kind + '\t' + detail);
   };
-  const state = await openSingleHostState(config.storage, config.intents);
+  const state = await openSingleHostState(config.storage, config.intents, managed);
   if (managed) {
     // The parent closes its pipe to request a graceful stop on Windows.
     process.stdin.once('end', stop);

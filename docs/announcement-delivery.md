@@ -1,6 +1,6 @@
 # Announcement delivery
 
-**Production status:** Automatic Welcome, Goodbye, Boost, and Ban posts are off. Saving enabled settings and rendering a preview still work; neither sends anything. A Discord channel webhook is an outbound sender, not a receiver for member events. Turning on a Discord intent alone does not start the receiver. The EF Limited Windows tray app is not Intendant's receiver.
+**Production activation:** Automatic Welcome, Goodbye, Boost, and Ban posts are off unless the operator enables delivery after verifying the receiver. Keep COMMUNITY_ANNOUNCEMENTS_ENABLED as a dashboard-managed Worker variable; future code releases must not overwrite it. Saving enabled settings and rendering a preview still work; neither sends anything. A Discord channel webhook is an outbound sender, not a receiver for member events. Turning on a Discord intent alone does not start the receiver. The EF Limited Windows tray app is not Intendant's receiver.
 
 ## What must be working
 

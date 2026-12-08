@@ -11,8 +11,7 @@
     "run_worker_first": ["/api/*", "/interactions"]
   },
   "vars": {
-    "COMMUNITY_GATEWAY_GUILD_ID": "1463387834940657803",
-    "COMMUNITY_ANNOUNCEMENTS_ENABLED": "false"
+    "COMMUNITY_GATEWAY_GUILD_ID": "1463387834940657803"
   },
   "triggers": { "crons": ["25 6 * * *"] },
   "durable_objects": {

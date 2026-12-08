@@ -23,7 +23,7 @@ First-run setup
 4. Select Verify Discord token and enter the existing Intendant bot
    token. It is checked directly with Discord and never sent to the site.
    Make sure Server Members Intent is enabled in Discord.
-5. Start the receiver. Both credentials are encrypted for this Windows
+5. The receiver starts automatically after setup and on later launches. Both credentials are encrypted for this Windows
    user only. There is no need to paste them each time.
 
 Daily use
