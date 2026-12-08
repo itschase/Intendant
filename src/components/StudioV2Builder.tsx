@@ -1,5 +1,5 @@
 import { DiscordPayloadPreview } from '@/components/DiscordPayloadPreview';
-import { useId, useRef, type Ref } from 'react';
+import { useId, useRef, type RefObject } from 'react';
 import { placeStudioBlock, type StudioDrop } from '@/lib/studio-v2-placement';
 import { focusStudioBlock } from '@/components/StudioPreviewEditor';
 import { IconArrowDown, IconArrowUp, IconCopy, IconTrash } from '@tabler/icons-react';
@@ -175,17 +175,14 @@ function BlockList({ blocks, media, onChange, depth, placement, parentId, parent
   </div>;
 }
 
-export function StudioV2Builder({ blocks, media, validation, onChange, inspectorRef }: { blocks: Block[]; media: GuildMediaAsset[]; validation: EmbedValidationResult; onChange: (blocks: Block[]) => void; inspectorRef?: Ref<HTMLElement> }) {
-  const editor = useRef<HTMLElement | null>(null);
+export function StudioV2Builder({ blocks, media, validation, onChange, inspectorRef }: { blocks: Block[]; media: GuildMediaAsset[]; validation: EmbedValidationResult; onChange: (blocks: Block[]) => void; inspectorRef?: RefObject<HTMLElement | null> }) {
+  const localEditor = useRef<HTMLElement>(null);
+  const editor = inspectorRef ?? localEditor;
   function focusBlock(path: string) {
     focusStudioBlock(Array.from(editor.current?.querySelectorAll<HTMLDetailsElement>('[data-studio-block]') ?? [])
       .find(block => block.dataset.studioBlock === path));
   }
-  return <section ref={node => {
-    editor.current = node;
-    if (typeof inspectorRef === 'function') inspectorRef(node);
-    else if (inspectorRef) inspectorRef.current = node;
-  }} aria-label="Components V2 builder" className="min-w-0 space-y-3">
+  return <section ref={editor} aria-label="Components V2 builder" className="min-w-0 space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-sm font-medium">Blocks</h3>
       <Button type="button" size="sm" variant="outline" disabled={blocks.length >= DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX} onClick={() => onChange([...blocks, makeStudioBlock('text_display')])}>Add text</Button>
