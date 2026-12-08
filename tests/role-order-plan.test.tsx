@@ -11,7 +11,7 @@ const guildId = '100000000000000001';
 const read = async () => structuredClone(await new FixturePreviewAdapter('alder_owner', 'normal').getGuildRoles(guildId));
 afterEach(cleanup);
 
-it('sorts tied positions by ascending numeric snowflake, keeps anchors fixed, and only sorts within movable groups', async () => {
+it('sorts by numeric snowflake without locking ordinary roles with shared positions', async () => {
   const inventory = await read();
   const memberRole = inventory.roles.find(role => role.name === 'Event Crew')!;
   const make = (suffix: string, name: string, position: number, managed = false): GuildRoleItem => ({
@@ -24,9 +24,9 @@ it('sorts tied positions by ascending numeric snowflake, keeps anchors fixed, an
   const role = rows.find(row => row.role.name === 'Zulu')!.role;
   expect(movePlannedRole(rows, role.id, -1)).toBe(rows);
   expect(alphabetizeRoleSegments(rows).map(row => row.role.name).slice(-6))
-    .toEqual(byName.slice(-6));
-  expect(rows.find(row => row.role.id === role.id)?.anchor).toBe('Shared Discord position');
-  expect(movePlannedRole(rows, role.id, 1)).toBe(rows);
+    .toEqual(['Event Crew', 'Moderator', 'Fixed between groups', 'Aardvark', 'Zulu', '@everyone']);
+  expect(rows.find(row => row.role.id === role.id)?.anchor).toBeNull();
+  expect(movePlannedRole(rows, role.id, 1).map(row => row.role.name).slice(-3)).toEqual(['Aardvark', 'Zulu', '@everyone']);
 });
 
 it('requires current owner evidence and verified bot hierarchy; protected roles cannot move even if marked manageable', async () => {
@@ -120,4 +120,29 @@ it('uses an internal drag handle and moves only within the same unlocked group',
   fireEvent.dragOver(moderatorRow, { dataTransfer });
   fireEvent.drop(moderatorRow, { dataTransfer });
   expect(screen.getByRole('list', { name: 'Role rank changes' })).toHaveTextContent('Event Crew');
+});
+
+it('checks tied colors and moves both with one drag, keeping their order', async () => {
+  const inventory = await read();
+  const source = inventory.roles.find(role => role.name === 'Event Crew')!;
+  const colors = ['Cyber Mint', 'Laser Coral'].map((name, index) => ({
+    ...source, id: '10000000000000020' + index, position: 1, name, colorHex: '#99FF99', rawPermissions: '0',
+  }));
+  inventory.roles.push(...colors);
+  const original = createRoleOrderPlan(inventory)!;
+  const review = vi.fn<(plan: RoleReorderPlan, disabled: boolean) => React.ReactNode>(() => null);
+  render(<RoleOrderPlan inventory={inventory} renderApply={review} />);
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Cyber Mint' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Laser Coral' }));
+  expect(screen.getByText('2 selected')).toBeInTheDocument();
+  const rows = within(screen.getByRole('list', { name: 'Proposed role hierarchy' })).getAllByRole('listitem');
+  const mint = rows.find(row => within(row).queryByText('Cyber Mint'))!;
+  const moderator = rows.find(row => within(row).queryByText('Moderator'))!;
+  const dataTransfer = { setData: vi.fn(), effectAllowed: 'none', dropEffect: 'none' };
+  fireEvent.dragStart(mint.querySelector('[draggable="true"]')!, { dataTransfer });
+  fireEvent.drop(moderator, { dataTransfer });
+  const [plan, disabled] = review.mock.calls.at(-1)!;
+  expect(disabled).toBe(false);
+  expect(plan.orderedIds.slice(original.findIndex(row => row.role.name === 'Moderator')).slice(0, 2)).toEqual(colors.map(role => role.id));
+  expect(plan.expected).toEqual(original.map(({ role }) => ({ id: role.id, position: role.position })));
 });

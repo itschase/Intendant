@@ -27,6 +27,7 @@ import type { AutoRoleOption } from './AutoRolesCard';
 import { ColorRolePresetDialog } from './ColorRolePresetDialog';
 import { ColorRolesPreview } from './ColorRolesPreview';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
+import { buildDashboardPath } from '@/lib/routing';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -974,7 +975,10 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-y py-3">
-                    <p className="text-xs text-muted-foreground">Need more colors?</p>
+                    <Button asChild size="sm" variant="ghost">
+                      <a href={buildDashboardPath({ guildId, tab: 'server-operations', query: { ops: 'order' } })}
+                        target="_blank" rel="noopener">Reorder Discord roles</a>
+                    </Button>
                     <ColorRolePresetDialog
                       existingRoles={inventoryRoles}
                       placementAnchors={inventory?.placementAnchors}

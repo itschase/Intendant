@@ -38,17 +38,14 @@ export function createRoleOrderPlan(inventory: GuildRolesResponse, actor: ActorH
   if (!owner && (!actor.lockedRoleIds || !actor.lockedRoleIds.includes(everyone.id) || !actor.lockedRoleIds.includes(ceiling.id))) return null;
   if (actor.lockedRoleIds?.some(id => !roles.some(role => role.id === id))) return null;
   const locked = new Set(actor.lockedRoleIds);
-  const positionCounts = new Map<number, number>();
-  for (const role of roles) positionCounts.set(role.position, (positionCounts.get(role.position) ?? 0) + 1);
   return [...roles].sort((a, b) => a.id === b.id ? 0 : a.id === everyone.id ? 1 : b.id === everyone.id ? -1 : compareHighestFirst(a, b))
     .map(role => ({
       role,
       anchor: role.id === everyone.id ? 'Default role'
         : role.id === ceiling.id ? 'Intendant’s highest role'
-        : role.managed ? 'Managed by Discord'
+        : role.managed || role.managedReason ? 'Managed by Discord'
         : compareHighestFirst(role, ceiling) <= 0 ? 'Above Intendant'
         : role.botHoldsRole ? 'Held by Intendant'
-        : (positionCounts.get(role.position) ?? 0) > 1 ? 'Shared Discord position'
         : locked.has(role.id) ? 'Restricted by current role access'
         : role.manageability !== 'manageable' || role.hierarchyRelation !== 'below_bot' ? 'Not verified as movable'
         : null,
@@ -77,6 +74,31 @@ export function movePlannedRoleToIndex(rows: PlannedRole[], id: string, next: nu
 export function movePlannedRole(rows: PlannedRole[], id: string, direction: -1 | 1): PlannedRole[] {
   return movePlannedRoleToIndex(rows, id, rows.findIndex(row => row.role.id === id) + direction);
 }
+// A selected block keeps its current top-to-bottom order.
+export function movePlannedRoleBlock(rows: PlannedRole[], ids: ReadonlySet<string>, targetId: string, after: boolean): PlannedRole[] {
+  const target = rows.find(row => row.role.id === targetId);
+  const selected = rows.filter(row => ids.has(row.role.id));
+  if (!target || ids.has(targetId) || !selected.length || selected.length !== ids.size || selected.some(row => row.anchor)) return rows;
+
+  const ranks = new Map(rows.map((row, index) => [row.role.id, index]));
+  const originalTarget = ranks.get(targetId)!;
+  const gap = originalTarget + (after ? 1 : 0);
+  const ceiling = rows.findIndex(row => row.role.isBotHighestRole);
+  if (gap <= ceiling || (target.role.isEveryone && after)) return rows;
+
+  for (const row of selected) {
+    const old = ranks.get(row.role.id)!;
+    const crossed = rows.slice(Math.min(old, gap), Math.max(old, gap)).filter(candidate => candidate.anchor);
+    const neutralColor = Boolean(row.role.colorHex) && /^0+$/.test(row.role.rawPermissions);
+    if (crossed.some(fixed => !neutralColor || fixed.role.isEveryone || fixed.role.isBotHighestRole ||
+      fixed.role.hierarchyRelation !== 'below_bot' || fixed.anchor === 'Restricted by current role access')) return rows;
+  }
+
+  const rest = rows.filter(row => !ids.has(row.role.id));
+  rest.splice(rest.indexOf(target) + (after ? 1 : 0), 0, ...selected);
+  return rest.every((row, index) => row === rows[index]) ? rows : rest;
+}
+
 export function alphabetizeRoleSegments(rows: PlannedRole[]): PlannedRole[] {
   const result: PlannedRole[] = [];
   let segment: PlannedRole[] = [];

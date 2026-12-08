@@ -4,9 +4,11 @@ import type { GuildRolesResponse } from '../../shared/types';
 import { Badge } from '@/components/ui/badge';
 import { RoleOrderPresets } from '@/components/RoleOrderPresets';
 import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
-  alphabetizeRoleSegments, changedRoleRanks, createRoleOrderPlan, formatRoleOrderPlan, makeRoleReorderPlan, movePlannedRoleToIndex, roleSegmentBounds, type PlannedRole, type RoleReorderPlan,
+  alphabetizeRoleSegments, changedRoleRanks, createRoleOrderPlan, formatRoleOrderPlan, makeRoleReorderPlan, movePlannedRoleBlock, movePlannedRoleToIndex, roleSegmentBounds, type PlannedRole, type RoleReorderPlan,
 } from '@/lib/role-order-plan';
 
 type Props = {
@@ -41,12 +43,18 @@ export function RoleOrderPlan({ inventory, stale = false, lockedRoleIds, busy = 
 
 function DraftOrder({ original, busy, renderApply, presetKey }: { original: PlannedRole[]; busy: boolean; renderApply?: Props['renderApply']; presetKey?: string | null }) {
   const dragRole = useRef<string | null>(null);
-  const [dragOver, setDragOver] = useState<string | null>(null);
+  const searchId = useId();
+  const [search, setSearch] = useState('');
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [destinationOpen, setDestinationOpen] = useState(false);
+  const [dragOver, setDragOver] = useState<{ id: string; after: boolean } | null>(null);
   const [rankPicker, setRankPicker] = useState<string | null>(null);
   const [draft, setDraft] = useState<PlannedRole[] | null>(null);
   const [previous, setPrevious] = useState<PlannedRole[] | null>(null);
   const [message, setMessage] = useState('');
   const rows = draft ?? original;
+  const visible = rows.filter(row => row.role.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const visibleColors = visible.filter(row => !row.anchor && row.role.colorHex && /^0+$/.test(row.role.rawPermissions));
   const changes = changedRoleRanks(original, rows);
   const hasMoves = rows.some((row, i) => !row.anchor && rows[i + 1] && !rows[i + 1].anchor);
   function change(next: PlannedRole[], feedback: string) {
@@ -64,14 +72,37 @@ function DraftOrder({ original, busy, renderApply, presetKey }: { original: Plan
     change(movePlannedRoleToIndex(rows, role.id, index), role.name + ' moved to rank ' + (index + 1) + '.');
   }
 
-  function allowDrop(event: DragEvent, index: number) {
-    if (busy || !dragRole.current) return;
-    const origin = rows.findIndex(row => row.role.id === dragRole.current);
-    const bounds = roleSegmentBounds(rows, origin);
-    if (!bounds || origin === index || index < bounds[0] || index > bounds[1]) return;
+  function dragIds(id: string) {
+    return selected.has(id) ? selected : new Set([id]);
+  }
+
+  function dropAfter(event: DragEvent) {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return event.clientY > bounds.top + bounds.height / 2;
+  }
+
+  function getDragPlan(event: DragEvent, targetId: string) {
+    if (busy || !dragRole.current) return rows;
+    const ids = dragIds(dragRole.current);
+    if (ids.size === 1 && !selected.has(dragRole.current)) {
+      const originalIndex = rows.findIndex(row => row.role.id === dragRole.current);
+      const targetIndex = rows.findIndex(row => row.role.id === targetId);
+      const single = movePlannedRoleToIndex(rows, dragRole.current, targetIndex);
+      if (single !== rows || originalIndex === targetIndex) return single;
+    }
+    return movePlannedRoleBlock(rows, ids, targetId, dropAfter(event));
+  }
+
+  function moveBlock(ids: ReadonlySet<string>, targetId: string, after: boolean) {
+    change(movePlannedRoleBlock(rows, ids, targetId, after), ids.size + ' selected roles moved in the plan.');
+  }
+
+  function allowDrop(event: DragEvent, targetId: string) {
+    if (getDragPlan(event, targetId) === rows) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = 'move';
-    setDragOver(rows[index].role.id);
+    const after = dropAfter(event);
+    setDragOver(current => current?.id === targetId && current.after === after ? current : { id: targetId, after });
   }
 
   return <div className="space-y-3">
@@ -87,27 +118,59 @@ function DraftOrder({ original, busy, renderApply, presetKey }: { original: Plan
         setDraft(null); setPrevious(null); setMessage('Restored the current Discord order.');
       }}>Reset plan</Button>
     </div>
-    <p className="text-xs text-muted-foreground">Highest role first. Drag a role or choose a rank. Fixed roles stay in place and cannot be crossed.</p>
+    <div className="flex flex-wrap items-end gap-2 rounded-md border bg-muted/25 p-2">
+      <div className="min-w-40 flex-1">
+        <label htmlFor={searchId} className="sr-only">Find roles by name</label>
+        <Input id={searchId} value={search} onChange={event => setSearch(event.target.value)} placeholder="Find roles…" />
+      </div>
+      <Button size="sm" type="button" variant="ghost" disabled={busy || !visibleColors.length} onClick={() => {
+        setSelected(current => new Set([...current, ...visibleColors.map(row => row.role.id)]));
+      }}>Select visible colors</Button>
+      {!!selected.size && <>
+        <span className="text-sm font-medium tabular-nums" role="status">{selected.size} selected</span>
+        <Select value="" disabled={busy} onOpenChange={setDestinationOpen} onValueChange={value => {
+          const [side, targetId] = value.split(':');
+          moveBlock(selected, targetId, side === 'after');
+        }}>
+          <SelectTrigger aria-label="Move selected roles to" size="sm"><SelectValue placeholder="Move selected to…" /></SelectTrigger>
+          <SelectContent>{destinationOpen && rows.flatMap(row => ([false, true] as const).flatMap(after =>
+            movePlannedRoleBlock(rows, selected, row.role.id, after) === rows ? [] : [
+              <SelectItem key={String(after) + row.role.id} value={(after ? 'after:' : 'before:') + row.role.id}>
+                {after ? 'Below ' : 'Above '}{row.role.name}
+              </SelectItem>,
+            ]))}</SelectContent>
+        </Select>
+        <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={() => setSelected(new Set())}>Clear selection</Button>
+      </>}
+    </div>
+    <p className="text-xs text-muted-foreground">Check roles, then drag a checked role or choose where to move the group. Changes stay in the plan until you apply them.</p>
     <p role="status" className="sr-only">{message}</p>
-    <ol aria-label="Proposed role hierarchy" className="max-h-96 divide-y overflow-y-auto rounded-md border">
-      {rows.map(({ role, anchor }, index) => {
+    <ol aria-label="Proposed role hierarchy" className="max-h-[60vh] divide-y overflow-y-auto rounded-md border">
+      {visible.map(({ role, anchor }) => {
+        const index = rows.findIndex(row => row.role.id === role.id);
         const bounds = roleSegmentBounds(rows, index);
-        const draggable = !busy && !!bounds && bounds[0] !== bounds[1];
+        const draggable = !busy && !anchor;
         return <li key={role.id}
-        className={'flex flex-wrap items-center justify-between gap-2 p-2.5' + (dragOver === role.id ? ' bg-accent' : '')}
-        onDragOver={event => allowDrop(event, index)}
+        className={'flex flex-wrap items-center justify-between gap-2 p-2.5' + (dragOver?.id === role.id ? (dragOver.after ? ' bg-accent border-b-2 border-b-primary' : ' bg-accent border-t-2 border-t-primary') : selected.has(role.id) ? ' bg-muted/70' : '')}
+        onDragOver={event => allowDrop(event, role.id)}
         onDragLeave={event => {
           if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragOver(null);
         }}
         onDrop={event => {
           if (busy || !dragRole.current) return;
           event.preventDefault();
-          const moved = rows.find(entry => entry.role.id === dragRole.current);
-          if (moved) move(moved.role, index);
+          const next = getDragPlan(event, role.id);
+          if (next !== rows) change(next, dragIds(dragRole.current).size + ' roles moved in the plan.');
           dragRole.current = null;
           setDragOver(null);
         }}>
-        <div className="flex min-w-0 items-start gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {anchor ? <span aria-hidden="true" className="size-4 shrink-0" /> : <Checkbox aria-label={'Select ' + role.name}
+            disabled={busy} checked={selected.has(role.id)} onCheckedChange={checked => setSelected(current => {
+              const next = new Set(current);
+              if (checked === true) next.add(role.id); else next.delete(role.id);
+              return next;
+            })} />}
           <span aria-hidden="true" draggable={draggable} className={"flex w-12 shrink-0 items-center gap-0.5 text-sm tabular-nums text-muted-foreground" + (draggable ? " cursor-grab active:cursor-grabbing" : "")}
             onDragStart={event => {
               if (!draggable) { event.preventDefault(); return; }
@@ -118,6 +181,7 @@ function DraftOrder({ original, busy, renderApply, presetKey }: { original: Plan
               dragRole.current = null;
               setDragOver(null);
             }}>{draggable && <IconGripVertical className="size-4 shrink-0" />}{index + 1}.</span>
+          {role.colorHex && <span aria-hidden="true" className="size-3.5 shrink-0 rounded-sm border border-border" style={{ backgroundColor: role.colorHex }} />}
           <div className="min-w-0">
             <p className="break-words text-sm font-medium"><span className="sr-only">Rank {index + 1}: </span><span>{role.name}</span></p>
             {anchor && <Badge variant="secondary" className="mt-0.5 whitespace-normal">{anchor}</Badge>}
@@ -145,6 +209,7 @@ function DraftOrder({ original, busy, renderApply, presetKey }: { original: Plan
         </li>;
       })}
     </ol>
+    {!visible.length && <p className="text-sm text-muted-foreground">No roles match that name.</p>}
     {!!changes.length && <div className="space-y-2 rounded-md border p-3">
       <p className="text-sm font-medium">Rank changes ({changes.length})</p>
       <ul aria-label="Role rank changes" className="max-h-40 space-y-1 overflow-y-auto text-sm">
