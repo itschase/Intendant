@@ -369,6 +369,8 @@ internal sealed class GatewayWindow : Form {
       }
     }
     static async Task<string> VerifyBotToken(string token) {
+      // The desktop compiler targets .NET Framework. Its legacy defaults can omit TLS 1.2.
+      System.Net.ServicePointManager.SecurityProtocol = System.Net.SecurityProtocolType.Tls12;
       using(var handler=new HttpClientHandler{AllowAutoRedirect=false,UseCookies=false})
       using(var client=new HttpClient(handler){Timeout=TimeSpan.FromSeconds(9),MaxResponseContentBufferSize=65536})
       using(var request=new HttpRequestMessage(HttpMethod.Get,"https://discord.com/api/v10/users/@me")) {
