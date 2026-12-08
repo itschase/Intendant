@@ -1,6 +1,9 @@
 import { hasNeutralAutoRolePermissions } from '../../shared/auto-role-permissions';
 import {
   COLOR_ROLE_GROUP_LIMIT,
+  buildColorRolePageMessage,
+  colorPageAttachmentName,
+  paginateColorRoleOptions,
   colorRoleSnowflake,
   findHigherColoredRoleOverride,
   parseColorComponentCustomId,
@@ -237,7 +240,7 @@ type ComponentPayload = {
   guild_id?: unknown;
   channel?: { id?: unknown };
   channel_id?: unknown;
-  message?: { id?: unknown; channel_id?: unknown; author?: { id?: unknown }; webhook_id?: unknown };
+  message?: { id?: unknown; channel_id?: unknown; author?: { id?: unknown }; webhook_id?: unknown; flags?: unknown };
   member?: { user?: { id?: unknown; bot?: unknown } };
   data?: { custom_id?: unknown; component_type?: unknown; values?: unknown };
 };
@@ -259,7 +262,9 @@ export function parseColorRoleClick(payload: ComponentPayload, applicationId: st
     !colorRoleSnowflake(message?.id) ||
     message?.channel_id !== channelId ||
     message.author?.id !== appId ||
-    message.webhook_id != null ||
+    (parsed.recipientId
+      ? parsed.recipientId !== memberId || typeof message.flags !== 'number' || !(message.flags & 64) || (message.webhook_id != null && message.webhook_id !== appId)
+      : message.webhook_id != null || (typeof message.flags === 'number' && Boolean(message.flags & 64))) ||
     typeof token !== 'string' ||
     !/^[A-Za-z0-9_.-]{1,1024}$/.test(token) ||
     data?.component_type !== (parsed.choice === 's' ? 3 : 2)
@@ -278,6 +283,7 @@ export function parseColorRoleClick(payload: ComponentPayload, applicationId: st
     revision: parsed.revision,
     pageIndex: parsed.pageIndex,
     choice: parsed.choice,
+    recipientId: parsed.recipientId,
     values: data?.values,
   };
 }
@@ -466,14 +472,18 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
   const row = await readColorGroup(env.DB, guildId, groupId);
   const pages = await readColorGroupPages(env.DB, guildId, groupId);
   const group = row ? groupFromRows(row, pages) : null;
+  const privateChoice = Boolean(click.recipientId);
+  const anchor = privateChoice ? pages.find(page => page.page_index === 0 && page.message_id) : null;
+  const sourcePage = privateChoice || group?.showAllCards ? 0 : click.pageIndex;
+  const sourceId = privateChoice ? anchor?.message_id : click.messageId;
   const matches = (r: ColorRoleGroupRow | null, p: ColorRolePageRow[]) =>
     r?.enabled === 1 &&
     r.publishing_until <= Date.now() &&
     r.revision === click.revision &&
     r.channel_id === click.channelId &&
-    p.some((page) => page.page_index === click.pageIndex && page.message_id === click.messageId);
+    p.some((page) => page.page_index === sourcePage && page.message_id === sourceId && Boolean(sourceId));
 
-  if (!matches(row, pages) || !group || group.transportMode === 'reactions' ||
+  if (!matches(row, pages) || !group || (click.pageIndex >= paginateColorRoleOptions(group.options, group.transportMode, group.paletteStyle).length) || (privateChoice && !group.privatePaging) || group.transportMode === 'reactions' ||
       (group.transportMode === 'select' ? click.choice !== 's' && click.choice !== 'x' : click.choice === 's')) {
     return 'This color picker is no longer active. Use the current picker.';
   }
@@ -482,8 +492,8 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
   if ((BigInt(id) >> 22n) % 32n === 0n) {
     await env.DB.batch([
       env.DB.prepare(
-        `DELETE FROM color_role_claims WHERE rowid IN (SELECT rowid FROM color_role_claims WHERE busy_until < ? ORDER BY busy_until LIMIT 128)`,
-      ).bind(now - 600_000),
+        `DELETE FROM color_role_claims WHERE rowid IN (SELECT rowid FROM color_role_claims WHERE busy_until < ? AND observed_at < ? ORDER BY busy_until LIMIT 128)`,
+      ).bind(now - 600_000, now - 600_000),
       env.DB.prepare(
         `DELETE FROM color_role_grants WHERE rowid IN (SELECT rowid FROM color_role_grants WHERE granted_at < ? ORDER BY granted_at LIMIT 128)`,
       ).bind(now - 45 * 86_400_000),
@@ -524,7 +534,7 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
       checkActive: async () => Boolean(await env.DB.prepare(
         'SELECT 1 FROM color_role_groups g JOIN color_role_pages p ON p.guild_id=g.guild_id AND p.group_id=g.id ' +
         'WHERE g.guild_id=? AND g.id=? AND g.enabled=1 AND g.publishing_until<=? AND g.channel_id=? AND g.revision=? AND p.page_index=? AND p.message_id=?',
-      ).bind(guildId, groupId, Date.now(), click.channelId, click.revision, click.pageIndex, click.messageId).first()),
+      ).bind(guildId, groupId, Date.now(), click.channelId, click.revision, sourcePage, sourceId).first()),
       planFactory: (currentRoles) =>
         planColorRoleSelection({
           settings: group,
@@ -537,11 +547,38 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
     return result.message;
   } finally {
     await env.DB.prepare(
-      'UPDATE color_role_claims SET busy_until=0 WHERE guild_id=? AND group_id=? AND member_id=? AND event_key=?',
+      'UPDATE color_role_claims SET busy_until=? WHERE guild_id=? AND group_id=? AND member_id=? AND event_key=?',
     )
-      .bind(guildId, groupId, memberId, id)
+      .bind(Date.now(), guildId, groupId, memberId, id)
       .run();
   }
+}
+
+type ColorClick = NonNullable<ReturnType<typeof parseColorRoleClick>>;
+
+async function browseColorPage(env: Env, fetcher: FetchLike, click: ColorClick): Promise<Record<string, unknown> | null> {
+  const [row, pages] = await Promise.all([readColorGroup(env.DB, click.guildId, click.groupId), readColorGroupPages(env.DB, click.guildId, click.groupId)]);
+  if (!row || row.enabled !== 1 || row.publishing_until > Date.now() || row.revision !== click.revision || row.channel_id !== click.channelId) return null;
+  const group = groupFromRows(row, pages);
+  const anchorId = pages.find(page => page.page_index === 0)?.message_id;
+  if (!group?.privatePaging || group.transportMode === 'reactions' || !anchorId ||
+      (click.choice === 'o' && (click.pageIndex !== 0 || click.messageId !== anchorId))) return null;
+  const pageCount = paginateColorRoleOptions(group.options, group.transportMode, group.paletteStyle).length;
+  if (pageCount < 2 || click.pageIndex >= pageCount) return null;
+  const source = await panelDiscordFetch(env, fetcher, `/channels/${click.channelId}/messages/${anchorId}`);
+  const message = source?.ok ? await source.json().catch(() => null) as { id?: unknown; channel_id?: unknown; author?: {id?: unknown}; webhook_id?: unknown; attachments?: unknown } | null : null;
+  if (message?.id !== anchorId || message.channel_id !== click.channelId || message.author?.id !== click.appId || message.webhook_id != null || !Array.isArray(message.attachments)) return null;
+  const filename = colorPageAttachmentName(click.pageIndex);
+  const image = message.attachments.find((file: { filename?: unknown }) => file?.filename === filename);
+  if (typeof image?.url !== 'string') return null;
+  let url: URL;
+  try { url = new URL(image.url); } catch { return null; }
+  const parts = url.pathname.split('/');
+  if (url.protocol !== 'https:' || url.hostname !== 'cdn.discordapp.com' || url.username || url.password || url.port ||
+      parts.length !== 5 || parts[1] !== 'attachments' || parts[2] !== click.channelId || !colorRoleSnowflake(parts[3]) || parts[4] !== filename) return null;
+  const built = buildColorRolePageMessage({ settings: group, groupId: click.groupId, revision: click.revision, pageIndex: click.pageIndex,
+    display: { style: 'private', recipientId: click.memberId, imageUrl: url.href } });
+  return built.payload;
 }
 
 export function handleColorRoleComponent(
@@ -554,21 +591,23 @@ export function handleColorRoleComponent(
   if (!click || !context) {
     return jsonResponse({ type: 4, data: { content: 'This color picker is unavailable.', flags: 64 } });
   }
+  const browsing = click.choice === 'o' || click.choice === 'p';
   context.waitUntil(
     (async () => {
-      const content = await applyColorClick(env, fetcher, click).catch(
+      const browse = browsing ? await browseColorPage(env, fetcher, click).catch(() => null) : null;
+      const content = browsing ? null : await applyColorClick(env, fetcher, click).catch(
         () => 'Could not confirm the color change. Check your roles before retrying.',
       );
       await fetcher(`https://discord.com/api/v10/webhooks/${click.appId}/${click.token}/messages/@original`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
+        body: JSON.stringify(browsing ? { ...(browse ?? { flags: 1 << 15, components: [{ type: 10, content: 'This color picker is no longer available. Reopen it from the channel.' }] }), allowed_mentions: { parse: [] } } : { content, allowed_mentions: { parse: [] } }),
         redirect: 'manual',
         signal: AbortSignal.timeout(3000),
       }).catch(() => null);
     })(),
   );
-  return jsonResponse({ type: 5, data: { flags: 64 } });
+  return click.choice === 'p' ? jsonResponse({ type: 6 }) : jsonResponse({ type: 5, data: { flags: 64 } });
 }
 
 /** Existing Color Roles pages must not accidentally fall through to the

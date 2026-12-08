@@ -4,6 +4,7 @@ import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildColorRolePageMessage,
+  buildColorRoleAllCardsMessage,
   COLOR_ROLE_PRESETS,
   colorRoleMaxTotalOptions,
   colorRolePageCapacity,
@@ -138,6 +139,17 @@ describe('shared color roles validation, pagination, color honesty, and switchin
     expect(paginateColorRoleOptions(makeOptions(26), 'select').map((p) => p.options.length)).toEqual([25, 1]);
     expect(paginateColorRoleOptions(makeOptions(45), 'buttons').map((p) => p.options.length)).toEqual([20, 20, 5]);
 
+    const all = parseColorRoleSettings({ ...base, description: 'Only one introduction', showAllCards: true, transportMode: 'select',
+      paletteStyle: { ...base.paletteStyle, colorsPerPage: '12' }, options: makeOptions(50) })!;
+    expect(paginateColorRoleOptions(all.options, all.transportMode, all.paletteStyle).map(card => card.options.length)).toEqual([12, 12, 12, 12, 2]);
+    const stack = buildColorRoleAllCardsMessage(all, 'a'.repeat(32), 'b'.repeat(32));
+    const serialized = JSON.stringify(stack.payload);
+    expect(serialized.split('Only one introduction')).toHaveLength(2);
+    expect(serialized).toContain('**Page 2 of 5**');
+    const cards = (stack.payload.components[0] as {components: Array<{type: number; components?: Array<{type: number}>}>}).components;
+    expect(cards.filter(card => card.type === 12)).toHaveLength(5);
+    expect(cards.flatMap(card => card.components ?? []).filter(item => item.type === 3)).toHaveLength(5);
+    expect(1 + cards.length + cards.flatMap(card => card.components ?? []).length).toBeLessThanOrEqual(40);
     expect(parseColorRoleSettings({ ...base, options: makeOptions(50) })).not.toBeNull();
     expect(parseColorRoleSettings({ ...base, options: makeOptions(51) })).toBeNull();
 
@@ -645,6 +657,26 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect((await callApi(retryPayload)).status).toBe(200);
     expect(countCreates()).toBe(createsBefore + 1);
 
+    const singleDraft = { ...draft25, title: 'One post', privatePaging: true as const };
+    const oneSaved = await (await callApi({ action: 'save', settings: singleDraft })).json() as { group: { id: string; revision: string } };
+    const oneBefore = countCreates();
+    const onePublished = await callApi({ action: 'publish', ...oneSaved.group, settings: singleDraft });
+    expect(onePublished.status).toBe(200);
+    const one = await onePublished.json() as { group: {pages: Array<{messageId: string}>} };
+    expect(countCreates()).toBe(oneBefore + 1);
+    expect(one.group.pages).toHaveLength(1);
+    expect(storedMessages.get(one.group.pages[0].messageId)?.attachments).toHaveLength(2);
+    expect(JSON.stringify(storedMessages.get(one.group.pages[0].messageId))).toContain('Browse colors');
+    const showAll = await callApi({ action: 'publish', ...one.group, id: oneSaved.group.id, settings: { ...singleDraft, privatePaging: undefined, showAllCards: true, transportMode: 'select', paletteStyle: { ...singleDraft.paletteStyle, colorsPerPage: '12' } } });
+    expect(showAll.status).toBe(200);
+    const stacked = await showAll.json() as { group: {pages: Array<{messageId: string}>} };
+    expect(stacked.group.pages[0].messageId).toBe(one.group.pages[0].messageId);
+    expect(countCreates()).toBe(oneBefore + 1);
+    const stackPayload = JSON.stringify(storedMessages.get(stacked.group.pages[0].messageId));
+    expect(stackPayload).not.toContain('Browse colors');
+    expect(stackPayload).toContain('color-palette-p1.webp');
+    expect(stackPayload).toContain('color-palette-p2.webp');
+
     // Proof: NEVER sends Discord role reorder (PATCH /guilds/:id/roles)
     expect(calls.some((c) => c.method === 'PATCH' && c.path === `/guilds/${guild}/roles`)).toBe(false);
 
@@ -683,7 +715,9 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
   });
 
   it('processes signed button/select interactions with audit preservation, higher-role notice, dedupe, and fail-closed reactions', async () => {
-    const now = Date.now();
+    // Always hit the sampled cleanup path so an immediate retry cannot silently lose its claim.
+    const clock = Date.now();
+    const now = clock - Number((BigInt(timestampSnowflake(clock)) >> 22n) % 32n);
     const joinedAt = new Date(now - 3_600_000).toISOString();
     const msgPage1 = '195000000000000201';
     const msgPage2 = '195000000000000202';
@@ -760,6 +794,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     let memberRoles = [higherColored];
     let audit: unknown[] = [];
     const responses: string[] = [];
+    const pageResponses: Array<Record<string, unknown>> = [];
     const writes: Array<{ method: string; role: string }> = [];
     const discordRoles = [
       { id: guild, name: '@everyone', permissions: '0', position: 0, color: 0 },
@@ -795,8 +830,13 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
       if (path.endsWith('/audit-logs')) {
         return Response.json({ audit_log_entries: audit });
       }
+      if (path === `/channels/${channel}/messages/${msgPage1}`) {
+        return Response.json({ id: msgPage1, channel_id: channel, author: { id: bot }, attachments: [1, 2].map(i => ({ filename: `color-palette-p${i}.webp`, url: `https://cdn.discordapp.com/attachments/${channel}/195000000000000040/color-palette-p${i}.webp?ex=111` })) });
+      }
       if (path.endsWith('/messages/@original')) {
-        responses.push(JSON.parse(String(init?.body)).content);
+        const body = JSON.parse(String(init?.body));
+        responses.push(body.content);
+        pageResponses.push(body);
         return new Response(null, { status: 204 });
       }
       if (path.includes('/reactions/') && init?.method === undefined) {
@@ -824,7 +864,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     });
 
     let seq = 0n;
-    const click = async (pageIndex: number, choice: string | number, opts: { id?: string; messageId?: string; revision?: string } = {}) => {
+    const click = async (pageIndex: number, choice: string | number, opts: { id?: string; messageId?: string; revision?: string; recipientId?: string; flags?: number } = {}) => {
       const id = opts.id ?? (BigInt(timestampSnowflake(now)) + ++seq).toString();
       const messageId = opts.messageId ?? (pageIndex === 0 ? msgPage1 : msgPage2);
       const body = JSON.stringify({
@@ -833,9 +873,9 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         application_id: bot,
         guild_id: guild,
         channel_id: channel,
-        data: { custom_id: `icr:${groupButtons}:${opts.revision ?? revButtons}:${pageIndex}:${choice}`, component_type: 2 },
+        data: { custom_id: `${opts.recipientId ? 'icp' : 'icr'}:${groupButtons}:${opts.revision ?? revButtons}:${pageIndex}:${choice}${opts.recipientId ? ':' + opts.recipientId : ''}`, component_type: 2 },
         token: 'tok',
-        message: { id: messageId, channel_id: channel, author: { id: bot } },
+        message: { id: messageId, channel_id: channel, author: { id: bot }, flags: opts.flags },
         member: { user: { id: actor } },
       });
       const ts = String(Math.floor(now / 1000));
@@ -859,7 +899,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         },
       );
       await queued;
-      return { id, status: res.status };
+      return { id, status: res.status, data: await res.json() as { type: number; data?: { flags: number } } };
     };
 
     // Stale message or revision ignored cleanly
@@ -920,6 +960,26 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(writes).toHaveLength(writesBeforeOwner + 1);
     expect(memberRoles).toEqual([higherColored, rRed]);
     actor = member;
+
+    // A one-post panel opens a private copy and updates only that member's copy.
+    await db.prepare('UPDATE color_role_groups SET settings_json=? WHERE guild_id=? AND id=?')
+      .bind(JSON.stringify({ ...buttonsSettings, privatePaging: true }), guild, groupButtons).run();
+    await db.prepare('DELETE FROM color_role_pages WHERE guild_id=? AND group_id=? AND page_index=1').bind(guild, groupButtons).run();
+    const beforeBrowse = writes.length;
+    const opened = await click(0, 'o');
+    expect(opened.data).toEqual({ type: 5, data: { flags: 64 } });
+    expect(JSON.stringify(pageResponses.at(-1))).toContain('color-palette-p1.webp');
+    expect(JSON.stringify(pageResponses.at(-1))).toContain(`icp:${groupButtons}:${revButtons}:1:p:${member}`);
+    const other = await click(1, 'p', { flags: 64, recipientId: owner });
+    expect(other.data.type).toBe(4);
+    const next = await click(1, 'p', { flags: 64, recipientId: member });
+    expect(next.data.type).toBe(6);
+    expect(JSON.stringify(pageResponses.at(-1))).toContain('color-palette-p2.webp');
+    expect(writes).toHaveLength(beforeBrowse);
+    memberRoles = [];
+    const picked = await click(1, 0, { flags: 64, recipientId: member });
+    expect(picked.data).toEqual({ type: 5, data: { flags: 64 } });
+    expect(writes.at(-1)).toEqual({ method: 'PUT', role: rGreen });
 
     // Valid legacy envelopes for this Color Roles message are suppressed until safely supported.
     memberRoles = [];

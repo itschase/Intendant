@@ -1,5 +1,6 @@
 import {
   buildColorRolePageMessage,
+  buildColorRoleAllCardsMessage,
   COLOR_ROLE_GROUP_LIMIT,
   type ColorRoleGroupSettings,
   colorPageAttachmentName,
@@ -547,12 +548,15 @@ export async function handleColorRoles(
 
   try {
     const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
-    for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
-      const built = buildColorRolePageMessage({
+    const showAll = settings.showAllCards === true && pages.length > 1;
+    const onePost = (settings.privatePaging || showAll) && pages.length > 1;
+    for (let pageIndex = 0; pageIndex < (onePost ? 1 : pages.length); pageIndex++) {
+      const built = showAll ? buildColorRoleAllCardsMessage(settings, groupId, revision) : buildColorRolePageMessage({
         settings,
         groupId,
         revision,
         pageIndex,
+        ...(onePost ? { display: { style: 'public' as const } } : {}),
       });
       const contentHash = await sha256Hex(computeColorPageDigest({ settings, pageIndex }));
       const webp = await renderColorPalettePageWebp({ settings, pageIndex });
@@ -585,11 +589,13 @@ export async function handleColorRoles(
         }
       }
 
-      const attachment = {
-        filename: colorPageAttachmentName(pageIndex),
-        contentType: 'image/webp',
-        bytes: webp.bytes,
-      };
+      const attachments = [{ filename: colorPageAttachmentName(pageIndex), contentType: 'image/webp', bytes: webp.bytes }];
+      if (onePost) {
+        for (let index = 1; index < pages.length; index++) {
+          const image = await renderColorPalettePageWebp({ settings, pageIndex: index });
+          attachments.push({ filename: colorPageAttachmentName(index), contentType: 'image/webp', bytes: image.bytes });
+        }
+      }
       if (!(await renewPublishLock())) return conflict();
       if (!existingMessageId) {
         const pending = await env.DB.prepare(
@@ -607,7 +613,7 @@ export async function handleColorRoles(
               messageId: existingMessageId,
               payload: built.payload,
               allowedRoleIds: [],
-              attachments: [attachment],
+              attachments,
             },
             fetcher,
           )
@@ -621,7 +627,7 @@ export async function handleColorRoles(
                 enforce_nonce: true,
               },
               allowedRoleIds: [],
-              attachments: [attachment],
+              attachments,
             },
             fetcher,
           );
@@ -656,7 +662,7 @@ export async function handleColorRoles(
     }
 
     // Remove overflow pages if palette shrank
-    for (const stalePage of previousPages.filter((p) => p.page_index >= pages.length)) {
+    for (const stalePage of previousPages.filter((p) => p.page_index >= (onePost ? 1 : pages.length))) {
       if (!await renewPublishLock()) return conflict();
       let staleId = stalePage.message_id;
       if (!staleId && stalePage.content_hash.startsWith('pending:')) {

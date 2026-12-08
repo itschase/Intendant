@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import {
   colorRoleMaxTotalOptions,
   colorRolePageCapacity,
@@ -12,6 +13,7 @@ import {
   type ColorBackplateTone,
   type ColorPaletteColumns,
   type ColorPaletteDensity,
+  type ColorPalettePageSize,
   type ColorRoleGroup,
   type ColorRoleGroupSettings,
   type ColorRoleInventory,
@@ -41,6 +43,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
@@ -124,6 +127,7 @@ const blankSettings = (): ColorRoleGroupSettings => ({
   title: 'Display Name Color Roles',
   description: 'Pick a color for your display name. Selecting a new color replaces the previous one.',
   channelId: '',
+  privatePaging: true,
   transportMode: 'buttons',
   singleChoice: true,
   allowDeselect: true,
@@ -161,8 +165,20 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const [roleFilter, setRoleFilter] = useState('all');
   const [refreshCount, setRefreshCount] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [error, setInlineError] = useState('');
+  const [notice, setInlineNotice] = useState('');
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
+  const setError = useCallback((message: string) => {
+    setInlineError(message);
+    if (message) toast.error(message, { position: 'top-center' });
+  }, []);
+  const setNotice = useCallback((message: string, warning = false) => {
+    setInlineNotice(message);
+    if (message) {
+      if (warning) toast.warning(message, { position: 'top-center' });
+      else toast.success(message, { position: 'top-center' });
+    }
+  }, []);
   const [reviewCopyStatus, setReviewCopyStatus] = useState('');
   const operation = useRef(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -231,7 +247,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       },
     );
     return () => controller.abort();
-  }, [endpoint, getFixtureInventory, refreshCount, storageKey]);
+  }, [endpoint, getFixtureInventory, refreshCount, setError, storageKey]);
 
   const openGroup = (group: ColorRoleGroup | null) => {
     setSelected(group);
@@ -461,7 +477,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     if (!res.ok) {
       return { created: createdList, error: body?.error ?? 'Role creation stopped.' };
     }
-    setNotice([`Created ${createdList.length} neutral Discord color ${createdList.length === 1 ? 'role' : 'roles'}.`, ...warnings].join(' '));
+    setNotice([`Created ${createdList.length} neutral Discord color ${createdList.length === 1 ? 'role' : 'roles'}.`, ...warnings].join(' '), warnings.length > 0);
     return { created: createdList };
   };
 
@@ -507,7 +523,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       if (fixture) {
         if (action === 'disable' && !selected) return;
         const base = settings ?? selected!;
-        const pages = paginateColorRoleOptions(base.options, base.transportMode, base.paletteStyle).map((_p, idx) => ({
+        const allPages = paginateColorRoleOptions(base.options, base.transportMode, base.paletteStyle);
+        const pages = (base.privatePaging || base.showAllCards ? allPages.slice(0, 1) : allPages).map((_p, idx) => ({
           pageIndex: idx,
           messageId: action === 'publish' ? selected?.pages[idx]?.messageId ?? `93000000000000010${idx}` : selected?.pages[idx]?.messageId ?? null,
           attachmentName: `color-palette-p${idx + 1}.webp`,
@@ -567,6 +584,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
           controlsRemoved
             ? 'Color picker paused and controls removed. Member roles were kept.'
             : 'Color picker paused. Some Discord controls could not be updated.',
+          !controlsRemoved,
         );
       } else {
         const warningNote = warnings.length ? ` Warnings: ${warnings.join(' ')}` : '';
@@ -574,6 +592,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
           fixture
             ? 'Fixture preview published. Nothing was posted to Discord.'
             : `${hasPublishedMessages ? 'Discord messages updated.' : 'Color picker posted.'}${warningNote}`,
+          warnings.length > 0,
         );
       }
     } catch (err) {
@@ -626,6 +645,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     'Channel: ' + (destinationName ? '#' + destinationName : 'Not verified'),
     'Layout: ' + deliveryMode + ' / ' + pages.length + (pages.length === 1 ? ' page / ' : ' pages / ') +
       draft.options.length + (draft.options.length === 1 ? ' role' : ' roles'),
+    ...(draft.showAllCards && pages.length > 1 ? ['Posts: one public panel showing all cards.'] : []),
+    ...(draft.privatePaging && draft.transportMode !== 'reactions' && pages.length > 1 ? ['Posts: one public panel with private browsing.'] : []),
     'Deselect: ' + (draft.allowDeselect ? 'Allowed' : 'Disabled'),
     ...(hasPendingPublication ? ['An earlier post was unconfirmed. The update checks for that message first.'] : []),
     publishBlockedReason ? 'Blocked: ' + publishBlockedReason : 'Ready for review. No message was sent.',
@@ -669,8 +690,11 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     return <div aria-busy="true" aria-label="Loading color roles"><Skeleton className="h-64 w-full" /></div>;
   }
 
+  const preview = <ColorRolesPreview settings={draft} inventoryRoles={inventoryRoles} guildId={guildId}
+    pageIds={selected?.pages} fixture={fixture} onRenderWebp={editable && inventory && !busy ? handleRenderExactWebp : undefined} />;
+
   return (
-    <section className="space-y-4" aria-labelledby="color-roles-heading">
+    <section className="space-y-4 pb-16 lg:pb-0" aria-labelledby="color-roles-heading">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="color-roles-heading" className="text-xl font-semibold">
@@ -708,6 +732,17 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
 
       {state && (
         <div className="space-y-4">
+          <Dialog open={mobilePreviewOpen} onOpenChange={setMobilePreviewOpen}>
+            <DialogTrigger asChild>
+              <Button type="button" variant="secondary" className="fixed right-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 shadow-md lg:hidden">
+                Preview
+              </Button>
+            </DialogTrigger>
+            <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-2rem)] gap-2 overflow-y-auto overscroll-contain p-3 sm:max-w-lg">
+              <DialogTitle className="sr-only">Color Roles preview</DialogTitle>
+              <div className="pt-8">{preview}</div>
+            </DialogContent>
+          </Dialog>
           {groups.length > 0 && (
             <div className="flex flex-wrap items-center gap-2" aria-label="Saved color sets">
               {groups.map((g) => (
@@ -732,14 +767,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
 
           <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
             <div className="order-first min-w-0 lg:order-last lg:sticky lg:top-4">
-              <ColorRolesPreview
-                settings={draft}
-                inventoryRoles={inventoryRoles}
-                guildId={guildId}
-                pageIds={selected?.pages}
-                fixture={fixture}
-                onRenderWebp={editable && inventory && !busy ? handleRenderExactWebp : undefined}
-              />
+              {preview}
             </div>
 
             <fieldset disabled={busy} className="min-w-0 space-y-4">
@@ -792,7 +820,10 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   <div className="space-y-1.5">
                     <Label id="cr-mode-label">Picker mode</Label>
                     <RadioGroup className="grid-cols-1 gap-2 sm:grid-cols-3" aria-labelledby="cr-mode-label"
-                      value={draft.transportMode} onValueChange={(value) => updateDraft('transportMode', value as ColorTransportMode)}>
+                      value={draft.transportMode} onValueChange={(value) => setDraft(prev => ({ ...prev, transportMode: value as ColorTransportMode,
+                        ...(value !== 'select' ? { showAllCards: undefined } : {}),
+                        ...(value === 'buttons' && prev.paletteStyle.colorsPerPage === '25' ? { paletteStyle: { ...prev.paletteStyle, colorsPerPage: '20' } } : {}),
+                      }))}>
                       {(
                         [
                           { id: 'buttons', label: 'Buttons', limit: '20 / page' },
@@ -1110,6 +1141,17 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     </Select>
                   </div>
                   <div className="space-y-1.5">
+                    <Label htmlFor="cr-artwork-shape">Card shape</Label>
+                    <Select value={draft.paletteStyle.artworkShape ?? 'standard'} onValueChange={value => updateStyle('artworkShape', value as 'standard' | 'tall')}>
+                      <SelectTrigger id="cr-artwork-shape"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="standard">Standard</SelectItem>
+                        <SelectItem value="tall">Tall (1:3)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    {draft.paletteStyle.artworkShape === 'tall' && <p className="text-xs text-muted-foreground">Tall artwork uses up to two columns for readability.</p>}
+                  </div>
+                  <div className="space-y-1.5">
                     <Label htmlFor="cr-density">Spacing</Label>
                     <Select
                       value={draft.paletteStyle.density}
@@ -1141,13 +1183,35 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     <div className="space-y-1.5">
                       <Label htmlFor="cr-page-size">Colors per page</Label>
                       <Select value={draft.paletteStyle.colorsPerPage ?? 'auto'}
-                        onValueChange={value => updateStyle('colorsPerPage', value as 'auto' | '10')}>
+                        onValueChange={value => updateStyle('colorsPerPage', value as ColorPalettePageSize)}>
                         <SelectTrigger id="cr-page-size"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="auto">Automatic</SelectItem>
                           <SelectItem value="10">10 colors</SelectItem>
+                          <SelectItem value="12">12 colors</SelectItem>
+                          <SelectItem value="15">15 colors</SelectItem>
+                          <SelectItem value="20">20 colors</SelectItem>
+                          {draft.transportMode === 'select' && <SelectItem value="25">25 colors</SelectItem>}
                         </SelectContent>
                       </Select>
+                    </div>
+                  )}
+                  {draft.transportMode !== 'reactions' && (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="cr-post-layout">Discord post layout</Label>
+                      <Select value={draft.showAllCards ? 'all' : draft.privatePaging ? 'one' : 'multiple'} onValueChange={value => setDraft(prev => ({ ...prev,
+                        privatePaging: value === 'one' ? true : undefined,
+                        showAllCards: value === 'all' ? true : undefined,
+                        transportMode: value === 'all' ? 'select' : prev.transportMode,
+                      }))}>
+                        <SelectTrigger id="cr-post-layout"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="one">One post with private pages</SelectItem>
+                          <SelectItem value="all">Show all cards in one post</SelectItem>
+                          <SelectItem value="multiple">One post per page</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      {draft.showAllCards && <p className="text-xs text-muted-foreground">Uses one dropdown per card.</p>}
                     </div>
                   )}
                   {draft.transportMode === 'buttons' && (
@@ -1234,6 +1298,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       <p>
                         <strong>Deselect:</strong> {draft.allowDeselect ? 'Allowed' : 'Disabled (switch only)'}
                       </p>
+                      {draft.showAllCards && pages.length > 1 && <p>All cards appear in one post. Updating uses the first post and removes extra Intendant posts.</p>}
+                      {draft.privatePaging && draft.transportMode !== 'reactions' && pages.length > 1 && <p>Members select Browse colors to page privately. Updating a multi-post panel edits its first post and removes the extra Intendant posts.</p>}
                       {hasPendingPublication && <p className="text-muted-foreground">Discord did not confirm an earlier post. Recovery checks for the existing message before sending.</p>}
                       {noColorSelected.length > 0 && (
                         <p className="text-xs text-muted-foreground">

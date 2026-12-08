@@ -76,7 +76,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
     ?? page?.options.find((o) => o.colorHexSnapshot)?.colorHexSnapshot
     ?? '#5865f2';
 
-  const { columns: cols, requestedColumns } = colorPaletteLayout(settings.paletteStyle, page?.options.length ?? 0);
+  const { columns: cols, requestedColumns, tall } = colorPaletteLayout(settings.paletteStyle, page?.options.length ?? 0);
 
   const showNumbers = showColorRoleNumbers(settings.transportMode, settings.paletteStyle);
   const gridClass = cols === 1 ? 'grid-cols-1' : cols === 2 ? 'grid-cols-2' : cols === 3 ? 'grid-cols-3' : 'grid-cols-4';
@@ -254,10 +254,10 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
             >
               <div className="space-y-1">
                 <p className="break-words text-sm font-semibold text-white">
-                  {settings.title.trim() || 'Display Name Color Roles'}
-                  {pages.length > 1 ? ` · Page ${safePageIndex + 1} of ${pages.length}` : ''}
+                  {safePageIndex === 0 ? settings.title.trim() || 'Display Name Color Roles' : `Page ${safePageIndex + 1} of ${pages.length}`}
+                  {safePageIndex === 0 && pages.length > 1 ? ` · Page 1 of ${pages.length}` : ''}
                 </p>
-                {settings.description.trim() && (
+                {safePageIndex === 0 && settings.description.trim() && (
                   <p className="whitespace-pre-wrap break-words text-xs text-zinc-300">
                     {settings.description}
                   </p>
@@ -280,7 +280,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                     aria-label={`Rendered lossless WebP color palette for page ${safePageIndex + 1}`}
                     width={webpPreview.width}
                     height={webpPreview.height}
-                    className="block h-auto w-full rounded-md"
+                    className={`mx-auto block h-auto w-full rounded-md ${tall ? 'max-w-72' : ''}`}
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                     <span>Exact WebP output ({webpPreview.width} × {webpPreview.height})</span>
@@ -297,15 +297,15 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                   </div>
                 </div>
               ) : (
-                <div className={`rounded-md border p-2.5 ${paletteTone.frame}`} data-testid="color-palette-card">
+                <div className={`rounded-md border p-2.5 ${paletteTone.frame} ${tall ? 'mx-auto flex aspect-[1/3] w-full max-w-72 flex-col' : ''}`} data-testid="color-palette-card">
                   <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate font-semibold">{settings.title.trim() || 'Color Palette'}</span>
+                    <span className="truncate font-semibold">{safePageIndex === 0 ? settings.title.trim() || 'Color Palette' : `Page ${safePageIndex + 1} of ${pages.length}`}</span>
                     <span className={`shrink-0 ${paletteTone.muted}`}>
-                      {pages.length > 1 ? `Page ${safePageIndex + 1}/${pages.length} · ` : ''}
+                      {safePageIndex === 0 && pages.length > 1 ? `Page 1/${pages.length} · ` : ''}
                       {page.options.length} {page.options.length === 1 ? 'color' : 'colors'}
                     </span>
                   </div>
-                  <div className={`grid gap-1.5 ${gridClass}`}>
+                  <div className={`grid gap-1.5 ${gridClass} ${tall ? 'flex-1' : ''}`}>
                     {page.options.map((item) => {
                       const isActive = simulatedRoles.includes(item.roleId);
                       const hasColor = item.colorHexSnapshot !== null && item.roleColorStyle !== 'none';
