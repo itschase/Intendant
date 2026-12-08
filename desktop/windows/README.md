@@ -4,10 +4,10 @@ A tray companion for the single Discord Gateway connection used by this Intendan
 
 ## Setup and daily use
 
-- Open the executable to see guided setup. Generate a gateway key, add `COMMUNITY_GATEWAY_KEY` as a Cloudflare Worker **Secret**, then **Test and save**. The authenticated check returns only opted-in server IDs. It does not write D1, post to Discord, or turn on delivery. Treat the gateway key as an operator credential for this deployment.
+- Open the executable to see guided setup. Generate a Gateway token, add `GATEWAY_TOKEN` as a Cloudflare Worker **Secret**, then **Test and save**. The authenticated check returns only opted-in server IDs. It does not write D1, post to Discord, or turn on delivery. Treat the Gateway token as an operator credential for this deployment.
 - Verify the existing Intendant bot token separately with Discord. The website never receives the Discord token from the desktop app.
 - Credentials are encrypted with Windows DPAPI. Policy and per-server intake are enforced by the Worker. At startup the receiver fetches its current scope and derives guild-specific signing keys. It sends signed events, not idle pings. Restart the receiver after changing the site's scope.
-- The main window shows connection status and up to 200 sanitized history entries. **Settings** contains pairing checks and credential changes. Local reset forgets the gateway key; it does not revoke it remotely. Replace or remove the Cloudflare Secret to rotate or revoke it.
+- The main window shows connection status and up to 200 sanitized history entries. **Settings** contains pairing checks and credential changes. Local reset forgets the Gateway token; it does not revoke it remotely. Replace or remove the Cloudflare Secret to rotate or revoke it.
 - X and Minimize hide the window; **Quit** closes the receiver. **Stop** closes the child cleanly. If an abrupt shutdown leaves a lock, verify no other receiver owns it before recovery.
 - While open, the app requests that Windows stay awake without holding the display on. Manual sleep and OS policy still apply. The optional `--tray` argument starts silently and only connects when both credentials are saved.
 

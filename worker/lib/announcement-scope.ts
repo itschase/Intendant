@@ -4,7 +4,7 @@ import type { Env } from '../types';
 const maxManagedGuilds = 100;
 
 export function readGatewayHostKey(env: Env): string | null {
-  const value = env.COMMUNITY_GATEWAY_KEY?.trim();
+  const value = env.GATEWAY_TOKEN?.trim();
   return value && /^[a-f0-9]{64}$/i.test(value) ? value : null;
 }
 

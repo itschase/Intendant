@@ -195,8 +195,8 @@ async function main() {
   if (process.argv[2] !== '--run' && process.env.INTENDANT_GATEWAY_START === '1') {
     throw new Error('Specify --run explicitly to start the Gateway.');
   }
-  const hostKey = process.env.INTENDANT_HOST_GATEWAY_KEY?.trim();
-  delete process.env.INTENDANT_HOST_GATEWAY_KEY;
+  const hostKey = process.env.INTENDANT_GATEWAY_TOKEN?.trim();
+  delete process.env.INTENDANT_GATEWAY_TOKEN;
   let config: ReturnType<typeof readCommunityHostConfig>;
   if (hostKey && (process.argv[2] === '--run' || process.argv[2] === '--pairing-check')) {
     try {

@@ -27,7 +27,7 @@ internal sealed class GatewayWindow : Form {
     static readonly string Credentials=Path.Combine(Root,"Credentials");
     static readonly string History=Path.Combine(State,"history.tsv");
     static readonly string Token=Path.Combine(Credentials,"discord-token.dpapi");
-    static readonly string Key=Path.Combine(Credentials,"website-gateway-key.dpapi");
+    static readonly string Key=Path.Combine(Credentials,"gateway-token.dpapi");
     static readonly Color Bg=Color.FromArgb(21,22,24), Surface=Color.FromArgb(34,35,38),
        Edge=Color.FromArgb(76,77,83), Ink=Color.FromArgb(242,242,244), Muted=Color.FromArgb(188,190,196),
        Green=Color.FromArgb(151,223,167), Amber=Color.FromArgb(255,204,134);
@@ -205,7 +205,7 @@ internal sealed class GatewayWindow : Form {
       panel.Controls.Add(MakeLabel(setup?"Pair the website, then connect to Discord.":"Check either connection without revealing a saved key.",10,Muted,false),0,1);
       panel.Controls.Add(ConnectionRow(
         "Intendant website",File.Exists(Key)?"Paired on this PC":"Required to send member events to Intendant",
-        File.Exists(Key)?"Gateway key":"Set up gateway key",
+        File.Exists(Key)?"Gateway token":"Set up Gateway token",
         ()=>{dlg.Close();ConfigurePairing();}),0,2);
       panel.Controls.Add(ConnectionRow(
         "Discord bot",File.Exists(Token)?"Token saved on this PC":"Required to listen for member events",
@@ -281,20 +281,20 @@ internal sealed class GatewayWindow : Form {
       foreach(int h in new[]{40,34,32,45,28,44,44})panel.RowStyles.Add(new RowStyle(SizeType.Absolute,h));
       panel.RowStyles.Add(new RowStyle(SizeType.Percent,100));
       dlg.Controls.Add(panel);
-      panel.Controls.Add(MakeLabel("Website gateway key",18,Ink,true),0,0);
+      panel.Controls.Add(MakeLabel("Gateway token",18,Ink,true),0,0);
       panel.Controls.Add(MakeLabel("In your Intendant Worker, open Settings > Variables and Secrets.",10,Muted,false),0,1);
-      var name=new TextBox{Dock=DockStyle.Fill,ReadOnly=true,BackColor=Surface,ForeColor=Ink,Text="COMMUNITY_GATEWAY_KEY",AccessibleName="Cloudflare secret name",Margin=new Padding(0)};
+      var name=new TextBox{Dock=DockStyle.Fill,ReadOnly=true,BackColor=Surface,ForeColor=Ink,Text="GATEWAY_TOKEN",AccessibleName="Cloudflare secret name",Margin=new Padding(0)};
       var nameRow=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=new Padding(0)};
       nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));nameRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,111));
       nameRow.Controls.Add(name,0,0);nameRow.Controls.Add(MakeLabel("Type: Secret",10,Muted,false),1,0);
       name.Margin=new Padding(0,2,12,0);panel.Controls.Add(nameRow,0,2);
-      panel.Controls.Add(MakeLabel("Generate a gateway key, or paste one you already set in Cloudflare.",10,Muted,false),0,3);
-      var input=new TextBox{Dock=DockStyle.Fill,BackColor=Surface,ForeColor=Ink,UseSystemPasswordChar=true,MaxLength=64,AccessibleName="Gateway key",Margin=new Padding(0)};
+      panel.Controls.Add(MakeLabel("Generate a Gateway token, or paste one you already set in Cloudflare.",10,Muted,false),0,3);
+      var input=new TextBox{Dock=DockStyle.Fill,BackColor=Surface,ForeColor=Ink,UseSystemPasswordChar=true,MaxLength=64,AccessibleName="Gateway token",Margin=new Padding(0)};
       panel.Controls.Add(input,0,4);
       var ribbon=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Padding=new Padding(0,5,0,0),Margin=new Padding(0)};
-      var gen=MakeButton("Generate key",128,()=>input.Text=NewPairingKey());
+      var gen=MakeButton("Generate token",128,()=>input.Text=NewPairingKey());
       var statusHint=MakeLabel("Add the value in Cloudflare before testing. Intendant finds its enabled servers.",10,Muted,false);
-      var copy=MakeButton("Copy key",96,()=>{try{ Clipboard.SetText(input.Text); statusHint.Text="Copied. Paste the value into Cloudflare as a Secret."; }catch(ExternalException){MessageBox.Show(dlg,"Windows could not copy the key.","Copy key");}});
+      var copy=MakeButton("Copy token",96,()=>{try{ Clipboard.SetText(input.Text); statusHint.Text="Copied. Paste the value into Cloudflare as a Secret."; }catch(ExternalException){MessageBox.Show(dlg,"Windows could not copy the key.","Copy token");}});
       var reset=MakeButton("Reset pairing",112,()=>{dlg.Close();ResetPairing();});
       reset.Visible=File.Exists(Key);
       ribbon.Controls.AddRange(new Control[]{gen,copy,reset});panel.Controls.Add(ribbon,0,5);
@@ -333,14 +333,14 @@ internal sealed class GatewayWindow : Form {
         if(!IsGatewayKey(value))throw new InvalidDataException();
         string verdict=await Task.Run(()=>GatewayChild.CheckPairing(value));
         if(IsDisposed)return;
-        string message=verdict=="204"?"Intendant accepted the gateway key.":"Pairing check failed: "+PairingError(verdict);
+        string message=verdict=="204"?"Intendant accepted the Gateway token.":"Pairing check failed: "+PairingError(verdict);
         Record(message);MessageBox.Show(this,message,"Website pairing");
-      } catch { if(!IsDisposed)MessageBox.Show(this,"The saved gateway key could not be checked. It was not changed.","Website pairing"); }
+      } catch { if(!IsDisposed)MessageBox.Show(this,"The saved Gateway token could not be checked. It was not changed.","Website pairing"); }
       finally { verifyingPair=false;if(!IsDisposed)Buttons(); }
     }
     static string PairingError(string code) {
       if(code=="401")return "Intendant rejected the key. Check the Cloudflare secret value.";
-      if(code=="403" || code=="404")return "Pairing is not configured on the Worker. Add COMMUNITY_GATEWAY_KEY as a Secret.";
+      if(code=="403" || code=="404")return "Pairing is not configured on the Worker. Add GATEWAY_TOKEN as a Secret.";
       if(code=="409")return "The key is correct, but no servers have event intake enabled on this deployment.";
       return "Intendant could not verify the key. Check the connection and try again.";
     }
@@ -592,7 +592,7 @@ internal sealed class GatewayWindow : Form {
         info.EnvironmentVariables["INTENDANT_COMMUNITY_ENDPOINT"]=Endpoint+"/api/internal/community/events";
         info.EnvironmentVariables.Remove("INTENDANT_ANNOUNCEMENT_WAKE_GUILDS");
         info.EnvironmentVariables.Remove("INTENDANT_COMMUNITY_GUILD_KEYS");
-        info.EnvironmentVariables["INTENDANT_HOST_GATEWAY_KEY"]=key;
+        info.EnvironmentVariables["INTENDANT_GATEWAY_TOKEN"]=key;
         return info;
       }
       public static string CheckPairing(string key) {
@@ -603,7 +603,7 @@ internal sealed class GatewayWindow : Form {
             if(e.Data!=null && Regex.IsMatch(e.Data,@"^PAIRING_STATUS ([1-5][0-9]{2}|network)$"))result=e.Data.Substring(15);};
           p.ErrorDataReceived+=(s,e)=>{};
           try { if(!p.Start())return "network"; }
-          finally { info.EnvironmentVariables.Remove("INTENDANT_HOST_GATEWAY_KEY"); }
+          finally { info.EnvironmentVariables.Remove("INTENDANT_GATEWAY_TOKEN"); }
           p.StandardInput.Close();p.BeginOutputReadLine();p.BeginErrorReadLine();
           if(!p.WaitForExit(12000)){p.Kill();return "network";}
           p.WaitForExit();
@@ -623,7 +623,7 @@ internal sealed class GatewayWindow : Form {
         p.ErrorDataReceived+=(s,e)=>{}; // Never store raw child errors or third-party payloads.
         p.Exited+=(s,e)=>{try{var finished=(Process)s;finished.WaitForExit();exit(finished.ExitCode);}catch(InvalidOperationException){}};
         try { if(!p.Start())throw new InvalidOperationException(); }
-        finally {info.EnvironmentVariables.Remove("DISCORD_BOT_TOKEN");info.EnvironmentVariables.Remove("INTENDANT_HOST_GATEWAY_KEY");}
+        finally {info.EnvironmentVariables.Remove("DISCORD_BOT_TOKEN");info.EnvironmentVariables.Remove("INTENDANT_GATEWAY_TOKEN");}
         if(!AssignProcessToJobObject(job,p.Handle)){p.Kill();throw new InvalidOperationException();}
         p.BeginOutputReadLine();p.BeginErrorReadLine();
       }

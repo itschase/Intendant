@@ -13,10 +13,10 @@ Install or update
    replace only the EXE, Runtime and this guide. Keep Data and Credentials.
 
 First-run setup
-1. Open Intendant Gateway.exe and select Set up gateway key.
+1. Open Intendant Gateway.exe and select Set up Gateway token.
 2. Generate a key. Add its value as a Secret (not a text variable) to
    the Intendant Cloudflare Worker:
-      COMMUNITY_GATEWAY_KEY
+      GATEWAY_TOKEN
 3. Choose Test and save. The website supplies its enabled server scope.
    There is no server ID to enter. If no servers are eligible, check the
    deployment's server allowlist and member-event intake on the website.
