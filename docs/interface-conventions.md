@@ -17,3 +17,15 @@
 - Preserve the field and caret a user explicitly picked when they interact with a variable menu. Never overwrite unrelated fields when applying an insert. Distinguish instantaneous design preview from the downloadable attachment, with debounced exact rendering only when requested.
 - Use plain English for built-in labels and examples. Display friendly event labels rather than raw event IDs. Keep user-authored text and server names unchanged.
 - Use shadcn sliders with a labeled thumb, meaningful units, and a paired numeric input when exact values matter. Repeated changes during one slider movement should undo together.
+
+## Organizing and linking workspaces
+
+Use **Customize sidebar** to start from Publishing, Creators, Community management, or the full layout. Review the draft, then save. Up to five pinned workspaces stay at the top in your chosen order and share their list with Find. Hiding a workspace only removes its usual sidebar row; Find still searches it and the current workspace stays visible. Overview, Setup, Diagnostics, and Notifications cannot be hidden. Preferences belong to the account, server and browser, and fixture preferences never affect live ones.
+
+The same workspace names and categories drive the sidebar, Finder and breadcrumbs. Configuration groups Setup, Appearance, Brand Kits, and Blueprints separately from daily operator activity. The **Related workspaces** menu offers direct task links: for example, Launch Desk to calendar conflicts, Social Alerts to overlaps, Roles & Permissions to the order tab, and Calendar to Studio’s Scheduled tab. These links preserve the dashboard’s unsaved-draft checks. Calendar and Creator Sources views use shareable, validated URLs; opening an exact view does not accelerate, send or enable anything.
+
+This pass reviewed the workspace inventory and its navigation. It does not change Discord posting, provider credentials, cross-server approvals, or the contents of saved templates, campaigns or notices.
+
+**Launch Desk steps** can point to exact sections instead of generic starting pages: Compose, Templates, Scheduled or Sent in Studio; schedule conflicts in Calendar; or problem and overlap views in Creator Sources. Channel Directory is also available when a plan needs a destination check. Saved plans, duplicates and portable playbooks preserve the selected section. They still do not carry Discord IDs, destination assignments, or delivery controls.
+
+Find can search by task or show all starter tasks under **Tasks**. Actions such as **Reorder Discord roles**, **Find overlapping alerts**, and **Check which channels allow embeds** open the matching view, not just the workspace homepage. The same task catalog backs the related-workspaces links, selected Overview shortcuts and Launch Desk handoffs. These links do not post, change settings, or run a check. The Channel Directory waits for **Check channels** and then applies the requested permission filter to the verified results.

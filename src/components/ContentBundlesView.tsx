@@ -1,3 +1,4 @@
+import { DiscordPayloadPreview } from '@/components/DiscordPayloadPreview';
 import { clearCreatorBundle, readCreatorBundle } from '@/lib/creator-bundle-handoff';
 import { clearCreatorSelection, readCreatorSelection } from '@/lib/creator-selection-handoff';
 import { clearCampaignBundle, readCampaignBundle } from '@/lib/campaign-briefs';
@@ -5,6 +6,8 @@ import { getBundlePreflight, moveBundleAlternate, type BundleField } from '@/lib
 import { readFixtureContentBundles, writeFixtureContentBundles } from '@/lib/content-bundles-fixture';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useState } from 'react';
+import { EmbedPreview } from '@/components/EmbedPreview';
+import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import {
   buildContentBundleDraft, CONTENT_BUNDLE_PLATFORM_LABELS, parseContentBundleDraft,
   type ContentBundle, type ContentBundleDraft, type ContentBundlePlatform,
@@ -19,7 +22,7 @@ import { Label } from './ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { Textarea } from './ui/textarea';
 
-type Props = { guildId: string; accountId?: string; csrfToken: string | null; isFixture: boolean };
+type Props = { guildId: string; accountId?: string; csrfToken: string | null; isFixture: boolean; onOpenInStudio?: (draft: ContentBundleDraft) => void };
 type Edit = ContentBundleDraft & Partial<Pick<ContentBundle, 'id' | 'version'>>;
 const blankLink = () => ({ id: crypto.randomUUID(), platform: 'youtube' as const, label: '', url: '' });
 const blankBundle = (): Edit => {
@@ -36,7 +39,7 @@ export function ContentBundlesView(props: Props) {
   return <ContentBundlesWorkspace key={props.guildId + ':' + (props.accountId ?? '') + ':' + props.isFixture} {...props} />;
 }
 
-function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: Props) {
+function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenInStudio }: Props) {
   const campaignScope = { guildId, accountId, isFixture };
   const [incomingCampaign, setIncomingCampaign] = useState(() => readCampaignBundle(campaignScope));
   const [incomingSelection, setIncomingSelection] = useState(() => readCreatorSelection(campaignScope));
@@ -401,6 +404,8 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
               <Button type="submit" disabled={busy || !dirty || !!attempt?.uncertain}>Save bundle</Button>
               <Button type="button" variant="outline" disabled={busy || !!attempt?.uncertain}
                 onClick={() => { const draft = validateForReview(); if (draft) setDraftPreview(draft); }}>Preview draft</Button>
+              {selected && onOpenInStudio && <Button type="button" variant="outline" disabled={busy || dirty || !!attempt?.uncertain}
+                onClick={() => { const draft = validateForReview(); if (draft) onOpenInStudio(draft); }}>Customize in Studio</Button>}
               {selected && <Button type="button" variant="outline" disabled={busy || dirty}
                 onClick={() => openReview(selected)}>{attempt?.uncertain ? 'Resume send' : 'Review send'}</Button>}
               {selected && <Button type="button" variant="ghost" disabled={busy || !!attempt?.uncertain} onClick={() => setRemove(selected)}>Delete bundle</Button>}
@@ -427,7 +432,7 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
     <Dialog open={!!draftPreview} onOpenChange={open => { if (!open) setDraftPreview(null); }}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto">
         <DialogHeader><DialogTitle>Content bundle preview</DialogTitle><DialogDescription>Draft only. No channel selected.</DialogDescription></DialogHeader>
-        {draftPreview && <BundleSendContents bundle={draftPreview} showUrls />}
+        {draftPreview && <><BundleDiscordPreview bundle={draftPreview} inspectPayload /><BundleSendContents bundle={draftPreview} showUrls /></>}
         <DialogFooter><Button type="button" variant="outline" onClick={() => setDraftPreview(null)}>Back to editing</Button></DialogFooter>
       </DialogContent>
     </Dialog>
@@ -435,6 +440,7 @@ function ContentBundlesWorkspace({ guildId, accountId, csrfToken, isFixture }: P
       <DialogContent>
         <DialogHeader><DialogTitle>Send content bundle</DialogTitle><DialogDescription>One message, sent as Intendant.</DialogDescription></DialogHeader>
         {review && <>
+          <BundleDiscordPreview bundle={review} />
           <BundleSendContents bundle={review} />
           <DiscordChannelPicker id="bundle-channel" label="Discord channel" value={channelId} choices={destinations ?? []}
             disabled={busy || !!attempt?.uncertain || completedDelivery} onChange={setChannelId}
@@ -464,6 +470,15 @@ function bundleFieldA11y(id: string, message: string | undefined) {
 
 function BundleFieldError({ id, message }: { id: string; message?: string }) {
   return message ? <p id={id + '-error'} className="text-sm text-destructive">{message}</p> : null;
+}
+
+function BundleDiscordPreview({ bundle, inspectPayload }: { bundle: ContentBundleDraft; inspectPayload?: boolean }) {
+  const [width, setWidth] = useState<'desktop' | 'mobile'>('mobile');
+  const draft = buildContentBundleDraft(bundle);
+  const validation = validateAndRenderEmbedDraft({ ...draft, variables: {}, senderMode: 'bot' });
+  return <><EmbedPreview messageMode={draft.messageMode} validation={validation} senderName="Intendant"
+    previewWidth={width} onPreviewWidthChange={setWidth} />
+    {inspectPayload && <DiscordPayloadPreview validation={validation} />}</>;
 }
 
 function BundleSendContents({ bundle, showUrls }: { bundle: ContentBundleDraft; showUrls?: boolean }) {

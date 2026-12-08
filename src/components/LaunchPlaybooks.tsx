@@ -3,14 +3,14 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { launchWorkspaces, type LaunchPlan } from '@/lib/launch-desk';
+import { launchView, launchWorkspaces, type LaunchPlan } from '@/lib/launch-desk';
 import { draftFromLaunchPlaybook, exportLaunchPlaybook, MAX_PLAYBOOK_BYTES, parseLaunchPlaybook, starterPlaybooks, type LaunchPlaybook } from '@/lib/launch-playbooks';
 
 function PlaybookSteps({ playbook }: { playbook: LaunchPlaybook }) {
   return <ol className="divide-y rounded-md border" aria-label="Playbook steps">
     {playbook.steps.map((step, index) => <li key={index} className="px-3 py-2 text-sm">
       <p className="break-words font-medium">{index + 1}. {step.title}</p>
-      <p className="text-xs text-muted-foreground">{launchWorkspaces[step.workspace].label}</p>
+      <p className="text-xs text-muted-foreground">{launchWorkspaces[step.workspace].label}{step.view && ' / ' + launchView(step.workspace, step.view)?.label}</p>
     </li>)}
   </ol>;
 }

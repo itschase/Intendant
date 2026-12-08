@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type {
   GuildDetail,
@@ -17,6 +17,8 @@ import { AdapterError, type IntendantAdapter } from '../src/lib/data-adapter';
 let matchMediaMatches = false;
 
 beforeAll(() => {
+  // Route bundles load lazily; allow the same startup budget on a busy test worker.
+  configure({ asyncUtilTimeout: 5000 });
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: (query: string) => {

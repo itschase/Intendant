@@ -142,7 +142,7 @@ function V2BlockPreview({
     );
   }
   if (block.type === 'media_gallery') {
-    const wide = block.items.length === 1 && (socialComposer || /^hub(?:-\d+)?-cover$/.test(block.id));
+    const wide = block.items.length === 1 && (socialComposer || /^hub(?:-\d+)?-(?:preview-)?cover$/.test(block.id));
     return (
       <div className={wide ? "grid gap-2" : "grid gap-2 sm:grid-cols-2"}>
         {block.items.map((item) => {

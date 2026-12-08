@@ -10,18 +10,12 @@ import type { GuildSummary, NavTab } from '../../shared/types';
 
 import type { RouteQueryState } from '@/lib/routing';
 
-export type StudioFinderSection = NonNullable<RouteQueryState['studio']>;
-const studioActions: ReadonlyArray<{ id: StudioFinderSection; label: string; keywords: string }> = [
-  { id: 'compose', label: 'Compose a message', keywords: 'write draft send new embed' },
-  { id: 'templates', label: 'Saved templates', keywords: 'template library saved drafts revisions' },
-  { id: 'scheduled', label: 'Scheduled messages', keywords: 'queued schedule send later' },
-  { id: 'sent', label: 'Sent receipts', keywords: 'sent history delivery receipt published attempts' },
-];
+import { workspaceTasks, workspaceTaskIds, type WorkspaceTaskId } from '@/lib/workspace-tasks';
 
 type Option =
   | { kind: 'tab'; id: NavTab; label: string; section: string; keywords: string }
   | { kind: 'guild'; id: string; label: string; section: string; keywords: string }
-  | { kind: 'studio'; id: StudioFinderSection; label: string; section: string; keywords: string };
+  | { kind: 'task'; id: WorkspaceTaskId; label: string; section: string; keywords: string };
 
 const keywords: Partial<Record<NavTab, string>> = {
   'server-operations': 'bulk mass role batch sort hierarchy rename hoist compare fleet server administration',
@@ -66,7 +60,7 @@ type Props = {
   fixture?: boolean;
   activeTab: NavTab;
   onSelectTab: (tab: NavTab, trigger?: HTMLElement) => void;
-  onSelectStudioSection?: (section: StudioFinderSection, trigger?: HTMLElement) => void;
+  onSelectTask?: (tab: NavTab, query: RouteQueryState, trigger?: HTMLElement) => void;
   onSelectGuild: (id: string, trigger?: HTMLElement) => void;
 };
 
@@ -75,7 +69,7 @@ export function WorkspaceFinder(props: Props) {
   return <ScopedWorkspaceFinder key={storageKey ?? 'unscoped'} {...props} storageKey={storageKey} />;
 }
 
-function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab, onSelectStudioSection, onSelectGuild, storageKey }: Props & { storageKey: string | null }) {
+function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab, onSelectTask, onSelectGuild, storageKey }: Props & { storageKey: string | null }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
@@ -90,8 +84,12 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
   const results = useRef<HTMLUListElement>(null);
   const normalized = query.trim().toLowerCase();
   const options: Option[] = [
-    ...(normalized && guildId && onSelectStudioSection && Object.hasOwn(labels, 'embeds')
-      ? studioActions.map(action => ({ ...action, kind: 'studio' as const, section: labels.embeds })) : []),
+    ...((normalized || category === 'Tasks') && guildId && onSelectTask
+      ? workspaceTaskIds.flatMap(id => {
+        const task = workspaceTasks[id];
+        return Object.hasOwn(labels, task.tab)
+          ? [{ ...task, id, kind: 'task' as const, section: labels[task.tab] }] : [];
+      }) : []),
     ...(guildId ? (Object.entries(labels) as [NavTab, string][]).map(([id, label]) => ({
       kind: 'tab' as const, id, label, section: workspaceCategory(id), keywords: keywords[id] ?? '',
     })) : []),
@@ -99,9 +97,10 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
       kind: 'guild' as const, id: guild.id, label: guild.name, section: 'Server', keywords: 'switch discord server',
     })),
   ];
-  const optionCategory = (option: Option) => option.kind === 'studio' ? workspaceCategory('embeds') : option.kind === 'guild' ? 'Servers' : option.section;
+  const optionCategory = (option: Option) => option.kind === 'task' ? (category === 'Tasks' ? 'Tasks' : workspaceCategory(workspaceTasks[option.id].tab)) : option.kind === 'guild' ? 'Servers' : option.section;
   const availableCategories = new Set(options.map(optionCategory));
-  const categories = [...WORKSPACES.map(group => group.label), 'Servers', 'Other'].filter(label => availableCategories.has(label));
+  const categories = [...(guildId && onSelectTask ? ['Tasks'] : []), ...WORKSPACES.map(group => group.label), 'Servers', 'Other']
+    .filter(label => label === 'Tasks' || availableCategories.has(label));
   const matching = options.filter(option => !category || optionCategory(option) === category).map(option => ({ option, rank: matchRank(option, normalized) }))
     .filter(row => row.rank >= 0).sort((left, right) => right.rank - left.rank).map(row => row.option);
   const pinned = shortcuts.flatMap(tab => matching.filter(option => option.kind === 'tab' && option.id === tab));
@@ -159,7 +158,10 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
   function pick(option: Option) {
     openChange(false);
     if (option.kind === 'guild') onSelectGuild(option.id, trigger.current ?? undefined);
-    else if (option.kind === 'studio') onSelectStudioSection?.(option.id, trigger.current ?? undefined);
+    else if (option.kind === 'task') {
+      const { tab, query } = workspaceTasks[option.id];
+      onSelectTask?.(tab, query, trigger.current ?? undefined);
+    }
     else if (option.id !== activeTab) onSelectTab(option.id, trigger.current ?? undefined);
   }
 

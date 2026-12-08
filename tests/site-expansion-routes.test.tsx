@@ -12,6 +12,7 @@ const guildId = '100000000000000001';
 const peerId = '200000000000000002';
 const pathFor = (tab: 'launch-desk' | 'channel-directory' | 'publishing-calendar', id = guildId) => '/app/servers/' + id + '/' + tab;
 beforeEach(() => {
+  Element.prototype.scrollIntoView ??= () => {};
   vi.stubGlobal('matchMedia', vi.fn(query => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
 });
 afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
@@ -139,4 +140,23 @@ it('accepts schedule IDs only for the Scheduled section of Studio', () => {
   expect(parseDashboardUrl(path, '?studio=scheduled&schedule=job-123').query).toEqual({ studio: 'scheduled', schedule: 'job-123' });
   expect(parseDashboardUrl(path, '?studio=compose&schedule=job-123').query).toEqual({ studio: 'compose' });
   expect(parseDashboardUrl(path, '?studio=scheduled&schedule=foo%2Fbar').query).toEqual({ studio: 'scheduled' });
+});
+
+it('navigates a saved launch step to the exact Studio subsection without publishing', async () => {
+  window.history.replaceState({}, '', pathFor('launch-desk'));
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const send = vi.spyOn(adapter, 'publishEmbedToDiscord');
+  render(<App adapter={adapter} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'New launch' }, { timeout: 5000 }));
+  fireEvent.change(screen.getByLabelText('Launch name'), { target: { value: 'Receipt review' } });
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Workspace for next step' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Embed Studio' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Section for step 1' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Sent receipts' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save launch' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open Embed Studio' }));
+  expect(await screen.findByRole('region', { name: 'Publication history' }, { timeout: 5000 })).toBeVisible();
+  expect(window.location.search).toBe('?studio=sent');
+  expect(send).not.toHaveBeenCalled();
 });

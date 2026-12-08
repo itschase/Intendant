@@ -1,6 +1,8 @@
 import { IconChevronDown, IconPlus as Plus, IconRefresh as RefreshCw } from '@tabler/icons-react';
 import { useId, useState, type MouseEvent } from 'react';
-import { WORKSPACES } from '@/lib/workspace-categories';
+import { workspaceTabs } from '@/lib/workspace-categories';
+import { useWorkspaceLayout, visibleWorkspaceGroups } from '@/lib/workspace-layout';
+import { WorkspaceOrganizer } from '@/components/WorkspaceOrganizer';
 import type { GuildSummary, NavTab } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { Button } from '@/components/ui/button';
@@ -33,6 +35,7 @@ interface AppSidebarProps {
   guilds: GuildSummary[];
   selectedGuildId: string | null;
   activeTab: NavTab;
+  accountId?: string;
   isFixture: boolean;
   isRefreshingServers: boolean;
   issueCount?: number;
@@ -63,6 +66,7 @@ export function AppSidebar({
   guilds,
   selectedGuildId,
   activeTab,
+  accountId,
   isFixture,
   isRefreshingServers,
   issueCount = 0,
@@ -77,6 +81,22 @@ export function AppSidebar({
   const { setOpenMobile } = useSidebar();
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const groupId = useId();
+  const layout = useWorkspaceLayout({ accountId, guildId: selectedGuildId, fixture: isFixture });
+  const groups = visibleWorkspaceGroups(layout, activeTab);
+  const pinned = layout.pinned.flatMap(tab => workspaceTabs.filter(item => item.id === tab));
+
+  function renderWorkspace(item: typeof workspaceTabs[number]) {
+    const Icon = item.icon;
+    const active = activeTab === item.id;
+    const badgeCount = item.id === 'issues' ? issueCount : item.id === 'notifications' ? unreadNotificationCount : 0;
+    return <SidebarMenuItem key={item.id}>
+      <SidebarMenuButton isActive={active} aria-current={active ? 'page' : undefined}
+        className="h-9 text-sm font-medium" onClick={() => { onSelectTab(item.id); setOpenMobile(false); }}>
+        <Icon aria-hidden="true" /><span>{item.label}</span>
+      </SidebarMenuButton>
+      {badgeCount > 0 && <SidebarMenuBadge className="tabular-nums">{badgeCount}</SidebarMenuBadge>}
+    </SidebarMenuItem>;
+  }
   const selectedGuild = guilds.find((g) => g.id === selectedGuildId) ?? null;
   const workspaceGuilds = guilds.filter((guild) => guild.installationStatus === 'installed' || guild.id === selectedGuildId);
 
@@ -200,7 +220,11 @@ export function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
-        {selectedGuildId ? WORKSPACES.map((group, index) => {
+        {selectedGuildId && pinned.length > 0 && <SidebarGroup className="select-none py-1">
+          <SidebarGroupLabel className="text-[13px] font-medium">Pinned</SidebarGroupLabel>
+          <SidebarMenu aria-label="Pinned workspaces">{pinned.map(renderWorkspace)}</SidebarMenu>
+        </SidebarGroup>}
+        {selectedGuildId ? groups.map((group, index) => {
           const isCurrent = group.items.some(item => item.id === activeTab);
           const isCollapsed = collapsed.includes(group.label) && !isCurrent;
           const hiddenAlerts = isCollapsed && group.items.reduce((sum, item) => sum +
@@ -223,37 +247,7 @@ export function AppSidebar({
           ) : <SidebarGroupLabel className="text-[13px] font-medium">{group.label}</SidebarGroupLabel>}
           <SidebarGroupContent id={id} hidden={isCollapsed}>
             <SidebarMenu>
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                const badgeCount =
-                  item.id === 'issues'
-                    ? issueCount
-                    : item.id === 'notifications'
-                      ? unreadNotificationCount
-                      : 0;
-                return (
-                  <SidebarMenuItem key={item.id}>
-                    <SidebarMenuButton
-                      isActive={active}
-                      aria-current={active ? 'page' : undefined}
-                      className="h-9 text-sm font-medium"
-                      onClick={() => {
-                        onSelectTab(item.id);
-                        setOpenMobile(false);
-                      }}
-                    >
-                      <Icon aria-hidden="true" />
-                      <span>{item.label}</span>
-                    </SidebarMenuButton>
-                    {badgeCount > 0 ? (
-                      <SidebarMenuBadge className="tabular-nums">
-                        {badgeCount}
-                      </SidebarMenuBadge>
-                    ) : null}
-                  </SidebarMenuItem>
-                );
-              })}
+              {group.items.map(renderWorkspace)}
             </SidebarMenu>
           </SidebarGroupContent>
           </SidebarGroup>;
@@ -262,6 +256,7 @@ export function AppSidebar({
 
       {selectedGuild ? (
         <SidebarFooter className="border-t border-sidebar-border px-4 py-3">
+          {layout.key && <WorkspaceOrganizer key={layout.key} storageKey={layout.key} preferences={layout} />}
           <div className="space-y-1 text-sm text-muted-foreground">
             <p className="truncate font-medium text-sidebar-foreground">
               {selectedGuild.name}

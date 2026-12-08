@@ -24,7 +24,7 @@ beforeAll(() => {
 });
 afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); });
 
-async function open(send: Send = async () => ({ ok: true }), accountId?: string) {
+async function open(send: Send = async () => ({ ok: true }), accountId?: string, keepDefault = false) {
   const workspace = await new FixturePreviewAdapter('dual_operator', 'normal').getEmbedsWorkspace(guildId);
   workspace.templates = [];
   workspace.availableChannels = [
@@ -44,6 +44,7 @@ async function open(send: Send = async () => ({ ok: true }), accountId?: string)
     onToggleScheduledJob={asyncNoop} onDeleteScheduledJob={asyncNoop}
     onCreateManagedWebhook={asyncNoop} onVerifyExistingWebhook={asyncNoop}
     onUploadMedia={asyncNoop} onDeleteMedia={asyncNoop} />);
+  if (!keepDefault) await pick('Discord message mode', 'Classic message & embeds');
   return { publish, save };
 }
 
@@ -239,4 +240,44 @@ it('saves named Compose drafts across reloads without retaining a destination, a
   expect(screen.queryByRole('button', { name: 'Open Launch' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Open Follow-up' })).toBeInTheDocument();
   expect(content()).toHaveValue('Updated copy');
+});
+
+
+it('starts in V2 and builds a multi-link card without silently dropping incomplete links', async () => {
+  const { publish, save } = await open(undefined, undefined, true);
+  expect(screen.getByRole('combobox', { name: 'Discord message mode' })).toHaveTextContent('Components V2');
+  expect(screen.queryByRole('textbox', { name: 'Message content above embeds' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Resource guide' }));
+  const box = within(screen.getByRole('region', { name: 'Message review' }));
+  const issue = box.getByRole('button', { name: 'Block 1.2' });
+  fireEvent.click(issue);
+  expect(screen.getByText('2. Link buttons', { selector: 'summary' })).toHaveFocus();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Link 1 URL' }), { target: { value: 'https://example.com/start' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add link' }));
+  await pick('Channel', '#general');
+  expect(reviewButton()).toBeDisabled();
+  fireEvent.change(screen.getByRole('textbox', { name: 'Link 2 label' }), { target: { value: 'Updates' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Link 2 URL' }), { target: { value: 'https://example.com/updates' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Move link 2 up' }));
+  expect(box.getByText('No message issues found.')).toBeInTheDocument();
+  const dialog = await review();
+  expect(dialog.getByText('Preview outgoing message')).toBeInTheDocument();
+  const details = dialog.getByText('Preview outgoing message').parentElement!;
+  await act(async () => { details.setAttribute('open', ''); fireEvent(details, new Event('toggle')); });
+  expect(await dialog.findByText('Updates')).toBeVisible();
+  expect(publish).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(dialog.getByRole('button', { name: 'Send now' })));
+  const input = publish.mock.calls[0][0];
+  expect(input.messageMode).toBe('components_v2');
+  expect(input.draft?.componentsV2[0]).toMatchObject({
+    type: 'container',
+    blocks: [expect.objectContaining({ type: 'text_display' }), expect.objectContaining({
+      type: 'action_row',
+      buttons: [
+        expect.objectContaining({ label: 'Updates', url: 'https://example.com/updates' }),
+        expect.objectContaining({ url: 'https://example.com/start' }),
+      ],
+    })],
+  });
+  expect(save).not.toHaveBeenCalled();
 });

@@ -10,7 +10,7 @@ import { AdapterError } from '../src/lib/data-adapter';
 const [alder,birch]=FIXTURE_GUILDS;
 const embedsPath=(id=alder.id)=>'/app/servers/'+id+'/embeds';
 const overviewPath='/app/servers/'+alder.id+'/overview';
-const content=()=>screen.getByRole('textbox',{name:'Message content above embeds'}) as HTMLTextAreaElement;
+const content=()=>screen.getByRole('textbox',{name:'Message text'}) as HTMLTextAreaElement;
 const leave=async()=>within(await screen.findByRole('alertdialog',{name:'Leave Embed Studio?'}));
 const navigate=async(name:string)=>await screen.findByRole('button',{name});
 beforeAll(()=>{
@@ -25,10 +25,11 @@ afterEach(()=>{cleanup();localStorage.clear();sessionStorage.clear();history.rep
 async function open(adapter=new FixturePreviewAdapter('dual_operator','normal')) {
   history.replaceState({},'',embedsPath());
   render(<App adapter={adapter}/>);
-  await screen.findByRole('textbox',{name:'Message content above embeds'}, { timeout: 5000 });
+  await screen.findByRole('button',{name:'Add text'}, { timeout: 5000 });
   return adapter;
 }
 async function editDraft() {
+  fireEvent.click(await navigate('Add text'));
   fireEvent.change(content(),{target:{value:'My unsaved dashboard draft'}});
   await screen.findByRole('region',{name:'Unsaved drafts'});
 }
@@ -42,8 +43,7 @@ it('protects a dirty Studio when using actual sidebar navigation, but leaves cle
   await waitFor(()=>expect(location.pathname).toBe(overviewPath));
   expect(screen.queryByRole('alertdialog',{name:'Leave Embed Studio?'})).not.toBeInTheDocument();
   fireEvent.click(await navigate('Embed Studio'));
-  await screen.findByRole('textbox',{name:'Message content above embeds'}, { timeout: 5000 });
-  const saved=content().value;
+  await screen.findByRole('button',{name:'Add text'}, { timeout: 5000 });
   await editDraft();
   fireEvent.click(await navigate('Embed Studio'));
   expect(screen.queryByRole('alertdialog',{name:'Leave Embed Studio?'})).not.toBeInTheDocument();
@@ -64,7 +64,8 @@ it('protects a dirty Studio when using actual sidebar navigation, but leaves cle
   await confirm();
   await waitFor(()=>expect(location.pathname).toBe(overviewPath));
   fireEvent.click(await navigate('Embed Studio'));
-  await waitFor(()=>expect(content()).toHaveValue(saved));
+  await navigate('Add text');
+  expect(screen.queryByRole('textbox',{name:'Message text'})).not.toBeInTheDocument();
   expect(save).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 });
@@ -102,7 +103,7 @@ it('guards the wordmark but does not intercept browser history',async()=>{
   });
   expect(location.pathname).toBe(overviewPath);
   expect(screen.queryByRole('alertdialog',{name:'Leave Embed Studio?'})).not.toBeInTheDocument();
-  expect(screen.queryByRole('textbox',{name:'Message content above embeds'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('textbox',{name:'Message text'})).not.toBeInTheDocument();
 });
 
 it('dismisses a pending prompt when the existing server read reports access revocation',async()=>{
@@ -116,7 +117,7 @@ it('dismisses a pending prompt when the existing server read reports access revo
   await act(async()=>deny(new AdapterError(403,'GUILD_ACCESS_DENIED','Access to this server was revoked.')));
   expect(await screen.findByText('Access to this server was revoked.')).toBeInTheDocument();
   expect(screen.queryByRole('alertdialog',{name:'Leave Embed Studio?'})).not.toBeInTheDocument();
-  expect(screen.queryByRole('textbox',{name:'Message content above embeds'})).not.toBeInTheDocument();
+  expect(screen.queryByRole('textbox',{name:'Message text'})).not.toBeInTheDocument();
 });
 
 it('does not route sign-out through the unsaved draft confirmation',async()=>{

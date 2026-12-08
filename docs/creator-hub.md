@@ -15,3 +15,11 @@ Use **Copy to Embed Studio** instead when you want its channel picker, sender co
 See [Creator Hub refresh](creator-hub-refresh.md) for supported automatic sources, cadence, and pin behavior. Link-only accounts do not fetch posts. Saving uses a guild-scoped optimistic version and does not refresh a provider or send to Discord. Fixture editing stays in memory and cannot publish.
 
 The Hub uses migration 0023 for saved layouts and 0031/0033 for refresh configuration. Editorial settings use the existing Hub data; they do not require a migration. Saving requires live guild authorization, same origin, and CSRF checks. Sending reuses the standalone publisher's live channel, bot permission, and idempotency checks.
+
+## Creator front page
+
+Set the primary creator name, a short introduction, and a cover image in **Creator header**. Add up to eight ordered **Extra social links** alongside the existing four featured account sections. Extra links can also stand alone, and never fetch from the linked platforms.
+
+Under **Customize** for each featured account, choose how many posts to show and use individual cards, an ordered thumbnail strip, or text links. The strip uses current post thumbnails automatically when the feed supports them. A custom strip image is fixed artwork, separate from both the creator cover and the account cover. Use it for a designed banner or collage; clear it to go back to live thumbnails. A custom avatar overrides provider artwork without changing the stored provider profile. Set **Profile only** to hide posts without removing fetched or curated content.
+
+Connected profiles without automatic imports can still show hand-picked posts and thumbnails. No source is checked merely because it was added as an extra social link. The existing daily job checks opted-in automatic accounts, updates the thumbnail strip and post links in the same Discord message, and leaves the last known good content in place when a source fails. The editor does not generate images or add new Cloudflare jobs.

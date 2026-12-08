@@ -1,3 +1,4 @@
+import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { creatorFeedConnectionReady, refreshCreatorFeed } from '../lib/creator-feed-provider';
 import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../lib/creator-hub-refresh';
@@ -58,7 +59,7 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
       const source = parseCreatorFeedSource(input.url);
       if (!source) return errorResponse(400, 'Enter a YouTube, Twitch, Kick, TikTok, or Instagram profile URL (not a post URL).', 'CREATOR_SOURCE_INVALID');
       const connected = creatorFeedConnectionReady(source.platform, env);
-      const section: CreatorSection = { ...emptyCreatorSection(), platform: source.platform, handle: source.handle, profileUrl: source.url, mode: connected ? 'automatic' : 'links' };
+      const section: CreatorSection = { ...emptyCreatorSection(), accent: socialPlatformColor(source.platform), platform: source.platform, handle: source.handle, profileUrl: source.url, mode: connected ? 'automatic' : 'links' };
       if (!connected) return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [section] }).sections[0] });
       const result = await refreshCreatorFeed(source.url, fetcher, undefined, env);
       if (result.status !== 'ok') return errorResponse(502, result.message, 'CREATOR_SOURCE_UNAVAILABLE');

@@ -32,11 +32,11 @@ export const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label
     { id: 'social', label: 'Social Alerts', icon: Broadcast },
   ] },
   { label: 'Creators', items: [
+    { id: 'creator-hub', label: 'Creator Hub', icon: Broadcast },
     { id: 'creator-sources', label: 'Creator Sources', icon: Broadcast },
     { id: 'creator-teams', label: 'Creator Teams', icon: Users },
-    { id: 'creator-hub', label: 'Creator Hub', icon: Broadcast },
-    { id: 'content-bundles', label: 'Content Bundles', icon: MessageCode },
     { id: 'campaign-briefs', label: 'Campaign Briefs', icon: ClipboardList },
+    { id: 'content-bundles', label: 'Content Bundles', icon: MessageCode },
     { id: 'launch-desk', label: 'Launch Desk', icon: Rocket },
   ] },
   { label: 'Community', items: [
@@ -59,12 +59,17 @@ export const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label
     { id: 'issues', label: 'Diagnostics', icon: Bell },
     { id: 'activity', label: 'Activity', icon: Activity },
     { id: 'notifications', label: 'Notifications', icon: Inbox },
+  ] },
+  { label: 'Configuration', items: [
     { id: 'setup', label: 'Setup', icon: SlidersHorizontal },
     { id: 'appearance', label: 'Appearance', icon: Palette },
     { id: 'brand-kits', label: 'Brand Kits', icon: Palette },
     { id: 'blueprints', label: 'Blueprints', icon: SlidersHorizontal },
   ] },
 ];
+
+export const workspaceTabs = WORKSPACES.flatMap(group => group.items);
+export const workspaceLabels = Object.fromEntries(workspaceTabs.map(item => [item.id, item.label])) as Record<NavTab, string>;
 
 export function workspaceCategory(tab: NavTab): string {
   return WORKSPACES.find(group => group.items.some(item => item.id === tab))?.label ?? 'Other';

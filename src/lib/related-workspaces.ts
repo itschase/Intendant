@@ -1,3 +1,6 @@
+import { workspaceTasks, type WorkspaceTaskId } from './workspace-tasks';
+import { managedMessages } from './managed-messages';
+import type { RouteQueryState } from './routing';
 import type { NavTab } from '../../shared/types';
 
 const related: Partial<Record<NavTab, readonly NavTab[]>> = {
@@ -36,4 +39,34 @@ const related: Partial<Record<NavTab, readonly NavTab[]>> = {
 
 export function relatedWorkspaces(tab: NavTab): readonly NavTab[] {
   return related[tab] ?? [];
+}
+
+type WorkspaceAction = { label: string; tab: NavTab; query: RouteQueryState };
+const fromTask = (id: WorkspaceTaskId, label?: string): WorkspaceAction => {
+  const task = workspaceTasks[id];
+  return { label: label ?? task.label, tab: task.tab, query: task.query };
+};
+
+const actions: Partial<Record<NavTab, readonly WorkspaceAction[]>> = {
+  overview: [fromTask('sourceProblems'), fromTask('fleet')],
+  setup: [fromTask('channels'), fromTask('openDiagnostics')],
+  'creator-hub': [fromTask('sourceProblems'), fromTask('prepareAlerts')],
+  social: [fromTask('alertOverlap'), fromTask('prepareAlerts')],
+  'campaign-briefs': [fromTask('scheduleConflicts')],
+  'launch-desk': [fromTask('scheduleConflicts')],
+  embeds: [fromTask('scheduleConflicts'), fromTask('embedPermissions')],
+  'publishing-calendar': [fromTask('scheduled', 'Open Studio schedules')],
+  roles: [fromTask('roleOrder', 'Review role order'), fromTask('roleDisplay')],
+  networks: [fromTask('fleet')],
+  announcements: [fromTask('attachmentPermissions'), fromTask('openDiagnostics')],
+  'operator-review': [fromTask('openDiagnostics'), fromTask('scheduleConflicts')],
+  'channel-directory': [fromTask('compose'), fromTask('scheduled', 'Open Studio schedules')],
+  notifications: [fromTask('openDiagnostics'), fromTask('discordActivity')],
+};
+
+export function relatedWorkspaceActions(tab: NavTab): readonly WorkspaceAction[] {
+  const entries = actions[tab] ?? [];
+  return managedMessages.some(message => message.route === tab)
+    ? [...entries, fromTask('managed', 'Open managed messages')]
+    : entries;
 }

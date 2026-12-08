@@ -184,3 +184,19 @@ it('imports a validated playbook without saving it and rejects incompatible file
   expect(screen.getByLabelText('Launch name')).toHaveValue('Outside handoff');
   expect(readLaunchPlans(sample)).toEqual([]);
 });
+
+it('keeps a chosen subsection in saved plans and portable playbooks', async () => {
+  render(<LaunchDeskView {...sample} onOpenWorkspace={open} />);
+  start('Detailed rollout');
+  await choose('Workspace for next step', 'Publishing Calendar');
+  click('Add step');
+  await choose('Section for step 2', 'Schedule conflicts');
+  click('Save launch');
+  expect(readLaunchPlans(sample)[0].steps[1]).toMatchObject({ workspace: 'publishing-calendar', view: 'conflicts' });
+  click('Open Publishing Calendar');
+  expect(open).toHaveBeenLastCalledWith('publishing-calendar', { calendar: 'conflicts' });
+  click('Export playbook');
+  const link = screen.getByRole('link', { name: 'Download playbook' });
+  const body = JSON.parse(decodeURIComponent(link.getAttribute('href')!.split(',')[1]));
+  expect(body.steps[1]).toEqual({ title: 'Publishing Calendar', workspace: 'publishing-calendar', view: 'conflicts' });
+});

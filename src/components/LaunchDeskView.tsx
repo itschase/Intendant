@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { NavTab } from '../../shared/types';
+import type { RouteQueryState } from '@/lib/routing';
 import { ExportLaunchPlaybook, LaunchPlaybooks } from '@/components/LaunchPlaybooks';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,12 +14,12 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Textarea } from '@/components/ui/textarea';
 import {
-  blankLaunch, duplicateLaunch, formatLaunchHandoff, launchDateIsValid, launchKey, launchReceipt, launchWorkspaces, LAUNCH_STATES,
+  blankLaunch, duplicateLaunch, formatLaunchHandoff, launchDateIsValid, launchKey, launchReceipt, launchView, launchViews, launchWorkspaces, LAUNCH_STATES,
   MAX_LAUNCHES, MAX_STEPS, newLaunchStep, parseLaunchPlan, readLaunchPlans, saveLaunchPlans, summarizeLaunch,
   type LaunchPlan, type LaunchScope, type LaunchState, type LaunchStep, type LaunchWorkspace,
 } from '@/lib/launch-desk';
 
-type Props = LaunchScope & { onOpenWorkspace: (tab: NavTab) => void; onDirtyChange?: (guildId: string, dirty: boolean) => void };
+type Props = LaunchScope & { onOpenWorkspace: (tab: NavTab, query?: RouteQueryState) => void; onDirtyChange?: (guildId: string, dirty: boolean) => void };
 type Pending = { action: () => void; title: string; description: string; confirm: string };
 const workspaces = Object.keys(launchWorkspaces) as LaunchWorkspace[];
 const statuses = Object.keys(LAUNCH_STATES) as LaunchState[];
@@ -103,6 +104,13 @@ function LaunchDeskWorkspace(props: Props) {
     setStatus(''); setError('');
   }
 
+  function openStep(step: LaunchStep) {
+    const target = launchView(step.workspace, step.view);
+    const navigate = () => target ? onOpenWorkspace(step.workspace, target.query) : onOpenWorkspace(step.workspace);
+    if (onDirtyChange) navigate();
+    else guard(navigate);
+  }
+
   function moveStep(index: number, offset: number) {
     if (!draft || index + offset < 0 || index + offset >= draft.steps.length) return;
     const steps = [...draft.steps];
@@ -177,7 +185,7 @@ function LaunchDeskWorkspace(props: Props) {
           <ol className="space-y-3">
             {draft.steps.map((step, index) => <li className="min-w-0 rounded-md border p-3" key={step.id}>
               <LaunchStepRow step={step} index={index} count={draft.steps.length} guildId={guildId} archived={draft.archived}
-                onUpdate={updated => updateStep(index, updated)} onOpen={() => onDirtyChange ? onOpenWorkspace(step.workspace) : guard(() => onOpenWorkspace(step.workspace))}
+                onUpdate={updated => updateStep(index, updated)} onOpen={() => openStep(step)}
                 onMove={offset => moveStep(index, offset)} onRemove={() => {
                   setDraft({ ...draft, steps: draft.steps.filter(item => item.id !== step.id) }); setStatus('');
                 }} />
@@ -226,6 +234,7 @@ function LaunchStepRow({ step, index, count, guildId, archived, onUpdate, onOpen
 }) {
   const id = useId();
   const destination = launchWorkspaces[step.workspace];
+  const views = launchViews(step.workspace);
   const receipt = launchReceipt(step.receipt, guildId);
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -245,6 +254,18 @@ function LaunchStepRow({ step, index, count, guildId, archived, onUpdate, onOpen
         </Select>
       </div>
     </div>
+    {views.length > 0 && <div className="max-w-xs space-y-1">
+      <Label htmlFor={id + '-view'}>Section for step {index + 1}</Label>
+      <Select value={step.view ?? 'default'} disabled={archived} onValueChange={value => {
+        onUpdate({ ...step, view: launchView(step.workspace, value)?.id });
+      }}>
+        <SelectTrigger id={id + '-view'} className="w-full"><SelectValue /></SelectTrigger>
+        <SelectContent>
+          <SelectItem value="default">Workspace default</SelectItem>
+          {views.map(view => <SelectItem key={view.id} value={view.id}>{view.label}</SelectItem>)}
+        </SelectContent>
+      </Select>
+    </div>}
     <details className="space-y-2 text-sm">
       <summary className="cursor-pointer">Message receipt {receipt ? '(added)' : '(optional)'}</summary>
       <div className="space-y-1"><Label htmlFor={id + '-receipt'}>Discord message link for step {index + 1}</Label>

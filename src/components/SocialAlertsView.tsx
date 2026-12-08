@@ -1,3 +1,4 @@
+import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { alertProviderForProfile, clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
@@ -71,6 +72,7 @@ import { formatLocalTime } from '@/lib/audit-format';
 type YouTubeSenderName = NonNullable<SocialAlertRuleRecord['youtubeSenderName']>;
 
 interface SocialAlertsViewProps {
+  onBrowseSources?: () => void;
   workspace: SocialWorkspaceResponse | null;
   loading: boolean;
   error: string | null;
@@ -216,6 +218,7 @@ function SocialAlertsBody({
   onLoadDeliveries,
   onSendUpload,
   onCheckRuleNow,
+  onBrowseSources,
 }: SocialAlertsViewProps & { workspace: SocialWorkspaceResponse }) {
   const [sourceDraft] = useState(() => readCreatorSourceDraft(workspace.guild.id, 'social'));
   const [createOpen, setCreateOpen] = useState(Boolean(sourceDraft));
@@ -262,6 +265,9 @@ function SocialAlertsBody({
   function chooseProvider(next: SocialProviderId) {
     if (next === provider) return;
     if (JSON.stringify(message) === JSON.stringify(socialMessagePreset(provider))) setMessage(socialMessagePreset(next));
+    else if (message.accentColor.toUpperCase() === socialPlatformColor(provider)) {
+      setMessage({ ...message, accentColor: socialPlatformColor(next) });
+    }
     setProvider(next);
     setSourceError(null);
   }
@@ -578,6 +584,12 @@ function SocialAlertsBody({
 
             <fieldset className="space-y-3 rounded-md border border-border p-3">
               <legend className="px-1 text-sm font-medium">1. Source</legend>
+              {!sourceInput && !channelId && !ruleName && JSON.stringify(message) === JSON.stringify(socialMessagePreset(provider)) &&
+                <Button size="sm" variant="outline" asChild><a href={buildDashboardPath({ guildId: workspace.guild.id, tab: 'creator-sources' })} onClick={event => {
+                  if (onBrowseSources && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                    event.preventDefault(); onBrowseSources();
+                  }
+                }}>Browse Creator Sources</a></Button>}
               <div className="grid gap-3 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
                 <div className="min-w-0 space-y-1">
                   <Label htmlFor="rule-source">Profile or feed URL</Label>

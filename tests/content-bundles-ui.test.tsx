@@ -51,7 +51,8 @@ it('reviews a saved cross-platform bundle and posts one direct Studio payload un
     throw new Error('Unexpected request');
   });
   vi.stubGlobal('fetch', mock);
-  render(<ContentBundlesView guildId={server} csrfToken="fixture-token" isFixture={false} />);
+  const openStudio = vi.fn();
+  render(<ContentBundlesView guildId={server} csrfToken="fixture-token" isFixture={false} onOpenInStudio={openStudio} />);
 
   fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Creator highlights' } });
   const first = within(screen.getByRole('group', { name: 'Link 1' }));
@@ -63,6 +64,12 @@ it('reviews a saved cross-platform bundle and posts one direct Studio payload un
   fireEvent.change(second.getByLabelText('Content URL'), { target: { value: 'https://www.tiktok.com/@creator/video/1' } });
   fireEvent.click(second.getByRole('button', { name: 'Make primary' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save bundle' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Customize in Studio' }));
+  expect(openStudio).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    title: 'Creator highlights',
+    links: [expect.objectContaining({ url: 'https://youtu.be/full' }), expect.objectContaining({ url: 'https://www.tiktok.com/@creator/video/1' })],
+  }));
+  expect(posts).toEqual([]);
   fireEvent.click(await screen.findByRole('button', { name: 'Review send' }));
   expect(posts).toEqual([]);
   expect(screen.getByRole('link', { name: /TikTok.*Short/ })).toHaveAttribute('href', 'https://www.tiktok.com/@creator/video/1');
@@ -149,6 +156,7 @@ it('reorders alternates without moving the primary and previews unsaved links wi
   fireEvent.click(screen.getByRole('button', { name: 'Move Link 3 earlier' }));
   fireEvent.click(screen.getByRole('button', { name: 'Preview draft' }));
   const dialog = within(await screen.findByRole('dialog', { name: 'Content bundle preview' }));
+  expect(dialog.getByText('Discord preview')).toBeVisible();
   expect(dialog.getByRole('list', { name: 'Bundle link order' })).toHaveTextContent('Full video');
   expect(dialog.getAllByRole('link').map(link => link.textContent)).toEqual([
     'YouTube · Full video', 'YouTube · Highlight', 'YouTube · Behind the scenes',

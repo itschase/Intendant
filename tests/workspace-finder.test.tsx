@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { WorkspaceFinder } from '../src/components/WorkspaceFinder';
 import App from '../src/App';
@@ -57,7 +57,8 @@ it('keeps an unsaved Studio draft when the operator cancels a jump in the dashbo
   window.history.replaceState({}, '', '/app/servers/' + FIXTURE_GUILDS[0].id + '/embeds');
   const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
   render(<App adapter={adapter} />);
-  const editor = await screen.findByRole('textbox', { name: 'Message content above embeds' }, { timeout: 3000 });
+  fireEvent.click(await screen.findByRole('button', { name: 'Add text' }, { timeout: 8000 }));
+  const editor = await screen.findByRole('textbox', { name: 'Message text' }, { timeout: 3000 });
   fireEvent.change(editor, { target: { value: 'Do not lose this draft' } });
   fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
   const finder = screen.getByRole('combobox', { name: 'Search workspaces and servers' });
@@ -127,7 +128,8 @@ it('opens the exact Studio section by task without losing a composing draft', as
   window.history.replaceState({}, '', '/app/servers/' + FIXTURE_GUILDS[0].id + '/embeds');
   const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
   render(<App adapter={adapter} />);
-  const editor = await screen.findByRole('textbox', { name: 'Message content above embeds' }, { timeout: 3500 });
+  fireEvent.click(await screen.findByRole('button', { name: 'Add text' }, { timeout: 8000 }));
+  const editor = await screen.findByRole('textbox', { name: 'Message text' }, { timeout: 3500 });
   fireEvent.change(editor, { target: { value: 'Keep this draft across Studio sections' } });
   const openFinder = () => {
     fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
@@ -142,7 +144,7 @@ it('opens the exact Studio section by task without losing a composing draft', as
   finder = openFinder();
   fireEvent.change(finder, { target: { value: 'compose a message' } });
   fireEvent.keyDown(finder, { key: 'Enter' });
-  expect(await screen.findByRole('textbox', { name: 'Message content above embeds' })).toHaveValue('Keep this draft across Studio sections');
+  expect(await screen.findByRole('textbox', { name: 'Message text' })).toHaveValue('Keep this draft across Studio sections');
 });
 
 it('offers recently visited workspaces after pins and never records a canceled navigation', () => {
@@ -218,4 +220,53 @@ it('can reach a collapsed sidebar destination from Find and reveals its current 
   expect(window.location.pathname).toContain('/announcements');
   expect(messages).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getByRole('button', { name: 'Announcements' })).toHaveAttribute('aria-current', 'page');
+});
+
+
+it('opens the owner of a managed message and preserves the dirty Studio guard', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: () => {}, removeEventListener: () => {} }));
+  history.replaceState({}, '', '/app/servers/100000000000000001/embeds?studio=managed');
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const publish = vi.spyOn(adapter, 'publishEmbedToDiscord');
+  render(<App adapter={adapter} />);
+  expect(await screen.findByRole('heading', { name: 'Managed messages' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Compose' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Add text' }, { timeout: 8000 }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Message text' }), { target: { value: 'Keep this draft' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Managed' }));
+  const open = screen.getByRole('button', { name: 'Open Creator Hub' });
+  fireEvent.click(open);
+  const dialog = await screen.findByRole('alertdialog', { name: 'Leave Embed Studio?' });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Keep editing' }));
+  expect(location.search).toContain('studio=managed');
+  fireEvent.click(open);
+  fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Leave Embed Studio?' })).getByRole('button', { name: 'Leave and discard edits' }));
+  await waitFor(() => expect(location.pathname).toBe('/app/servers/100000000000000001/creator-hub'));
+  const related = screen.getByRole('button', { name: 'Related workspaces' });
+  fireEvent.keyDown(related, { key: 'Enter' });
+  const back = await screen.findByRole('menuitem', { name: 'Open managed messages' });
+  expect(back).toHaveAttribute('href', '/app/servers/100000000000000001/embeds?studio=managed');
+  expect(publish).not.toHaveBeenCalled();
+});
+
+it('can browse exact tasks and selects the channel check without reading Discord automatically', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: () => {}, removeEventListener: () => {} }));
+  const guild = FIXTURE_GUILDS[0];
+  history.replaceState({}, '', '/app/servers/' + guild.id + '/overview');
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const check = vi.spyOn(adapter, 'getGuildRoles');
+  render(<App adapter={adapter} />);
+  await screen.findByRole('heading', { name: guild.name }, { timeout: 8000 });
+  fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Tasks' }));
+  expect(screen.getByRole('option', { name: /Managed messages/ })).toBeVisible();
+  expect(screen.queryByRole('option', { name: /DiagnosticsCurrent/ })).toBeNull();
+  fireEvent.change(screen.getByRole('combobox', { name: 'Search workspaces and servers' }), { target: { value: 'allow embeds' } });
+  fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search workspaces and servers' }), { key: 'Enter' });
+  expect(await screen.findByRole('heading', { name: 'Channel Directory' }, { timeout: 8000 })).toBeVisible();
+  expect(location.search).toBe('?check=canEmbed');
+  expect(check).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Check channels' }));
+  expect(await screen.findByRole('combobox', { name: 'Permission' })).toHaveTextContent('Use embeds');
+  expect(check).toHaveBeenCalledExactlyOnceWith(guild.id);
 });

@@ -321,3 +321,25 @@ it('rechecks a link-only profile and leaves the draft untouched if automatic pos
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   expect(fetcher).toHaveBeenCalledTimes(3);
 });
+
+
+it('saves the creator header, extra profile links, and fixed artwork without fetching or posting', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const fixtureGuild = '823456789012345678';
+  const view = render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  fireEvent.change(screen.getByLabelText('Creator name'), { target: { value: 'Example creator' } });
+  fireEvent.change(screen.getByLabelText('Introduction'), { target: { value: 'New uploads and livestreams' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add social link' }));
+  fireEvent.change(screen.getByLabelText('Social link label'), { target: { value: 'Bluesky' } });
+  fireEvent.change(screen.getByLabelText('Social link URL'), { target: { value: 'https://bsky.app/profile/example.com' } });
+  fireEvent.change(screen.getAllByLabelText('Custom post strip image URL')[0], { target: { value: 'https://example.com/strip.webp' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Fixture saved locally.')).toBeVisible();
+  view.unmount();
+  render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  expect(screen.getByLabelText('Creator name')).toHaveValue('Example creator');
+  expect(screen.getByLabelText('Social link label')).toHaveValue('Bluesky');
+  expect(screen.getAllByLabelText('Custom post strip image URL')[0]).toHaveValue('https://example.com/strip.webp');
+  expect(fetcher).not.toHaveBeenCalled();
+});
