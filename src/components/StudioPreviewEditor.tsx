@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { IconGripVertical, IconPencil } from '@tabler/icons-react';
 import type { ComponentsV2Block as Block } from '../../shared/types';
 import { blockLabels } from '@/lib/studio-v2-builder';
@@ -30,14 +30,16 @@ export function useStudioPreviewEditor(
   } = {},
 ): StudioPreviewControls {
   const scope = useRef<HTMLElement | null>(null);
-  const gesture = useRef<{ pointer: number; id: string; startX: number; startY: number; moved: boolean } | null>(null);
+  const gesture = useRef<AbortController | null>(null);
   const clickToSuppress = useRef<string | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
   const [drop, setDrop] = useState<StudioDrop | null>(null);
   const [announcement, setAnnouncement] = useState('');
 
-  function locate(event: PointerEvent<HTMLButtonElement>, source: string): StudioDrop | null {
-    const node = event.currentTarget.ownerDocument.elementFromPoint(event.clientX, event.clientY);
+  useEffect(() => () => gesture.current?.abort(), []);
+
+  function locate(document: Document, event: Pick<PointerEvent, 'clientX' | 'clientY'>, source: string): StudioDrop | null {
+    const node = document.elementFromPoint(event.clientX, event.clientY);
     let target = node?.closest<HTMLElement>('[data-studio-canvas-block]');
     if (!target || !scope.current || !scope.current.contains(target)) return null;
     const sourceIsCard = blocks.some(block => block.id === source && block.type === 'container');
@@ -53,6 +55,7 @@ export function useStudioPreviewEditor(
   }
 
   function reset() {
+    gesture.current?.abort();
     gesture.current = null;
     scope.current = null;
     setMoving(null);
@@ -80,46 +83,50 @@ export function useStudioPreviewEditor(
           className={`absolute top-0.5 z-10 flex size-6 touch-none cursor-grab items-center justify-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring active:cursor-grabbing ${isRoot ? '-start-6' : '-end-6'}`}
           onPointerDown={event => {
             if (!event.isPrimary || event.button !== 0) return;
+            gesture.current?.abort();
             clickToSuppress.current = null;
-            scope.current = event.currentTarget.closest<HTMLElement>('[data-testid="discord-message-preview"]');
-            gesture.current = { pointer: event.pointerId, id: block.id, startX: event.clientX, startY: event.clientY, moved: false };
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={event => {
-            const active = gesture.current;
-            if (!active || active.pointer !== event.pointerId) return;
-            if (!active.moved && Math.hypot(event.clientX - active.startX, event.clientY - active.startY) < 5) return;
-            if (!active.moved) {
-              active.moved = true;
-              setAnnouncement('');
-              setMoving(active.id);
-            }
-            const candidate = locate(event, active.id);
-            setDrop(previous => previous?.id === candidate?.id && previous?.edge === candidate?.edge ? previous : candidate);
-          }}
-          onPointerUp={event => {
-            const active = gesture.current;
-            if (!active || active.pointer !== event.pointerId) return;
-            if (active.moved) {
-              clickToSuppress.current = active.id;
-              const destination = locate(event, active.id);
-              if (destination) {
-                onChange(placeStudioBlock(blocks, active.id, destination));
-                const target = scope.current?.querySelectorAll<HTMLElement>('[data-studio-canvas-block]');
-                const kind = target && Array.from(target).find(item => item.dataset.studioCanvasBlock === destination.id)?.dataset.kind;
-                const destinationLabel = kind && Object.hasOwn(blockLabels, kind) ? blockLabels[kind as Block['type']].toLowerCase() : 'block';
-                const targetBlock = blocks.find(block => block.id === destination.id);
-                const targetLabel = targetBlock && labelBlock?.(targetBlock);
-                setAnnouncement(`${label} moved ${destination.edge} ${targetLabel || destinationLabel}.`);
+            const handle = event.currentTarget;
+            const document = handle.ownerDocument;
+            scope.current = handle.closest<HTMLElement>('[data-testid="discord-message-preview"]');
+            const controller = new AbortController();
+            gesture.current = controller;
+            const options = { capture: true, signal: controller.signal };
+            const { pointerId, clientX: startX, clientY: startY } = event;
+            let moved = false;
+            // Track the gesture even when a browser doesn't retarget pointer events to the grab handle.
+            document.addEventListener('pointermove', next => {
+              if (next.pointerId !== pointerId) return;
+              if (!moved && Math.hypot(next.clientX - startX, next.clientY - startY) < 5) return;
+              if (!moved) {
+                moved = true;
+                setAnnouncement('');
+                setMoving(block.id);
               }
-            }
-            reset();
-          }}
-          onPointerCancel={event => {
-            if (gesture.current?.pointer === event.pointerId) reset();
-          }}
-          onLostPointerCapture={event => {
-            if (gesture.current?.pointer === event.pointerId) reset();
+              const candidate = locate(document, next, block.id);
+              setDrop(previous => previous?.id === candidate?.id && previous?.edge === candidate?.edge ? previous : candidate);
+            }, options);
+            document.addEventListener('pointerup', next => {
+              if (next.pointerId !== pointerId) return;
+              if (moved) {
+                clickToSuppress.current = block.id;
+                const destination = locate(document, next, block.id);
+                if (destination) {
+                  onChange(placeStudioBlock(blocks, block.id, destination));
+                  const target = scope.current?.querySelectorAll<HTMLElement>('[data-studio-canvas-block]');
+                  const kind = target && Array.from(target).find(item => item.dataset.studioCanvasBlock === destination.id)?.dataset.kind;
+                  const destinationLabel = kind && Object.hasOwn(blockLabels, kind) ? blockLabels[kind as Block['type']].toLowerCase() : 'block';
+                  const targetBlock = blocks.find(block => block.id === destination.id);
+                  const targetLabel = targetBlock && labelBlock?.(targetBlock);
+                  setAnnouncement(`${label} moved ${destination.edge} ${targetLabel || destinationLabel}.`);
+                }
+              }
+              reset();
+            }, options);
+            document.addEventListener('pointercancel', next => {
+              if (next.pointerId === pointerId) reset();
+            }, options);
+            document.defaultView?.addEventListener('blur', reset, options);
+            handle.setPointerCapture(pointerId);
           }}
           onKeyDown={event => {
             if (event.key === 'Escape' && gesture.current) {

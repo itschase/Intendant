@@ -78,9 +78,10 @@ it('drags a preview block and sends it in that order, without publishing during 
   try {
     const first = previewOrder()[0];
     fireEvent.pointerDown(textHandles[1], { button: 0, pointerId: 1, isPrimary: true, clientX: 15, clientY: 70 });
-    fireEvent.pointerMove(textHandles[1], { pointerId: 1, isPrimary: true, clientX: 15, clientY: 12 });
+    // Devices can continue dispatching events to the current hit target despite capture.
+    fireEvent.pointerMove(target, { pointerId: 1, isPrimary: true, clientX: 15, clientY: 12 });
     expect(target).toHaveAttribute('data-drop-edge', 'before');
-    fireEvent.pointerUp(textHandles[1], { pointerId: 1, isPrimary: true, clientX: 15, clientY: 12 });
+    fireEvent.pointerUp(target, { pointerId: 1, isPrimary: true, clientX: 15, clientY: 12 });
     expect(previewOrder()[1]).toBe(first);
     expect(publish).not.toHaveBeenCalled();
     await pick('Channel', '#general');
