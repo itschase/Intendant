@@ -1,5 +1,5 @@
 import { isStudioScheduleDeliveryEnabled } from './studio-schedule-delivery';
-import { resolveYouTubeThumbnail, youtubeThumbnailUrl } from './youtube-thumbnail';
+import { resolveWideYouTubeThumbnail, youtubeThumbnailUrl } from './youtube-thumbnail';
 import { resolveYouTubeChannel, safeYouTubeChannelAvatar } from './youtube-channel';
 import { readSocialAlertMessage } from '../../shared/social-alert-message';
 import { insertAuditEventIdempotent } from './db';
@@ -819,7 +819,7 @@ export async function dispatchNormalizedSocialEvent(params: {
 }> {
   const { env, fetcher, appOrigin, sourceId } = params;
   const event = params.event.provider === 'youtube' && params.event.thumbnailUrl
-    ? { ...params.event, thumbnailUrl: await resolveYouTubeThumbnail(params.event.externalEventId, fetcher) }
+    ? { ...params.event, thumbnailUrl: await resolveWideYouTubeThumbnail(params.event.externalEventId, fetcher) }
     : params.event;
   const nowIso = new Date().toISOString();
   const isTest = params.isTest === true;

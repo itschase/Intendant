@@ -1,3 +1,4 @@
+import { creatorBrandAssetUrl, findCreatorBrand, parseCreatorPostBrand, type CreatorPostBrand } from './creator-brand';
 import { DISCORD_LIMITS } from './embed-validation';
 import { parseCreatorFeedSource } from './creator-feed-sources';
 import type { ComponentsV2Block, EmbedMessageDraft } from './types';
@@ -16,6 +17,7 @@ export interface CreatorCard {
 export interface CreatorCardOverride { url: string; title?: string; description?: string; imageUrl?: string; hidden?: boolean }
 export const MAX_CREATOR_OVERRIDES = 12;
 export interface CreatorSection {
+  postBrand?: CreatorPostBrand;
   cardOverrides?: CreatorCardOverride[];
   pinnedCards?: CreatorCard[];
   mode?: 'automatic' | 'links';
@@ -157,6 +159,8 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
     if (postLimit !== undefined && postLimit !== 0 && postLimit !== 1 && postLimit !== 2 && postLimit !== 3) {
       throw new Error(label + ' needs a post limit from 0 to 3.');
     }
+    const platform = line(section.platform, 28, `${label} platform`);
+    const postBrand = parseCreatorPostBrand(platform, section.postBrand);
     const previewBannerUrl = safeLink(section.previewBannerUrl ?? '', label + ' recent posts banner', false);
     const pins = mode === 'automatic' ? section.pinnedCards : undefined;
     if (pins !== undefined && (!Array.isArray(pins) || pins.length > MAX_CREATOR_PINS)) {
@@ -185,6 +189,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
           return { url: safeLink(entry.url, label + ' override post link'), ...(title && { title }), ...(description && { description }), ...(imageUrl && { imageUrl }), ...(entry.hidden === true && { hidden: true }) };
         }) : [];
     return {
+      ...(postBrand && { postBrand }),
       ...(overrides.length && { cardOverrides: overrides }),
       ...(pinnedCards.length && { pinnedCards }),
       ...(sectionCoverUrl && { coverUrl: sectionCoverUrl }),
@@ -199,7 +204,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
       ...(displayName && { displayName }),
       ...(avatarUrl && { avatarUrl }),
       ...(avatarOverrideUrl && { avatarOverrideUrl }),
-      platform: line(section.platform, 28, `${label} platform`),
+      platform,
       handle: '@' + handle,
       profileUrl,
       accent,
@@ -319,9 +324,17 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     shown[index].push(artwork[index][0]);
     room -= 2;
   });
+  const reservedBrands = accounts.map((section, index) => {
+    const mark = section.postBrand && findCreatorBrand(section.platform)?.variants.find(option => option.id === section.postBrand?.variant);
+    const needed = shown[index].length ? 3 : 5;
+    if (!mark || !artwork[index][0] || section.layout === 'rows' || room < needed) return undefined;
+    if (!shown[index].length) shown[index].push(artwork[index][0]);
+    room -= needed;
+    return mark;
+  });
   const splitRecent = accounts.map((section, index) => {
     const separate = isYouTube[index] && section.cards.length > 0 && room >= 2;
-    if (separate) room -= 2;
+    if (separate) room -= reservedBrands[index] ? 1 : 2;
     return separate;
   });
   const leadCards = leadCandidates.map((lead, index) => {
@@ -332,7 +345,7 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
   for (let order = 0; order < MAX_CREATOR_CARDS; order++) {
     for (const [index, images] of artwork.entries()) {
       const cost = order === 0 ? 2 : 1;
-      if (!leadCandidates[index] && images[order] && room >= cost) {
+      if (!leadCandidates[index] && images[order] && !(order === 0 && shown[index].length) && room >= cost) {
         shown[index].push(images[order]);
         room -= cost;
       }
@@ -359,6 +372,16 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     const avatarUrl = section.avatarOverrideUrl || section.avatarUrl;
     const avatar = avatarUrl && avatars[i];
     const postsHeading = '### ' + literal(creatorSectionHeading(section));
+    const mark = reservedBrands[i];
+    const placement = section.postBrand?.placement;
+    const showMark = !!mark && !!images.length && !rows;
+    const brandedHeading = (content: string): ComponentsV2Block => showMark && mark
+      ? { id: id + '-uploads-heading', type: 'section', texts: [content], accessory: { type: 'thumbnail', url: creatorBrandAssetUrl(mark.file) } }
+      : { id: id + '-uploads-heading', type: 'text_display', content };
+    const sideBrand = showMark && mark ? {
+      id: id + '-post-brand', type: 'section' as const, texts: [markdownLink('On ' + section.platform, section.profileUrl || section.cards[0].url)],
+      accessory: { type: 'thumbnail' as const, url: creatorBrandAssetUrl(mark.file) },
+    } : undefined;
     const showcase = !splitRecent[i] && !rows && links.length > 0 && images.length > 0 && (section.layout ?? 'showcase') === 'showcase' && room >= 1;
     if (showcase) room -= 1;
     const list = links.map(link => '- ' + link).join('\n');
@@ -379,7 +402,9 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     if (!splitRecent[i]) {
       if (rows) blocks.push(...postRows);
       else if (images.length) {
+        if (sideBrand && placement === 'above') blocks.push(sideBrand);
         blocks.push(postArt());
+        if (sideBrand && placement === 'below') blocks.push(sideBrand);
         if (showcase) blocks.push({ id: id + '-recent', type: 'text_display', content: postsHeading + '\n' + list });
       }
     }
@@ -393,13 +418,15 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
       const remainingLinks = links.slice(1).map(link => '- ' + link).join('\n');
       const separateLinks = remainingLinks && room >= 1;
       if (separateLinks) room -= 1;
+      const title = brandedHeading(postsHeading + '\n**' + literal(lead.title) + '**' + (lead.description ? '\n' + literal(lead.description) : '') +
+        (!separateLinks && remainingLinks ? '\n\n' + remainingLinks : ''));
+      const after = showMark && placement === 'below';
       return [profile, {
         id: id + '-uploads', type: 'container', accentColorHex: section.accent,
         blocks: [
-          { id: id + '-uploads-heading', type: 'text_display',
-            content: postsHeading + '\n**' + literal(lead.title) + '**' + (lead.description ? '\n' + literal(lead.description) : '') +
-              (!separateLinks && remainingLinks ? '\n\n' + remainingLinks : '') },
+          ...(!after ? [title] : []),
           ...(images.length ? [postArt()] : []),
+          ...(after ? [title] : []),
           { id: id + '-watch-row', type: 'action_row', buttons: [
             { id: id + '-watch', label: 'Watch video', url: lead.url },
           ] },
@@ -412,8 +439,9 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     const recent: ComponentsV2Block = {
       id: id + '-uploads', type: 'container', accentColorHex: section.accent,
       blocks: [
+        ...(!showMark || placement !== 'below' ? [brandedHeading(postsHeading + (!rows ? '\n' + list : ''))] : []),
         ...(!rows && images.length ? [postArt()] : []),
-        { id: id + '-uploads-heading', type: 'text_display', content: postsHeading + (!rows ? '\n' + list : '') },
+        ...(showMark && placement === 'below' ? [brandedHeading(postsHeading + (!rows ? '\n' + list : ''))] : []),
         ...(rows ? postRows : []),
       ],
     };

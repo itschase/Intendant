@@ -6,7 +6,7 @@ const url = 'https://i.ytimg.com/vi/abcd1234567/maxresdefault.jpg';
 const bytes = new Uint8Array([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 0, 1]);
 
 describe('bounded Creator Studio artwork source', () => {
-  it.each([url, url.replace('i.ytimg.com', 'img.youtube.com'), 'https://static-cdn.jtvnw.net/thumb.jpg',
+  it.each([url, url.replace("maxresdefault", "hq720_2"), url.replace('i.ytimg.com', 'img.youtube.com'), 'https://static-cdn.jtvnw.net/thumb.jpg',
     'https://scontent.example.cdninstagram.com/photo.jpg?_nc_ht=scontent'])('returns bytes with safe same-origin response headers: %s', async input => {
     const fetcher = vi.fn<FetchLike>(async () => new Response(bytes, { headers: { 'Content-Type': 'image/jpeg' } }));
     const response = await readCreatorArtworkSource(input, fetcher);

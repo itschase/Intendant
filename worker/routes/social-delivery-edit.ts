@@ -5,7 +5,7 @@ import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verify
 import { editPublishedDiscordMessage, resolveWorkerAppOrigin } from '../lib/publisher';
 import { canViewerSeeChannel, parseRawBits } from '../lib/roles';
 import { buildSocialEventVariables, type NormalizedSocialEvent } from '../lib/social-providers';
-import { findSavedYouTubeMaxres, resolveYouTubeThumbnail } from '../lib/youtube-thumbnail';
+import { findSavedYouTubeMaxres, preferWideYouTubeThumbnail, resolveWideYouTubeThumbnail } from '../lib/youtube-thumbnail';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
@@ -131,7 +131,11 @@ export async function handleSocialDeliveryMessageEdit(
   if (historicalEvent.provider === 'youtube' && historicalEvent.thumbnailUrl) {
     const payload = snapshot?.discordPayload as { components?: unknown } | undefined;
     historicalEvent.thumbnailUrl = findSavedYouTubeMaxres(payload?.components, historicalEvent.externalEventId)
-      ?? await resolveYouTubeThumbnail(historicalEvent.externalEventId, fetcher);
+      ?? preferWideYouTubeThumbnail(
+        historicalEvent.externalEventId,
+        await resolveWideYouTubeThumbnail(historicalEvent.externalEventId, fetcher),
+        historicalEvent.thumbnailUrl,
+      );
   }
   const variables = { 'server.id': guildId, 'server.name': authz.guild.name, ...buildSocialEventVariables(historicalEvent) };
   const destinationId = row.thread_id ?? row.channel_id;

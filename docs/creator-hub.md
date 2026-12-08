@@ -42,3 +42,9 @@ For a different server or browser, use **Transfer logo style** in **Design cover
 Use **Design post preview** beside the featured post. Load its current supported thumbnail or choose a local image. Adjust the 16:9 crop, then drag a built-in platform logo, choose a logo badge or label, or upload your own. The editor saves a lossless WebP for that post only; a new upload keeps its own thumbnail. A fixed custom post strip still takes priority until cleared. Use an uploaded square photo or a public avatar URL for platforms that don't provide a verified avatar.
 
 Instagram can use manual post links and images without a connection. Automatic Instagram photos and recent previews require a connected professional account. See [creator feed setup](creator-hub-refresh.md).
+
+### Branding that follows the feed
+
+Use **Branding for future posts** on a profile to save a stock logo variant and place it above or below the featured thumbnail. The next feed refresh changes the video and its image while keeping the selected logo in place. The badge does not alter the provider thumbnail. For YouTube, the featured image prefers the creator's HD thumbnail, then a verified widescreen still from the same video, then its smaller original when no HD image is available.
+
+Stock artwork comes from the [YouTube Brand Center](https://brand.youtube/youtube-logo), [Twitch Brand](https://brand.twitch.com/), [Kick Brand Toolkit](https://about.kick.com/brand), and [Meta Instagram Brand Center](https://www.meta.com/brand/resources/instagram/instagram-brand/). Bundled copies are resized without crop or recolor. TikTok is text-only until its [required written permission](https://developers.tiktok.com/doc/getting-started-design-guidelines/) is in place.
