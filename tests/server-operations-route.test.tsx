@@ -18,7 +18,7 @@ it('loads one inventory across role operations and keeps the fleet tab inactive 
   const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
   const roles = vi.spyOn(adapter, 'getGuildRoles');
   render(<App adapter={adapter} />);
-  await screen.findByRole('heading', { name: 'Server Operations', exact: true }, { timeout: 5000 });
+  await screen.findByRole('heading', { name: /^Server Operations$/ }, { timeout: 5000 });
   expect(screen.getByRole('tab', { name: 'Role order' })).toHaveAttribute('aria-selected', 'true');
   expect(roles).not.toHaveBeenCalled();
   expect(screen.queryByRole('heading', { name: 'Bulk role display edits' })).toBeNull();

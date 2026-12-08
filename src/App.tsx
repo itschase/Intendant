@@ -2116,14 +2116,7 @@ export default function App({
     if (activeTab === 'moderation' && selectedGuildId) {
       return (
         <ModerationView
-          key={String(session?.user?.id) + ':' + selectedGuildId}
-          onLoadRoleInventory={async () => {
-            try { return await adapter.getGuildRoles(selectedGuildId); }
-            catch (err) {
-              if (routeStateRef.current.guildId === selectedGuildId && routeStateRef.current.tab === 'members') handleGuildAuthError(err);
-              throw err;
-            }
-          }}
+          key={selectedGuildId}
           guildId={selectedGuildId}
           client={moderationClient}
           initialActionFilter={routeQuery.action ?? 'all'}
