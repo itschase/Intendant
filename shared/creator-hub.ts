@@ -24,6 +24,8 @@ export interface CreatorSection {
   coverUrl?: string;
   titleOverride?: string;
   contentHeading?: string;
+  profileLinkLabel?: string;
+  hideHandle?: boolean;
   layout?: 'rows' | 'compact' | 'links';
   postLimit?: 0 | 1 | 2 | 3;
   previewBannerUrl?: string;
@@ -146,6 +148,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
     const sectionCoverUrl = safeLink(section.coverUrl ?? '', label + ' cover image', false);
     const titleOverride = line(section.titleOverride ?? '', 80, label + ' custom title', false);
     const contentHeading = line(section.contentHeading ?? '', 60, label + ' content heading', false);
+    const profileLinkLabel = line(section.profileLinkLabel ?? '', 32, label + ' profile link label', false);
     const layout = section.layout === 'rows' || section.layout === 'compact' || section.layout === 'links' ? section.layout : undefined;
     const postLimit = section.postLimit;
     if (postLimit !== undefined && postLimit !== 0 && postLimit !== 1 && postLimit !== 2 && postLimit !== 3) {
@@ -184,6 +187,8 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
       ...(sectionCoverUrl && { coverUrl: sectionCoverUrl }),
       ...(titleOverride && { titleOverride }),
       ...(contentHeading && { contentHeading }),
+      ...(profileLinkLabel && { profileLinkLabel }),
+      ...(section.hideHandle === true && { hideHandle: true }),
       ...(layout && { layout }),
       ...(postLimit !== undefined && postLimit !== MAX_CREATOR_CARDS && { postLimit }),
       ...(previewBannerUrl && { previewBannerUrl }),
@@ -254,7 +259,7 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
   const frontPage = Boolean(hub.creatorName || hub.introduction || hub.profileLinks?.length);
   const useLegacy = !frontPage && !hub.coverUrl && accounts.every(section =>
     !section.mode && !section.coverUrl && !section.titleOverride && !section.contentHeading && !section.layout &&
-    section.postLimit === undefined && !section.previewBannerUrl && !section.avatarOverrideUrl &&
+    section.postLimit === undefined && !section.previewBannerUrl && !section.avatarOverrideUrl && !section.hideHandle && !section.profileLinkLabel &&
     section.cards.every(card => !card.imageUrl));
   const top: ComponentsV2Block[] = hub.coverUrl ? [gallery('hub-cover', [hub.coverUrl])] : [];
   if (frontPage || (hub.coverUrl && !accounts.length)) {
@@ -278,7 +283,7 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
   const sections = accounts.map((section, i): ComponentsV2Block => {
     const id = 'hub-' + i;
     const prefix = i === 0 && !frontPage ? '# ' + literal(hub.title) + '\n' : '';
-    const identity = literal(section.platform) + ' \u00b7 ' + literal(section.handle);
+    const identity = literal(section.platform) + (section.hideHandle ? '' : ' \u00b7 ' + literal(section.handle));
     const name = section.titleOverride || section.displayName;
     const heading = prefix + '## ' + (section.titleOverride ? literal(section.titleOverride) + '\n' + identity : identity) +
       (name && !section.titleOverride && name !== section.handle ? '\n' + literal(name) : '') +
@@ -306,7 +311,7 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     const avatarUrl = section.avatarOverrideUrl || section.avatarUrl;
     const avatar = avatarUrl && room >= 2;
     if (avatar) room -= 2;
-    const header = heading + (section.profileUrl ? '\n[Profile](<' + section.profileUrl + '>)' : '') +
+    const header = heading + (section.profileUrl ? '\n' + markdownLink(section.profileLinkLabel || 'Profile', section.profileUrl) : '') +
       (links.length ? '\n\n### ' + literal(creatorSectionHeading(section)) : '') +
       (!rows && links.length ? '\n' + links.join('\n') : '');
     const blocks: ComponentsV2Block[] = [

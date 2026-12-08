@@ -1,3 +1,4 @@
+import { socialPlatformColor } from './social-platform-colors';
 import type { EmbedMessageDraft, SocialAlertMessage, SocialProviderId, TemplateSampleVariables } from './types';
 
 export function socialMessagePreset(provider: SocialProviderId, layout: SocialAlertMessage['layout'] = 'card'): SocialAlertMessage {
@@ -10,7 +11,7 @@ export function socialMessagePreset(provider: SocialProviderId, layout: SocialAl
     bluesky: ['New post from {{author.name}}', '{{event.title}}', 'View post'],
   };
   const [title, body, linkLabel] = entries[provider];
-  return { layout, title, body: layout === 'compact' ? '' : body, linkLabel, accentColor: '#52525b' };
+  return { layout, title, body: layout === 'compact' ? '' : body, linkLabel, accentColor: socialPlatformColor(provider) };
 }
 
 export function readSocialAlertMessage(value: unknown): SocialAlertMessage | null {

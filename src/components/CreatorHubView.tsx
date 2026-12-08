@@ -1,3 +1,5 @@
+import { socialPlatformColor } from '../../shared/social-platform-colors';
+import { Checkbox } from '@/components/ui/checkbox';
 import { DiscordPayloadPreview } from '@/components/DiscordPayloadPreview';
 import { clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
@@ -47,13 +49,13 @@ function OrderActions({ label, index, count, disabled, onMove, onRemove }: {
 
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 
-type CreatorHubProps = { guildId: string; accountId?: string; csrfToken: string | null; isFixture?: boolean; onOpenBundles?: () => void };
+type CreatorHubProps = { guildId: string; accountId?: string; csrfToken: string | null; isFixture?: boolean; onOpenBundles?: () => void; onBrowseSources?: () => void };
 
 export function CreatorHubView(props: CreatorHubProps) {
   return <CreatorHubWorkspace key={`${props.guildId}:${props.accountId ?? ''}:${!!props.isFixture}`} {...props} />;
 }
 
-function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenBundles }: CreatorHubProps) {
+function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenBundles, onBrowseSources }: CreatorHubProps) {
   const fixture = isFixture ? fixtureHubs.get(guildId) ?? sampleHub : null;
   const [hub, setHub] = useState<CreatorHub | null>(fixture?.hub ?? null);
   const [version, setVersion] = useState(fixture?.version ?? 0);
@@ -182,7 +184,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   async function resolveProfile(url: string): Promise<CreatorSection> {
     const parsed = parseCreatorFeedSource(url);
     if (!parsed) throw new Error('Enter a supported social profile URL.');
-    if (isFixture) return { ...emptyCreatorSection(), platform: parsed.platform, handle: parsed.handle, profileUrl: parsed.url,
+    if (isFixture) return { ...emptyCreatorSection(), accent: socialPlatformColor(parsed.platform), platform: parsed.platform, handle: parsed.handle, profileUrl: parsed.url,
       mode: parsed.automatic ? 'automatic' : 'links', cards: parsed.automatic ? sampleHub.hub.sections[0].cards : [] };
     if (!csrfToken) throw new Error('Sign in to check this profile.');
     if (profileCheckActive.current) throw new Error('Wait for the other profile check to finish.');
@@ -202,7 +204,11 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     setError('');
     try {
       const result = { section: await resolveProfile(parsed.url) };
-      draftChange((current) => ({ ...current, sections: [...current.sections, result.section] }));
+      draftChange((current) => ({
+        ...current,
+        sections: [...current.sections, result.section],
+        profileLinks: current.profileLinks?.filter(link => parseCreatorFeedSource(link.url)?.url !== parsed.url),
+      }));
       setSourceUrl('');
       setStatus(result.section.mode === 'automatic' ? 'Latest posts loaded. Save to keep this profile up to date.' : parsed.platform === 'Twitch' ? 'Twitch profile added as a link. Connect Twitch to import broadcasts.' : 'Profile added as a link. Add featured posts manually for this platform.');
     } catch (reason) { setError(getError(reason)); }
@@ -416,6 +422,11 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
         </details>
         <div className="space-y-3 rounded-lg border bg-card p-4">
           <h2 className="text-base font-semibold">Add a social profile</h2>
+          {!dirty && <Button size="sm" variant="outline" asChild><a href={buildDashboardPath({ guildId, tab: 'creator-sources' })} onClick={event => {
+            if (onBrowseSources && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault(); onBrowseSources();
+            }
+          }}>Browse Creator Sources</a></Button>}
           <Field label="Social profile URL" value={sourceUrl} placeholder="https://www.youtube.com/@creator" max={500} onChange={setSourceUrl} />
           <div className="flex flex-wrap items-center gap-3">
             <Button disabled={!sourceUrl.trim() || hub.sections.length >= MAX_CREATOR_SECTIONS || (!csrfToken && !isFixture)} onClick={() => void addProfile()}>Add profile</Button>
@@ -461,15 +472,26 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                   !current.sections.some((account, i) => index !== i && parseCreatorFeedSource(account.profileUrl)?.url === replacement.profileUrl);
                 if (!allowed(hub)) return false;
                 draftChange(current => allowed(current)
-                  ? { ...current, sections: current.sections.map((account, i) => i === index ? replacement : account) } : current);
+                  ? { ...current, sections: current.sections.map((account, i) => i === index ? replacement : account),
+                    profileLinks: current.profileLinks?.filter(link => parseCreatorFeedSource(link.url)?.url !== replacement.profileUrl),
+                  } : current);
                 return true;
               }} />
           </div> : <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Platform" placeholder="YouTube" value={section.platform} max={28} onChange={(platform) => updateSection(index, (current) => ({ ...current, platform }))} />
+            <Field label="Platform" placeholder="YouTube" value={section.platform} max={28} onChange={(platform) => updateSection(index, (current) => ({ ...current, platform,
+              accent: (!current.platform && current.accent === emptyCreatorSection().accent) ||
+                current.accent.toUpperCase() === socialPlatformColor(current.platform) ? socialPlatformColor(platform) : current.accent,
+            }))} />
             <Field label="Handle" placeholder="@creator" value={section.handle} max={61} onChange={(handle) => updateSection(index, (current) => ({ ...current, handle }))} />
             <Field label="Profile link (optional)" value={section.profileUrl} max={500} onChange={(profileUrl) => updateSection(index, (current) => ({ ...current, profileUrl }))} />
           </div>}
-          <Field label="Accent color" value={section.accent} max={7} onChange={(accent) => updateSection(index, (current) => ({ ...current, accent }))} />
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Accent color" value={section.accent} max={7} onChange={(accent) => updateSection(index, (current) => ({ ...current, accent }))} />
+            <Input type="color" aria-label="Pick account color" className="w-12 px-1.5"
+              value={/^#[\da-f]{6}$/i.test(section.accent) ? section.accent : socialPlatformColor(section.platform)}
+              onChange={event => { const accent = event.target.value; updateSection(index, current => ({ ...current, accent })); }} />
+            <Button type="button" size="sm" variant="outline" onClick={() => updateSection(index, current => ({ ...current, accent: socialPlatformColor(current.platform) }))}>Use platform color</Button>
+          </div>
           <details className="rounded-md border px-3 py-2">
             <summary className="cursor-pointer text-sm font-medium">Customize {section.platform || 'account'}</summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -477,6 +499,13 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               <Field label="Custom profile avatar URL" placeholder="https://..." value={section.avatarOverrideUrl ?? ''} max={500}
                 onChange={avatarOverrideUrl => updateSection(index, current => ({ ...current, avatarOverrideUrl }))} />
               <Field label="Display title override" value={section.titleOverride ?? ''} max={80} onChange={(titleOverride) => updateSection(index, current => ({ ...current, titleOverride }))} />
+              {section.profileUrl && <Field label="Profile link label" placeholder="Profile" value={section.profileLinkLabel ?? ''} max={32}
+                onChange={profileLinkLabel => updateSection(index, current => ({ ...current, profileLinkLabel }))} />}
+              <div className="flex items-center gap-2">
+                <Checkbox id={sectionIdPrefix + '-hide-handle-' + index} checked={section.hideHandle === true}
+                  onCheckedChange={checked => updateSection(index, current => ({ ...current, hideHandle: checked === true }))} />
+                <Label htmlFor={sectionIdPrefix + '-hide-handle-' + index}>Hide handle in message</Label>
+              </div>
               <Field label="Content heading" value={section.contentHeading ?? ''} placeholder={creatorSectionHeading(section)} max={60} onChange={(contentHeading) => updateSection(index, current => ({ ...current, contentHeading }))} />
               <div className="space-y-1.5">
                 <Label>Post layout</Label>

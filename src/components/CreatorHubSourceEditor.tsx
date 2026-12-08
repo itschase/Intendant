@@ -1,3 +1,4 @@
+import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { useId, useState } from 'react';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import type { CreatorSection } from '../../shared/creator-hub';
@@ -68,13 +69,14 @@ export function CreatorHubSourceEditor({ section, otherProfiles, disabled, resol
           </ul> : <p className="text-sm text-muted-foreground">No recent posts returned.</p>
           : <p className="text-sm text-muted-foreground">Profile link only. No automatic posts.</p>}
         {preview.next.profileUrl !== current?.url &&
-          <p className="text-sm text-muted-foreground">Keeps account order, color and layout. Old posts, pins and profile-specific text and images are not copied.</p>}
+          <p className="text-sm text-muted-foreground">Keeps account order, custom colors and layout. Old posts, pins and profile-specific text and images are not copied.</p>}
         <div className="flex flex-wrap gap-2">
           <Button size="sm" disabled={disabled} onClick={() => {
             const replacement: CreatorSection = preview.next.profileUrl === current?.url
               ? { ...section, ...preview.next, accent: section.accent, ...(section.subtitle && { subtitle: section.subtitle }),
                 ...(preview.next.mode === 'links' && { cards: section.cards }) }
-              : { ...preview.next, accent: section.accent, ...(section.layout && { layout: section.layout }), ...(section.postLimit !== undefined && { postLimit: section.postLimit }) };
+              : { ...preview.next, accent: section.accent.toUpperCase() === socialPlatformColor(section.platform)
+                ? socialPlatformColor(preview.next.platform) : section.accent, ...(section.layout && { layout: section.layout }), ...(section.postLimit !== undefined && { postLimit: section.postLimit }) };
             if (!onApply(preview.previous, replacement)) { setMessage('The draft changed. Check the profile again.'); return; }
             setPreview(undefined);
           }}>Use in draft</Button>

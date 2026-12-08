@@ -1857,7 +1857,7 @@ export default function App({
     }
 
     if (activeTab === 'creator-sources') {
-      return <CreatorSourcesView filterView={routeQuery.sourceView ?? 'all'}
+      return <CreatorSourcesView onPrepare={tab => requestStudioNavigation({ kind: 'tab', tab })} filterView={routeQuery.sourceView ?? 'all'}
         onFilterView={view => updateRouteQuery({ sourceView: view === 'all' ? undefined : view })}
         key={String(session?.user?.id) + ':' + selectedGuildId} guildId={selectedGuildId} isFixture={isFixture} adapter={adapter} />;
     }
@@ -1869,7 +1869,8 @@ export default function App({
     }
     if (activeTab === 'creator-hub') {
       return <CreatorHubView key={selectedGuildId} guildId={selectedGuildId} accountId={session?.user?.id} csrfToken={session?.csrfToken ?? null} isFixture={isFixture}
-        onOpenBundles={() => requestStudioNavigation({ kind: 'tab', tab: 'content-bundles' })} />;
+        onOpenBundles={() => requestStudioNavigation({ kind: 'tab', tab: 'content-bundles' })}
+        onBrowseSources={() => requestStudioNavigation({ kind: 'tab', tab: 'creator-sources' })} />;
     }
 
     if (activeTab === 'networks') {
@@ -2514,6 +2515,7 @@ export default function App({
       return <DashboardRouteBoundary key={selectedGuildId + ":SocialAlertsView"} label="Social Alerts">
         <SocialAlertsView
           key={selectedGuildId}
+          onBrowseSources={() => requestStudioNavigation({ kind: 'tab', tab: 'creator-sources' })}
           workspace={activeSocial}
           loading={loadingSocial}
           error={socialError}

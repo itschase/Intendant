@@ -11,8 +11,9 @@ import { Input } from '@/components/ui/input';
 import { CreatorSourceEvidence } from '@/components/CreatorSourceEvidence';
 import { creatorAlertEvidence, creatorHubEvidence } from '@/lib/creator-source-operations';
 import { StatusBadge } from '@/components/StatusBadge';
+import { socialPlatformColor } from '../../shared/social-platform-colors';
 
-type Props = { guildId: string; isFixture?: boolean; filterView?: Filter; onFilterView?: (view: Filter) => void; adapter: Pick<IntendantAdapter, 'getSocialWorkspace'> };
+type Props = { guildId: string; isFixture?: boolean; filterView?: Filter; onFilterView?: (view: Filter) => void; adapter: Pick<IntendantAdapter, 'getSocialWorkspace'>; onPrepare?: (surface: 'creator-hub' | 'social') => void };
 type Data = { hub: CreatorHubResponse | null; social: SocialWorkspaceResponse | null; loadedAt: number };
 type Filter = CreatorSourceFilter | 'attention';
 const filters: Array<{ key: Filter; label: string }> = [
@@ -28,7 +29,7 @@ export function CreatorSourcesView(props: Props) {
   return <GuildSourceLibrary key={props.guildId + ':' + !!props.isFixture} {...props} />;
 }
 
-function GuildSourceLibrary({ guildId, isFixture, adapter, filterView, onFilterView }: Props) {
+function GuildSourceLibrary({ guildId, isFixture, adapter, filterView, onFilterView, onPrepare }: Props) {
   const [data, setData] = useState<Data | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [search, setSearch] = useState('');
@@ -82,10 +83,13 @@ function GuildSourceLibrary({ guildId, isFixture, adapter, filterView, onFilterV
 
   function stage(event: React.MouseEvent<HTMLAnchorElement>, surface: 'creator-hub' | 'social', url: string) {
     // A prefilled draft is deliberately same-tab. Opening the link another way just opens the workspace.
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     if (!saveCreatorSourceDraft(guildId, surface, url)) {
       event.preventDefault();
       setError(`Could not prefill the draft. Open ${surface === 'creator-hub' ? 'Creator Hub' : 'Social Alerts'} to use any profile already waiting there.`);
+    } else if (onPrepare) {
+      event.preventDefault();
+      onPrepare(surface);
     }
   }
 
@@ -123,13 +127,14 @@ function GuildSourceLibrary({ guildId, isFixture, adapter, filterView, onFilterV
         const profile = entry.profileUrl;
         return <article key={entry.key} aria-label={entry.platform + ': ' + entry.name} className="min-w-0 space-y-3 rounded-lg border bg-card p-4">
           <header className="space-y-1">
-            <p className="text-xs font-medium text-muted-foreground">{entry.platform}</p>
+            <p className="flex items-center gap-2 text-xs font-medium text-muted-foreground"><span aria-hidden="true" className="size-2 rounded-full" style={{ backgroundColor: socialPlatformColor(entry.platform) }} />{entry.platform}</p>
             <h2 className="font-semibold break-words">{entry.name}</h2>
             {entry.address && <p className="break-all text-xs text-muted-foreground">{entry.address}</p>}
           </header>
           <div className="flex flex-wrap items-center gap-2">
             {entry.hubMode ? <Button variant="outline" size="sm" asChild><a href={hubPath}>Open Hub ({entry.hubMode})</a></Button>
-              : profile && review.readyHub ? <Button variant="outline" size="sm" asChild><a href={hubPath} onClick={event => stage(event, 'creator-hub', profile)}>Prepare Hub profile</a></Button> : null}
+              : null}
+            {profile && review.readyHub ? <Button variant="outline" size="sm" asChild><a href={hubPath} onClick={event => stage(event, 'creator-hub', profile)}>{entry.hubMode === 'extra link' ? 'Feature in Hub' : 'Prepare Hub profile'}</a></Button> : null}
             {profile && review.readyAlert ? <Button variant="outline" size="sm" asChild><a href={socialPath} onClick={event => stage(event, 'social', profile)}>Prepare alert</a></Button> : null}
           </div>
           {hubEvidence && <CreatorSourceEvidence title="Hub feed" observation={hubEvidence} />}

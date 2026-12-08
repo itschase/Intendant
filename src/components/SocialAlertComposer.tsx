@@ -1,3 +1,4 @@
+import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { DiscordPayloadPreview } from '@/components/DiscordPayloadPreview';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useEffect, useId, useRef, useState } from 'react';
@@ -179,6 +180,7 @@ export function SocialAlertComposer({
                 <Label htmlFor={id + '-accent'}>Card accent</Label>
                 <Input id={id + '-accent'} type="color" className="block w-full cursor-pointer px-2 py-1" value={value.accentColor}
                   onChange={(event) => set({ accentColor: event.target.value })} />
+                <Button type="button" size="xs" variant="ghost" onClick={() => set({ accentColor: socialPlatformColor(provider) })}>Use platform color</Button>
               </div>
             ) : null}
           </div>

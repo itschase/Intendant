@@ -183,3 +183,36 @@ it('does not combine another profile’s check or treat a missing thread as a pe
   expect(within(row).getByText('Destination not in this check')).toBeVisible();
   expect(within(row).queryByText('Destination permissions need review')).toBeNull();
 });
+
+it('uses extra profiles as shared sources and promotes one without duplicating its link', async () => {
+  fixtureHubs.set(guildId, { version: 1, hub: {
+    title: 'Profile links', sections: [],
+    profileLinks: [{ label: 'Video channel', url: 'https://www.youtube.com/@extra' }, { label: 'Main Twitch', url: 'https://twitch.tv/alderstreamer/videos' }],
+  } });
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const library = render(<CreatorSourcesView guildId={guildId} isFixture adapter={adapter} />);
+  const row = await screen.findByRole('article', { name: 'YouTube: Video channel' });
+  const twitch = screen.getAllByRole('article', { name: /^Twitch:/ });
+  expect(twitch).toHaveLength(1);
+  expect(within(twitch[0]).getByRole('link', { name: /AlderStreamer Twitch Live Alerts/ })).toBeVisible();
+  expect(within(row).getByRole('link', { name: 'Prepare alert' })).toBeVisible();
+  openSameTab(within(row).getByRole('link', { name: 'Feature in Hub' }));
+  library.unmount();
+  render(<CreatorHubView guildId={guildId} csrfToken={null} isFixture />);
+  const field = screen.getByRole('textbox', { name: 'Social profile URL' });
+  expect(field).toHaveValue('https://www.youtube.com/@extra');
+  fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+  expect(await screen.findByRole('group', { name: 'Account 1 settings' })).toBeVisible();
+  const account = within(screen.getByRole('group', { name: 'Account 1 settings' }));
+  const color = account.getByRole('textbox', { name: 'Accent color' });
+  expect(color).toHaveValue('#FF0033');
+  fireEvent.change(color, { target: { value: '#123456' } });
+  expect(color).toHaveValue('#123456');
+  fireEvent.click(account.getByRole('button', { name: 'Use platform color' }));
+  expect(color).toHaveValue('#FF0033');
+  fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+  expect(await screen.findByText('Fixture saved locally.')).toBeVisible();
+  expect(fixtureHubs.get(guildId)?.hub.profileLinks?.map(link => link.label)).toEqual(['Main Twitch']);
+  expect(fetcher).not.toHaveBeenCalled();
+});

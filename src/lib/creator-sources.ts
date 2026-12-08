@@ -64,7 +64,7 @@ export interface CreatorSourceEntry {
   name: string;
   address: string;
   profileUrl: string | null;
-  hubMode: 'feed' | 'profile link' | 'curated' | null;
+  hubMode: 'feed' | 'profile link' | 'curated' | 'extra link' | null;
   hubCount: number;
   alerts: Array<{ id: string; name: string; enabled: boolean; channelName: string; channelId: string;
     threadId: string | null; events: Array<{ id: string; label: string }> }>;
@@ -81,6 +81,18 @@ export function collectCreatorSources(hub: CreatorHub | null, social: SocialWork
     entries.set(key, { key, platform: profile?.platform ?? section.platform, name: section.titleOverride || section.displayName || section.handle,
       address: profile?.url ?? section.profileUrl, profileUrl: profile?.url ?? null,
       hubMode: section.mode === 'automatic' ? 'feed' : section.mode === 'links' ? 'profile link' : 'curated', hubCount: 1, alerts: [] });
+  });
+
+  hub?.profileLinks?.forEach(link => {
+    const profile = parseCreatorFeedSource(link.url);
+    const key = profile?.url ?? 'hub-link:' + link.url;
+    const existing = entries.get(key);
+    if (existing) { existing.hubCount++; return; }
+    entries.set(key, {
+      key, platform: profile?.platform ?? 'Social link', name: link.label,
+      address: profile?.url ?? link.url, profileUrl: profile?.url ?? null,
+      hubMode: 'extra link', hubCount: 1, alerts: [],
+    });
   });
 
   social?.rules.forEach(rule => {
@@ -111,7 +123,7 @@ export function reviewCreatorSource(entry: CreatorSourceEntry, hub: CreatorHub |
   const validChannel = social?.channelsStatus === 'available' &&
     social.availableChannels.some(channel => !channel.isThread && channel.botCanSend && channel.botCanEmbed);
   const dueAlert = entry.hubMode && !entry.alerts.length && entry.profileUrl;
-  const dueHub = !entry.hubMode && entry.alerts.length > 0 && entry.profileUrl;
+  const dueHub = (entry.hubMode === 'extra link' || (!entry.hubMode && entry.alerts.length > 0)) && entry.profileUrl;
   const readyAlert = !!(dueAlert && capability?.ready && validChannel);
   const readyHub = !!(dueHub && hub && hub.sections.length < MAX_CREATOR_SECTIONS);
   const overlap = new Map<string, string[]>();

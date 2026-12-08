@@ -186,3 +186,16 @@ it('renders a links-only landing message without requiring a recent-post account
   expect(result.valid).toBe(true);
   expect(JSON.stringify(result.discordPayload)).toContain('https://bsky.app/profile/example.com');
 });
+
+it('renders profile call-to-action and hiding the handle independently per account', () => {
+  const fixture = hubFixture();
+  fixture.sections[0].profileLinkLabel = 'Watch the channel';
+  fixture.sections[0].hideHandle = true;
+  const clean = validateCreatorHub(fixture);
+  const draft = createCreatorHubDraft(clean);
+  const youtube = JSON.stringify(draft.componentsV2[0]);
+  expect(youtube).toContain('[Watch the channel]');
+  expect(youtube).not.toContain('@my');
+  expect(JSON.stringify(draft.componentsV2[1])).toMatch(/@my\\+_handle/);
+  expect(clean.sections[1].accent).toBe(fixture.sections[1].accent);
+});
