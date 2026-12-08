@@ -56,7 +56,8 @@ it('shows only verified channel flags, removes previous evidence on recheck and 
 
 it('honors Discord rate limits and discards an in-flight prior server response', async () => {
   const valid = await fixture().getGuildRoles(guildId);
-  const { promise, resolve } = Promise.withResolvers<typeof valid>();
+  let resolve!: (value: typeof valid) => void;
+  const promise = new Promise<typeof valid>(complete => { resolve = complete; });
   const adapter = { getGuildRoles: vi.fn().mockReturnValueOnce(promise).mockResolvedValueOnce({
     ...valid, guild: { ...valid.guild, id: otherGuildId }, rateLimited: true, retryAfterSeconds: 120,
   }) };
