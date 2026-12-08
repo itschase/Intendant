@@ -12,6 +12,7 @@ import {
   type ColorBackplateTone,
   type ColorPaletteColumns,
   type ColorPaletteDensity,
+  type ColorPalettePageSize,
   type ColorRoleGroup,
   type ColorRoleGroupSettings,
   type ColorRoleInventory,
@@ -509,7 +510,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
         if (action === 'disable' && !selected) return;
         const base = settings ?? selected!;
         const allPages = paginateColorRoleOptions(base.options, base.transportMode, base.paletteStyle);
-        const pages = (base.privatePaging ? allPages.slice(0, 1) : allPages).map((_p, idx) => ({
+        const pages = (base.privatePaging || base.showAllCards ? allPages.slice(0, 1) : allPages).map((_p, idx) => ({
           pageIndex: idx,
           messageId: action === 'publish' ? selected?.pages[idx]?.messageId ?? `93000000000000010${idx}` : selected?.pages[idx]?.messageId ?? null,
           attachmentName: `color-palette-p${idx + 1}.webp`,
@@ -628,6 +629,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     'Channel: ' + (destinationName ? '#' + destinationName : 'Not verified'),
     'Layout: ' + deliveryMode + ' / ' + pages.length + (pages.length === 1 ? ' page / ' : ' pages / ') +
       draft.options.length + (draft.options.length === 1 ? ' role' : ' roles'),
+    ...(draft.showAllCards && pages.length > 1 ? ['Posts: one public panel showing all cards.'] : []),
     ...(draft.privatePaging && draft.transportMode !== 'reactions' && pages.length > 1 ? ['Posts: one public panel with private browsing.'] : []),
     'Deselect: ' + (draft.allowDeselect ? 'Allowed' : 'Disabled'),
     ...(hasPendingPublication ? ['An earlier post was unconfirmed. The update checks for that message first.'] : []),
@@ -795,7 +797,10 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   <div className="space-y-1.5">
                     <Label id="cr-mode-label">Picker mode</Label>
                     <RadioGroup className="grid-cols-1 gap-2 sm:grid-cols-3" aria-labelledby="cr-mode-label"
-                      value={draft.transportMode} onValueChange={(value) => updateDraft('transportMode', value as ColorTransportMode)}>
+                      value={draft.transportMode} onValueChange={(value) => setDraft(prev => ({ ...prev, transportMode: value as ColorTransportMode,
+                        ...(value !== 'select' ? { showAllCards: undefined } : {}),
+                        ...(value === 'buttons' && prev.paletteStyle.colorsPerPage === '25' ? { paletteStyle: { ...prev.paletteStyle, colorsPerPage: '20' } } : {}),
+                      }))}>
                       {(
                         [
                           { id: 'buttons', label: 'Buttons', limit: '20 / page' },
@@ -1144,11 +1149,15 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     <div className="space-y-1.5">
                       <Label htmlFor="cr-page-size">Colors per page</Label>
                       <Select value={draft.paletteStyle.colorsPerPage ?? 'auto'}
-                        onValueChange={value => updateStyle('colorsPerPage', value as 'auto' | '10')}>
+                        onValueChange={value => updateStyle('colorsPerPage', value as ColorPalettePageSize)}>
                         <SelectTrigger id="cr-page-size"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="auto">Automatic</SelectItem>
                           <SelectItem value="10">10 colors</SelectItem>
+                          <SelectItem value="12">12 colors</SelectItem>
+                          <SelectItem value="15">15 colors</SelectItem>
+                          <SelectItem value="20">20 colors</SelectItem>
+                          {draft.transportMode === 'select' && <SelectItem value="25">25 colors</SelectItem>}
                         </SelectContent>
                       </Select>
                     </div>
@@ -1156,13 +1165,19 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   {draft.transportMode !== 'reactions' && (
                     <div className="space-y-1.5">
                       <Label htmlFor="cr-post-layout">Discord post layout</Label>
-                      <Select value={draft.privatePaging ? 'one' : 'multiple'} onValueChange={value => updateDraft('privatePaging', value === 'one' ? true : undefined)}>
+                      <Select value={draft.showAllCards ? 'all' : draft.privatePaging ? 'one' : 'multiple'} onValueChange={value => setDraft(prev => ({ ...prev,
+                        privatePaging: value === 'one' ? true : undefined,
+                        showAllCards: value === 'all' ? true : undefined,
+                        transportMode: value === 'all' ? 'select' : prev.transportMode,
+                      }))}>
                         <SelectTrigger id="cr-post-layout"><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="one">One post with private pages</SelectItem>
+                          <SelectItem value="all">Show all cards in one post</SelectItem>
                           <SelectItem value="multiple">One post per page</SelectItem>
                         </SelectContent>
                       </Select>
+                      {draft.showAllCards && <p className="text-xs text-muted-foreground">Uses one dropdown per card.</p>}
                     </div>
                   )}
                   {draft.transportMode === 'buttons' && (
@@ -1249,6 +1264,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                       <p>
                         <strong>Deselect:</strong> {draft.allowDeselect ? 'Allowed' : 'Disabled (switch only)'}
                       </p>
+                      {draft.showAllCards && pages.length > 1 && <p>All cards appear in one post. Updating uses the first post and removes extra Intendant posts.</p>}
                       {draft.privatePaging && draft.transportMode !== 'reactions' && pages.length > 1 && <p>Members select Browse colors to page privately. Updating a multi-post panel edits its first post and removes the extra Intendant posts.</p>}
                       {hasPendingPublication && <p className="text-muted-foreground">Discord did not confirm an earlier post. Recovery checks for the existing message before sending.</p>}
                       {noColorSelected.length > 0 && (

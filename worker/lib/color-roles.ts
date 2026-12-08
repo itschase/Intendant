@@ -474,7 +474,7 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
   const group = row ? groupFromRows(row, pages) : null;
   const privateChoice = Boolean(click.recipientId);
   const anchor = privateChoice ? pages.find(page => page.page_index === 0 && page.message_id) : null;
-  const sourcePage = privateChoice ? 0 : click.pageIndex;
+  const sourcePage = privateChoice || group?.showAllCards ? 0 : click.pageIndex;
   const sourceId = privateChoice ? anchor?.message_id : click.messageId;
   const matches = (r: ColorRoleGroupRow | null, p: ColorRolePageRow[]) =>
     r?.enabled === 1 &&
@@ -483,7 +483,7 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
     r.channel_id === click.channelId &&
     p.some((page) => page.page_index === sourcePage && page.message_id === sourceId && Boolean(sourceId));
 
-  if (!matches(row, pages) || !group || (privateChoice && !group.privatePaging) || group.transportMode === 'reactions' ||
+  if (!matches(row, pages) || !group || (click.pageIndex >= paginateColorRoleOptions(group.options, group.transportMode, group.paletteStyle).length) || (privateChoice && !group.privatePaging) || group.transportMode === 'reactions' ||
       (group.transportMode === 'select' ? click.choice !== 's' && click.choice !== 'x' : click.choice === 's')) {
     return 'This color picker is no longer active. Use the current picker.';
   }

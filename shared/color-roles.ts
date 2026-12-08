@@ -12,6 +12,8 @@ export type ColorTransportMode = 'buttons' | 'select' | 'reactions';
 export type ColorRoleStyle = 'none' | 'solid' | 'gradient' | 'holographic';
 export type ColorBackplateTone = 'charcoal' | 'slate' | 'light';
 export type ColorPaletteDensity = 'compact' | 'comfortable';
+export type ColorPalettePageSize = 'auto' | '10' | '12' | '15' | '20' | '25';
+const colorPalettePageSizes = ['10', '12', '15', '20', '25'] as const;
 export type ColorPaletteColumns = 'auto' | 1 | 2 | 3 | 4;
 
 export interface ColorPaletteStyle {
@@ -23,7 +25,7 @@ export interface ColorPaletteStyle {
   accentColorHex: string | null;
   buttonLabelMode?: 'name' | 'number' | 'both';
   swatchAppearance?: 'chip' | 'filled';
-  colorsPerPage?: 'auto' | '10';
+  colorsPerPage?: ColorPalettePageSize;
 }
 
 export interface ColorRoleOption {
@@ -39,6 +41,7 @@ export interface ColorRoleGroupSettings {
   description: string;
   channelId: string;
   privatePaging?: true;
+  showAllCards?: true;
   transportMode: ColorTransportMode;
   singleChoice: boolean;
   allowDeselect: boolean;
@@ -218,10 +221,10 @@ export function describeRoleColorHonesty(colorHex: string | null, style: ColorRo
 }
 
 export function colorRolePageCapacity(mode: ColorTransportMode, style?: ColorPaletteStyle): number {
-  if (mode !== 'reactions' && style?.colorsPerPage === '10') return 10;
-  if (mode === 'select') return COLOR_ROLE_SELECT_PER_PAGE;
   if (mode === 'reactions') return COLOR_ROLE_REACTIONS_PER_PAGE;
-  return COLOR_ROLE_BUTTONS_PER_PAGE;
+  const limit = mode === 'select' ? COLOR_ROLE_SELECT_PER_PAGE : COLOR_ROLE_BUTTONS_PER_PAGE;
+  const size = colorPalettePageSizes.find(option => option === style?.colorsPerPage);
+  return size ? Math.min(Number(size), limit) : limit;
 }
 
 export function colorRoleMaxTotalOptions(mode: ColorTransportMode): number {
@@ -291,6 +294,7 @@ export function parsePaletteStyle(raw: unknown): ColorPaletteStyle {
       ? input.backplateTone
       : DEFAULT_COLOR_PALETTE_STYLE.backplateTone;
   const accentColorHex = normalizeHexInput(input.accentColorHex);
+  const colorsPerPage = colorPalettePageSizes.find(option => option === input.colorsPerPage);
   return {
     columns,
     density,
@@ -301,7 +305,7 @@ export function parsePaletteStyle(raw: unknown): ColorPaletteStyle {
     ...((input.buttonLabelMode === 'name' || input.buttonLabelMode === 'number' || input.buttonLabelMode === 'both')
       ? { buttonLabelMode: input.buttonLabelMode } : {}),
     ...(input.swatchAppearance === 'filled' ? { swatchAppearance: 'filled' as const } : {}),
-    ...(input.colorsPerPage === '10' ? { colorsPerPage: '10' as const } : {}),
+    ...(colorsPerPage ? { colorsPerPage } : {}),
   };
 }
 
@@ -373,7 +377,8 @@ export function parseColorRoleSettings(raw: unknown): ColorRoleGroupSettings | n
     title,
     description,
     channelId,
-    ...(value.privatePaging === true && transportMode !== 'reactions' ? { privatePaging: true as const } : {}),
+    ...(value.showAllCards === true && transportMode === 'select' ? { showAllCards: true as const }
+      : value.privatePaging === true && transportMode !== 'reactions' ? { privatePaging: true as const } : {}),
     transportMode,
     singleChoice,
     allowDeselect,
@@ -515,12 +520,12 @@ export function buildColorRolePageMessage(params: {
   const customId = (pageIndex: number, choice: string) => display?.style === 'private'
     ? `icp:${params.groupId}:${params.revision}:${pageIndex}:${choice}:${display.recipientId}`
     : colorComponentCustomId(params.groupId, params.revision, pageIndex, choice);
-  const heading = totalPages > 1 && display?.style !== 'public'
+  const heading = page.pageIndex > 0 ? `**Page ${page.pageIndex + 1} of ${totalPages}**` : totalPages > 1 && display?.style !== 'public'
     ? `**${params.settings.title}** · Page ${page.pageIndex + 1} of ${totalPages}`
     : `**${params.settings.title}**`;
 
   const descriptionLines: string[] = [heading];
-  if (params.settings.description) {
+  if (page.pageIndex === 0 && params.settings.description) {
     descriptionLines.push('', params.settings.description);
   }
   if (params.settings.transportMode === 'reactions' && !params.disabled) {
@@ -899,6 +904,22 @@ export function detectRoleColorDrift(
   return diffs;
 }
 
+/** Combine every dropdown card into one Components V2 container. A maximum of five cards fits the component budget. */
+export function buildColorRoleAllCardsMessage(settings: ColorRoleGroupSettings, groupId: string, revision: string) {
+  const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
+  const cards = pages.map(({ pageIndex }) => buildColorRolePageMessage({
+    settings: pageIndex === 0 ? settings : { ...settings, allowDeselect: false }, groupId, revision, pageIndex,
+  }));
+  const containers = cards.flatMap(card => card.payload.components as Array<{ components: unknown[]; accent_color?: number }>);
+  return {
+    ...cards[0],
+    payload: {
+      flags: DISCORD_IS_COMPONENTS_V2_FLAG,
+      components: [{ ...containers[0], components: containers.flatMap(({ components }) => components) }],
+    },
+  };
+}
+
 export function computeColorPageDigest(params: {
   settings: ColorRoleGroupSettings;
   pageIndex: number;
@@ -909,6 +930,7 @@ export function computeColorPageDigest(params: {
     description: params.settings.description,
     transportMode: params.settings.transportMode,
     privatePaging: params.settings.privatePaging,
+    showAllCards: params.settings.showAllCards,
     singleChoice: params.settings.singleChoice,
     allowDeselect: params.settings.allowDeselect,
     paletteStyle: params.settings.paletteStyle,

@@ -1,5 +1,6 @@
 import {
   buildColorRolePageMessage,
+  buildColorRoleAllCardsMessage,
   COLOR_ROLE_GROUP_LIMIT,
   type ColorRoleGroupSettings,
   colorPageAttachmentName,
@@ -547,9 +548,10 @@ export async function handleColorRoles(
 
   try {
     const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
-    const onePost = settings.privatePaging && pages.length > 1;
+    const showAll = settings.showAllCards === true && pages.length > 1;
+    const onePost = (settings.privatePaging || showAll) && pages.length > 1;
     for (let pageIndex = 0; pageIndex < (onePost ? 1 : pages.length); pageIndex++) {
-      const built = buildColorRolePageMessage({
+      const built = showAll ? buildColorRoleAllCardsMessage(settings, groupId, revision) : buildColorRolePageMessage({
         settings,
         groupId,
         revision,

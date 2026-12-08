@@ -254,10 +254,10 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
             >
               <div className="space-y-1">
                 <p className="break-words text-sm font-semibold text-white">
-                  {settings.title.trim() || 'Display Name Color Roles'}
-                  {pages.length > 1 ? ` · Page ${safePageIndex + 1} of ${pages.length}` : ''}
+                  {safePageIndex === 0 ? settings.title.trim() || 'Display Name Color Roles' : `Page ${safePageIndex + 1} of ${pages.length}`}
+                  {safePageIndex === 0 && pages.length > 1 ? ` · Page 1 of ${pages.length}` : ''}
                 </p>
-                {settings.description.trim() && (
+                {safePageIndex === 0 && settings.description.trim() && (
                   <p className="whitespace-pre-wrap break-words text-xs text-zinc-300">
                     {settings.description}
                   </p>
@@ -299,9 +299,9 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
               ) : (
                 <div className={`rounded-md border p-2.5 ${paletteTone.frame}`} data-testid="color-palette-card">
                   <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate font-semibold">{settings.title.trim() || 'Color Palette'}</span>
+                    <span className="truncate font-semibold">{safePageIndex === 0 ? settings.title.trim() || 'Color Palette' : `Page ${safePageIndex + 1} of ${pages.length}`}</span>
                     <span className={`shrink-0 ${paletteTone.muted}`}>
-                      {pages.length > 1 ? `Page ${safePageIndex + 1}/${pages.length} · ` : ''}
+                      {safePageIndex === 0 && pages.length > 1 ? `Page 1/${pages.length} · ` : ''}
                       {page.options.length} {page.options.length === 1 ? 'color' : 'colors'}
                     </span>
                   </div>

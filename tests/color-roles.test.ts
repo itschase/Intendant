@@ -4,6 +4,7 @@ import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   buildColorRolePageMessage,
+  buildColorRoleAllCardsMessage,
   COLOR_ROLE_PRESETS,
   colorRoleMaxTotalOptions,
   colorRolePageCapacity,
@@ -138,6 +139,17 @@ describe('shared color roles validation, pagination, color honesty, and switchin
     expect(paginateColorRoleOptions(makeOptions(26), 'select').map((p) => p.options.length)).toEqual([25, 1]);
     expect(paginateColorRoleOptions(makeOptions(45), 'buttons').map((p) => p.options.length)).toEqual([20, 20, 5]);
 
+    const all = parseColorRoleSettings({ ...base, description: 'Only one introduction', showAllCards: true, transportMode: 'select',
+      paletteStyle: { ...base.paletteStyle, colorsPerPage: '12' }, options: makeOptions(50) })!;
+    expect(paginateColorRoleOptions(all.options, all.transportMode, all.paletteStyle).map(card => card.options.length)).toEqual([12, 12, 12, 12, 2]);
+    const stack = buildColorRoleAllCardsMessage(all, 'a'.repeat(32), 'b'.repeat(32));
+    const serialized = JSON.stringify(stack.payload);
+    expect(serialized.split('Only one introduction')).toHaveLength(2);
+    expect(serialized).toContain('**Page 2 of 5**');
+    const cards = (stack.payload.components[0] as {components: Array<{type: number; components?: Array<{type: number}>}>}).components;
+    expect(cards.filter(card => card.type === 12)).toHaveLength(5);
+    expect(cards.flatMap(card => card.components ?? []).filter(item => item.type === 3)).toHaveLength(5);
+    expect(1 + cards.length + cards.flatMap(card => card.components ?? []).length).toBeLessThanOrEqual(40);
     expect(parseColorRoleSettings({ ...base, options: makeOptions(50) })).not.toBeNull();
     expect(parseColorRoleSettings({ ...base, options: makeOptions(51) })).toBeNull();
 
@@ -655,6 +667,15 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(one.group.pages).toHaveLength(1);
     expect(storedMessages.get(one.group.pages[0].messageId)?.attachments).toHaveLength(2);
     expect(JSON.stringify(storedMessages.get(one.group.pages[0].messageId))).toContain('Browse colors');
+    const showAll = await callApi({ action: 'publish', ...one.group, id: oneSaved.group.id, settings: { ...singleDraft, privatePaging: undefined, showAllCards: true, transportMode: 'select', paletteStyle: { ...singleDraft.paletteStyle, colorsPerPage: '12' } } });
+    expect(showAll.status).toBe(200);
+    const stacked = await showAll.json() as { group: {pages: Array<{messageId: string}>} };
+    expect(stacked.group.pages[0].messageId).toBe(one.group.pages[0].messageId);
+    expect(countCreates()).toBe(oneBefore + 1);
+    const stackPayload = JSON.stringify(storedMessages.get(stacked.group.pages[0].messageId));
+    expect(stackPayload).not.toContain('Browse colors');
+    expect(stackPayload).toContain('color-palette-p1.webp');
+    expect(stackPayload).toContain('color-palette-p2.webp');
 
     // Proof: NEVER sends Discord role reorder (PATCH /guilds/:id/roles)
     expect(calls.some((c) => c.method === 'PATCH' && c.path === `/guilds/${guild}/roles`)).toBe(false);

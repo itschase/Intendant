@@ -234,8 +234,8 @@ export async function renderColorPalettePageWebp(params: {
   const accentRgb = parseHexRgb(style.accentColorHex ?? firstColor ?? '#5865f2');
   fillRoundedRect(paint, 0, 0, width, 5, 0, accentRgb, 0.95);
 
-  const pageTag = pages.length > 1 ? `Page ${page.pageIndex + 1} of ${pages.length} · ` : '';
-  const headerLabel = `${settings.title} (${page.options.length})`;
+  const pageTag = pages.length > 1 && page.pageIndex === 0 ? `Page 1 of ${pages.length} · ` : '';
+  const headerLabel = page.pageIndex === 0 ? `${settings.title} (${page.options.length})` : `Page ${page.pageIndex + 1} of ${pages.length}`;
   await paintBannerText(
     paint,
     headerLabel,
