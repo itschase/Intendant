@@ -9,12 +9,14 @@ const creatorTeamRoute = /^\/creator-team\/(\d{17,20})\/([a-f0-9]{32})$/.exec(wi
 const root = createRoot(document.getElementById('root')!);
 
 if (claimRoute) {
+  document.title = 'Intendant | Member Perks';
   const [, guildId, perkId] = claimRoute;
   root.render(<main className="p-6" role="status">Opening perk…</main>);
   void import('./components/MemberPerkClaimPage').then(({ MemberPerkClaimPage }) =>
     root.render(<StrictMode><MemberPerkClaimPage guildId={guildId} perkId={perkId} /></StrictMode>),
   () => root.render(<main className="p-6" role="alert">Could not open this perk. Reload to try again.</main>));
 } else if (creatorTeamRoute) {
+  document.title = 'Intendant | Creator Teams';
   const [, guildId, teamId] = creatorTeamRoute;
   root.render(<main className="p-6" role="status">Opening creator team.</main>);
   void import('./components/CreatorTeamPortal').then(({ CreatorTeamPortal }) =>

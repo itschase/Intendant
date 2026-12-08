@@ -229,6 +229,10 @@ export default function App({
   const [selectedGuildId, setSelectedGuildId] = useState<string | null>(
     initialRoute.kind === 'server' ? initialRoute.guildId : null,
   );
+  useEffect(() => {
+    const name = selectedGuildId ? SECTION_LABELS[activeTab] : undefined;
+    document.title = name ? 'Intendant | ' + name : 'Intendant';
+  }, [activeTab, selectedGuildId]);
   const [guildDetail, setGuildDetail] = useState<GuildDetail | null>(null);
   const [rolesData, setRolesData] = useState<GuildRolesResponse | null>(null);
   const [roleAuditTarget, setRoleAuditTarget] = useState<{ guildId:string; roleId:string } | null>(null);

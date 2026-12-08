@@ -18,4 +18,17 @@ Each automatic account reports the most recent recorded result. A successful che
 
 One Cloudflare cron per day, one indexed due-row lookup if nothing is enabled, and up to four due hubs and 24 outbound requests per invocation. No always-on process, new Durable Object, live provider connection, or per-guild timer. Charges are limited to that scheduled Worker invocation and indexed queries/updates on candidates; the provider's transient errors are not immediately retried. Previously verified provider metadata is cached for up to seven days to keep routine feeds cheap. Oldest due work is selected first. If more than four hubs are due, or remote requests exhaust the cap, untreated hubs can carry over to the next run. At larger scale shard the work into explicit quota-budgeted batches; do not increase scan frequency without measuring available account capacity.
 
-Production requires migration 0031 for the original queue and migration 0033 for cadence. YouTube can use a public profile link. Twitch public archives use configured app credentials; Kick, TikTok and Instagram remain profile links unless an authorized source is available. This scheduler does not start or change community announcements.
+Production requires migration 0031 for the original queue and migration 0033 for cadence. YouTube can use a public profile link. Twitch public archives use configured app credentials; Kick and TikTok remain profile links. Instagram can import posts for one explicitly authorized professional account in one configured Discord server; other Instagram profiles remain links. This scheduler does not start or change community announcements.
+
+## Instagram professional-account pilot
+
+This integration is off until the operator configures all four values in the Worker environment. Use [Instagram API with Instagram Login](https://www.postman.com/meta/instagram/documentation/6yqw8pt/instagram-api?entity=request-23987686-44282184-4e45-416a-97df-37f581b8679b) and authorize a Creator or Business account with the read-only `instagram_business_basic` scope. Do not request publish, messaging, or comment permissions. Personal profiles and accounts that have not opted in stay link-only.
+
+| Binding | Value |
+| --- | --- |
+| `CREATOR_INSTAGRAM_GUILD_ID` | The one Discord server approved to import this creator's posts |
+| `CREATOR_INSTAGRAM_USERNAME` | The exact lowercase Instagram username, without `@` |
+| `CREATOR_INSTAGRAM_GRAPH_VERSION` | The Graph version enabled for your Meta app, using the `vNN.0` format |
+| `CREATOR_INSTAGRAM_ACCESS_TOKEN` | The Instagram user access token. Set as a **Worker secret**, not a plain variable, frontend setting, or repository value. |
+
+Add or reselect the profile in Creator Hub after authorization, verify the imported cards, and save. The provider checks the token's username first, then reads at most one small page of recent media; the Hub shows up to three public post links. Photo and carousel previews use the provided cover, and videos use their thumbnail rather than the video itself. CDN image links may expire; each existing feed refresh renews available URLs. The token is never stored in the Hub or put into a request URL. There is no new timer or automatic token renewal; rotate or revoke the secret with the approved Meta app workflow. If a check fails or the account does not match, the last saved cards are preserved.

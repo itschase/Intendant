@@ -26,8 +26,9 @@ Connected profiles without automatic imports can still show hand-picked posts an
 
 ## Design a profile cover
 
-Under **Customize** on a profile, open **Design cover**. Choose a local background and up to three logo files. Drag a logo or set exact positions, change its size or transparency, and use its original colors, a white treatment, or a custom tint and glow. Transparent logo images give the cleanest edges.
+Under **Customize** on a profile, open **Design cover**. Choose a background. The matching platform mark is selected by default; switch marks or add your own files if you want. Drag a logo or set exact positions, change its size or transparency, and use its original colors, a white treatment, or a custom tint and glow. Transparent logo images give the cleanest edges.
 
-**Use as cover** stores one flattened WebP through existing Guild Media and adds it to the current draft. Save the Hub to keep that cover. Only the composite is uploaded; the source layers are not stored. The cover is served by a public asset link for Discord. Uploading or saving artwork does not send a message, and automatic feed updates do not rebuild it.
+**Use as cover** stores one flattened WebP through existing Guild Media and adds it to the current draft. Save the Hub to keep that cover. Only the composite is uploaded. The editable recipe stays on this browser, scoped to your account and server; covers made elsewhere remain flattened here. The cover is served by a public asset link for Discord. Uploading or saving artwork does not send a message, and automatic feed updates do not rebuild it.
 
 [Copy the Hub or open a one-time Embed Studio draft in another server.](creator-hub-transfer.md)
+**Save logo style** keeps the selected layer’s positioning, size, opacity, tint, and glow for reuse on a different cover in the same browser and server. Applying a saved style keeps that cover’s own logo. In the default YouTube Showcase layout, the latest video gets one wide image and a **Watch video** button; earlier uploads stay linked below it, separate from the profile’s permanent cover.

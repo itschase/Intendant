@@ -239,3 +239,36 @@ it('preserves authored captions when the message exceeds the text budget and sur
   expect(rendered.errors.some(error => error.message.includes('4000 characters'))).toBe(true);
   clean.sections.forEach(section => section.cards.forEach(post => expect(JSON.stringify(draft)).toContain(post.description)));
 });
+
+it('keeps evergreen YouTube art separate and gives the newest video one widescreen image and an exact native Watch button', () => {
+  const hub = hubFixture();
+  const [original] = hub.sections;
+  const cover = 'https://example.com/youtube-cover.webp';
+  const lead = {
+    title: 'Latest upload', description: '', url: 'https://www.youtube.com/watch?v=abcdefghijk&t=15',
+    buttonLabel: 'Watch', imageUrl: 'https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg',
+  };
+  const older = { ...lead, title: 'Earlier upload', url: 'https://www.youtube.com/watch?v=123456789aa', imageUrl: 'https://i.ytimg.com/vi/123456789aa/mqdefault.jpg' };
+  hub.sections[0] = { ...original, profileUrl: 'https://www.youtube.com/@creator', coverUrl: cover, cards: [lead, older] };
+  const clean = validateCreatorHub(hub);
+  const draft = createCreatorHubDraft(clean);
+  const logoCard = draft.componentsV2.find(block => block.id === 'hub-0');
+  const uploads = draft.componentsV2.find(block => block.id === 'hub-0-uploads');
+  expect(JSON.stringify(logoCard)).toContain(cover);
+  expect(JSON.stringify(logoCard)).not.toContain(lead.imageUrl);
+  expect(uploads).toMatchObject({
+    blocks: [
+      { type: 'text_display', content: expect.stringContaining('Latest upload') },
+      { type: 'media_gallery', items: [{ url: lead.imageUrl }] },
+      { type: 'action_row', buttons: [{ url: lead.url, label: 'Watch video' }] },
+      { type: 'text_display', content: expect.stringContaining(older.url) },
+    ],
+  });
+  expect(JSON.stringify(uploads)).not.toContain(older.imageUrl);
+  const payload = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+  expect(payload.errors).toEqual([]);
+  expect(JSON.stringify(payload.discordPayload)).toContain('"style":5,"label":"Watch video","url":"' + lead.url + '"');
+  const refreshed = createCreatorHubDraft({ ...clean, sections: [{ ...clean.sections[0], cards: [older] }, ...clean.sections.slice(1)] });
+  expect(refreshed.componentsV2.find(block => block.id === 'hub-0')).toEqual(logoCard);
+  expect(JSON.stringify(refreshed.componentsV2.find(block => block.id === 'hub-0-uploads'))).toContain(older.imageUrl);
+});

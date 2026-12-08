@@ -405,3 +405,60 @@ it('drags a managed profile in the preview without separating YouTube uploads or
     else Reflect.deleteProperty(document, 'elementFromPoint');
   }
 });
+
+it('shows Instagram authorization honestly and keeps fixture Instagram link-only', async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId="623456789012345671" csrfToken={null} isFixture />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Social profile URL' }), { target: { value: 'https://instagram.com/example/' } });
+  expect(screen.getByText(/Recent posts require a connected professional account/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+  expect(await screen.findByText(/Instagram profile added as a link/)).toBeVisible();
+  expect(screen.getByRole('link', { name: '@example on Instagram' })).toHaveAttribute('href', 'https://www.instagram.com/example/');
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('accepts confirmed Instagram media from the authorized resolver', async () => {
+  const section = {
+    platform: 'Instagram', handle: '@example', profileUrl: 'https://www.instagram.com/example/',
+    accent: '#E1306C', subtitle: '', mode: 'automatic',
+    cards: [{ title: 'New photo', description: '', url: 'https://www.instagram.com/p/abc/', buttonLabel: 'Open post' }],
+  };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ hub: { title: 'Creator links', sections: [] }, version: 0 }))
+    .mockResolvedValueOnce(Response.json({ section }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Social profile URL' }), { target: { value: section.profileUrl } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+  expect(await screen.findByText('Latest posts loaded. Save to keep this profile up to date.')).toBeVisible();
+  expect(within(screen.getByTestId('discord-message-preview')).getByRole('link', { name: 'New photo' })).toHaveAttribute('href', section.cards[0].url);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ action: 'resolve', url: section.profileUrl });
+});
+
+it('previews a single lead YouTube thumbnail and opens that exact video from Watch video', async () => {
+  const lead = {
+    title: 'Latest upload', url: 'https://www.youtube.com/watch?v=abcdefghijk&t=15', description: '', buttonLabel: 'Watch',
+    imageUrl: 'https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg',
+  };
+  const older = {
+    ...lead, title: 'Earlier upload', url: 'https://www.youtube.com/watch?v=123456789aa',
+    imageUrl: 'https://i.ytimg.com/vi/123456789aa/mqdefault.jpg',
+  };
+  const evergreen = 'https://cdn.example.com/profile.webp';
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({
+    version: 1, hub: { title: 'Social profiles', sections: [{
+      mode: 'automatic', platform: 'YouTube', handle: '@creator', profileUrl: 'https://www.youtube.com/@creator',
+      accent: '#ff0033', subtitle: '', coverUrl: evergreen, cards: [lead, older],
+    }] },
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  const preview = within(await screen.findByTestId('discord-message-preview'));
+  expect(preview.getByRole('link', { name: 'Watch video' })).toHaveAttribute('href', lead.url);
+  expect(preview.getByRole('link', { name: 'Earlier upload' })).toHaveAttribute('href', older.url);
+  const displayedArtwork = preview.queryAllByAltText('').map(node => node.getAttribute('src'));
+  expect(displayedArtwork).toEqual([evergreen, lead.imageUrl]);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
