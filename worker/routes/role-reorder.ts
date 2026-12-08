@@ -40,7 +40,7 @@ async function readBounded(request: Request): Promise<unknown> {
   if (Number(request.headers.get('content-length')) > maxBytes) throw new RangeError('Request body is too large.');
   if (!request.body) return null;
   const reader = request.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
   let text = '';
   let count = 0;
   try {
