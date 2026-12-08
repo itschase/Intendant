@@ -1,24 +1,6 @@
-import {
-  IconActivity as Activity,
-  IconBell as Bell,
-  IconBroadcast as Broadcast,
-  IconClipboardList as ClipboardList,
-  IconChartBar as ChartBar,
-  IconGavel as Gavel,
-  IconHash as Hash,
-  IconHierarchy as Hierarchy,
-  IconSpeakerphone as Speakerphone,
-  IconInbox as Inbox,
-  IconLayoutDashboard as LayoutDashboard,
-  IconMessageCode as MessageCode,
-  IconPalette as Palette,
-  IconPlus as Plus,
-  IconRefresh as RefreshCw,
-  IconShield as Shield,
-  IconAdjustmentsHorizontal as SlidersHorizontal,
-  IconUsers as Users,
-} from '@tabler/icons-react';
-import type { MouseEvent } from 'react';
+import { IconChevronDown, IconPlus as Plus, IconRefresh as RefreshCw } from '@tabler/icons-react';
+import { useId, useState, type MouseEvent } from 'react';
+import { WORKSPACES } from '@/lib/workspace-categories';
 import type { GuildSummary, NavTab } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { Button } from '@/components/ui/button';
@@ -63,46 +45,6 @@ interface AppSidebarProps {
   onInviteGuild: (guild: GuildSummary) => void;
 }
 
-const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> }> = [
-  { label: 'Server', items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }] },
-  { label: 'Messages', items: [
-    { id: 'embeds', label: 'Embed Studio', icon: MessageCode },
-    { id: 'announcements', label: 'Announcements', icon: Speakerphone },
-    { id: 'social', label: 'Social Alerts', icon: Broadcast },
-  ] },
-  { label: 'Creators', items: [
-    { id: 'creator-sources', label: 'Creator Sources', icon: Broadcast },
-    { id: 'creator-teams', label: 'Creator Teams', icon: Users },
-    { id: 'creator-hub', label: 'Creator Hub', icon: Broadcast },
-    { id: 'content-bundles', label: 'Content Bundles', icon: MessageCode },
-    { id: 'campaign-briefs', label: 'Campaign Briefs', icon: ClipboardList },
-  ] },
-  { label: 'Community', items: [
-    { id: 'roles', label: 'Roles & Permissions', icon: Shield },
-    { id: 'role-panels', label: 'Role Panels', icon: Shield },
-    { id: 'fan-subscriptions', label: 'Fan Subscriptions', icon: Users },
-    { id: 'member-perks', label: 'Member Perks', icon: Users },
-    { id: 'members', label: 'Members', icon: Users },
-    { id: 'moderation', label: 'Moderation', icon: Gavel },
-    { id: 'stats', label: 'Stats', icon: ChartBar },
-    { id: 'statistics-channels', label: 'Statistics Channels', icon: Hash },
-  ] },
-  { label: 'Networks', items: [
-    { id: 'networks', label: 'Network Console', icon: Hierarchy },
-    { id: 'multi-server-publish', label: 'Multi-Server Publishing', icon: Speakerphone },
-  ] },
-  { label: 'Operations', items: [
-    { id: 'operator-review', label: 'Review Queue', icon: ClipboardList },
-    { id: 'issues', label: 'Diagnostics', icon: Bell },
-    { id: 'activity', label: 'Activity', icon: Activity },
-    { id: 'notifications', label: 'Notifications', icon: Inbox },
-    { id: 'setup', label: 'Setup', icon: SlidersHorizontal },
-    { id: 'appearance', label: 'Appearance', icon: Palette },
-    { id: 'brand-kits', label: 'Brand Kits', icon: Palette },
-    { id: 'blueprints', label: 'Blueprints', icon: SlidersHorizontal },
-  ] },
-];
-
 function shortInstallHint(status: GuildSummary['installationStatus']): string | null {
   switch (status) {
     case 'not_installed':
@@ -133,6 +75,8 @@ export function AppSidebar({
   onInviteGuild,
 }: AppSidebarProps) {
   const { setOpenMobile } = useSidebar();
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const groupId = useId();
   const selectedGuild = guilds.find((g) => g.id === selectedGuildId) ?? null;
   const workspaceGuilds = guilds.filter((guild) => guild.installationStatus === 'installed' || guild.id === selectedGuildId);
 
@@ -256,11 +200,28 @@ export function AppSidebar({
       </SidebarHeader>
 
       <SidebarContent>
-        {selectedGuildId ? WORKSPACES.map((group) => <SidebarGroup key={group.label} className="select-none py-1">
-          <SidebarGroupLabel className="text-[13px] font-medium">
-            {group.label}
-          </SidebarGroupLabel>
-          <SidebarGroupContent>
+        {selectedGuildId ? WORKSPACES.map((group, index) => {
+          const isCurrent = group.items.some(item => item.id === activeTab);
+          const isCollapsed = collapsed.includes(group.label) && !isCurrent;
+          const hiddenAlerts = isCollapsed && group.items.reduce((sum, item) => sum +
+            (item.id === 'issues' ? issueCount : item.id === 'notifications' ? unreadNotificationCount : 0), 0);
+          const id = groupId + '-workspace-group-' + index;
+          return <SidebarGroup key={group.label} className="select-none py-1">
+          {group.items.length > 1 ? (
+            <SidebarGroupLabel asChild className="justify-between text-[13px] font-medium hover:bg-sidebar-accent">
+              <button type="button" aria-controls={id}
+                aria-expanded={!isCollapsed}
+                onClick={() => !isCurrent && setCollapsed(groups => groups.includes(group.label)
+                  ? groups.filter(label => label !== group.label) : [...groups, group.label])}
+                aria-disabled={isCurrent || undefined}
+              >
+                {group.label}
+                {!!hiddenAlerts && <span className="ml-auto tabular-nums" aria-label={hiddenAlerts + ' alerts'}>{hiddenAlerts}</span>}
+                <IconChevronDown className={isCollapsed ? '-rotate-90' : undefined} aria-hidden="true" />
+              </button>
+            </SidebarGroupLabel>
+          ) : <SidebarGroupLabel className="text-[13px] font-medium">{group.label}</SidebarGroupLabel>}
+          <SidebarGroupContent id={id} hidden={isCollapsed}>
             <SidebarMenu>
               {group.items.map((item) => {
                 const Icon = item.icon;
@@ -295,7 +256,8 @@ export function AppSidebar({
               })}
             </SidebarMenu>
           </SidebarGroupContent>
-        </SidebarGroup>) : null}
+          </SidebarGroup>;
+        }) : null}
       </SidebarContent>
 
       {selectedGuild ? (

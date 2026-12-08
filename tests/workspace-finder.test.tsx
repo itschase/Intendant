@@ -184,3 +184,38 @@ it('keeps workspace history scoped to server, account, and preview mode', () => 
     expect(screen.queryByRole('button', { name: 'Clear recent' })).not.toBeInTheDocument();
   }
 });
+
+it('filters by the sidebar categories and keeps keyboard selection on the visible result', () => {
+  const { tab, trigger } = open();
+  fireEvent.click(trigger);
+  const input = screen.getByRole('combobox', { name: 'Search workspaces and servers' });
+  const categories = screen.getByRole('group', { name: 'Browse by category' });
+  const messages = within(categories).getByRole('button', { name: 'Messages' });
+  fireEvent.click(messages);
+  expect(messages).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getAllByRole('option')).toHaveLength(2);
+  expect(screen.queryByRole('option', { name: /Diagnostics/ })).not.toBeInTheDocument();
+  fireEvent.change(input, { target: { value: 'welcome' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(tab).toHaveBeenCalledWith('announcements', trigger);
+  fireEvent.click(trigger);
+  expect(within(screen.getByRole('group', { name: 'Browse by category' })).getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('can reach a collapsed sidebar destination from Find and reveals its current section', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: () => {}, removeEventListener: () => {} }));
+  window.history.replaceState({}, '', '/app/servers/' + FIXTURE_GUILDS[0].id + '/overview');
+  render(<App adapter={new FixturePreviewAdapter('dual_operator', 'normal')} />);
+  const messages = await screen.findByRole('button', { name: 'Messages' }, { timeout: 3000 });
+  expect(messages).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.click(messages);
+  expect(messages).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Announcements' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Find workspace or server' }));
+  const categories = screen.getByRole('group', { name: 'Browse by category' });
+  fireEvent.click(within(categories).getByRole('button', { name: 'Messages' }));
+  fireEvent.click(screen.getByRole('option', { name: /Announcements/ }));
+  expect(window.location.pathname).toContain('/announcements');
+  expect(messages).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: 'Announcements' })).toHaveAttribute('aria-current', 'page');
+});

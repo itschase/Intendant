@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { WORKSPACES, workspaceCategory } from '@/lib/workspace-categories';
 import { IconSearch } from '@tabler/icons-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
@@ -73,6 +74,7 @@ export function WorkspaceFinder(props: Props) {
 function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab, onSelectStudioSection, onSelectGuild, storageKey }: Props & { storageKey: string | null }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('');
   const [shortcuts, setShortcuts] = useState<NavTab[]>([]);
   const [recent, setRecent] = useState<NavTab[]>([]);
   const recentKey = storageKey ? workspaceRecentKey(storageKey) : null;
@@ -87,13 +89,16 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
     ...(normalized && guildId && onSelectStudioSection && Object.hasOwn(labels, 'embeds')
       ? studioActions.map(action => ({ ...action, kind: 'studio' as const, section: labels.embeds })) : []),
     ...(guildId ? (Object.entries(labels) as [NavTab, string][]).map(([id, label]) => ({
-      kind: 'tab' as const, id, label, section: 'Workspace', keywords: keywords[id] ?? '',
+      kind: 'tab' as const, id, label, section: workspaceCategory(id), keywords: keywords[id] ?? '',
     })) : []),
     ...guilds.filter(guild => guild.id !== guildId).map(guild => ({
       kind: 'guild' as const, id: guild.id, label: guild.name, section: 'Server', keywords: 'switch discord server',
     })),
   ];
-  const matching = options.map(option => ({ option, rank: matchRank(option, normalized) }))
+  const optionCategory = (option: Option) => option.kind === 'studio' ? workspaceCategory('embeds') : option.kind === 'guild' ? 'Servers' : option.section;
+  const availableCategories = new Set(options.map(optionCategory));
+  const categories = [...WORKSPACES.map(group => group.label), 'Servers', 'Other'].filter(label => availableCategories.has(label));
+  const matching = options.filter(option => !category || optionCategory(option) === category).map(option => ({ option, rank: matchRank(option, normalized) }))
     .filter(row => row.rank >= 0).sort((left, right) => right.rank - left.rank).map(row => row.option);
   const pinned = shortcuts.flatMap(tab => matching.filter(option => option.kind === 'tab' && option.id === tab));
   const recentlyOpened = recent.flatMap(tab => matching.filter(option =>
@@ -108,6 +113,7 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
   function openChange(value: boolean) {
     setOpen(value);
     setQuery('');
+    setCategory('');
     setSelected(0);
     setShortcutMessage('');
     if (value && storageKey) setShortcuts(readWorkspaceShortcuts(storageKey, labels) ?? []);
@@ -170,13 +176,20 @@ function ScopedWorkspaceFinder({ labels, guilds, guildId, activeTab, onSelectTab
         <IconSearch className="size-4" aria-hidden="true" />
       </Button>
     </DialogTrigger>
-    <DialogContent className="gap-3 sm:max-w-lg" onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}>
+    <DialogContent className="max-h-[85dvh] gap-3 overflow-y-auto sm:max-w-lg" onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}>
       <DialogTitle>Find a workspace or server</DialogTitle>
       <DialogDescription>Search by name or task.</DialogDescription>
       <Input ref={input} value={query} onChange={event => { setQuery(event.target.value); setSelected(0); }}
         onKeyDown={navigate} placeholder="Try welcome, message templates, or a server name" role="combobox"
         aria-label="Search workspaces and servers" aria-expanded="true" aria-controls={id} aria-autocomplete="list"
         aria-activedescendant={focused >= 0 ? id + '-' + focused : undefined} />
+      {guildId && categories.length > 1 && <div role="group" aria-label="Browse by category" className="flex flex-wrap gap-1">
+        {['', ...categories].map(label => <Button key={label} type="button" size="sm"
+          variant={label === category ? 'secondary' : 'ghost'} aria-pressed={label === category} aria-controls={id}
+          onClick={() => { setCategory(label); setSelected(0); }}>
+          {label || 'All'}
+        </Button>)}
+      </div>}
       {storageKey && Object.hasOwn(labels, activeTab) && <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" size="sm" onClick={toggleShortcut}>
           {currentPinned ? 'Unpin this workspace' : 'Pin this workspace'}
