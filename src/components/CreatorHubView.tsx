@@ -6,7 +6,7 @@ import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
+  createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, defaultCreatorProfileLabel, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
   MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, MAX_CREATOR_PROFILE_LINKS, moveCreatorItem, validateCreatorHub,
   visibleCreatorCards, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
@@ -71,6 +71,11 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   const profileCheckActive = useRef(false);
   const [sourceDraft] = useState(() => readCreatorSourceDraft(guildId, 'creator-hub'));
   const [sourceUrl, setSourceUrl] = useState(sourceDraft?.url ?? '');
+  const sourceInputId = useId();
+  const [profileError, setProfileError] = useState('');
+  const candidateProfile = parseCreatorFeedSource(sourceUrl);
+  const duplicateProfile = candidateProfile && hub?.sections.some(section =>
+    parseCreatorFeedSource(section.profileUrl)?.url === candidateProfile.url);
   useEffect(() => { clearCreatorSourceDraft(guildId, 'creator-hub', sourceDraft); }, [guildId, sourceDraft]);
   const [refresh, setRefresh] = useState<CreatorHubRefreshState | null>(fixture?.refresh ?? null);
   const [channelId, setChannelId] = useState('');
@@ -196,11 +201,12 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   async function addProfile() {
     if (!hub || busy || hub.sections.length >= MAX_CREATOR_SECTIONS) return;
     const parsed = parseCreatorFeedSource(sourceUrl.trim());
-    if (!parsed) { setError('Enter a YouTube, Twitch, Kick, TikTok, or Instagram profile URL.'); return; }
+    if (!parsed) { setProfileError('Paste the profile page, not an individual post or share link.'); return; }
     if (hub.sections.some(section => parseCreatorFeedSource(section.profileUrl)?.url === parsed.url)) {
-      setError('That profile is already in this hub.'); return;
+      setProfileError('This profile is already in the hub.'); return;
     }
     setBusy(true);
+    setProfileError('');
     setError('');
     try {
       const result = { section: await resolveProfile(parsed.url) };
@@ -211,7 +217,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       }));
       setSourceUrl('');
       setStatus(result.section.mode === 'automatic' ? 'Latest posts loaded. Save to keep this profile up to date.' : parsed.platform === 'Twitch' ? 'Twitch profile added as a link. Connect Twitch to import broadcasts.' : 'Profile added as a link. Add featured posts manually for this platform.');
-    } catch (reason) { setError(getError(reason)); }
+    } catch (reason) { setProfileError(getError(reason)); }
     finally { setBusy(false); }
   }
 
@@ -357,8 +363,9 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     {!loading && !hub ? <Button variant="outline" onClick={() => { setLoading(true); setError(''); setLoadAttempt((n) => n + 1); }}>Retry</Button> : null}
     {hub && <div className="grid items-start gap-5 xl:grid-cols-2">
       <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
+        {preview ? <><EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
+          onPreviewWidthChange={setPreviewWidth} /><DiscordPayloadPreview validation={preview} /></> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
         <CreatorHubReview hub={cleanHub} saved={cleanSaved} validationError={reviewError} onEdit={focusReviewEdit} />
-        <h2 className="text-base font-semibold">Discord preview</h2>
         {cleanSaved && accountId && onOpenBundles && <CreatorHubBundlePicker
           hub={cleanSaved} guildId={guildId} accountId={accountId} isFixture={isFixture} dirty={dirty} onOpenBundles={onOpenBundles} />}
         {cleanHub?.sections.some(section => visibleCreatorCards(section).some(card => card.imageUrl)) &&
@@ -380,11 +387,41 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                 </section>)}
             </div>
           </details>}
-        {preview ? <><EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
-          onPreviewWidthChange={setPreviewWidth} /><DiscordPayloadPreview validation={preview} /></> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
       </div>
       <fieldset disabled={busy} className="order-2 min-w-0 space-y-4 xl:order-1">
         <legend className="sr-only">Creator Hub settings</legend>
+        <div className="space-y-3 rounded-lg border bg-card p-4">
+          <h2 className="text-base font-semibold">Add a social profile</h2>
+          {!dirty && <Button size="sm" variant="outline" asChild><a href={buildDashboardPath({ guildId, tab: 'creator-sources' })} onClick={event => {
+            if (onBrowseSources && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+              event.preventDefault(); onBrowseSources();
+            }
+          }}>Browse Creator Sources</a></Button>}
+          <div className="space-y-2">
+            <Label htmlFor={sourceInputId}>Social profile URL</Label>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <Input id={sourceInputId} value={sourceUrl} placeholder="tiktok.com/@creator" maxLength={500}
+                aria-invalid={!!profileError || !!duplicateProfile} autoCapitalize="none" spellCheck={false} inputMode="url"
+                aria-describedby={sourceInputId + '-hint'}
+                onChange={event => { setSourceUrl(event.target.value); setProfileError(''); }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && sourceUrl.trim() && !duplicateProfile) {
+                    event.preventDefault(); void addProfile();
+                  }
+                }} />
+              <Button className="shrink-0" disabled={!sourceUrl.trim() || !!duplicateProfile || hub.sections.length >= MAX_CREATOR_SECTIONS || (!csrfToken && !isFixture)}
+                onClick={() => void addProfile()}>Add profile</Button>
+            </div>
+            <p id={sourceInputId + '-hint'} role={profileError ? 'alert' : undefined}
+              className={'text-sm ' + (profileError || duplicateProfile ? 'text-destructive' : 'text-muted-foreground')}>
+              {profileError || (duplicateProfile ? 'This profile is already in the hub.' : hub.sections.length >= MAX_CREATOR_SECTIONS
+                ? 'All five profile cards are in use. Add more destinations under Extra social links.'
+                : candidateProfile ? candidateProfile.platform + ' · @' + candidateProfile.handle +
+                  (candidateProfile.automatic ? '' : ' · Profile link; add featured posts manually.')
+                : 'YouTube, Twitch, Kick, TikTok, or Instagram')}
+            </p>
+          </div>
+        </div>
         <section aria-labelledby="creator-header" className="space-y-3 rounded-lg border bg-card p-4">
           <h2 className="text-base font-semibold" id="creator-header">Creator header</h2>
           <div className="grid gap-3 sm:grid-cols-2">
@@ -420,19 +457,6 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               onClick={() => draftChange(current => ({ ...current, profileLinks: [...(current.profileLinks ?? []), { label: '', url: '' }] }))}>Add social link</Button>
           </div>
         </details>
-        <div className="space-y-3 rounded-lg border bg-card p-4">
-          <h2 className="text-base font-semibold">Add a social profile</h2>
-          {!dirty && <Button size="sm" variant="outline" asChild><a href={buildDashboardPath({ guildId, tab: 'creator-sources' })} onClick={event => {
-            if (onBrowseSources && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-              event.preventDefault(); onBrowseSources();
-            }
-          }}>Browse Creator Sources</a></Button>}
-          <Field label="Social profile URL" value={sourceUrl} placeholder="https://www.youtube.com/@creator" max={500} onChange={setSourceUrl} />
-          <div className="flex flex-wrap items-center gap-3">
-            <Button disabled={!sourceUrl.trim() || hub.sections.length >= MAX_CREATOR_SECTIONS || (!csrfToken && !isFixture)} onClick={() => void addProfile()}>Add profile</Button>
-            <p className="text-sm text-muted-foreground">YouTube loads uploads. Twitch loads broadcasts when connected. Kick, TikTok and Instagram can use manually curated posts.</p>
-          </div>
-        </div>
         {saved?.sections.some(section => section.mode === 'automatic') && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
           <div className="space-y-1">
             <h2 className="text-base font-semibold">{refresh?.cadenceDays && refresh.cadenceDays !== 1 ? 'Automatic updates' : 'Daily updates'} {refresh?.enabled ? 'on' : 'paused'}</h2>
@@ -498,8 +522,10 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               <Field label="Account cover image URL" placeholder="https://..." value={section.coverUrl ?? ''} max={500} onChange={(coverUrl) => updateSection(index, current => ({ ...current, coverUrl }))} />
               <Field label="Custom profile avatar URL" placeholder="https://..." value={section.avatarOverrideUrl ?? ''} max={500}
                 onChange={avatarOverrideUrl => updateSection(index, current => ({ ...current, avatarOverrideUrl }))} />
+              {section.mode !== 'automatic' && <Field label="Display name" max={80} value={section.displayName ?? ''}
+                onChange={displayName => updateSection(index, current => ({ ...current, displayName }))} />}
               <Field label="Display title override" value={section.titleOverride ?? ''} max={80} onChange={(titleOverride) => updateSection(index, current => ({ ...current, titleOverride }))} />
-              {section.profileUrl && <Field label="Profile link label" placeholder="Profile" value={section.profileLinkLabel ?? ''} max={32}
+              {section.profileUrl && <Field label="Profile button label" placeholder={defaultCreatorProfileLabel(section)} value={section.profileLinkLabel ?? ''} max={32}
                 onChange={profileLinkLabel => updateSection(index, current => ({ ...current, profileLinkLabel }))} />}
               <div className="flex items-center gap-2">
                 <Checkbox id={sectionIdPrefix + '-hide-handle-' + index} checked={section.hideHandle === true}
@@ -509,11 +535,12 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               <Field label="Content heading" value={section.contentHeading ?? ''} placeholder={creatorSectionHeading(section)} max={60} onChange={(contentHeading) => updateSection(index, current => ({ ...current, contentHeading }))} />
               <div className="space-y-1.5">
                 <Label>Post layout</Label>
-                <Select value={section.layout ?? 'rows'} onValueChange={value => {
-                  if (value === 'rows' || value === 'compact' || value === 'links') updateSection(index, current => ({ ...current, layout: value }));
+                <Select value={section.layout ?? 'showcase'} onValueChange={value => {
+                  if (value === 'showcase' || value === 'rows' || value === 'compact' || value === 'links') updateSection(index, current => ({ ...current, layout: value }));
                 }}>
                   <SelectTrigger aria-label="Post layout" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
+                    <SelectItem value="showcase">Showcase artwork</SelectItem>
                     <SelectItem value="rows">Individual cards</SelectItem>
                     <SelectItem value="compact">Thumbnail strip</SelectItem>
                     <SelectItem value="links">Text links only</SelectItem>

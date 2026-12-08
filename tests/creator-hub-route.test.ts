@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createCreatorHubDraft, type CreatorHub } from '../shared/creator-hub';
+import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 import { handleCreatorHub } from '../worker/routes/creator-hub';
 import type { Env } from '../worker/types';
 
@@ -78,6 +80,30 @@ describe('creator hub storage', () => {
     expect((await call(guildId, 'POST', { action: 'resolve', url: 'https://example.com/any-address' })).status).toBe(400);
     expect(mocks.fetchFeed).toHaveBeenCalledTimes(1);
     expect(prepare).not.toHaveBeenCalled();
+  });
+
+  it('saves a fifth profile and emits all five native Discord link buttons after reload', async () => {
+    mocks.fetchFeed.mockResolvedValue({ status: 'ok', profile: { label: 'Example creator' }, posts: [] });
+    const sections = await Promise.all([
+      'https://www.youtube.com/@example', 'https://twitch.tv/example', 'https://kick.com/example',
+      'https://instagram.com/example/', 'tiktok.com/@example?lang=en',
+    ].map(async url => {
+      const response = await call(guildId, 'POST', { action: 'resolve', url });
+      expect(response.status).toBe(200);
+      return (await response.json()).section;
+    }));
+    const saved = await call(guildId, 'PUT', { hub: { title: 'Creator links', sections }, version: 0 });
+    expect(saved.status).toBe(200);
+    const reloaded = await (await call(guildId)).json() as { hub: CreatorHub };
+    expect(reloaded.hub.sections[4]).toMatchObject({
+      platform: 'TikTok', handle: '@example', mode: 'links', profileUrl: 'https://www.tiktok.com/@example', cards: [],
+    });
+    const rendered = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: createCreatorHubDraft(reloaded.hub) });
+    expect(rendered.valid).toBe(true);
+    const payload = JSON.stringify(rendered.discordPayload);
+    expect(payload.match(/"style":5/g)).toHaveLength(5);
+    expect(payload).toContain('"label":"@example on TikTok"');
+    expect(mocks.fetchFeed).toHaveBeenCalledTimes(1);
   });
 
   it('enables the daily refresh when a new automatic feed is saved', async () => {

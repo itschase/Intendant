@@ -15,27 +15,22 @@ function hubFixture(): CreatorHub {
 }
 
 describe('creator hub Discord presentation', () => {
-  it('fits four independently ordered accounts with three numbered, clickable curated posts each', () => {
+  it('keeps independent account and clickable post order, with a native profile button last', () => {
     const fixture = hubFixture();
     fixture.sections = moveCreatorItem(fixture.sections, 2, -1);
     fixture.sections[0].cards = moveCreatorItem(fixture.sections[0].cards, 2, -1);
     const draft = createCreatorHubDraft(validateCreatorHub(fixture));
     const preview = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
     expect(preview.errors).toEqual([]);
-    expect(draft.componentsV2).toHaveLength(4);
-    expect(draft.componentsV2[0]).toMatchObject({ blocks: [
-      { content: expect.stringContaining('YouTube \u00b7 @my') },
-      { content: expect.stringContaining('YouTube post 1') },
-      { content: expect.stringContaining('YouTube post 3') },
-      { content: expect.stringContaining('YouTube post 2') },
-      { buttons: [
-        { label: 'Profile', url: 'https://example.com/creator' },
-        { label: '1. Watch', url: 'https://example.com/creator/0' },
-        { label: '2. Watch', url: 'https://example.com/creator/2' },
-        { label: '3. Watch', url: 'https://example.com/creator/1' },
-      ] },
+    expect(draft.componentsV2).toHaveLength(6);
+    expect(draft.componentsV2[1]).toMatchObject({ id: 'hub-0', blocks: [
+      { content: expect.stringMatching(/YouTube\n@my/) },
+      { type: 'action_row', buttons: [{ label: '@my_handle on YouTube', url: 'https://example.com/creator' }] },
     ] });
-    expect(draft.componentsV2[1]).toMatchObject({ blocks: [{ content: expect.stringContaining('TikTok') }, {}, {}, {}, {}] });
+    expect(draft.componentsV2[2]).toMatchObject({ id: 'hub-0-uploads', blocks: [
+      { content: expect.stringMatching(/Recent YouTube uploads[\s\S]*YouTube post 1[\s\S]*YouTube post 3[\s\S]*YouTube post 2/) },
+    ] });
+    expect(draft.componentsV2[3]).toMatchObject({ blocks: [{ content: expect.stringContaining('TikTok') }, {}] });
   });
 
   it('renders four automatic sections with current titles, avatars and thumbnails within Discord limits', () => {
@@ -48,13 +43,12 @@ describe('creator hub Discord presentation', () => {
     const draft = createCreatorHubDraft(validateCreatorHub(fixture));
     const preview = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
     expect(preview.errors).toEqual([]);
-    expect(draft.componentsV2).toHaveLength(4);
-    expect(draft.componentsV2[0]).toMatchObject({ blocks: [
-      { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('Recent uploads')] },
-      { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('YouTube post 1')] },
-      { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('YouTube post 2')] },
-      { type: 'section', accessory: { type: 'thumbnail' }, texts: [expect.stringContaining('YouTube post 3')] },
+    expect(draft.componentsV2).toHaveLength(9);
+    expect(draft.componentsV2[1]).toMatchObject({ id: 'hub-0', blocks: [
+      { type: 'text_display', content: expect.stringContaining('Creator 0') },
+      { type: 'action_row', buttons: [{ label: 'Creator 0 on YouTube' }] },
     ] });
+    expect(JSON.stringify(draft.componentsV2[2])).toMatch(/Recent YouTube uploads[\s\S]*YouTube post 1[\s\S]*YouTube post 3/);
   });
 
   it('preserves independent covers and never emits media descriptions even as it packs four full accounts', () => {
@@ -72,7 +66,7 @@ describe('creator hub Discord presentation', () => {
     expect(validateCreatorHub(clean)).toEqual(clean);
     const draft = createCreatorHubDraft(clean);
     expect(draft.componentsV2[0]).toMatchObject({ id: 'hub-cover', items: [{ url: hub.coverUrl }] });
-    expect(draft.componentsV2.map(block => block.type)).toEqual(['media_gallery', 'container', 'container', 'container', 'container']);
+    expect(draft.componentsV2.map(block => block.type)).toEqual(['media_gallery', 'text_display', 'container', 'container', 'container', 'container', 'container']);
     const preview = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
     expect(preview.errors).toEqual([]);
     const payload = JSON.stringify(preview.discordPayload);
@@ -84,7 +78,7 @@ describe('creator hub Discord presentation', () => {
 
   it('rejects impossible counts, unsafe links, and empty handles before storage', () => {
     const fixture = hubFixture();
-    expect(() => validateCreatorHub({ ...fixture, sections: [...fixture.sections, fixture.sections[0]] })).toThrow(/at most 4/);
+    expect(() => validateCreatorHub({ ...fixture, sections: [...fixture.sections, fixture.sections[0], fixture.sections[1]] })).toThrow(/at most 5/);
     for (const url of ['javascript:alert(1)', 'https://credential:pass@example.com', 'https://discord.com/api/v10/webhooks/123/token']) {
       fixture.sections[0].cards[0].url = url;
       expect(() => validateCreatorHub(fixture)).toThrow(/HTTPS/);
@@ -168,13 +162,13 @@ it('keeps the creator cover, curated preview strip, and expanded profile list se
   const blocks = draft.componentsV2;
   expect(blocks[0]).toMatchObject({ id: 'hub-cover', items: [{ url: hub.coverUrl }] });
   expect(blocks[1]).toMatchObject({ id: 'hub-intro', content: expect.stringContaining('More 8') });
-  expect(JSON.stringify(blocks[2])).toContain('recent-strip.webp');
+  expect(JSON.stringify(blocks[3])).toContain('recent-strip.webp');
   expect(JSON.stringify(blocks[2])).toContain('custom-avatar.webp');
   expect(JSON.stringify(blocks[2])).not.toContain('YouTube post 3');
-  expect(JSON.stringify(blocks[3])).toContain('Twitch post 3');
-  expect(JSON.stringify(blocks[3])).not.toContain('post-1-');
-  expect(JSON.stringify(blocks[4])).not.toContain('TikTok post');
-  expect(JSON.stringify(blocks[5])).toContain('post-3-2.webp');
+  expect(JSON.stringify(blocks[4])).toContain('Twitch post 3');
+  expect(JSON.stringify(blocks[4])).not.toContain('post-1-');
+  expect(JSON.stringify(blocks[5])).not.toContain('TikTok post');
+  expect(JSON.stringify(blocks[6])).toContain('post-3-2.webp');
   expect(() => validateCreatorHub({ ...hub, profileLinks: [moreProfiles[0], moreProfiles[0]] })).toThrow(/only once/);
   expect(() => validateCreatorHub({ ...hub, profileLinks: [{ label: 'Duplicate', url: hub.sections[0].profileUrl }] })).toThrow(/already listed/);
   expect(() => validateCreatorHub({ ...hub, sections: [{ ...hub.sections[0], postLimit: 4 }] })).toThrow(/post limit/);
@@ -193,9 +187,55 @@ it('renders profile call-to-action and hiding the handle independently per accou
   fixture.sections[0].hideHandle = true;
   const clean = validateCreatorHub(fixture);
   const draft = createCreatorHubDraft(clean);
-  const youtube = JSON.stringify(draft.componentsV2[0]);
-  expect(youtube).toContain('[Watch the channel]');
+  const youtube = JSON.stringify(draft.componentsV2[1]);
+  expect(youtube).toContain('"label":"Watch the channel"');
   expect(youtube).not.toContain('@my');
-  expect(JSON.stringify(draft.componentsV2[1])).toMatch(/@my\\+_handle/);
+  expect(JSON.stringify(draft.componentsV2.find(block => block.id === 'hub-1'))).toMatch(/@my\\+_handle/);
   expect(clean.sections[1].accent).toBe(fixture.sections[1].accent);
+});
+
+it('fits five populated profiles, their artwork and all post destinations at the Discord component limit', () => {
+  const hub = hubFixture();
+  hub.coverUrl = 'https://cdn.example.com/hub.webp';
+  hub.creatorName = 'Creator';
+  hub.sections.push({ ...hub.sections[0], platform: 'Kick' });
+  hub.sections = hub.sections.map((section, i) => ({
+    ...section, profileUrl: 'https://example.com/profile/' + i,
+    coverUrl: 'https://cdn.example.com/cover-' + i + '.webp',
+    cards: section.cards.map((card, j) => ({
+      ...card, url: 'https://example.com/post/' + i + '/' + j, imageUrl: 'https://cdn.example.com/post-' + i + '-' + j + '.webp',
+    })),
+  }));
+  const clean = validateCreatorHub(hub);
+  const draft = createCreatorHubDraft(clean);
+  const verified = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+  expect(verified.errors).toEqual([]);
+  expect(verified.stats.componentCount).toBeLessThanOrEqual(40);
+  const payload = JSON.stringify(verified.discordPayload);
+  clean.sections.forEach((section, i) => {
+    const card = draft.componentsV2.find(block => block.id === 'hub-' + i)!;
+    expect(card.type).toBe('container');
+    if (card.type === 'container') expect(card.blocks.at(-1)).toMatchObject({
+      type: 'action_row', buttons: [{ label: '@my_handle on ' + section.platform, url: section.profileUrl }],
+    });
+    expect(payload).toContain(section.coverUrl);
+    section.cards.forEach(post => expect(payload).toContain(post.url));
+  });
+});
+it('preserves authored captions when the message exceeds the text budget and surfaces validation', () => {
+  const hub = hubFixture();
+  hub.sections.push({ ...hub.sections[0], platform: 'Kick' });
+  hub.sections = hub.sections.map((section, i) => ({
+    ...section, profileUrl: 'https://example.com/profile/' + i,
+    cards: section.cards.map((card, j) => ({
+      ...card, description: 'Authored caption ' + 'x'.repeat(100) + i + j,
+      url: 'https://example.com/post/' + i + '/' + j + '?ref=' + 'a'.repeat(300),
+    })),
+  }));
+  const clean = validateCreatorHub(hub);
+  const draft = createCreatorHubDraft(clean);
+  const rendered = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+  expect(rendered.valid).toBe(false);
+  expect(rendered.errors.some(error => error.message.includes('4000 characters'))).toBe(true);
+  clean.sections.forEach(section => section.cards.forEach(post => expect(JSON.stringify(draft)).toContain(post.description)));
 });

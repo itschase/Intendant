@@ -1,7 +1,8 @@
+import { DISCORD_LIMITS } from './embed-validation';
 import { parseCreatorFeedSource } from './creator-feed-sources';
 import type { ComponentsV2Block, EmbedMessageDraft } from './types';
 
-export const MAX_CREATOR_SECTIONS = 4;
+export const MAX_CREATOR_SECTIONS = 5;
 export const MAX_CREATOR_CARDS = 3;
 export const MAX_CREATOR_PROFILE_LINKS = 8;
 export const MAX_CREATOR_PINS = MAX_CREATOR_CARDS - 1;
@@ -26,7 +27,7 @@ export interface CreatorSection {
   contentHeading?: string;
   profileLinkLabel?: string;
   hideHandle?: boolean;
-  layout?: 'rows' | 'compact' | 'links';
+  layout?: 'showcase' | 'rows' | 'compact' | 'links';
   postLimit?: 0 | 1 | 2 | 3;
   previewBannerUrl?: string;
   platform: string;
@@ -67,7 +68,7 @@ export interface CreatorHubResponse {
   version: number;
   refresh?: CreatorHubRefreshState | null;
 }
-export const emptyCreatorHub: CreatorHub = { title: 'Find me online', sections: [] };
+export const emptyCreatorHub: CreatorHub = { title: 'Social profiles', sections: [] };
 export const emptyCreatorSection = (): CreatorSection => ({
   platform: '', handle: '', profileUrl: '', accent: '#5865F2', subtitle: '', cards: [],
 });
@@ -149,7 +150,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
     const titleOverride = line(section.titleOverride ?? '', 80, label + ' custom title', false);
     const contentHeading = line(section.contentHeading ?? '', 60, label + ' content heading', false);
     const profileLinkLabel = line(section.profileLinkLabel ?? '', 32, label + ' profile link label', false);
-    const layout = section.layout === 'rows' || section.layout === 'compact' || section.layout === 'links' ? section.layout : undefined;
+    const layout = section.layout === 'showcase' || section.layout === 'rows' || section.layout === 'compact' || section.layout === 'links' ? section.layout : undefined;
     const postLimit = section.postLimit;
     if (postLimit !== undefined && postLimit !== 0 && postLimit !== 1 && postLimit !== 2 && postLimit !== 3) {
       throw new Error(label + ' needs a post limit from 0 to 3.');
@@ -215,7 +216,7 @@ const literal = (text: string) => text.replace(/[\\*_~`|<>]/g, '\\$&').replace(/
 export function creatorSectionHeading(section: CreatorSection): string {
   if (section.contentHeading) return section.contentHeading;
   switch (section.platform.toLowerCase()) {
-    case 'youtube': return 'Recent uploads';
+    case 'youtube': return 'Recent YouTube uploads';
     case 'twitch': return 'Recent broadcasts';
     case 'kick': return 'Recent streams';
     case 'tiktok': return 'Recent videos';
@@ -252,81 +253,114 @@ const markdownLink = (label: string, url: string) =>
 const gallery = (id: string, urls: string[]): ComponentsV2Block =>
   ({ id, type: 'media_gallery', items: urls.map((url, index) => ({ id: id + '-image-' + index, url })) });
 
-/** Render the saved snapshot without looking up any provider. Under the Discord component budget,
- * dense hubs use paired numbered links and an ordered gallery rather than dropping any media. */
+export function defaultCreatorProfileLabel(section: CreatorSection): string {
+  const platform = section.platform.trim();
+  const suffix = ' on ' + platform;
+  const display = section.displayName?.trim() || (!section.hideHandle ? section.handle.trim() : '');
+  if (!display) return platform;
+  const maxName = DISCORD_LIMITS.BUTTON_LABEL_MAX - suffix.length;
+  const name = display.length <= maxName ? display : display.slice(0, maxName - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…';
+  return name + suffix;
+}
+
+/** Keep all destinations and authored covers; share the remaining Discord
+ * component budget fairly among automatic and hand-picked post artwork. */
 export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
   const accounts = hub.sections.map(section => ({ ...section, cards: visibleCreatorCards(section) }));
-  const frontPage = Boolean(hub.creatorName || hub.introduction || hub.profileLinks?.length);
-  const useLegacy = !frontPage && !hub.coverUrl && accounts.every(section =>
-    !section.mode && !section.coverUrl && !section.titleOverride && !section.contentHeading && !section.layout &&
-    section.postLimit === undefined && !section.previewBannerUrl && !section.avatarOverrideUrl && !section.hideHandle && !section.profileLinkLabel &&
-    section.cards.every(card => !card.imageUrl));
   const top: ComponentsV2Block[] = hub.coverUrl ? [gallery('hub-cover', [hub.coverUrl])] : [];
-  if (frontPage || (hub.coverUrl && !accounts.length)) {
-    const extraLinks = hub.profileLinks?.map(link => markdownLink(link.label, link.url)).join('  ·  ');
-    const intro = [
-      '# ' + literal(hub.creatorName || hub.title),
-      hub.creatorName && hub.title !== hub.creatorName && '## ' + literal(hub.title),
-      hub.introduction && literal(hub.introduction),
-      extraLinks && '### More socials\n' + extraLinks,
-    ].filter(Boolean).join('\n');
-    top.push({ id: 'hub-intro', type: 'text_display', content: intro });
-  }
-  const featuredImages = (section: CreatorSection) => !section.cards.length || section.layout === 'links' ? []
+  const extraLinks = hub.profileLinks?.map(link => markdownLink(link.label, link.url)).join('  ·  ');
+  const intro = [
+    '# ' + literal(hub.creatorName || hub.title),
+    hub.creatorName && hub.title !== hub.creatorName && '## ' + literal(hub.title),
+    hub.introduction && literal(hub.introduction),
+    extraLinks && '### More socials\n' + extraLinks,
+  ].filter(Boolean).join('\n');
+  top.push({ id: 'hub-intro', type: 'text_display', content: intro });
+  const artwork = accounts.map(section => !section.cards.length || section.layout === 'links' ? []
     : section.previewBannerUrl ? [section.previewBannerUrl]
-    : section.cards.flatMap(card => card.imageUrl ? [card.imageUrl] : []);
-  const compactCost = (section: CreatorSection) => {
-    const images = featuredImages(section).length;
-    return 2 + (section.coverUrl ? 2 : 0) + (images ? 1 + images : 0);
-  };
-  let room = 40 - top.length - (hub.coverUrl ? 1 : 0) - accounts.reduce((total, section) => total + compactCost(section), 0);
-  const sections = accounts.map((section, i): ComponentsV2Block => {
-    const id = 'hub-' + i;
-    const prefix = i === 0 && !frontPage ? '# ' + literal(hub.title) + '\n' : '';
-    const identity = literal(section.platform) + (section.hideHandle ? '' : ' \u00b7 ' + literal(section.handle));
-    const name = section.titleOverride || section.displayName;
-    const heading = prefix + '## ' + (section.titleOverride ? literal(section.titleOverride) + '\n' + identity : identity) +
-      (name && !section.titleOverride && name !== section.handle ? '\n' + literal(name) : '') +
-      (section.subtitle ? '\n' + literal(section.subtitle) : '');
-    const base = { id, type: 'container' as const, accentColorHex: section.accent };
-    if (useLegacy) {
-      const buttons = section.cards.map((card, c) => ({ id: id + '-link-' + c, label: (c + 1) + '. ' + card.buttonLabel, url: card.url }));
-      if (section.profileUrl) buttons.unshift({ id: id + '-profile', label: 'Profile', url: section.profileUrl });
-      return { ...base, blocks: [
-        { id: id + '-heading', type: 'text_display', content: heading },
-        ...section.cards.map((card, c): ComponentsV2Block => ({
-          id: id + '-post-' + c, type: 'text_display',
-          content: '**' + (c + 1) + '. ' + literal(card.title) + '**' + (card.description ? '\n' + literal(card.description) : ''),
-        })),
-        ...(buttons.length ? [{ id: id + '-buttons', type: 'action_row' as const, buttons }] : []),
-      ] };
+    : section.cards.flatMap(card => card.imageUrl ? [card.imageUrl] : []));
+  const shown = accounts.map((): string[] => []);
+  let room = DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX - top.length - Number(Boolean(hub.coverUrl)) -
+    accounts.reduce((total, section) => total + 2 + (section.profileUrl ? 2 : 0) + (section.coverUrl ? 2 : 0), 0);
+  const splitRecent = accounts.map(section => {
+    const separate = section.platform.toLowerCase() === 'youtube' && section.cards.length > 0 && room >= 2;
+    if (separate) room -= 2;
+    return separate;
+  });
+  const authoredAvatars = accounts.map(section => {
+    const fits = !!section.avatarOverrideUrl && room >= 2;
+    if (fits) room -= 2;
+    return fits;
+  });
+  for (let order = 0; order < MAX_CREATOR_CARDS; order++) {
+    for (const [index, images] of artwork.entries()) {
+      const cost = order === 0 ? 2 : 1;
+      if (images[order] && room >= cost) {
+        shown[index].push(images[order]);
+        room -= cost;
+      }
     }
-    const links = section.cards.map((card, index) => (index + 1) + '. ' + markdownLink(card.title, card.url) +
-      (card.description ? '\n' + literal(card.description) : ''));
-    const images = featuredImages(section);
+  }
+  const sections = accounts.flatMap((section, i): ComponentsV2Block[] => {
+    const id = 'hub-' + i;
+    const name = section.titleOverride || section.platform;
+    const identity = [
+      section.titleOverride && section.platform !== section.titleOverride && section.platform,
+      section.displayName && section.displayName !== section.handle && section.displayName !== name && section.displayName,
+      !section.hideHandle && section.handle,
+    ].filter((value): value is string => Boolean(value)).map(literal).join(' · ');
+    const heading = '## ' + literal(name) + (identity ? '\n' + identity : '') +
+      (section.subtitle ? '\n' + literal(section.subtitle) : '');
+    const links = section.cards.map(card => markdownLink(card.title +
+      (!['Open post', 'Watch'].includes(card.buttonLabel) ? ' · ' + card.buttonLabel : ''), card.url) +
+      (card.description ? '\n  ' + literal(card.description) : ''));
+    const images = shown[i];
     const rowCost = section.cards.reduce((count, card) => count + (card.imageUrl ? 3 : 1), 0);
     const rowExtra = rowCost - (images.length ? 1 + images.length : 0);
-    const rows = (section.layout ?? 'rows') === 'rows' && !section.previewBannerUrl && section.cards.length > 0 && room >= rowExtra;
+    const rows = section.layout === 'rows' && !section.previewBannerUrl && section.cards.length > 0 && room >= rowExtra;
     if (rows) room -= rowExtra;
     const avatarUrl = section.avatarOverrideUrl || section.avatarUrl;
-    const avatar = avatarUrl && room >= 2;
-    if (avatar) room -= 2;
-    const header = heading + (section.profileUrl ? '\n' + markdownLink(section.profileLinkLabel || 'Profile', section.profileUrl) : '') +
-      (links.length ? '\n\n### ' + literal(creatorSectionHeading(section)) : '') +
-      (!rows && links.length ? '\n' + links.join('\n') : '');
+    const avatar = avatarUrl && (authoredAvatars[i] || room >= 2);
+    if (avatar && !authoredAvatars[i]) room -= 2;
+    const postsHeading = '### ' + literal(creatorSectionHeading(section));
+    const showcase = !splitRecent[i] && !rows && links.length > 0 && images.length > 0 && (section.layout ?? 'showcase') === 'showcase' && room >= 1;
+    if (showcase) room -= 1;
+    const list = links.map(link => '- ' + link).join('\n');
+    const header = splitRecent[i] ? heading : heading + (links.length && !showcase ? '\n\n' + postsHeading : '') +
+      (!rows && !showcase && links.length ? '\n' + list : '');
     const blocks: ComponentsV2Block[] = [
       ...(section.coverUrl ? [gallery(id + '-cover', [section.coverUrl])] : []),
       avatar ? { id: id + '-heading', type: 'section', texts: [header], accessory: { type: 'thumbnail', url: avatarUrl } }
         : { id: id + '-heading', type: 'text_display', content: header },
     ];
-    if (rows) section.cards.forEach((card, index) => {
+    const postArt = () => gallery(id + (section.previewBannerUrl ? '-preview-cover' : '-media'), images);
+    const postRows = section.cards.map((card, index): ComponentsV2Block => {
       const postId = id + '-post-' + index;
-      blocks.push(card.imageUrl
+      return card.imageUrl
         ? { id: postId, type: 'section', texts: [links[index]], accessory: { type: 'thumbnail', url: card.imageUrl } }
-        : { id: postId, type: 'text_display', content: links[index] });
+        : { id: postId, type: 'text_display', content: links[index] };
     });
-    else if (images.length) blocks.push(gallery(id + (section.previewBannerUrl ? '-preview-cover' : '-media'), images));
-    return { ...base, blocks };
+    if (!splitRecent[i]) {
+      if (rows) blocks.push(...postRows);
+      else if (images.length) {
+        blocks.push(postArt());
+        if (showcase) blocks.push({ id: id + '-recent', type: 'text_display', content: postsHeading + '\n' + list });
+      }
+    }
+    if (section.profileUrl) blocks.push({ id: id + '-buttons', type: 'action_row', buttons: [
+      { id: id + '-profile', label: section.profileLinkLabel || defaultCreatorProfileLabel(section), url: section.profileUrl },
+    ] });
+    const profile: ComponentsV2Block = { id, type: 'container', accentColorHex: section.accent, blocks };
+    if (!splitRecent[i]) return [profile];
+    const recent: ComponentsV2Block = {
+      id: id + '-uploads', type: 'container', accentColorHex: section.accent,
+      blocks: [
+        ...(!rows && images.length ? [postArt()] : []),
+        { id: id + '-uploads-heading', type: 'text_display', content: postsHeading + (!rows ? '\n' + list : '') },
+        ...(rows ? postRows : []),
+      ],
+    };
+    return [profile, recent];
   });
   return { content: '', attachments: [], embeds: [], linkButtons: [], componentsV2: [...top, ...sections] };
 }
