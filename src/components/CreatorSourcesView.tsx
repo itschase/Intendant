@@ -12,7 +12,7 @@ import { CreatorSourceEvidence } from '@/components/CreatorSourceEvidence';
 import { creatorAlertEvidence, creatorHubEvidence } from '@/lib/creator-source-operations';
 import { StatusBadge } from '@/components/StatusBadge';
 
-type Props = { guildId: string; isFixture?: boolean; adapter: Pick<IntendantAdapter, 'getSocialWorkspace'> };
+type Props = { guildId: string; isFixture?: boolean; filterView?: Filter; onFilterView?: (view: Filter) => void; adapter: Pick<IntendantAdapter, 'getSocialWorkspace'> };
 type Data = { hub: CreatorHubResponse | null; social: SocialWorkspaceResponse | null; loadedAt: number };
 type Filter = CreatorSourceFilter | 'attention';
 const filters: Array<{ key: Filter; label: string }> = [
@@ -28,11 +28,13 @@ export function CreatorSourcesView(props: Props) {
   return <GuildSourceLibrary key={props.guildId + ':' + !!props.isFixture} {...props} />;
 }
 
-function GuildSourceLibrary({ guildId, isFixture, adapter }: Props) {
+function GuildSourceLibrary({ guildId, isFixture, adapter, filterView, onFilterView }: Props) {
   const [data, setData] = useState<Data | null>(null);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
+  const [localFilter, setLocalFilter] = useState<Filter>('all');
+  const filter = filterView ?? localFilter;
+  const setFilter = onFilterView ?? setLocalFilter;
   const [error, setError] = useState<string | null>(null);
   const hubPath = buildDashboardPath({ guildId, tab: 'creator-hub' });
   const socialPath = buildDashboardPath({ guildId, tab: 'social' });

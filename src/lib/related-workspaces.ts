@@ -1,3 +1,4 @@
+import type { RouteQueryState } from './routing';
 import type { NavTab } from '../../shared/types';
 
 const related: Partial<Record<NavTab, readonly NavTab[]>> = {
@@ -36,4 +37,24 @@ const related: Partial<Record<NavTab, readonly NavTab[]>> = {
 
 export function relatedWorkspaces(tab: NavTab): readonly NavTab[] {
   return related[tab] ?? [];
+}
+
+type WorkspaceAction = { label: string; tab: NavTab; query: RouteQueryState };
+const actions: Partial<Record<NavTab, readonly WorkspaceAction[]>> = {
+  overview: [
+    { label: 'Review source problems', tab: 'creator-sources', query: { sourceView: 'attention' } },
+    { label: 'Compare managed servers', tab: 'server-operations', query: { ops: 'fleet' } },
+  ],
+  'creator-hub': [{ label: 'Review source problems', tab: 'creator-sources', query: { sourceView: 'attention' } }],
+  social: [{ label: 'Find overlapping alerts', tab: 'creator-sources', query: { sourceView: 'review' } }],
+  'campaign-briefs': [{ label: 'Check schedule conflicts', tab: 'publishing-calendar', query: { calendar: 'conflicts' } }],
+  'launch-desk': [{ label: 'Check schedule conflicts', tab: 'publishing-calendar', query: { calendar: 'conflicts' } }],
+  embeds: [{ label: 'Check schedule conflicts', tab: 'publishing-calendar', query: { calendar: 'conflicts' } }],
+  'publishing-calendar': [{ label: 'Open Studio schedules', tab: 'embeds', query: { studio: 'scheduled' } }],
+  roles: [{ label: 'Review role order', tab: 'server-operations', query: { ops: 'order' } }],
+  networks: [{ label: 'Compare managed servers', tab: 'server-operations', query: { ops: 'fleet' } }],
+};
+
+export function relatedWorkspaceActions(tab: NavTab): readonly WorkspaceAction[] {
+  return actions[tab] ?? [];
 }

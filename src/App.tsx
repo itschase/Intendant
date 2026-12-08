@@ -1,3 +1,4 @@
+import { workspaceLabels as SECTION_LABELS } from '@/lib/workspace-categories';
 import { RelatedWorkspaces } from '@/components/RelatedWorkspaces';
 import { WorkspaceFinder } from '@/components/WorkspaceFinder';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
@@ -94,40 +95,6 @@ function getInitialTheme(): 'dark' | 'light' {
   }
   return 'dark';
 }
-
-const SECTION_LABELS: Record<NavTab, string> = {
-  overview: 'Overview',
-  setup: 'Setup',
-  roles: 'Roles & Permissions',
-  issues: 'Diagnostics',
-  'creator-hub': 'Creator Hub',
-  'networks': 'Networks',
-  'role-panels': 'Role Panels',
-  'brand-kits': 'Brand Kits',
-  'content-bundles': 'Content Bundles',
-  blueprints: 'Blueprints',
-  'member-perks': 'Member Perks',
-  'multi-server-publish': 'Multi-Server Publishing',
-  'creator-teams': 'Creator Teams',
-  'creator-sources': 'Creator Sources',
-  'campaign-briefs': 'Campaign Briefs',
-  'operator-review': 'Review Queue',
-  'fan-subscriptions': 'Fan Subscriptions',
-  'channel-directory': 'Channel Directory',
-  'launch-desk': 'Launch Desk',
-  'publishing-calendar': 'Publishing Calendar',
-  'server-operations': 'Server Operations',
-  activity: 'Activity',
-  notifications: 'Notifications',
-  members: 'Members',
-  moderation: 'Moderation',
-  embeds: 'Embed Studio',
-  announcements: 'Announcements',
-  stats: 'Stats',
-  'statistics-channels': 'Statistics Channels',
-  social: 'Social Alerts',
-  appearance: 'Appearance',
-};
 
 // Keep infrequently opened workspaces out of the initial dashboard script.
 function lazyDashboardRoute<Props extends object>(
@@ -300,7 +267,7 @@ export default function App({
     setLaunchDraftGuild(current => dirty ? guildId : current === guildId ? null : current);
   }, []);
   const [pendingStudioLeave, setPendingStudioLeave] = useState<{
-    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs' | 'launch-desk'; intent: {kind:'home'} | {kind:'tab';tab:NavTab;studio?:RouteQueryState['studio'];schedule?:string} | {kind:'guild';guildId:string};
+    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs' | 'launch-desk'; intent: {kind:'home'} | {kind:'tab';tab:NavTab;studio?:RouteQueryState['studio'];schedule?:string;query?:RouteQueryState} | {kind:'guild';guildId:string};
   } | null>(null);
   const studioLeaveTrigger = useRef<HTMLElement | null>(null);
   const studioLeaveConfirmed = useRef(false);
@@ -1204,11 +1171,11 @@ export default function App({
     void loadGuildDetail(guildId);
   };
 
-  const handleSelectTab = (tab: NavTab, studio?: RouteQueryState['studio'], schedule?: string) => {
+  const handleSelectTab = (tab: NavTab, studio?: RouteQueryState['studio'], schedule?: string, queryOverride?: RouteQueryState) => {
     if (!selectedGuildId) return;
     const lastQuery = tab === activeTab ? routeQuery : {};
     const studioJump = tab === 'embeds' && studio !== undefined;
-    const nextQuery = studioJump ? { ...lastQuery, studio, schedule: studio === 'scheduled' ? schedule : undefined } : lastQuery;
+    const nextQuery = queryOverride ?? (studioJump ? { ...lastQuery, studio, schedule: studio === 'scheduled' ? schedule : undefined } : lastQuery);
     navigateToRoute({
       guildId: selectedGuildId,
       tab,
@@ -1264,7 +1231,7 @@ export default function App({
   function applyStudioNavigation(intent: StudioLeaveIntent) {
     if (intent.kind==='home') returnToServerHome();
     else if (intent.kind==='guild') handleSelectGuild(intent.guildId);
-    else handleSelectTab(intent.tab, intent.studio, intent.schedule);
+    else handleSelectTab(intent.tab, intent.studio, intent.schedule, intent.query);
   }
 
   function requestStudioNavigation(intent: StudioLeaveIntent, trigger?: HTMLElement) {
@@ -1876,6 +1843,8 @@ export default function App({
           onOpenWorkspace={tab => requestStudioNavigation({ kind: 'tab', tab })} />;
       }
       return <PublishingCalendarView key={scope}
+        viewMode={routeQuery.calendar === 'conflicts' ? 'conflicts' : 'list'}
+        onViewMode={mode => updateRouteQuery({ calendar: mode === 'conflicts' ? mode : undefined })}
         workspace={embedsData?.guild.id === selectedGuildId ? embedsData : null} loading={loadingEmbeds} error={embedsError}
         onLoad={() => void loadEmbedsWorkspace(selectedGuildId)}
         onOpenStudio={schedule => requestStudioNavigation({ kind: 'tab', tab: 'embeds', studio: 'scheduled', schedule })} />;
@@ -1886,7 +1855,9 @@ export default function App({
     }
 
     if (activeTab === 'creator-sources') {
-      return <CreatorSourcesView key={String(session?.user?.id) + ':' + selectedGuildId} guildId={selectedGuildId} isFixture={isFixture} adapter={adapter} />;
+      return <CreatorSourcesView filterView={routeQuery.sourceView ?? 'all'}
+        onFilterView={view => updateRouteQuery({ sourceView: view === 'all' ? undefined : view })}
+        key={String(session?.user?.id) + ':' + selectedGuildId} guildId={selectedGuildId} isFixture={isFixture} adapter={adapter} />;
     }
     if (activeTab === 'fan-subscriptions') {
       return <FanSubscriptionsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
@@ -2970,6 +2941,7 @@ export default function App({
         <SidebarProvider className="min-h-0 flex-1">
           <AppSidebar
             guilds={guilds}
+            accountId={guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.authorized ? session?.user?.id : undefined}
             selectedGuildId={selectedGuildId}
             activeTab={activeTab}
             isFixture={isFixture}
@@ -3032,7 +3004,7 @@ export default function App({
                   onSelectGuild={(guildId, trigger) => requestStudioNavigation({ kind: 'guild', guildId }, trigger)} />
                 {selectedGuildId && guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.authorized &&
                   <RelatedWorkspaces guildId={selectedGuildId} tab={activeTab} labels={SECTION_LABELS}
-                    onNavigate={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)} />}
+                    onNavigate={(tab, trigger, query) => requestStudioNavigation({ kind: 'tab', tab, query }, trigger)} />}
                 {selectedGuildSummary && (
                   <Tooltip>
                     <TooltipTrigger asChild>

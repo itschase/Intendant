@@ -1,6 +1,7 @@
 import type { NavTab } from '../../shared/types';
 
 export const workspaceShortcutLimit = 5;
+export const workspacePreferencesEvent = 'intendant:workspace-preferences';
 
 type Scope = { accountId?: string; guildId: string | null; fixture?: boolean };
 
@@ -32,6 +33,7 @@ export function changeWorkspaceShortcut(key: string, labels: Record<NavTab, stri
   try {
     if (next.length) localStorage.setItem(key, JSON.stringify(next));
     else localStorage.removeItem(key);
+    window.dispatchEvent(new Event(workspacePreferencesEvent));
     return next;
   } catch {
     return null;

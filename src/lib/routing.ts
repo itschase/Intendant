@@ -49,7 +49,12 @@ export type NotificationsSubTab = 'inbox' | 'delivery' | 'preferences';
 export type MemberTypeFilter = 'all' | 'human' | 'bot';
 export type ModerationActionFilter = 'all' | 'warn' | 'timeout' | 'untimeout' | 'kick' | 'ban' | 'unban';
 
+export const creatorSourceViews = ['ready-alert', 'ready-hub', 'configured', 'attention', 'review'] as const;
+export type CreatorSourceView = typeof creatorSourceViews[number];
+
 export interface RouteQueryState {
+  calendar?: 'conflicts';
+  sourceView?: CreatorSourceView;
   ops?: 'display' | 'order' | 'fleet';
   q?: string;
   status?: IssueStatusFilter;
@@ -207,6 +212,11 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
     if (q) query.q = q;
     if (archived === '1' || archived === 'true') query.archived = true;
     if (preview === 'mobile') query.preview = 'mobile';
+  } else if (tab === 'publishing-calendar') {
+    if (params.get('calendar') === 'conflicts') query.calendar = 'conflicts';
+  } else if (tab === 'creator-sources') {
+    const source = params.get('view');
+    if (creatorSourceViews.some(view => view === source)) query.sourceView = source as CreatorSourceView;
   } else if (tab === 'server-operations') {
     const ops = params.get('ops');
     if (ops === 'order' || ops === 'fleet') query.ops = ops;
@@ -454,6 +464,10 @@ export function buildDashboardPath(input: {
       if (q.studio) params.set('studio', q.studio);
       if (q.studio === 'scheduled' && isSafeRecordId(q.schedule)) params.set('schedule', q.schedule);
       if (q.preview === 'mobile') params.set('preview', 'mobile');
+    } else if (input.tab === 'publishing-calendar') {
+      if (q.calendar === 'conflicts') params.set('calendar', 'conflicts');
+    } else if (input.tab === 'creator-sources') {
+      if (q.sourceView && creatorSourceViews.includes(q.sourceView)) params.set('view', q.sourceView);
     } else if (input.tab === 'server-operations') {
       if (q.ops === 'order' || q.ops === 'fleet') params.set('ops', q.ops);
     } else if (input.tab === 'social') {

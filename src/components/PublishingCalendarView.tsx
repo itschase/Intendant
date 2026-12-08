@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 type Props = {
   workspace: EmbedsWorkspaceResponse | null; loading: boolean; error: string | null;
+  viewMode?: 'list' | 'conflicts'; onViewMode?: (mode: 'list' | 'conflicts') => void;
   onLoad: () => void; onOpenStudio: (schedule?: string) => void;
 };
 
@@ -21,11 +22,13 @@ const dateFormat = (utc: boolean) => new Intl.DateTimeFormat(undefined, {
 const repeat = { once: 'Once', daily: 'Daily', weekly: 'Weekly' } as const;
 const views = Object.keys(viewLabels) as CalendarView[];
 
-export function PublishingCalendarView({ workspace, loading, error, onLoad, onOpenStudio }: Props) {
+export function PublishingCalendarView({ workspace, loading, error, onLoad, onOpenStudio, viewMode, onViewMode }: Props) {
   const id = useId();
   const [view, setView] = useState<CalendarView>('upcoming');
   const [range, setRange] = useState<CalendarWindow>('month');
-  const [conflictMode, setConflictMode] = useState(false);
+  const [localMode, setLocalMode] = useState<'list' | 'conflicts'>('list');
+  const conflictMode = (viewMode ?? localMode) === 'conflicts';
+  const changeMode = onViewMode ?? setLocalMode;
   const [utc, setUtc] = useState(false);
   const [search, setSearch] = useState('');
   // The first load and every explicit refresh capture a stable snapshot clock.
@@ -68,9 +71,9 @@ export function PublishingCalendarView({ workspace, loading, error, onLoad, onOp
           : 'Studio schedule delivery could not be verified.'}
       </p>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Calendar view">
-        <Button type="button" size="sm" aria-pressed={!conflictMode} variant={!conflictMode ? 'secondary' : 'outline'} onClick={() => setConflictMode(false)}>Schedule list</Button>
-        <Button type="button" size="sm" aria-pressed={conflictMode} variant={conflictMode ? 'secondary' : 'outline'} onClick={() => setConflictMode(true)}>Review conflicts</Button>
-        {conflictMode && <Button type="button" size="sm" variant="ghost" aria-pressed={utc} onClick={() => setUtc(value => !value)}>{utc ? 'UTC' : 'Local time'}</Button>}
+        <Button type="button" size="sm" aria-pressed={!conflictMode} variant={!conflictMode ? 'secondary' : 'outline'} onClick={() => changeMode('list')}>Schedule list</Button>
+        <Button type="button" size="sm" aria-pressed={conflictMode} variant={conflictMode ? 'secondary' : 'outline'} onClick={() => changeMode('conflicts')}>Review conflicts</Button>
+        {conflictMode && <Button type="button" size="sm" variant="ghost" aria-pressed={utc} onClick={() => setUtc(value => !value)}>Show UTC</Button>}
       </div>
       {conflictMode ? <PublishingConflictReview workspace={workspace} now={requestedAt} utc={utc} dateFormat={dates} onReview={onOpenStudio} />
         : <Tabs value={view} onValueChange={value => { if (views.some(option => option === value)) setView(value as CalendarView); }}>
