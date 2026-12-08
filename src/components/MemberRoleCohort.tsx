@@ -53,7 +53,7 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, fixture = fal
   }
 
   async function check() {
-    if (!onLoadRoleInventory || inFlight.current || !picked.length) return;
+    if (!onLoadRoleInventory || inFlight.current || batchLocked) return;
     const retrySeconds = Math.ceil((retryAt.current - Date.now()) / 1000);
     if (retrySeconds > 0) {
       setError('Discord asked us to wait. Try again in ' + retrySeconds + ' seconds.');
@@ -125,6 +125,8 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, fixture = fal
             </li>)}
           </ul> : <p className="mt-2 text-sm text-muted-foreground">No assigned roles in the loaded roster.</p>}
         </details>
+      </div>}
+      {(choices.length > 0 || picked.length > 0) && <div className="space-y-2">
         {onLoadRoleInventory ? <Button type="button" size="sm" variant="outline" onClick={() => void check()} disabled={loading || batchLocked}>
           {loading ? 'Checking roles' : roles ? 'Recheck roles' : 'Check roles'}
         </Button> : <p className="text-sm text-muted-foreground">Live role checks are unavailable here.</p>}
@@ -138,6 +140,12 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, fixture = fal
           </Select>
         </div>}
       </div>}
+      {role && <div className="flex flex-wrap gap-2">
+        <Button type="button" size="sm" variant="ghost" disabled={batchLocked || !choices.some(member => !selected.has(member.userId) && !member.roleIds.includes(roleId)) || picked.length >= MAX_COHORT_MEMBERS}
+          onClick={() => selectPage('missing')}>Select missing on this page</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={batchLocked || !choices.some(member => !selected.has(member.userId) && member.roleIds.includes(roleId)) || picked.length >= MAX_COHORT_MEMBERS}
+          onClick={() => selectPage('assigned')}>Select holders on this page</Button>
+      </div>}
       {preview && picked.length > 0 && <section className="grid gap-2 sm:grid-cols-2" aria-label="Role coverage result">
         {([{ label: 'Already have role', people: preview.assigned }, { label: 'Missing role', people: preview.missing }]).map(({ label, people }) =>
           <div key={label} className="space-y-1 rounded-md border border-border p-2">
@@ -146,12 +154,6 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, fixture = fal
               {people.map(member => <li key={member.userId} className="break-words">{member.displayName} · @{member.username}</li>)}
             </ul> : <p className="text-sm text-muted-foreground">None</p>}
           </div>)}
-        <div className="flex flex-wrap gap-2 sm:col-span-2">
-          <Button type="button" size="sm" variant="ghost" disabled={batchLocked || !choices.some(member => !selected.has(member.userId) && !member.roleIds.includes(roleId)) || picked.length >= MAX_COHORT_MEMBERS}
-            onClick={() => selectPage('missing')}>Select missing on this page</Button>
-          <Button type="button" size="sm" variant="ghost" disabled={batchLocked || !choices.some(member => !selected.has(member.userId) && member.roleIds.includes(roleId)) || picked.length >= MAX_COHORT_MEMBERS}
-            onClick={() => selectPage('assigned')}>Select holders on this page</Button>
-        </div>
         <p className="text-sm text-muted-foreground sm:col-span-2">Coverage uses the loaded roster. No changes are made by this comparison.</p>
       </section>}
       {role && picked.length > 0 && onReload && <MemberRoleBatch key={batchVersion} guildId={guildId} members={picked} role={role} fixture={fixture}

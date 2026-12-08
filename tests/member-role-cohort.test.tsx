@@ -113,3 +113,18 @@ describe('member role cohort', () => {
     expect(screen.queryByRole('combobox', { name: 'Role to review' })).toBeNull();
   });
 });
+
+it('selects missing eligible members directly from the loaded page without selecting anyone first', async () => {
+  const roster = structuredClone(await adapter.getGuildMembers(alder));
+  roster.members[0].roleIds.push(eventRole);
+  render(<MembersView {...view(roster, () => adapter.getGuildRoles(alder))} />);
+  fireEvent.click(screen.getByText('Role coverage for selected members'));
+  expect(await screen.findByText('0 selected')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Check roles' }));
+  fireEvent.keyDown(await screen.findByRole('combobox', { name: 'Role to review' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Event Crew' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Select missing on this page' }));
+  expect(screen.getByRole('checkbox', { name: 'Select @alder_owner' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Select @operator_example' })).toBeChecked();
+  expect(screen.getByRole('button', { name: 'Preview role change' })).toBeEnabled();
+});
