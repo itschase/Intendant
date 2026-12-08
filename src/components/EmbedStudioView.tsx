@@ -1,5 +1,7 @@
 import { STUDIO_RECORD_ID, type StudioReceiptRecord } from '../../shared/studio-receipts';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
+import { StudioDraftShelf } from '@/components/StudioDraftShelf';
+import { studioShelfHasContent, studioShelfKey, type StudioShelfDraft } from '@/lib/studio-draft-shelf';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { applyBrandToStudioDraft, hasBrandableStudioDraft } from '../../shared/studio-draft-brand';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
@@ -599,18 +601,29 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   const [resumeTemplateId, setResumeTemplateId] = useState<string | null>(null);
   const workspaceGuildId = workspace?.guild.id;
   const workspaceTemplates = workspace?.templates;
+  const editorScope = JSON.stringify([props.accountId ?? null, props.isFixture, workspaceGuildId]);
+  const composeScope = editorScope + ':compose';
+  const [composeCheckpoint, setComposeCheckpoint] = useState<{ scope: string; draft: StudioShelfDraft } | null>(null);
   const unsavedDrafts = useMemo(() => (workspaceTemplates ?? []).flatMap(template => {
-    const scope = `${workspaceGuildId}:${template.id}`;
+    const scope = `${editorScope}:${template.id}`;
     const local = localDrafts[scope];
     if (!local || local.version !== template.updatedAt ||
       JSON.stringify(local.draft) === JSON.stringify(savedStudioEditor(template))) return [];
     return [{ id: template.id, scope, version: local.version, name: local.draft.name.trim() || template.name }];
-  }), [localDrafts, workspaceGuildId, workspaceTemplates]);
-  const localCompose = localDrafts['compose:' + workspaceGuildId]?.draft;
-  const composeDirty = Boolean(localCompose && (
-    localCompose.draftPayload.content.trim() || localCompose.draftPayload.embeds.length ||
-    localCompose.draftPayload.componentsV2.length || localCompose.draftPayload.linkButtons.length ||
-    localCompose.draftPayload.attachments.length
+  }), [localDrafts, editorScope, workspaceTemplates]);
+  const localCompose = localDrafts[composeScope]?.draft;
+  const checkpoint = composeCheckpoint?.scope === composeScope ? composeCheckpoint.draft : null;
+  const composeMatchesCheckpoint = localCompose && checkpoint
+    && localCompose.messageMode === checkpoint.mode
+    && JSON.stringify(localCompose.draftPayload) === JSON.stringify(checkpoint.payload)
+    && JSON.stringify(localCompose.sampleVars) === JSON.stringify(checkpoint.sampleVars);
+  const composeDirty = Boolean(localCompose && !composeMatchesCheckpoint && (
+    studioShelfHasContent(localCompose.draftPayload) || localCompose.messageMode !== 'classic' ||
+    Object.entries(localCompose.sampleVars).some(([key, value]) => {
+      if (key === 'server.name') return value !== workspace?.guild.name;
+      if (key === 'server.id') return value !== workspaceGuildId;
+      return Boolean(value);
+    })
   ));
   const reportUnsaved = props.onUnsavedDraftsChange;
   const unsavedCount = unsavedDrafts.length + Number(composeDirty);
@@ -693,7 +706,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     ? scheduleTemplates.find(template => template.id === selectedTemplate?.id) ?? scheduleTemplates[0] ?? null
     : selectedTemplate ?? archiveTemplates[0] ?? null;
 
-  const scope = section === 'compose' ? 'compose:' + workspace.guild.id : `${workspace.guild.id}:${activeTemplate?.id ?? 'none'}`;
+  const scope = section === 'compose' ? composeScope : `${editorScope}:${activeTemplate?.id ?? 'none'}`;
   const version = activeTemplate?.updatedAt ?? '';
   const savedEditor: StudioEditorDraft = activeTemplate ? savedStudioEditor(activeTemplate) : {
     name:'', description:'', category:'custom', messageMode:'classic',
@@ -704,7 +717,6 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   const local = localDrafts[scope];
   const editor = local?.version === version ? local.draft : savedEditor;
   function loadSavedIntoCompose(template: EmbedTemplateRecord) {
-    const composeScope = 'compose:' + workspace!.guild.id;
     setLocalDrafts(current => ({ ...current, [composeScope]: { version: '', draft: savedStudioEditor(template) } }));
     setComposeReplacement(null);
     changeSection('compose');
@@ -747,6 +759,8 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       onResumeFocused={setResumeTemplateId}
       editor={editor}
       updateEditor={updateEditor}
+      onShelfCheckpoint={draft => setComposeCheckpoint({ scope: composeScope, draft })}
+      onShelfDelete={id => setComposeCheckpoint(previous => previous?.scope === composeScope && previous.draft.id === id ? null : previous)}
       publicationHistory={publicationHistory}
       setPublicationHistory={setPublicationHistory}
       scheduleRevisionChoice={scheduleRevisions[scope] ?? 'latest'}
@@ -827,11 +841,14 @@ function EmbedStudioBody({
   onResumeFocused,
   editor,
   updateEditor,
+  onShelfCheckpoint,
+  onShelfDelete,
   publicationHistory,
   setPublicationHistory,
   scheduleRevisionChoice,
   onScheduleRevisionChange,
   hasLocalEdits,
+  accountId,
   searchQuery,
   showArchived,
   previewWidth,
@@ -881,6 +898,8 @@ function EmbedStudioBody({
   onResumeFocused: (id: null) => void;
   editor: StudioEditorDraft;
   updateEditor: (update: (draft: StudioEditorDraft) => StudioEditorDraft) => void;
+  onShelfCheckpoint: (draft: StudioShelfDraft) => void;
+  onShelfDelete: (id: string) => void;
   publicationHistory: PublicationHistoryView;
   setPublicationHistory: (update: SetStateAction<PublicationHistoryView>) => void;
   scheduleRevisionChoice: string;
@@ -945,6 +964,24 @@ function EmbedStudioBody({
   const [sendFeedback, setSendFeedback] = useState<SendFeedback | null>(null);
   const [sendSuccess, setSendSuccess] = useState<{ message: string; next: 'templates' | 'sent' } | null>(null);
   const [sendingTest, setSendingTest] = useState(false);
+  const shelfKey = composing ? studioShelfKey(accountId, workspace.guild.id, isFixture) : null;
+  function openShelfDraft(draft: StudioShelfDraft) {
+    updateEditor(current => ({
+      ...current, messageMode: draft.mode, draftPayload: draft.payload, sampleVars: draft.sampleVars,
+    }));
+    onShelfCheckpoint(draft);
+    setSelectedChannelId('');
+    setSelectedThreadId('none');
+    setSenderMode('bot');
+    setSelectedWebhookId(workspace.webhooks[0]?.id ?? 'none');
+    setSelectedSenderProfileId('none');
+    setSenderNameOverride('');
+    setSenderAvatarOverride('');
+    setAllowedRoleIds([]);
+    setLocalError(null);
+    setSendFeedback(null);
+    setSendSuccess(null);
+  }
 
   // Schedule controls
   const [schedRecurrence, setSchedRecurrence] = useState<'once' | 'daily' | 'weekly'>('once');
@@ -1921,6 +1958,10 @@ function EmbedStudioBody({
               </CardHeader>
 
               <CardContent className="space-y-5">
+                {shelfKey && <StudioDraftShelf key={shelfKey} storageKey={shelfKey} mode={messageMode} payload={draftPayload}
+                  sampleVars={sampleVars} replacingEdits={hasLocalEdits} blocked={mutating || sendingLive || sendingTest}
+                  mediaIds={new Set(workspace.mediaAssets.map(asset => asset.id))} onOpen={openShelfDraft}
+                  onSave={draft => onShelfCheckpoint({ ...draft, payload: draftPayload, sampleVars })} onDelete={onShelfDelete} />}
                 <div className="grid gap-4 sm:grid-cols-2">
                   {activeTemplate && <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="tpl-name-input">Template name</Label>

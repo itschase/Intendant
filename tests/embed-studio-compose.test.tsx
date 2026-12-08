@@ -22,9 +22,9 @@ beforeAll(() => {
   HTMLElement.prototype.hasPointerCapture ??= vi.fn(() => false);
   HTMLElement.prototype.releasePointerCapture ??= vi.fn();
 });
-afterEach(() => { cleanup(); sessionStorage.clear(); });
+afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); });
 
-async function open(send: Send = async () => ({ ok: true })) {
+async function open(send: Send = async () => ({ ok: true }), accountId?: string) {
   const workspace = await new FixturePreviewAdapter('dual_operator', 'normal').getEmbedsWorkspace(guildId);
   workspace.templates = [];
   workspace.availableChannels = [
@@ -33,7 +33,7 @@ async function open(send: Send = async () => ({ ok: true })) {
   workspace.channelsStatus = 'available';
   const publish = vi.fn(send);
   const save = vi.fn(empty);
-  render(<EmbedStudioView workspace={workspace} selectedTemplateId={null} loading={false}
+  render(<EmbedStudioView accountId={accountId} workspace={workspace} selectedTemplateId={null} loading={false}
     error={null} searchQuery="" showArchived={false} previewWidth="mobile" isFixture
     botHasAdministrator={true} mutating={false} onSelectTemplate={noop} onSearchChange={noop}
     onShowArchivedChange={noop} onPreviewWidthChange={noop} onRefresh={noop}
@@ -192,4 +192,51 @@ it('sends only the active Components V2 format and suppresses role pings in test
     }),
   }));
   expect(screen.getByText('Fixture send recorded.')).toBeInTheDocument();
+});
+
+it('saves named Compose drafts across reloads without retaining a destination, and confirms destructive actions', async () => {
+  const { save, publish } = await open(undefined, 'shelf-owner');
+  fireEvent.change(content(), { target: { value: 'First draft' } });
+  await pick('Channel', '#general');
+  fireEvent.click(screen.getByRole('button', { name: 'Draft shelf' }));
+  fireEvent.change(screen.getByLabelText('Draft name'), { target: { value: 'Launch' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save new draft' }));
+  expect(screen.getByText('Draft saved.')).toBeInTheDocument();
+  fireEvent.change(content(), { target: { value: 'Second draft' } });
+  fireEvent.change(screen.getByLabelText('Draft name'), { target: { value: 'Follow-up' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save new draft' }));
+  expect(screen.getByRole('button', { name: 'Open Follow-up' })).toBeInTheDocument();
+
+  fireEvent.change(content(), { target: { value: 'Unsaved edits' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Open Launch' }));
+  let dialog = within(screen.getByRole('alertdialog', { name: 'Replace the current Compose draft?' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(content()).toHaveValue('Unsaved edits');
+  fireEvent.click(screen.getByRole('button', { name: 'Open Launch' }));
+  dialog = within(screen.getByRole('alertdialog', { name: 'Replace the current Compose draft?' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Replace and open' }));
+  expect(content()).toHaveValue('First draft');
+  expect(reviewButton()).toBeDisabled();
+  expect(save).not.toHaveBeenCalled();
+  expect(publish).not.toHaveBeenCalled();
+
+  cleanup();
+  await open(undefined, 'another-account');
+  fireEvent.click(screen.getByRole('button', { name: 'Draft shelf' }));
+  expect(screen.getByText('No saved drafts.')).toBeInTheDocument();
+
+  cleanup();
+  await open(undefined, 'shelf-owner');
+  fireEvent.click(screen.getByRole('button', { name: 'Draft shelf' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open Launch' }));
+  expect(content()).toHaveValue('First draft');
+  fireEvent.change(content(), { target: { value: 'Updated copy' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Update Launch' }));
+  fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Update saved draft?' })).getByRole('button', { name: 'Update draft' }));
+  expect(screen.getByText('Draft updated.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Launch' }));
+  fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Delete saved draft?' })).getByRole('button', { name: 'Delete draft' }));
+  expect(screen.queryByRole('button', { name: 'Open Launch' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Open Follow-up' })).toBeInTheDocument();
+  expect(content()).toHaveValue('Updated copy');
 });
