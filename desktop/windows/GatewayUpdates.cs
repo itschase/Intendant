@@ -109,7 +109,7 @@ internal static class GatewayUpdates {
   }
 
   static HttpClient MakeClient() {
-    var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false });
+    var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false, SslProtocols = System.Security.Authentication.SslProtocols.Tls12 });
     client.DefaultRequestHeaders.UserAgent.ParseAdd("IntendantGateway-Windows-Updater/1");
     return client;
   }

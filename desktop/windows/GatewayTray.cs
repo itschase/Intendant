@@ -60,8 +60,8 @@ internal sealed class GatewayWindow : Form {
       Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
       SetCurrentProcessExplicitAppUserModelID("Intendant.Windows.Gateway");
       bool self=args.Length==1 && args[0]=="--self-test";
-      bool updated=args.Length==2 && args[0]=="--updated" && GatewayUpdateInstall.IsId(args[1]);
-      bool hidden=args.Length==1 && args[0]=="--tray";
+      bool updated=(args.Length==2 || (args.Length==3 && args[2]=="tray")) && args[0]=="--updated" && GatewayUpdateInstall.IsId(args[1]);
+      bool hidden=(args.Length==1 && args[0]=="--tray") || (updated && args.Length==3);
       using (var signal=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\IntendantGatewayOpen"+(self?"SelfTest":"")))
       using (var gate=new Mutex(false,GatewayUpdateInstall.MutexName+(self?"SelfTest":""))) {
         bool owned=false;
@@ -70,6 +70,7 @@ internal sealed class GatewayWindow : Form {
           if(!owned) { if(!self && !hidden)signal.Set(); return self?2:0; }
           using(var app=new GatewayWindow(self)) {
             if (self) return app.SelfTest();
+            if (!updated && app.SetupComplete && GatewayUpdateInstall.TryApplyPending(Root,UpdateVersion,hidden)) return 0;
             using (var context=new ApplicationContext()) {
               IntPtr window=app.Handle;
               ApplyDarkTitle(window);
@@ -177,8 +178,17 @@ internal sealed class GatewayWindow : Form {
         if(IsDisposed || exiting)return;
         if(!manual) {
           if(release!=null && release.Version!=notifiedUpdate) {
+
+            if(SetupComplete && GatewayUpdateInstall.ShouldStage(Root,release.Version)) {
+              var prepared=await GatewayUpdates.Prepare(release,CancellationToken.None);
+              if(IsDisposed || exiting)return;
+              await Task.Run(()=>GatewayUpdateInstall.SavePending(Root,release,prepared));
+              if(IsDisposed || exiting)return;
+              tray.ShowBalloonTip(5000,"Intendant Gateway","Version "+release.Version+" is ready. It will install the next time you open the app.",ToolTipIcon.Info);
+            } else {
+              tray.ShowBalloonTip(5000,"Intendant Gateway","Version "+release.Version+" is available in Settings.",ToolTipIcon.Info);
+            }
             notifiedUpdate=release.Version;
-            tray.ShowBalloonTip(5000,"Intendant Gateway","Version "+release.Version+" is available in Settings.",ToolTipIcon.Info);
           }
           return;
         }

@@ -29,7 +29,10 @@ First-run setup
 Daily use
 - Close or minimize to hide. Use the tray icon to reopen. Quit asks before stopping the receiver.
 - The main window shows the connection and recent history. Settings
-  lets you check pairing or replace credentials. A local Reset does not
+  shows the installed version and lets you check for updates, check
+  pairing, or replace credentials. A verified update can install next
+  time you open the app without restarting an open receiver.
+  A local Reset does not
   revoke the Worker Secret. Rotate or remove it in Cloudflare if needed.
 - Add --tray to the executable's Windows sign-in shortcut to open
   silently and start the receiver when setup is complete. It asks Windows
