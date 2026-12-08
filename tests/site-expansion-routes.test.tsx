@@ -93,3 +93,17 @@ it('opens a related workspace from a canonical link without leaving the dashboar
   expect(await screen.findByRole('heading', { name: 'Launch Desk' }, { timeout: 5000 })).toBeVisible();
   expect(window.location.pathname).toBe(pathFor('launch-desk'));
 });
+
+it('guards unsaved Launch Desk edits when following a related workspace link', async () => {
+  window.history.replaceState({}, '', pathFor('launch-desk'));
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  render(<App adapter={adapter} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'New launch' }, { timeout: 5000 }));
+  fireEvent.change(screen.getByLabelText('Launch name'), { target: { value: 'Unsaved launch' } });
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Related workspaces' }), { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Publishing Calendar' }));
+  expect(await screen.findByRole('alertdialog', { name: 'Leave Launch Desk?' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+  expect(screen.getByLabelText('Launch name')).toHaveValue('Unsaved launch');
+  expect(window.location.pathname).toBe(pathFor('launch-desk'));
+});

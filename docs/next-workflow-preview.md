@@ -92,3 +92,19 @@ This batch stacks on `review/intendant-operator-tools`. Run the fixture on port 
 | Diagnostics > Prepare report | Filter the loaded checks, pick the findings, and preview the file. Names, IDs, audit evidence, raw errors, and message content are omitted. A report is not a Discord delivery test. |
 
 Draft Shelf, Setup Plan, and Connection Plan use browser storage scoped to the account and server. The Creator Hub handoff is limited to the current tab and expires after 30 minutes. No new dependency, migration, polling, scheduled job, or Worker binding is needed.
+
+## Site expansion follow-up
+
+The next stack adds three separately addressable pages without a new Worker endpoint.
+
+| Where | What to verify |
+| --- | --- |
+| Server > Channel Directory | Check channels, try a channel name/link/ID, and filter for missing permissions. No request runs on entry. An unavailable check must not present old permissions as current. |
+| Creators > Launch Desk | Save a dated launch, reorder tasks, and jump to a linked workflow. Marking progress is personal, not Discord delivery evidence. Test canceling a navigation away from unsaved edits. |
+| Messages > Publishing Calendar | Load saved Studio jobs; try Upcoming, Needs attention and History. Switch local time and UTC. Check overdue or paused entries without resuming or sending anything. |
+| Header > Related workspaces | Open an adjacent workspace from a real link. A regular click uses the dashboard navigation guard; the link can also be opened in a separate tab. |
+| Find and Sidebar | Browse by category; collapse inactive sections. An active workspace stays visible. |
+| Overview and Activity | Follow an operator shortcut and filter loaded activity by action and outcome. No synthetic statistics are shown. |
+| Roles & Permissions > Permission Atlas | Filter by direct grants and distinguish role manageability from what the role grants. Review changes without editing a member or a role. |
+
+Channel Directory and Publishing Calendar make reads only when requested. Launch Desk is local to this browser, account and server. None adds polling, background jobs, a migration or a Discord write.
