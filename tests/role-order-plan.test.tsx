@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { RoleOrderPlan } from '@/components/RoleOrderPlan';
 import { FixturePreviewAdapter } from '@/fixture/fixture-adapter';
-import { alphabetizeRoleSegments, createRoleOrderPlan, movePlannedRole } from '@/lib/role-order-plan';
+import { alphabetizeRoleSegments, createRoleOrderPlan, movePlannedRole, movePlannedRoleToIndex, type RoleReorderPlan } from '@/lib/role-order-plan';
 import type { GuildRoleItem } from '../shared/types';
 
 const guildId = '100000000000000001';
@@ -24,8 +24,9 @@ it('sorts tied positions by ascending numeric snowflake, keeps anchors fixed, an
   const role = rows.find(row => row.role.name === 'Zulu')!.role;
   expect(movePlannedRole(rows, role.id, -1)).toBe(rows);
   expect(alphabetizeRoleSegments(rows).map(row => row.role.name).slice(-6))
-    .toEqual(['Event Crew', 'Moderator', 'Fixed between groups', 'Aardvark', 'Zulu', '@everyone']);
-  expect(movePlannedRole(rows, role.id, 1).map(row => row.role.name).slice(-3)).toEqual(['Aardvark', 'Zulu', '@everyone']);
+    .toEqual(['Event Crew', 'Moderator', 'Fixed between groups', 'Zulu', 'Aardvark', '@everyone']);
+  expect(rows.find(row => row.role.id === role.id)?.anchor).toBe('Shared Discord position');
+  expect(movePlannedRole(rows, role.id, 1)).toBe(rows);
 });
 
 it('requires current owner evidence and verified bot hierarchy; protected roles cannot move even if marked manageable', async () => {
@@ -69,4 +70,54 @@ it('previews, exports and undoes a proposed fixture order without mutating inven
   expect(screen.queryByRole('link', { name: 'Download plan' })).toBeNull();
   rerender(<RoleOrderPlan inventory={inventory} />);
   expect(screen.queryByRole('list', { name: 'Role rank changes' })).toBeNull();
+});
+
+it('uses verified manager locks and prevents every move across an anchor', async () => {
+  const inventory = await read();
+  const manager = { ...inventory, userAuthority: { ...inventory.userAuthority, reason: 'manage_guild' as const } };
+  const moderator = inventory.roles.find(role => role.name === 'Moderator')!;
+  const event = inventory.roles.find(role => role.name === 'Event Crew')!;
+  expect(createRoleOrderPlan(manager)).toBeNull();
+  expect(createRoleOrderPlan(manager, { lockedRoleIds: [] })).toBeNull();
+  const locks = [inventory.guild.id, inventory.botRoleContext.botHighestRoleId!, event.id];
+  const rows = createRoleOrderPlan(manager, { lockedRoleIds: locks })!;
+  expect(rows.find(row => row.role.id === event.id)?.anchor).toBe('Restricted by current role access');
+  expect(movePlannedRoleToIndex(rows, moderator.id, rows.findIndex(row => row.role.id === event.id))).toBe(rows);
+  expect(createRoleOrderPlan(manager, { lockedRoleIds: [...locks, '100000000000000999'] })).toBeNull();
+});
+
+it('moves directly to an allowed rank and gives the review control exact expected positions', async () => {
+  const inventory = await read();
+  const original = createRoleOrderPlan(inventory)!;
+  const moderatorIndex = original.findIndex(row => row.role.name === 'Moderator');
+  const event = original.find(row => row.role.name === 'Event Crew')!;
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const review = vi.fn<(plan: RoleReorderPlan, disabled: boolean) => React.ReactNode>(() => <p>Review control</p>);
+  render(<RoleOrderPlan inventory={inventory} renderApply={review} />);
+  expect(review.mock.calls.at(-1)?.[1]).toBe(true);
+  const rank = screen.getByRole('combobox', { name: 'Move to rank: Event Crew' });
+  fireEvent.keyDown(rank, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Rank ' + (moderatorIndex + 1) }));
+  const [plan, disabled] = review.mock.calls.at(-1)!;
+  expect(disabled).toBe(false);
+  expect(plan.expected).toEqual(original.map(({ role }) => ({ id: role.id, position: role.position })));
+  expect(plan.orderedIds[moderatorIndex]).toBe(event.role.id);
+});
+
+it('uses an internal drag handle and moves only within the same unlocked group', async () => {
+  const inventory = await read();
+  render(<RoleOrderPlan inventory={inventory} />);
+  const rows = within(screen.getByRole('list', { name: 'Proposed role hierarchy' })).getAllByRole('listitem');
+  const eventRow = rows.find(row => within(row).queryByText('Event Crew'))!;
+  const moderatorRow = rows.find(row => within(row).queryByText('Moderator'))!;
+  const defaultRow = rows.find(row => within(row).queryByText('@everyone'))!;
+  const dataTransfer = { setData: vi.fn(), effectAllowed: 'none', dropEffect: 'none' };
+  const handle = eventRow.querySelector('[draggable="true"]')!;
+  fireEvent.dragStart(handle, { dataTransfer });
+  fireEvent.drop(defaultRow, { dataTransfer });
+  expect(screen.queryByRole('list', { name: 'Role rank changes' })).toBeNull();
+  fireEvent.dragStart(handle, { dataTransfer });
+  fireEvent.dragOver(moderatorRow, { dataTransfer });
+  fireEvent.drop(moderatorRow, { dataTransfer });
+  expect(screen.getByRole('list', { name: 'Role rank changes' })).toHaveTextContent('Event Crew');
 });

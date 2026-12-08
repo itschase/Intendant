@@ -1,6 +1,15 @@
 import type { GuildRoleItem, GuildRolesResponse } from '../../shared/types';
 
 export type PlannedRole = { role: GuildRoleItem; anchor: string | null };
+export type RoleReorderPlan = { expected: { id: string; position: number }[]; orderedIds: string[] };
+type ActorHierarchy = { lockedRoleIds?: readonly string[] };
+
+export function makeRoleReorderPlan(before: PlannedRole[], proposed: PlannedRole[]): RoleReorderPlan {
+  return {
+    expected: before.map(({ role }) => ({ id: role.id, position: role.position })),
+    orderedIds: proposed.map(({ role }) => role.id),
+  };
+}
 
 const snowflake = /^\d{17,20}$/;
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -13,8 +22,8 @@ function compareHighestFirst(a: GuildRoleItem, b: GuildRoleItem): number {
   return aId < bId ? -1 : aId > bId ? 1 : 0;
 }
 
-export function createRoleOrderPlan(inventory: GuildRolesResponse): PlannedRole[] | null {
-  if (!inventory.userAuthority.authorized || inventory.userAuthority.reason !== 'owner' ||
+export function createRoleOrderPlan(inventory: GuildRolesResponse, actor: ActorHierarchy = {}): PlannedRole[] | null {
+  if (!inventory.userAuthority.authorized ||
       inventory.installationStatus !== 'installed' || inventory.rateLimited ||
       !inventory.lastSuccessfulCheckAt || inventory.lastSuccessfulCheckAt !== inventory.checkedAt) return null;
 
@@ -25,7 +34,12 @@ export function createRoleOrderPlan(inventory: GuildRolesResponse): PlannedRole[
   const everyone = roles.find(role => role.id === guild.id && role.isEveryone && role.position === 0);
   const ceiling = roles.find(role => role.id === bot.botHighestRoleId && role.isBotHighestRole && role.position === bot.botHighestRolePosition);
   if (!everyone || !ceiling || everyone.id === ceiling.id) return null;
-
+  const owner = inventory.userAuthority.reason === 'owner';
+  if (!owner && (!actor.lockedRoleIds || !actor.lockedRoleIds.includes(everyone.id) || !actor.lockedRoleIds.includes(ceiling.id))) return null;
+  if (actor.lockedRoleIds?.some(id => !roles.some(role => role.id === id))) return null;
+  const locked = new Set(actor.lockedRoleIds);
+  const positionCounts = new Map<number, number>();
+  for (const role of roles) positionCounts.set(role.position, (positionCounts.get(role.position) ?? 0) + 1);
   return [...roles].sort((a, b) => a.id === b.id ? 0 : a.id === everyone.id ? 1 : b.id === everyone.id ? -1 : compareHighestFirst(a, b))
     .map(role => ({
       role,
@@ -34,20 +48,35 @@ export function createRoleOrderPlan(inventory: GuildRolesResponse): PlannedRole[
         : role.managed ? 'Managed by Discord'
         : compareHighestFirst(role, ceiling) <= 0 ? 'Above Intendant'
         : role.botHoldsRole ? 'Held by Intendant'
+        : (positionCounts.get(role.position) ?? 0) > 1 ? 'Shared Discord position'
+        : locked.has(role.id) ? 'Restricted by current role access'
         : role.manageability !== 'manageable' || role.hierarchyRelation !== 'below_bot' ? 'Not verified as movable'
         : null,
     }));
 }
 
-export function movePlannedRole(rows: PlannedRole[], id: string, direction: -1 | 1): PlannedRole[] {
+export function roleSegmentBounds(rows: PlannedRole[], index: number): [number, number] | null {
+  if (!rows[index] || rows[index].anchor) return null;
+  let start = index;
+  let end = index;
+  while (start > 0 && !rows[start - 1].anchor) start--;
+  while (end + 1 < rows.length && !rows[end + 1].anchor) end++;
+  return [start, end];
+}
+
+export function movePlannedRoleToIndex(rows: PlannedRole[], id: string, next: number): PlannedRole[] {
   const index = rows.findIndex(row => row.role.id === id);
-  const next = index + direction;
-  if (!rows[index] || rows[index].anchor || !rows[next] || rows[next].anchor) return rows;
+  const bounds = roleSegmentBounds(rows, index);
+  if (!bounds || !Number.isInteger(next) || next === index || next < bounds[0] || next > bounds[1]) return rows;
   const result = [...rows];
-  [result[index], result[next]] = [result[next], result[index]];
+  const [moved] = result.splice(index, 1);
+  result.splice(next, 0, moved);
   return result;
 }
 
+export function movePlannedRole(rows: PlannedRole[], id: string, direction: -1 | 1): PlannedRole[] {
+  return movePlannedRoleToIndex(rows, id, rows.findIndex(row => row.role.id === id) + direction);
+}
 export function alphabetizeRoleSegments(rows: PlannedRole[]): PlannedRole[] {
   const result: PlannedRole[] = [];
   let segment: PlannedRole[] = [];
