@@ -1,3 +1,4 @@
+import { managedMessages } from './managed-messages';
 import type { RouteQueryState } from './routing';
 import type { NavTab } from '../../shared/types';
 
@@ -56,5 +57,8 @@ const actions: Partial<Record<NavTab, readonly WorkspaceAction[]>> = {
 };
 
 export function relatedWorkspaceActions(tab: NavTab): readonly WorkspaceAction[] {
-  return actions[tab] ?? [];
+  const entries = actions[tab] ?? [];
+  return managedMessages.some(message => message.route === tab)
+    ? [...entries, { label: 'Open managed messages', tab: 'embeds', query: { studio: 'managed' } }]
+    : entries;
 }

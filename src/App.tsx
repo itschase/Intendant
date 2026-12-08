@@ -1,3 +1,4 @@
+import type { ContentBundleDraft } from '../shared/content-bundles';
 import { workspaceLabels as SECTION_LABELS } from '@/lib/workspace-categories';
 import { RelatedWorkspaces } from '@/components/RelatedWorkspaces';
 import { WorkspaceFinder } from '@/components/WorkspaceFinder';
@@ -257,6 +258,7 @@ export default function App({
   const [sendingNotificationCat, setSendingNotificationCat] = useState<'test' | 'digest' | null>(null);
   const [savingAppearance, setSavingAppearance] = useState(false);
   const [mutatingEmbeds, setMutatingEmbeds] = useState(false);
+  const [bundleStudioSeed, setBundleStudioSeed] = useState<{ guildId: string; accountId: string; isFixture: boolean; draft: ContentBundleDraft } | null>(null);
   const [studioDraftScope, setStudioDraftScope] = useState<{guildId:string;count:number} | null>(null);
   const [campaignDraftGuild, setCampaignDraftGuild] = useState<string | null>(null);
   const reportCampaignDraft = useCallback((guildId: string, dirty: boolean) => {
@@ -1880,7 +1882,13 @@ export default function App({
     }
 
     if (activeTab === 'content-bundles') {
-      return <ContentBundlesView key={`${session?.user?.id}:${selectedGuildId}`} guildId={selectedGuildId} accountId={session?.user?.id} csrfToken={session?.csrfToken ?? null} isFixture={isFixture} />;
+      return <ContentBundlesView key={`${session?.user?.id}:${selectedGuildId}`} guildId={selectedGuildId} accountId={session?.user?.id} csrfToken={session?.csrfToken ?? null} isFixture={isFixture}
+        onOpenInStudio={draft => {
+          const accountId = session?.user?.id;
+          if (!accountId) return;
+          setBundleStudioSeed({ guildId: selectedGuildId, accountId, isFixture, draft });
+          requestStudioNavigation({ kind: 'tab', tab: 'embeds', studio: 'compose' });
+        }} />;
     }
     if (activeTab === 'member-perks') {
       return <MemberPerksView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;
@@ -2129,6 +2137,10 @@ export default function App({
         <EmbedStudioView
           key={selectedGuildId}
           accountId={session?.user?.id}
+          bundleSeed={bundleStudioSeed?.guildId === selectedGuildId && bundleStudioSeed.accountId === session?.user?.id &&
+            bundleStudioSeed.isFixture === isFixture ? bundleStudioSeed.draft : null}
+          onClearBundleSeed={() => setBundleStudioSeed(null)}
+          onOpenManagedWorkspace={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)}
           workspace={activeEmbeds}
           section={routeQuery.studio ?? (selectedTemplateId ? 'templates' : 'compose')}
           focusedScheduleId={routeQuery.schedule}

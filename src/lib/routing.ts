@@ -70,7 +70,7 @@ export interface RouteQueryState {
   target?: string;
   page?: number;
   preview?: 'desktop' | 'mobile';
-  studio?: 'compose' | 'templates' | 'scheduled' | 'sent';
+  studio?: 'compose' | 'templates' | 'scheduled' | 'sent' | 'managed';
   schedule?: string;
   archived?: boolean;
   provider?: SocialProviderId;
@@ -207,7 +207,7 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
     const studio = params.get('studio');
     const schedule = params.get('schedule');
     if (studio === 'scheduled' && isSafeRecordId(schedule)) query.schedule = schedule;
-    if (studio === 'compose' || studio === 'templates' || studio === 'scheduled' || studio === 'sent') query.studio = studio;
+    if (studio === 'compose' || studio === 'templates' || studio === 'scheduled' || studio === 'sent' || studio === 'managed') query.studio = studio;
     const preview = params.get('preview');
     if (q) query.q = q;
     if (archived === '1' || archived === 'true') query.archived = true;

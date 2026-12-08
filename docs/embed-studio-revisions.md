@@ -156,3 +156,24 @@ or unverified destination or sender must be resolved before live review.
 Studio prevents a second confirmation while the first send is pending and
 does not retry an unconfirmed send automatically. Discord authorization is
 still checked at send time. **Send test** is a separate action.
+
+
+## V2 Compose and message review
+
+New Compose drafts open in **Components V2**. Use **Add text** to start from scratch or choose an announcement card, media showcase, or resource guide. The blocks remain editable. Cards can contain text, sections, galleries, dividers, and link rows. Use the move and duplicate controls to change layout without rewriting the message. Existing Classic templates, saved drafts, and published revisions keep their formats.
+
+**Message review** shows the rendered component and text counts. Block links expand the relevant card and focus the affected block. Missing URLs in galleries and button rows no longer disappear from the previewed payload. A section needs at least one non-empty paragraph and a button or thumbnail. The Studio and Worker validate the same outgoing structure.
+
+Use **Preview outgoing message** in send confirmation to check the actual selected revision or one-time message against the destination, sender, and allowed mentions. Content Bundles also show the Discord-style rendering alongside the ordered source links before saving or sending. The mock fixture can exercise these paths without contacting Discord. No new polling, storage, permissions, dependencies, or delivery jobs were added.
+
+References: [Discord Components](https://docs.discord.com/developers/components/reference) for payload structure; [Discohook](https://github.com/discohook/discohook) for the pattern of editable components alongside a rendered preview. This implementation does not reuse Discohook code.
+
+## Standalone and managed messages
+
+Studio lists standalone drafts, templates, schedules, and sent receipts. Open **Managed** for the workspaces that own feature messages. Creator Hub continues to own its pinned message and automatic refresh; Social Alerts and Announcements retain their own event settings. Opening a workspace does not copy or send its message.
+
+A saved Content Bundle can open a separate V2 working copy with **Customize in Studio**. Studio asks before loading the copy, never replaces an open draft, and does not inherit any destination. Editing the copy does not change the saved bundle. Use this for a one-off customized publication, not to edit the managed message.
+
+Studio, Creator Hub, Social Alerts, and Content Bundles use the shared Discord render/validation contract and a read-only **Preview JSON** where available. The payload preview excludes transport configuration and does not send anything. New features should build their own typed message model and use the shared renderer without delegating feature ownership or scheduling to Studio.
+
+Reviewed [Embed Generator](https://message.style/) for reusable visual drafts and distinct editing/delivery steps; [Discord Webhook Message Builder](https://discord-webhook.com/en/) for optional JSON inspection; and [DWEEB](https://dweeb.faizo.net/) for local-first working copies and V2-first layouts. Reimplemented relevant patterns using Intendant primitives. No third-party source, webhook tokens, hosted share URLs, or new services were brought into the application.

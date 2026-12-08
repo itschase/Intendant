@@ -1,3 +1,4 @@
+import { DiscordPayloadPreview } from '@/components/DiscordPayloadPreview';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { SocialAlertMessage, SocialProviderId, TemplateSampleVariables, YouTubeUploadList } from '../../shared/types';
@@ -215,6 +216,7 @@ export function SocialAlertComposer({
           ) : null}
           <EmbedPreview messageMode="components_v2" validation={validation} senderName={senderName} senderAvatarUrl={senderAvatarUrl}
             previewWidth="desktop" onPreviewWidthChange={() => {}} socialComposer previewSocialRoles={previewRoles} />
+          <DiscordPayloadPreview validation={validation} />
         </div>
       </div>
     </section>

@@ -1,3 +1,5 @@
+import { ManagedMessages } from '@/components/ManagedMessages';
+import { buildContentBundleDraft, type ContentBundleDraft } from '../../shared/content-bundles';
 import { STUDIO_RECORD_ID, type StudioReceiptRecord } from '../../shared/studio-receipts';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { StudioDraftShelf } from '@/components/StudioDraftShelf';
@@ -28,10 +30,10 @@ import {
 } from '@tabler/icons-react';
 import type {
   ClassicEmbedSpec,
-  ComponentsV2Block,
   EmbedFieldSpec,
   EmbedMessageDraft,
   EmbedMessageMode,
+  NavTab,
   EmbedPublicationRecord,
   EmbedsWorkspaceResponse,
   EmbedTemplateCategory,
@@ -48,6 +50,7 @@ import {
 } from '../../shared/embed-validation';
 import { BrandedCardModal } from '@/components/BrandedCardModal';
 import { EmbedPreview } from '@/components/EmbedPreview';
+import { StudioV2Builder } from '@/components/StudioV2Builder';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -90,16 +93,20 @@ import { Textarea } from '@/components/ui/textarea';
 import { formatLocalTime } from '@/lib/audit-format';
 import { resolveLocalScheduleTime, validateScheduleInstant } from '../../shared/schedule-time';
 
-export type EmbedStudioSection = 'compose' | 'templates' | 'scheduled' | 'sent';
+export type EmbedStudioSection = 'compose' | 'templates' | 'scheduled' | 'sent' | 'managed';
 
 const studioSections: { id: EmbedStudioSection; label: string }[] = [
   { id: 'compose', label: 'Compose' },
   { id: 'templates', label: 'Templates' },
   { id: 'scheduled', label: 'Scheduled' },
   { id: 'sent', label: 'Sent' },
+  { id: 'managed', label: 'Managed' },
 ];
 
 interface EmbedStudioViewProps {
+  bundleSeed?: ContentBundleDraft | null;
+  onOpenManagedWorkspace?: (tab: NavTab, trigger: HTMLElement) => void;
+  onClearBundleSeed?: () => void;
   accountId?: string;
   section?: EmbedStudioSection;
   onSectionChange?: (section: EmbedStudioSection) => void;
@@ -210,6 +217,7 @@ type LiveSendReview = {
   version: number | null;
   sender: string;
   effectiveAvatar: string | undefined;
+  renderedPayload?: Record<string, unknown>;
   allowedMentions: string[];
 };
 
@@ -613,6 +621,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       JSON.stringify(local.draft) === JSON.stringify(savedStudioEditor(template))) return [];
     return [{ id: template.id, scope, version: local.version, name: local.draft.name.trim() || template.name }];
   }), [localDrafts, editorScope, workspaceTemplates]);
+  const [bundleEditorGeneration, setBundleEditorGeneration] = useState(0);
   const localCompose = localDrafts[composeScope]?.draft;
   const checkpoint = composeCheckpoint?.scope === composeScope ? composeCheckpoint.draft : null;
   const composeMatchesCheckpoint = localCompose && checkpoint
@@ -620,7 +629,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
     && JSON.stringify(localCompose.draftPayload) === JSON.stringify(checkpoint.payload)
     && JSON.stringify(localCompose.sampleVars) === JSON.stringify(checkpoint.sampleVars);
   const composeDirty = Boolean(localCompose && !composeMatchesCheckpoint && (
-    studioShelfHasContent(localCompose.draftPayload) || localCompose.messageMode !== 'classic' ||
+    studioShelfHasContent(localCompose.draftPayload) ||
     Object.entries(localCompose.sampleVars).some(([key, value]) => {
       if (key === 'server.name') return value !== workspace?.guild.name;
       if (key === 'server.id') return value !== workspaceGuildId;
@@ -711,7 +720,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
   const scope = section === 'compose' ? composeScope : `${editorScope}:${activeTemplate?.id ?? 'none'}`;
   const version = activeTemplate?.updatedAt ?? '';
   const savedEditor: StudioEditorDraft = activeTemplate ? savedStudioEditor(activeTemplate) : {
-    name:'', description:'', category:'custom', messageMode:'classic',
+    name:'', description:'', category:'custom', messageMode:'components_v2',
     draftPayload: { content:'', embeds:[], linkButtons:[], attachments:[], componentsV2:[] },
     sampleVars: { 'server.name':workspace.guild.name, 'server.id':workspace.guild.id },
     changeNote:'',
@@ -744,15 +753,32 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       </Button>
     </div>
     <nav aria-label="Embed Studio sections" className="flex flex-wrap gap-1 border-b border-border pb-2">
-        {studioSections.map(({ id, label }) => (
+        {studioSections.filter(item => item.id !== 'managed' || props.onOpenManagedWorkspace).map(({ id, label }) => (
           <Button key={id} type="button" size="sm" variant={section === id ? 'secondary' : 'ghost'}
             aria-current={section === id ? 'page' : undefined} onClick={() => changeSection(id)}>
             {label}
           </Button>
         ))}
     </nav>
-    <EmbedStudioBody
-      key={`${scope}:${version}`}
+    {section === 'compose' && props.bundleSeed && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+      <p className="break-words text-sm"><span className="font-medium">{props.bundleSeed.title}</span> · Content Bundle</p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={props.onClearBundleSeed}>Dismiss</Button>
+        <Button type="button" variant="outline" size="sm" disabled={Boolean(localCompose) || props.mutating} onClick={() => {
+          if (localCompose || !props.bundleSeed) return;
+          const copy = buildContentBundleDraft(props.bundleSeed);
+          setLocalDrafts(current => ({ ...current, [composeScope]: { version: '', draft: { ...savedEditor,
+            messageMode: copy.messageMode, draftPayload: copy.draft,
+          } } }));
+          setBundleEditorGeneration(generation => generation + 1);
+          props.onClearBundleSeed?.();
+        }}>Load bundle copy</Button>
+      </div>
+      {localCompose && <p className="w-full text-xs text-muted-foreground">This copy will not replace the draft already open.</p>}
+    </div>}
+    {section === 'managed' && props.onOpenManagedWorkspace && <ManagedMessages onOpen={props.onOpenManagedWorkspace} />}
+    {section !== 'managed' && <EmbedStudioBody
+      key={`${scope}:${version}:${section === 'compose' ? bundleEditorGeneration : 0}`}
       unsavedDrafts={unsavedDrafts}
       draftTrayHeading={draftTrayHeading}
       onDiscardDraft={(draft, trigger) => { discardDraftTrigger.current=trigger; setDiscardDraft(draft); }}
@@ -787,7 +813,7 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
         else loadSavedIntoCompose(template);
       }}
       activeTemplate={activeTemplate}
-    />
+    />}
     <AlertDialog open={composeReplacement !== null} onOpenChange={open=>{if (!open) setComposeReplacement(null);}}>
       <AlertDialogContent>
         <AlertDialogHeader>
@@ -1029,7 +1055,7 @@ function EmbedStudioBody({
   const [newTplName, setNewTplName] = useState('');
   const [newTplStarter, setNewTplStarter] = useState<
     'blank_classic' | 'blank_v2' | 'starter_announcement' | 'starter_creator'
-  >('starter_announcement');
+  >('blank_v2');
 
   const [importOpen, setImportOpen] = useState(false);
   const [importJsonText, setImportJsonText] = useState('');
@@ -1055,6 +1081,7 @@ function EmbedStudioBody({
 
   const [liveReview, setLiveReview] = useState<LiveSendReview | null>(null);
   const liveReviewButton = useRef<HTMLButtonElement>(null);
+  const [showOutgoingPreview, setShowOutgoingPreview] = useState(false);
   const liveSendRequest = useRef(false);
   const [sendingLive, setSendingLive] = useState(false);
   const livePendingNotice = useRef<HTMLParagraphElement>(null);
@@ -1287,6 +1314,7 @@ function EmbedStudioBody({
       sender: senderMode === 'bot' ? 'Intendant (bot)' :
         effectiveSenderName + ' (' + (senderMode === 'managed_webhook' ? 'Intendant-managed webhook' : 'Verified webhook') + ')',
       effectiveAvatar: effectiveSenderAvatar,
+      renderedPayload: (composing ? messageMode : publishedSelection?.messageMode) === 'components_v2' ? sendValidation.discordPayload : undefined,
       allowedMentions: allowedRoleIds.map(id => {
         const role = workspace.roles.find(item => item.id === id);
         return role ? '@' + role.name : 'Role ID ' + id;
@@ -1424,64 +1452,6 @@ function EmbedStudioBody({
           : e,
       ),
     }));
-  };
-
-  const addV2Block = (kind: ComponentsV2Block['type']) => {
-    let block: ComponentsV2Block;
-    if (kind === 'text_display') {
-      block = { id: makeUid('v2_txt'), type: 'text_display', content: '**{{event.title}}**\n{{event.summary}}' };
-    } else if (kind === 'separator') {
-      block = { id: makeUid('v2_sep'), type: 'separator', divider: true, spacing: 1 };
-    } else if (kind === 'media_gallery') {
-      block = {
-        id: makeUid('v2_gal'),
-        type: 'media_gallery',
-        items: [
-          {
-            id: makeUid('v2_img'),
-            url: workspace.mediaAssets[0]?.discordFetchUrl ?? 'https://cdn.example.com/artwork.png',
-            description: 'Featured artwork',
-          },
-        ],
-      };
-    } else if (kind === 'section') {
-      block = {
-        id: makeUid('v2_sec'),
-        type: 'section',
-        texts: ['### {{event.title}}', '{{event.summary}}'],
-        accessory: { type: 'link_button', label: 'Open link', url: '{{event.url}}' },
-      };
-    } else if (kind === 'action_row') {
-      block = {
-        id: makeUid('v2_row'),
-        type: 'action_row',
-        buttons: [{ id: makeUid('btn'), label: 'Learn more', url: '{{event.url}}' }],
-      };
-    } else {
-      block = {
-        id: makeUid('v2_cnt'),
-        type: 'container',
-        accentColorHex: '#52525b',
-        blocks: [
-          { id: makeUid('v2_in_txt'), type: 'text_display', content: '**{{event.title}}**' },
-        ],
-      };
-    }
-    setDraftPayload((prev) => ({
-      ...prev,
-      componentsV2: [...prev.componentsV2, block],
-    }));
-  };
-
-  const moveV2Block = (idx: number, dir: -1 | 1) => {
-    setDraftPayload((prev) => {
-      const nextIdx = idx + dir;
-      if (nextIdx < 0 || nextIdx >= prev.componentsV2.length) return prev;
-      const list = [...prev.componentsV2];
-      const [item] = list.splice(idx, 1);
-      list.splice(nextIdx, 0, item);
-      return { ...prev, componentsV2: list };
-    });
   };
 
   function loadRevisionDraft(revision: EmbedTemplateRecord['revisions'][number]) {
@@ -2434,238 +2404,9 @@ function EmbedStudioBody({
                         </div>
                       </>
                     ) : (
-                      <div className="space-y-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-sm font-medium">Components V2 blocks</p>
-                          <div className="flex flex-wrap gap-1.5">
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => addV2Block('text_display')}
-                            >
-                              + Text Display
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => addV2Block('section')}
-                            >
-                              + Section
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => addV2Block('container')}
-                            >
-                              + Container
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => addV2Block('media_gallery')}
-                            >
-                              + Media Gallery
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => addV2Block('separator')}
-                            >
-                              + Separator
-                            </Button>
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              onClick={() => addV2Block('action_row')}
-                            >
-                              + Buttons
-                            </Button>
-                          </div>
-                        </div>
-
-                        {draftPayload.componentsV2.map((blk, bIdx) => (
-                          <div
-                            key={blk.id}
-                            className="space-y-2 rounded-md border border-border bg-muted/20 p-3"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <Badge variant="outline" className="text-xs">
-                                {blk.type.replace('_', ' ')}
-                              </Badge>
-                              <div className="flex items-center gap-1">
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  aria-label={`Move block ${bIdx + 1} up`}
-                                  disabled={bIdx === 0}
-                                  onClick={() => moveV2Block(bIdx, -1)}
-                                >
-                                  <ArrowUp className="size-3.5" aria-hidden="true" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  aria-label={`Move block ${bIdx + 1} down`}
-                                  disabled={bIdx === draftPayload.componentsV2.length - 1}
-                                  onClick={() => moveV2Block(bIdx, 1)}
-                                >
-                                  <ArrowDown className="size-3.5" aria-hidden="true" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="sm"
-                                  onClick={() =>
-                                    setDraftPayload((prev) => ({
-                                      ...prev,
-                                      componentsV2: prev.componentsV2.filter((_, i) => i !== bIdx),
-                                    }))
-                                  }
-                                >
-                                  <Trash2 className="size-3.5" aria-hidden="true" />
-                                </Button>
-                              </div>
-                            </div>
-
-                            {blk.type === 'text_display' ? (
-                              <Textarea
-                                rows={2}
-                                value={blk.content}
-                                onChange={(e) =>
-                                  setDraftPayload((prev) => ({
-                                    ...prev,
-                                    componentsV2: prev.componentsV2.map((item, i) =>
-                                      i === bIdx && item.type === 'text_display'
-                                        ? { ...item, content: e.target.value }
-                                        : item,
-                                    ),
-                                  }))
-                                }
-                              />
-                            ) : blk.type === 'container' ? (
-                              <div className="space-y-2">
-                                <div className="flex items-center gap-2">
-                                  <Label className="text-xs">Accent hex</Label>
-                                  <Input
-                                    className="h-7 w-28 text-xs"
-                                    value={blk.accentColorHex ?? ''}
-                                    onChange={(e) =>
-                                      setDraftPayload((prev) => ({
-                                        ...prev,
-                                        componentsV2: prev.componentsV2.map((item, i) =>
-                                          i === bIdx && item.type === 'container'
-                                            ? { ...item, accentColorHex: e.target.value }
-                                            : item,
-                                        ),
-                                      }))
-                                    }
-                                  />
-                                </div>
-                                  <PaletteLibrary guildId={workspace.guild.id} fixture={isFixture}
-                                    onApply={colors => setDraftPayload(prev => ({ ...prev,
-                                      componentsV2: prev.componentsV2.map((item, i) => i === bIdx && item.type === 'container'
-                                        ? { ...item, accentColorHex: colors.accent } : item),
-                                    }))} />
-                                <p className="text-xs text-muted-foreground">
-                                  Container wraps {blk.blocks.length} nested block(s) (previewed cleanly to the right).
-                                </p>
-                              </div>
-                            ) : blk.type === 'section' ? (
-                              <Textarea
-                                rows={2}
-                                value={blk.texts.join('\n')}
-                                onChange={(e) =>
-                                  setDraftPayload((prev) => ({
-                                    ...prev,
-                                    componentsV2: prev.componentsV2.map((item, i) =>
-                                      i === bIdx && item.type === 'section'
-                                        ? { ...item, texts: e.target.value.split('\n').slice(0, 3) }
-                                        : item,
-                                    ),
-                                  }))
-                                }
-                              />
-                            ) : blk.type === 'media_gallery' ? (
-                              <Input
-                                placeholder="https://... or {{media.imageUrl}}"
-                                value={blk.items[0]?.url ?? ''}
-                                onChange={(e) =>
-                                  setDraftPayload((prev) => ({
-                                    ...prev,
-                                    componentsV2: prev.componentsV2.map((item, i) =>
-                                      i === bIdx && item.type === 'media_gallery'
-                                        ? {
-                                            ...item,
-                                            items: [{ id: makeUid('img'), url: e.target.value }],
-                                          }
-                                        : item,
-                                    ),
-                                  }))
-                                }
-                              />
-                            ) : blk.type === 'action_row' ? (
-                              <div className="grid gap-2 sm:grid-cols-2">
-                                <Input
-                                  placeholder="Button label"
-                                  value={blk.buttons[0]?.label ?? ''}
-                                  onChange={(e) =>
-                                    setDraftPayload((prev) => ({
-                                      ...prev,
-                                      componentsV2: prev.componentsV2.map((item, i) =>
-                                        i === bIdx && item.type === 'action_row'
-                                          ? {
-                                              ...item,
-                                              buttons: [
-                                                {
-                                                  id: item.buttons[0]?.id ?? makeUid('btn'),
-                                                  label: e.target.value,
-                                                  url: item.buttons[0]?.url ?? '{{event.url}}',
-                                                },
-                                              ],
-                                            }
-                                          : item,
-                                      ),
-                                    }))
-                                  }
-                                />
-                                <Input
-                                  placeholder="https://... or {{event.url}}"
-                                  value={blk.buttons[0]?.url ?? ''}
-                                  onChange={(e) =>
-                                    setDraftPayload((prev) => ({
-                                      ...prev,
-                                      componentsV2: prev.componentsV2.map((item, i) =>
-                                        i === bIdx && item.type === 'action_row'
-                                          ? {
-                                              ...item,
-                                              buttons: [
-                                                {
-                                                  id: item.buttons[0]?.id ?? makeUid('btn'),
-                                                  label: item.buttons[0]?.label ?? 'Open',
-                                                  url: e.target.value,
-                                                },
-                                              ],
-                                            }
-                                          : item,
-                                      ),
-                                    }))
-                                  }
-                                />
-                              </div>
-                            ) : (
-                              <p className="text-xs text-muted-foreground">Horizontal divider separator</p>
-                            )}
-                          </div>
-                        ))}
-                      </div>
+                      <StudioV2Builder blocks={draftPayload.componentsV2} media={workspace.mediaAssets}
+                        validation={previewValidation}
+                        onChange={componentsV2 => setDraftPayload(prev => ({ ...prev, componentsV2 }))} />
                     )}
 
                     {/* Attachments */}
@@ -3841,6 +3582,7 @@ function EmbedStudioBody({
         }} onCloseAutoFocus={event => {
           const trigger = liveReviewButton.current;
           event.preventDefault();
+          setShowOutgoingPreview(false);
           if (trigger?.isConnected && !trigger.disabled) trigger.focus();
           else document.getElementById('main-content')?.focus();
         }}>
@@ -3860,6 +3602,14 @@ function EmbedStudioBody({
                 {liveReview.allowedMentions.length ? liveReview.allowedMentions.join(', ') + ' (allowed, not guaranteed to ping).' : 'No role mentions allowed.'}
               </dd></div>
             </dl>
+            {!liveReviewChanged && sendValidation && (composing || publishedSelection) && <details className="rounded-md border p-3" onToggle={event => setShowOutgoingPreview(event.currentTarget.open)}>
+              <summary className="cursor-pointer text-sm font-medium">Preview outgoing message</summary>
+              {showOutgoingPreview && <div className="mt-3">
+                <EmbedPreview messageMode={composing ? messageMode : publishedSelection?.messageMode ?? messageMode}
+                  validation={sendValidation} senderName={effectiveSenderName} senderAvatarUrl={liveReview.effectiveAvatar}
+                  mediaAssets={workspace.mediaAssets} previewWidth={previewWidth} onPreviewWidthChange={onPreviewWidthChange} />
+              </div>}
+            </details>}
             {sendingLive ? <p ref={livePendingNotice} role="status" tabIndex={-1} className="text-sm text-muted-foreground">Sending to Discord.</p>
               : liveReviewChanged && <p role="alert" className="text-sm text-destructive">
                 {composing ? 'Send details changed. Close this review and check the current message and destination.' : 'Send details changed. Close this review and check the current destination and revision.'}

@@ -1,3 +1,4 @@
+import { DiscordPayloadPreview } from '@/components/DiscordPayloadPreview';
 import { clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
@@ -372,8 +373,8 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                 </section>)}
             </div>
           </details>}
-        {preview ? <EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
-          onPreviewWidthChange={setPreviewWidth} /> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
+        {preview ? <><EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
+          onPreviewWidthChange={setPreviewWidth} /><DiscordPayloadPreview validation={preview} /></> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
       </div>
       <fieldset disabled={busy} className="order-2 min-w-0 space-y-4 xl:order-1">
         <legend className="sr-only">Creator Hub settings</legend>

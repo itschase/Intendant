@@ -375,6 +375,7 @@ export function detectDisallowedDiscordGeneratedFields(
 function countV2BlockStats(
   blocks: ComponentsV2Block[],
   depth = 0,
+  basePath = 'componentsV2',
 ): { count: number; textLength: number; errors: EmbedValidationIssue[] } {
   let count = 0;
   let textLength = 0;
@@ -382,12 +383,13 @@ function countV2BlockStats(
 
   for (let i = 0; i < blocks.length; i += 1) {
     const b = blocks[i];
+    const path = `${basePath}[${i}]`;
     count += 1;
     if (b.type === 'text_display') {
       textLength += b.content.length;
       if (!b.content.trim()) {
         errors.push({
-          path: `componentsV2[${i}].content`,
+          path: `${path}.content`,
           message: 'Text Display block cannot be empty.',
           severity: 'error',
         });
@@ -395,14 +397,14 @@ function countV2BlockStats(
     } else if (b.type === 'media_gallery') {
       if (b.items.length === 0) {
         errors.push({
-          path: `componentsV2[${i}].items`,
+          path: `${path}.items`,
           message: 'Media Gallery requires at least 1 image item.',
           severity: 'error',
         });
       }
       if (b.items.length > DISCORD_LIMITS.V2_MEDIA_GALLERY_MAX) {
         errors.push({
-          path: `componentsV2[${i}].items`,
+          path: `${path}.items`,
           message: `Media Gallery allows at most ${DISCORD_LIMITS.V2_MEDIA_GALLERY_MAX} items.`,
           severity: 'error',
         });
@@ -415,7 +417,7 @@ function countV2BlockStats(
         });
         if (!item.url.trim() || !urlCheck.ok) {
           errors.push({
-            path: `componentsV2[${i}].items`,
+            path: `${path}.items`,
             message: urlCheck.error ?? 'Media Gallery item URL is required.',
             severity: 'error',
           });
@@ -424,28 +426,30 @@ function countV2BlockStats(
     } else if (b.type === 'section') {
       if (b.texts.length === 0 || b.texts.length > 3) {
         errors.push({
-          path: `componentsV2[${i}].texts`,
+          path: `${path}.texts`,
           message: 'Section supports 1 to 3 text blocks.',
           severity: 'error',
         });
       }
-      for (const t of b.texts) {
+      for (const [textIndex, t] of b.texts.entries()) {
+        if (!t.trim()) errors.push({ path: `${path}.texts[${textIndex}]`, message: 'Section paragraph cannot be empty.', severity: 'error' });
         count += 1;
         textLength += t.length;
       }
+      if (!b.accessory) errors.push({ path: `${path}.accessory`, message: 'A section needs an image or link button. Use a text display for text alone.', severity: 'error' });
       if (b.accessory) {
         count += 1;
         if (b.accessory.type === 'link_button') {
           if (!b.accessory.label.trim() || b.accessory.label.length > DISCORD_LIMITS.BUTTON_LABEL_MAX) {
             errors.push({
-              path: `componentsV2[${i}].accessory.label`,
+              path: `${path}.accessory.label`,
               message: `Section button label must be 1-${DISCORD_LIMITS.BUTTON_LABEL_MAX} characters.`,
               severity: 'error',
             });
           }
           if (!isValidSafeExternalUrl(b.accessory.url, false)) {
             errors.push({
-              path: `componentsV2[${i}].accessory.url`,
+              path: `${path}.accessory.url`,
               message: 'Section button URL must be a valid public HTTPS URL.',
               severity: 'error',
             });
@@ -457,7 +461,7 @@ function countV2BlockStats(
           });
           if (!b.accessory.url.trim() || !check.ok) {
             errors.push({
-              path: `componentsV2[${i}].accessory.url`,
+              path: `${path}.accessory.url`,
               message: check.error ?? 'Section thumbnail requires a valid image URL.',
               severity: 'error',
             });
@@ -467,7 +471,7 @@ function countV2BlockStats(
     } else if (b.type === 'action_row') {
       if (b.buttons.length === 0 || b.buttons.length > DISCORD_LIMITS.ACTION_ROW_BUTTONS_MAX) {
         errors.push({
-          path: `componentsV2[${i}].buttons`,
+          path: `${path}.buttons`,
           message: `Action row supports 1-${DISCORD_LIMITS.ACTION_ROW_BUTTONS_MAX} link buttons.`,
           severity: 'error',
         });
@@ -476,14 +480,14 @@ function countV2BlockStats(
         count += 1;
         if (!btn.label.trim() || btn.label.length > DISCORD_LIMITS.BUTTON_LABEL_MAX) {
           errors.push({
-            path: `componentsV2[${i}].buttons`,
+            path: `${path}.buttons`,
             message: `Button label must be 1-${DISCORD_LIMITS.BUTTON_LABEL_MAX} characters.`,
             severity: 'error',
           });
         }
         if (!isValidSafeExternalUrl(btn.url, false)) {
           errors.push({
-            path: `componentsV2[${i}].buttons`,
+            path: `${path}.buttons`,
             message: `Link button "${btn.label || 'Untitled'}" requires a valid public HTTPS URL.`,
             severity: 'error',
           });
@@ -492,19 +496,20 @@ function countV2BlockStats(
     } else if (b.type === 'container') {
       if (depth >= 1) {
         errors.push({
-          path: `componentsV2[${i}]`,
+          path,
           message: 'Nested containers inside containers are not allowed in Discord Components V2.',
           severity: 'error',
         });
       }
       if (b.accentColorHex && parseColorHexToInt(b.accentColorHex) === null) {
         errors.push({
-          path: `componentsV2[${i}].accentColorHex`,
+          path: `${path}.accentColorHex`,
           message: 'Container accent color must be #RRGGBB hex.',
           severity: 'error',
         });
       }
-      const inner = countV2BlockStats(b.blocks, depth + 1);
+      if (b.blocks.length === 0) errors.push({ path, message: 'Add a block inside the Card.', severity: 'error' });
+      const inner = countV2BlockStats(b.blocks, depth + 1, `${path}.blocks`);
       count += inner.count;
       textLength += inner.textLength;
       errors.push(...inner.errors);
@@ -543,8 +548,7 @@ function renderV2Blocks(
             url: resolved,
             description: desc ? desc.text : undefined,
           };
-        })
-        .filter((item) => item.url.trim().length > 0);
+        });
       out.push({ ...b, items });
     } else if (b.type === 'section') {
       const texts = b.texts.map((t) => {
@@ -575,13 +579,9 @@ function renderV2Blocks(
         const url = interpolateTemplateString(btn.url, variables, { expectUrl: true });
         lbl.unknownTokens.forEach((k) => unknownTokens.add(k));
         url.unknownTokens.forEach((k) => unknownTokens.add(k));
-        if (url.text.trim()) {
-          buttons.push({ id: btn.id, label: lbl.text.trim() || 'Open link', url: url.text.trim() });
-        }
+        buttons.push({ id: btn.id, label: lbl.text.trim(), url: url.text.trim() });
       }
-      if (buttons.length > 0) {
-        out.push({ ...b, buttons });
-      }
+      out.push({ ...b, buttons });
     } else if (b.type === 'container') {
       out.push({
         ...b,
