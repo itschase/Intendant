@@ -1,14 +1,16 @@
 # AI Studio and external agent handoff
 
-Start from verified `origin/main`. Read [current status](../status.md), [AGENTS.md](../../AGENTS.md), and [interface conventions](../interface-conventions.md). The assistant edits an isolated branch or returns a patch; it must not use a direct-to-main sync for generated work. The old Phase 0 prompts are [historical material](../archive/README.md#ai-studio).
+Start from verified `origin/main`. Read [current status](../status.md), [AGENTS.md](../../AGENTS.md), and [interface conventions](../interface-conventions.md). Build-capable agents use an isolated branch. Browser-editor imports use the separate instructions below. Neither workflow syncs generated work directly to main. The old Phase 0 prompts are [historical material](../archive/README.md#ai-studio).
 
-## Copy into a new session
+## Paste into the AI Studio browser editor
 
-> First return the source SHA, named feature branch, exact scope, and working entry point. Use existing shadcn/Radix, fonts, auth, Worker and database. Deliver one complete, independently testable slice at a time. For each requested workflow show exactly how to open it, what to click, what persists, its permission and error paths, and a test. Renamed copy, fixture-only code and a preview do not count as completed features.
->
-> Default to **no changes** to dependencies, lockfiles, build settings or deployment settings. If you cannot run the real build in your environment, return a patch or branch **for a real GitHub PR check**. Do not Sync/Push to main, generate lockfiles by hand, swap fonts or frameworks, or call a preview a passing build. A requested production release goes through a passing PR to `main`, never direct sync. Do not change live Discord or Cloudflare activation when testing.
->
-> For Announcements, do not add cron or reactivate the retired Cloudflare Gateway. Keep live Discord behavior separate from fixture results. Preserve existing server worktrees and owner settings.
+> Edit only the source files and tests needed for the requested feature. Use the current libraries and application patterns. Do not add or install packages. Do not regenerate lockfiles. Leave package.json, package-lock.json, bun.lock, Vite settings, Cloudflare settings, GitHub workflows, and the build-size checks unchanged. If one must change, stop and tell me which one and why.
+
+> At the end list each changed file, how to try the feature, and what you actually verified. If only the browser preview ran, say so. If its unminified build fails, show the exact error; don't change the production build or its limits to make the preview pass. Leave publishing to me.
+
+AI Studio’s browser editor does not operate the repository’s worktrees or run its Linux release workflow. Its summary is not proof of what GitHub receives. Check the outgoing file list before clicking **Push**. If it shows changes to protected files, or the only destination is main, do not push that export directly. Use an exported copy or a non-production branch. The local reviewer restores unchanged dependency lockfiles from the last green commit if the export rewrites them.
+
+Use the PR release gate below on the exact GitHub commit. A browser preview and a Cloudflare production build are separate checks.
 
 ## Release gate for generated changes
 
@@ -18,4 +20,4 @@ Start from verified `origin/main`. Read [current status](../status.md), [AGENTS.
 4. **Verify the actual user flow.** Provide direct fixture routes, exact clicks, resulting state, and before/after evidence where useful. In the handoff list each requested feature as complete, partial, absent, or blocked. Include command output and what you could not run. Negative cases and a clean build matter more than a working preview.
 5. **Publish through CI.** Keep the PR open until its `verify` check succeeds on the exact head. Then merge as authorized and check GitHub main and the Cloudflare build/deployment separately. Never treat direct-to-main GitHub Actions as a gate: they run *after* the commit is already on main. The corresponding GitHub protection is a rule requiring a PR and the `verify` check on main without a normal bypass. See [build audit](../archive/releases/google-ai-build-audit-20261207.md) for the failure this prevents.
 
-Use the same process for Antigravity and OpenCode. Give parallel sessions separate worktrees and file ownership.
+The GitHub release gate also applies to Antigravity and OpenCode. When those tools have Git access, give parallel sessions separate worktrees and file ownership.
