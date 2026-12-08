@@ -167,8 +167,8 @@ export async function handleBatchRoleDisplay(request: Request, env: Env, guildId
     headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN, ...(init?.headers ?? {}) },
   });
   let inventory: Inventory | null;
-  let guildName = '';
-  let icon: string | null = null;
+  let guildName: string;
+  let icon: string | null;
   try {
     // Check the session's current OAuth identity once. Only the authenticated
     // Discord account matching the live guild owner may reach this operation.
