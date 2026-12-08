@@ -1,5 +1,5 @@
-import { IconArrowRight, IconChevronDown, IconPlus, IconRefresh } from '@tabler/icons-react';
-import type { MouseEvent } from 'react';
+import { IconArrowRight, IconChevronDown, IconPlus, IconRefresh, IconStar, IconStarFilled } from '@tabler/icons-react';
+import { useState, type MouseEvent } from 'react';
 import type { GuildSummary } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { StatusBadge } from '@/components/StatusBadge';
@@ -8,10 +8,12 @@ import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { buildDashboardPath } from '@/lib/routing';
+import { favoriteServerKey, readFavoriteServers, toggleFavoriteServer } from '@/lib/favorite-servers';
 
 interface ServerHomeProps {
   guilds: GuildSummary[];
   isFixture: boolean;
+  accountId?: string;
   refreshing: boolean;
   lookupError?: string | null;
   onOpen: (guildId: string, tab: 'overview' | 'setup') => void;
@@ -26,9 +28,27 @@ function openOnClick(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
   action();
 }
 
-export function ServerHome({ guilds, isFixture, refreshing, lookupError, onOpen, onInstall, onRefresh, onLookup }: ServerHomeProps) {
+export function ServerHome(props: ServerHomeProps) {
+  const storageKey = favoriteServerKey(props.accountId, props.isFixture);
+  return <ScopedServerHome key={storageKey ?? 'no-account'} {...props} storageKey={storageKey} />;
+}
+
+function ScopedServerHome({ guilds, isFixture, refreshing, lookupError, onOpen, onInstall, onRefresh, onLookup, storageKey }: ServerHomeProps & { storageKey: string | null }) {
+  const [favorites, setFavorites] = useState(() => readFavoriteServers(storageKey));
+  const [favoriteNotice, setFavoriteNotice] = useState('');
+  function toggleFavorite(id: string) {
+    if (!storageKey) return;
+    const next = toggleFavoriteServer(storageKey, id);
+    if (next === 'full') setFavoriteNotice('Remove a favorite to add another.');
+    else if (!next) setFavoriteNotice('Could not save favorites in this browser.');
+    else {
+      setFavorites(next);
+      setFavoriteNotice('');
+    }
+  }
   const sorted = [...guilds].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  const installed = sorted.filter((guild) => guild.installationStatus === 'installed');
+  const installed = sorted.filter(guild => guild.installationStatus === 'installed')
+    .sort((left, right) => Number(favorites.includes(right.id)) - Number(favorites.includes(left.id)));
   const discovery = sorted.filter((guild) => guild.installationStatus !== 'installed');
   const heading = installed.length ? 'Installed servers' : guilds.length ? 'No verified installations yet' : 'No manageable Discord servers found';
 
@@ -37,7 +57,7 @@ export function ServerHome({ guilds, isFixture, refreshing, lookupError, onOpen,
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <h1 className="select-none text-balance text-2xl font-semibold">Your servers</h1>
-          <p className="text-pretty text-sm text-muted-foreground">Choose a server you manage where Intendant is installed.</p>
+          <p className="text-pretty text-sm text-muted-foreground">Open a server to manage it.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {!isFixture ? (
@@ -56,17 +76,18 @@ export function ServerHome({ guilds, isFixture, refreshing, lookupError, onOpen,
           {!installed.length ? (
             <CardDescription>
               {guilds.length
-                ? 'Install Intendant or check a server in Find or set up a server below.'
+                ? 'Choose a server below to install or verify Intendant.'
                 : 'Discord did not report any servers this account can manage. If a server is missing, find it by ID.'}
             </CardDescription>
           ) : null}
         </CardHeader>
         {installed.length ? (
           <CardContent>
+            {favoriteNotice && <p role="status" className="mb-2 text-sm text-muted-foreground">{favoriteNotice}</p>}
             <ul className="grid gap-2 sm:grid-cols-2">
               {installed.map((guild) => (
-                <li key={guild.id} className="min-w-0">
-                  <Button asChild variant="outline" className="h-auto min-h-14 w-full min-w-0 justify-start whitespace-normal p-3 text-left">
+                <li key={guild.id} className="flex min-w-0 items-center gap-1 rounded-lg">
+                  <Button asChild variant="outline" className="h-auto min-h-14 min-w-0 flex-1 justify-start whitespace-normal p-3 text-left">
                     <a
                       href={buildDashboardPath({ guildId: guild.id, tab: 'overview' })}
                       onClick={(event) => openOnClick(event, () => onOpen(guild.id, 'overview'))}
@@ -81,6 +102,12 @@ export function ServerHome({ guilds, isFixture, refreshing, lookupError, onOpen,
                       <IconArrowRight aria-hidden="true" />
                     </a>
                   </Button>
+                  {storageKey && <Button type="button" variant="ghost" size="icon"
+                    aria-label={guild.name + ' favorite'} aria-pressed={favorites.includes(guild.id)}
+                    title={favorites.includes(guild.id) ? 'Remove favorite' : 'Add favorite'}
+                    onClick={() => toggleFavorite(guild.id)}>
+                    {favorites.includes(guild.id) ? <IconStarFilled aria-hidden="true" /> : <IconStar aria-hidden="true" />}
+                  </Button>}
                 </li>
               ))}
             </ul>

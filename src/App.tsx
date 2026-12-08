@@ -1808,6 +1808,7 @@ export default function App({
         <ServerHome
           guilds={guilds}
           isFixture={isFixture}
+          accountId={session?.user?.id}
           refreshing={refreshingServers}
           lookupError={serverLookupError}
           onRefresh={() => void refreshServersAndSelection()}
