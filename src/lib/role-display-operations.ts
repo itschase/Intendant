@@ -36,6 +36,10 @@ export function readDisplayResult(raw: unknown, changes: readonly DisplayOperati
   return { items, retryAfterSeconds: retry, ...('auditRecorded' in raw && raw.auditRecorded === false && { auditRecorded: false }) };
 }
 
+export function roleDisplayRetryUntil(seconds: number, now = Date.now()): number {
+  return now + seconds * 1000;
+}
+
 export class RoleDisplayThrottle extends Error {
   constructor(readonly retryAfterSeconds?: number) {
     super('Discord asked us to wait. Nothing will retry automatically.');

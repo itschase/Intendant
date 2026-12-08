@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import type { GuildRoleItem, GuildRolesResponse } from '../../shared/types';
-import { canPlanRoleDisplay, displayRoleEligible, roleDisplayLimit, RoleDisplayThrottle, submitRoleDisplay, type DisplayOperation, type DisplayResult } from '@/lib/role-display-operations';
+import { canPlanRoleDisplay, displayRoleEligible, roleDisplayLimit, roleDisplayRetryUntil, RoleDisplayThrottle, submitRoleDisplay, type DisplayOperation, type DisplayResult } from '@/lib/role-display-operations';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -82,12 +82,12 @@ function RoleDisplayEditor({ inventory, fixture, csrfToken, onRecheck, submit = 
         ? { items: changes.map(change => ({ id: change.id, status: 'ready', detail: 'Sample preview. Nothing will change in Discord.' })) }
         : await submit(inventory.guild.id, csrfToken!, mode, changes);
       setResult(next);
-      if (next.retryAfterSeconds) setRetryUntil(Date.now() + next.retryAfterSeconds * 1000);
+      if (next.retryAfterSeconds) setRetryUntil(roleDisplayRetryUntil(next.retryAfterSeconds));
       if (next.retryAfterSeconds || next.items.some(row => row.status === 'blocked' || row.status === 'unknown')) setNeedsRecheck(true);
     } catch (cause) {
       // Network errors may happen after Discord accepts a write.
       if (cause instanceof RoleDisplayThrottle) {
-        if (cause.retryAfterSeconds) setRetryUntil(Date.now() + cause.retryAfterSeconds * 1000);
+        if (cause.retryAfterSeconds) setRetryUntil(roleDisplayRetryUntil(cause.retryAfterSeconds));
         setNeedsRecheck(true);
         setNotice(cause.message);
       } else if (mode === 'apply') setNotice('The outcome is not confirmed. Recheck these roles before trying again.');
