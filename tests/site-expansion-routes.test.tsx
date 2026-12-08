@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import App from '@/App';
 import { FixturePreviewAdapter } from '@/fixture/fixture-adapter';
 import { WORKSPACES } from '@/lib/workspace-categories';
@@ -11,7 +11,10 @@ import { calendarRows, filterCalendar } from '@/lib/publishing-calendar';
 const guildId = '100000000000000001';
 const peerId = '200000000000000002';
 const pathFor = (tab: 'launch-desk' | 'channel-directory' | 'publishing-calendar', id = guildId) => '/app/servers/' + id + '/' + tab;
-afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); vi.restoreAllMocks(); });
+beforeEach(() => {
+  vi.stubGlobal('matchMedia', vi.fn(query => ({ matches: false, media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+});
+afterEach(() => { cleanup(); window.history.replaceState({}, '', '/'); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it.each(['launch-desk', 'channel-directory', 'publishing-calendar'] as const)('round trips the %s URL', tab => {
   const path = buildDashboardPath({ guildId, tab });
@@ -76,4 +79,17 @@ it('does not reveal directory controls when the account cannot manage the target
 it('keeps every routable workspace in one sidebar and Finder category', () => {
   const sidebarTabs = WORKSPACES.flatMap(group => group.items.map(item => item.id));
   expect([...sidebarTabs].sort()).toEqual([...VALID_NAV_TABS].sort());
+});
+
+it('opens a related workspace from a canonical link without leaving the dashboard shell', async () => {
+  window.history.replaceState({}, '', pathFor('publishing-calendar'));
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  render(<App adapter={adapter} />);
+  await screen.findByRole('heading', { name: 'Publishing Calendar' }, { timeout: 5000 });
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Related workspaces' }), { key: 'Enter' });
+  const target = await screen.findByRole('menuitem', { name: 'Launch Desk' });
+  expect(target).toHaveAttribute('href', pathFor('launch-desk'));
+  fireEvent.click(target);
+  expect(await screen.findByRole('heading', { name: 'Launch Desk' }, { timeout: 5000 })).toBeVisible();
+  expect(window.location.pathname).toBe(pathFor('launch-desk'));
 });

@@ -1,3 +1,4 @@
+import { RelatedWorkspaces } from '@/components/RelatedWorkspaces';
 import { WorkspaceFinder } from '@/components/WorkspaceFinder';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
@@ -2999,6 +3000,9 @@ export default function App({
                   onSelectTab={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)}
                   onSelectStudioSection={(studio, trigger) => requestStudioNavigation({ kind: 'tab', tab: 'embeds', studio }, trigger)}
                   onSelectGuild={(guildId, trigger) => requestStudioNavigation({ kind: 'guild', guildId }, trigger)} />
+                {selectedGuildId && guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.authorized &&
+                  <RelatedWorkspaces guildId={selectedGuildId} tab={activeTab} labels={SECTION_LABELS}
+                    onNavigate={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)} />}
                 {selectedGuildSummary && (
                   <Tooltip>
                     <TooltipTrigger asChild>
