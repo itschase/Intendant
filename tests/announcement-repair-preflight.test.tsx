@@ -64,6 +64,10 @@ it('checks destination, content, and disable-only drafts without writing a fixtu
   const preflight=await pane();
   expect(await preflight.findByText('Destination needs attention')).toBeInTheDocument();
   expect(preflight.getByText('Choose a Discord channel from Destination.')).toBeInTheDocument();
+  fireEvent.click(welcomeToggle());
+  fireEvent.change(screen.getByRole('textbox',{name:/Message text/i}),{target:{value:'Prepare this while off'}});
+  expect((await pane()).getByText('Choose a Discord channel from Destination.')).toBeInTheDocument();
+  expect(screen.getByRole('button',{name:'Save announcement'})).toBeDisabled();
   expect(localStorage.getItem(storageKey)).toBeNull();
   cleanup();
 
