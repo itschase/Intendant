@@ -24,7 +24,7 @@ it('sorts tied positions by ascending numeric snowflake, keeps anchors fixed, an
   const role = rows.find(row => row.role.name === 'Zulu')!.role;
   expect(movePlannedRole(rows, role.id, -1)).toBe(rows);
   expect(alphabetizeRoleSegments(rows).map(row => row.role.name).slice(-6))
-    .toEqual(['Event Crew', 'Moderator', 'Fixed between groups', 'Zulu', 'Aardvark', '@everyone']);
+    .toEqual(byName.slice(-6));
   expect(rows.find(row => row.role.id === role.id)?.anchor).toBe('Shared Discord position');
   expect(movePlannedRole(rows, role.id, 1)).toBe(rows);
 });
