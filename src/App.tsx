@@ -1851,7 +1851,7 @@ export default function App({
       if (!guildDetail.userAuthority.authorized) return <AccessDeniedState serverLabel={guildDetail.guild.name} message="You need permission to manage this server." />;
       return <ServerOperationsView key={String(session?.user?.id) + ':' + selectedGuildId + ':' + String(isFixture)}
         guild={guildDetail.guild} guilds={guilds} inventory={rolesData?.guild.id === selectedGuildId ? rolesData : null}
-        loading={loadingRoles} error={rolesError} fixture={isFixture} csrfToken={session?.csrfToken ?? null} adapter={adapter}
+        loading={loadingRoles} error={rolesError} fixture={isFixture} accountId={session?.user?.id} csrfToken={session?.csrfToken ?? null} adapter={adapter}
         view={routeQuery.ops ?? 'display'} onViewChange={ops => updateRouteQuery({ ops: ops === 'display' ? undefined : ops })}
         onRead={() => void loadGuildRoles(selectedGuildId)}
         onOpenWorkspace={(guildId, tab) => {

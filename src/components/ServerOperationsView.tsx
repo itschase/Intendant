@@ -5,6 +5,7 @@ import type { RouteQueryState } from '@/lib/routing';
 import { RoleDisplayBatch } from '@/components/RoleDisplayBatch';
 import { DiscordRoleOrder } from '@/components/DiscordRoleOrder';
 import { ServerFleetCompare } from '@/components/ServerFleetCompare';
+import { roleOrderStorageKey } from '@/lib/role-order-presets';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
@@ -16,6 +17,7 @@ type Props = {
   loading: boolean;
   error: string | null;
   fixture: boolean;
+  accountId?: string | null;
   csrfToken: string | null;
   adapter: Pick<IntendantAdapter, 'getGuildRoles'>;
   view: View;
@@ -24,7 +26,7 @@ type Props = {
   onOpenWorkspace: (guildId: string, tab: NavTab) => void;
 };
 
-export function ServerOperationsView({ guild, guilds, inventory, loading, error, fixture, csrfToken, adapter, view, onViewChange, onRead, onOpenWorkspace }: Props) {
+export function ServerOperationsView({ guild, guilds, inventory, loading, error, fixture, accountId, csrfToken, adapter, view, onViewChange, onRead, onOpenWorkspace }: Props) {
   const [applying, setApplying] = useState(false);
   const snapshot = !loading && !error && inventory?.guild.id === guild.id ? inventory : null;
   const usable = snapshot && snapshot.userAuthority.authorized && snapshot.installationStatus === 'installed' && !snapshot.rateLimited ? snapshot : null;
@@ -57,7 +59,7 @@ export function ServerOperationsView({ guild, guilds, inventory, loading, error,
           : !loading && !error && <p className="p-3 text-sm text-muted-foreground">Choose specific roles after checking their current permissions.</p>}
       </TabsContent>
       <TabsContent value="order" forceMount hidden={view !== 'order'}>
-        <DiscordRoleOrder inventory={usable} stale={Boolean(loading || error)} fixture={fixture} csrfToken={csrfToken}
+        <DiscordRoleOrder presetKey={roleOrderStorageKey(accountId, guild.id, fixture)} inventory={usable} stale={Boolean(loading || error)} fixture={fixture} csrfToken={csrfToken}
           onRecheck={onRead} onBusyChange={setApplying} />
       </TabsContent>
       <TabsContent value="fleet" forceMount hidden={view !== 'fleet'}>

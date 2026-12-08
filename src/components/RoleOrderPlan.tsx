@@ -2,6 +2,7 @@ import { type DragEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { IconGripVertical } from '@tabler/icons-react';
 import type { GuildRolesResponse } from '../../shared/types';
 import { Badge } from '@/components/ui/badge';
+import { RoleOrderPresets } from '@/components/RoleOrderPresets';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
@@ -13,10 +14,11 @@ type Props = {
   stale?: boolean;
   lockedRoleIds?: readonly string[];
   busy?: boolean;
+  presetKey?: string | null;
   renderApply?: (plan: RoleReorderPlan, toolDisabled: boolean) => ReactNode;
 };
 
-export function RoleOrderPlan({ inventory, stale = false, lockedRoleIds, busy = false, renderApply }: Props) {
+export function RoleOrderPlan({ inventory, stale = false, lockedRoleIds, busy = false, renderApply, presetKey }: Props) {
   const id = useId();
   const original = inventory && !stale ? createRoleOrderPlan(inventory, { lockedRoleIds }) : null;
   const scope = original && inventory
@@ -28,7 +30,7 @@ export function RoleOrderPlan({ inventory, stale = false, lockedRoleIds, busy = 
       <h2 id={id} className="font-semibold text-balance">Role order plan</h2>
       <p className="mt-1 text-sm text-muted-foreground">Arrange role positions. Planning alone does not change Discord.</p>
     </div>
-    {original && scope ? <DraftOrder key={scope} original={original} busy={busy} renderApply={renderApply} /> : <p className="rounded-md bg-muted p-3 text-sm">
+    {original && scope ? <DraftOrder key={scope} original={original} busy={busy} renderApply={renderApply} presetKey={presetKey} /> : <p className="rounded-md bg-muted p-3 text-sm">
       {stale || !inventory ? 'Check current roles before starting a plan.'
         : !inventory.userAuthority.authorized ? 'Your server access could not be verified.'
         : inventory.userAuthority.reason !== 'owner' && !lockedRoleIds ? 'Check your Manage Roles access before planning.'
@@ -37,7 +39,7 @@ export function RoleOrderPlan({ inventory, stale = false, lockedRoleIds, busy = 
   </section>;
 }
 
-function DraftOrder({ original, busy, renderApply }: { original: PlannedRole[]; busy: boolean; renderApply?: Props['renderApply'] }) {
+function DraftOrder({ original, busy, renderApply, presetKey }: { original: PlannedRole[]; busy: boolean; renderApply?: Props['renderApply']; presetKey?: string | null }) {
   const dragRole = useRef<string | null>(null);
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [rankPicker, setRankPicker] = useState<string | null>(null);
@@ -76,6 +78,8 @@ function DraftOrder({ original, busy, renderApply }: { original: PlannedRole[]; 
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" type="button" variant="outline" disabled={busy || !hasMoves}
         onClick={() => change(alphabetizeRoleSegments(rows), 'Sorted movable groups by name.')}>Sort movable groups A–Z</Button>
+      {presetKey && <RoleOrderPresets key={presetKey} storeKey={presetKey} current={original} draft={rows} busy={busy}
+        onLoad={(next, name) => change(next, 'Loaded saved order: ' + name + '.')} />}
       <Button size="sm" type="button" variant="ghost" disabled={busy || !previous} onClick={() => {
         setDraft(previous); setPrevious(null); setMessage('Last change undone.');
       }}>Undo</Button>

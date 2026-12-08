@@ -9,6 +9,7 @@ type Props = {
   inventory: GuildRolesResponse | null;
   stale?: boolean;
   fixture: boolean;
+  presetKey?: string | null;
   csrfToken: string | null;
   onRecheck: () => void;
   onBusyChange: (busy: boolean) => void;
@@ -23,7 +24,7 @@ export function DiscordRoleOrder(props: Props) {
   return <CheckedOrder key={scope} {...props} inventory={inventory} baseline={baseline} />;
 }
 
-function CheckedOrder({ inventory, baseline, fixture, csrfToken, onRecheck, onBusyChange, submit = submitRoleReorder }: Props & {
+function CheckedOrder({ inventory, baseline, fixture, presetKey, csrfToken, onRecheck, onBusyChange, submit = submitRoleReorder }: Props & {
   inventory: GuildRolesResponse; baseline: ReorderPlan;
 }) {
   const owner = inventory.userAuthority.reason === 'owner';
@@ -84,7 +85,7 @@ function CheckedOrder({ inventory, baseline, fixture, csrfToken, onRecheck, onBu
           {stage === 'inspect' ? 'Checking role access' : 'Check my role access'}
         </Button>}
     </section>}
-    {verified && <RoleOrderPlan inventory={inventory} lockedRoleIds={locks} busy={!!stage || refreshNeeded}
+    {verified && <RoleOrderPlan inventory={inventory} lockedRoleIds={locks} presetKey={presetKey} busy={!!stage || refreshNeeded}
       renderApply={(plan, toolDisabled) => {
         const key = JSON.stringify(plan.orderedIds);
         const isReady = result?.key === key && result.value.status === 'ready' && !result.applied;

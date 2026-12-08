@@ -18,6 +18,8 @@ Open **Roles & Permissions > Reorder Discord roles** or **Server Operations > Ro
 
 Preview never writes. Apply rechecks the current order and authority, sends one position update, and verifies the returned order before reporting success. A stale plan is rejected. If Discord’s reply is unclear, reload the role list before trying again. There is no automatic retry or background job.
 
+**Saved orders** keeps up to eight named orders in this browser, scoped to the signed-in account and server. Save the current order before a cleanup or save a draft and return later. Load a saved order into the draft to preview its changes; Discord is never updated automatically. If role IDs or fixed positions changed, the saved order cannot be loaded. The usual live checks and confirmation still apply.
+
 ## Change role membership
 
 Open **Members > Role coverage for selected members**. Select people across loaded pages or use **Select page**. After checking and choosing a role, select the missing members or current holders on a page without selecting everyone else. The coverage report does not call Discord on its own.
