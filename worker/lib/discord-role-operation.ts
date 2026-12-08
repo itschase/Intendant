@@ -8,7 +8,7 @@ const record = (value: unknown): value is Json => !!value && typeof value === 'o
 const snowflake = (value: unknown): value is string => typeof value === 'string' && isValidSnowflake(value);
 const numericPosition = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 
-export async function readRoleOperationJson(request: Request, maxBytes: number): Promise<unknown> {
+export async function readRoleOperationJson(request: Pick<Request, 'headers' | 'body'>, maxBytes: number): Promise<unknown> {
   if (Number(request.headers.get('content-length')) > maxBytes) throw new RangeError('Request body is too large.');
   if (!request.body) return null;
   const reader = request.body.getReader();

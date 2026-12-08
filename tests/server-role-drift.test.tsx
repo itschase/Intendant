@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
-import { FixturePreviewAdapter } from '@/fixture/fixture-adapter';
-import { compareServerRoles, formatRoleDrift, snapshotRoleDrift, type RoleDriftSnapshot } from '@/lib/server-role-drift';
+import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
+import { compareServerRoles, formatRoleDrift, snapshotRoleDrift, type RoleDriftSnapshot } from '../src/lib/server-role-drift';
 
 const role = (id: number, name: string, position: number, extra: Partial<RoleDriftSnapshot['roles'][number]> = {}) => ({
   id: String(100000000000000000n + BigInt(id)), name, position, permissions: '0', hoist: false, mentionable: false, color: null, labels: [], ...extra,

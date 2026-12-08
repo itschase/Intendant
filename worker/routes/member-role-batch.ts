@@ -28,11 +28,19 @@ export function parseMemberRoleBatch(value: unknown): MemberRoleBatchRequest | n
 }
 
 function noChannelOverrides(raw: unknown, roleId: string) {
-  return Array.isArray(raw) && raw.length <= 500 && raw.every(channel => record(channel) && snowflake(channel.id) &&
-    Array.isArray(channel.permission_overwrites) && channel.permission_overwrites.every(overwrite => record(overwrite) &&
-      snowflake(overwrite.id) && (overwrite.id !== roleId ||
-        (overwrite.type === 0 && typeof overwrite.allow === 'string' && /^0+$/.test(overwrite.allow) &&
-          typeof overwrite.deny === 'string' && /^0+$/.test(overwrite.deny)))));
+  if (!Array.isArray(raw) || raw.length > 500) return false;
+  let checked = 0;
+  for (const channel of raw) {
+    if (!record(channel) || !snowflake(channel.id) || !Array.isArray(channel.permission_overwrites)) return false;
+    checked += channel.permission_overwrites.length;
+    if (checked > 12_000) return false;
+    for (const entry of channel.permission_overwrites) {
+      if (!record(entry) || !snowflake(entry.id)) return false;
+      if (entry.id === roleId && (entry.type !== 0 || typeof entry.allow !== 'string' || !/^0+$/.test(entry.allow) ||
+          typeof entry.deny !== 'string' || !/^0+$/.test(entry.deny))) return false;
+    }
+  }
+  return true;
 }
 
 function outcome(rows: MemberRoleBatchRow[], detail: string, extra: Partial<MemberRoleBatchResult> = {}) {
@@ -120,7 +128,7 @@ export async function handleMemberRoleBatch(request: Request, env: Env, guildId:
     const channels = await discord('/channels');
     if (channels.status === 429) return limited(channels);
     if (!channels.ok) return unavailable();
-    if (!noChannelOverrides(await channels.json(), roleId)) {
+    if (!noChannelOverrides(await readRoleOperationJson(channels, 800_000), roleId)) {
       return outcome(pending('Role channel permissions are set or could not be checked.', 'blocked'), 'Choose a role without channel overrides.');
     }
     const snapshot: unknown[] = [guild.owner_id, roleId, roleName, role.permissions, role.position, bot.highest.id, bot.highest.position,
