@@ -37,6 +37,8 @@ import {
 } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
+import { roleColor, roleViewStorageKey, sortVisibleRoles, type RoleSort, type RoleViewSettings } from '@/lib/role-organizer';
+import { RoleOrganizer } from './RoleOrganizer';
 import { PermissionAtlas } from './PermissionAtlas';
 import { RolePermissionComparison } from './RolePermissionComparison';
 import { RoleWorkflowPermissionReview } from './RoleWorkflowPermissionReview';
@@ -46,6 +48,8 @@ type RoleFilter = 'all' | 'manageable' | 'above_bot' | 'managed' | 'elevated';
 
 interface RolesPermissionsViewProps {
   guildName: string;
+  accountId?: string;
+  onRoleViewChange?: (view: Pick<RoleViewSettings, 'filter' | 'searchQuery'>) => void;
   rolesData: GuildRolesResponse | null;
   loading: boolean;
   isRefreshing: boolean;
@@ -396,6 +400,8 @@ function RoleDetailContent({
 
 export function RolesPermissionsView({
   guildName,
+  accountId,
+  onRoleViewChange,
   rolesData,
   loading,
   isRefreshing,
@@ -410,6 +416,11 @@ export function RolesPermissionsView({
   onReviewRoleAudit,
 }: RolesPermissionsViewProps) {
   const isDesktop = useIsDesktopLayout();
+  const viewScope = JSON.stringify([accountId, rolesData?.guild.id, isFixture]);
+  const storageKey = roleViewStorageKey(accountId, rolesData?.guild.id, isFixture);
+  const [localSort, setLocalSort] = useState<{ scope: string; value: RoleSort }>();
+  const sort = localSort?.scope === viewScope ? localSort.value : 'discord';
+  const setSort = (value: RoleSort) => setLocalSort({ scope: viewScope, value });
   const [localSearchQuery, setLocalSearchQuery] = useState('');
   const [localFilter, setLocalFilter] = useState<RoleFilter>('all');
   const [selectedRoleId, setSelectedRoleId] = useState<string | null>(null);
@@ -426,6 +437,15 @@ export function RolesPermissionsView({
     else setLocalFilter(next);
   };
 
+
+  function applyRoleView(view: RoleViewSettings) {
+    setSort(view.sort);
+    if (onRoleViewChange) onRoleViewChange({ filter: view.filter, searchQuery: view.searchQuery });
+    else {
+      setFilter(view.filter);
+      setSearchQuery(view.searchQuery);
+    }
+  }
 
   const isChecking = loading || isRefreshing;
   const hasAuthority = rolesData?.userAuthority.authorized === true &&
@@ -459,7 +479,7 @@ export function RolesPermissionsView({
 
   const filteredRoles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return roles.filter((role) => {
+    return sortVisibleRoles(roles.filter((role) => {
       if (filter === 'manageable' && role.manageability !== 'manageable') {
         return false;
       }
@@ -478,8 +498,8 @@ export function RolesPermissionsView({
         role.id.includes(q) ||
         role.meaningfulPermissions.some((p) => p.label.toLowerCase().includes(q))
       );
-    });
-  }, [roles, filter, searchQuery]);
+    }), sort);
+  }, [roles, filter, searchQuery, sort]);
 
   const activeRole: GuildRoleItem | null = useMemo(() => {
     if (filteredRoles.length === 0) return null;
@@ -872,6 +892,7 @@ export function RolesPermissionsView({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search roles or permissions"
+            maxLength={64}
             aria-label="Search roles or permissions"
             className="h-8 pl-8 text-sm font-normal"
           />
@@ -888,16 +909,23 @@ export function RolesPermissionsView({
 
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(340px,420px)]">
         <section
-          aria-label="Discord role hierarchy list"
+          aria-label={sort === 'discord' ? 'Discord role hierarchy list' : 'Server roles list'}
           className="rounded-lg border border-border bg-card overflow-hidden"
         >
-          <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-border">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-border">
             <h2 className="text-[17px] sm:text-[18px] leading-[1.35] font-semibold text-foreground">
-              Server roles (Discord order)
+              {sort === 'discord' ? 'Server roles (Discord order)' : 'Server roles'}
             </h2>
             <span className="text-[13px] tabular-nums text-muted-foreground">
               Showing {filteredRoles.length} of {roles.length}
             </span>
+          </div>
+          <div className="space-y-2 border-b px-4 py-3">
+            <RoleOrganizer settings={{ filter, searchQuery, sort }}
+              historyOnly={Boolean(isHistorical || rolesData.rateLimited)}
+              storageKey={controlledFilter !== undefined && controlledSearch !== undefined && !onRoleViewChange ? null : storageKey}
+              onSort={setSort} onApply={applyRoleView} />
+            {sort !== 'discord' && <p className="text-xs text-muted-foreground">List order only. Discord positions are unchanged.</p>}
           </div>
 
           {filteredRoles.length === 0 ? (
@@ -935,6 +963,7 @@ export function RolesPermissionsView({
               {filteredRoles.map((role) => {
                 const isSelected = activeRole?.id === role.id;
                 const badge = manageabilityBadge(role.manageability);
+                const color = roleColor(role.colorHex);
                 return (
                   <li key={role.id}>
                     <button
@@ -950,6 +979,8 @@ export function RolesPermissionsView({
                           <span className="text-[13px] tabular-nums text-muted-foreground">
                             #{role.position}
                           </span>
+                          {color && <span className="size-2.5 shrink-0 rounded-full border border-foreground/15"
+                            style={{ backgroundColor: color }} title={color} aria-label={'Role color ' + color} />}
                           <span className="truncate text-sm font-medium text-foreground">
                             {role.name}
                           </span>
