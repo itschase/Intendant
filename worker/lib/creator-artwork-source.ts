@@ -8,7 +8,7 @@ function allowlistedArtwork(raw: string): URL | null {
     const url = new URL(raw);
     if (url.protocol !== 'https:' || url.port || url.username || url.password || url.hash) return null;
     if (/^(?:i[1-4]?\.ytimg\.com|img\.youtube\.com)$/.test(url.hostname)) {
-      return !url.search && /^\/vi\/[A-Za-z0-9_-]{11}\/(?:[0-3]|default|mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/.test(url.pathname) ? url : null;
+      return !url.search && /^\/vi\/[A-Za-z0-9_-]{11}\/(?:[0-3]|default|mqdefault|hqdefault|sddefault|maxresdefault|hq720|hq720_2)\.jpg$/.test(url.pathname) ? url : null;
     }
     if (/^(?:static-cdn|clips-media-assets[0-9]?)\.jtvnw\.net$/.test(url.hostname)) {
       return !url.search && /\.(?:jpg|jpeg|png|webp|gif)$/i.test(url.pathname) ? url : null;

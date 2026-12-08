@@ -3,7 +3,7 @@ import { MAX_CREATOR_CARDS } from '../../shared/creator-hub';
 import type { FetchLike } from './discord-api';
 import { fetchYouTubeChannelAvatar, resolveYouTubeChannel, safeYouTubeChannelAvatar } from './youtube-channel';
 import { getYouTubeRecentUploads } from './youtube-uploads';
-import { resolveYouTubeThumbnail, youtubeThumbnailUrl, youtubeVideoIdFromThumbnail, youtubeVideoIdFromUrl } from './youtube-thumbnail';
+import { preferWideYouTubeThumbnail, resolveWideYouTubeThumbnail, resolveYouTubeThumbnail, youtubeThumbnailUrl, youtubeVideoIdFromThumbnail, youtubeVideoIdFromUrl } from './youtube-thumbnail';
 import { fetchTwitchCreatorFeed, twitchFeedConfigured, type TwitchFeedCredentials } from './creator-feed-twitch';
 
 import { fetchInstagramCreatorFeed, instagramFeedConfigured, type InstagramFeedCredentials } from './creator-feed-instagram';
@@ -116,7 +116,7 @@ export async function refreshCreatorFeed(
       // A fallback may be from a temporary CDN failure; retry only during the next normal refresh.
       const previousWasMax = !!previousYouTubeLeadThumbnail?.endsWith('/maxresdefault.jpg')
         && youtubeVideoIdFromThumbnail(previousYouTubeLeadThumbnail) === leadId;
-      if (forceMedia || !previousWasMax) leadThumbnail = await resolveYouTubeThumbnail(leadId, bounded);
+      if (forceMedia || !previousWasMax) leadThumbnail = preferWideYouTubeThumbnail(leadId, await resolveWideYouTubeThumbnail(leadId, bounded), previousYouTubeLeadThumbnail);
       if (previousWasMax) leadThumbnail = max;
     }
     const posts = newest.map((upload, i) => {
@@ -167,7 +167,7 @@ export async function repairCreatorMedia(
     if (remaining-- <= 0) return Promise.reject(new Error('Creator media request budget reached'));
     return fetcher(...args);
   };
-  // Reserve one bounded probe per unique reviewed video before resolving the
+  // Start one bounded probe per unique reviewed video before resolving the
   // channel. That keeps a redirecting handle from starving thumbnail repairs.
   const reviewed = cards.slice(0, MAX_CREATOR_CARDS).flatMap(card => {
     const id = youtubeVideoIdFromUrl(card.url);
@@ -175,16 +175,13 @@ export async function repairCreatorMedia(
   });
   const probes = new Map<string, Promise<string>>();
   for (const { id } of reviewed) {
-    if (!probes.has(id)) probes.set(id, resolveYouTubeThumbnail(id, bounded));
+    if (!probes.has(id)) probes.set(id, id === reviewed[0]?.id ? resolveWideYouTubeThumbnail(id, bounded) : resolveYouTubeThumbnail(id, bounded));
   }
   const [channel, repaired] = await Promise.all([
     resolveYouTubeChannel(source.url, bounded),
     Promise.all(reviewed.map(async card => {
       const imageUrl = await probes.get(card.id);
-      const max = youtubeThumbnailUrl(card.id, 'maxresdefault');
-      // A transient CDN outage must not downgrade a previously verified maxres.
-      const hadMax = !!card.imageUrl?.endsWith('/maxresdefault.jpg') && youtubeVideoIdFromThumbnail(card.imageUrl) === card.id;
-      return { url: card.url, imageUrl: hadMax ? max : imageUrl! };
+      return { url: card.url, imageUrl: preferWideYouTubeThumbnail(card.id, imageUrl!, card.imageUrl) };
     })),
   ]);
   const avatarUrl = channel.ok ? channel.avatarUrl ?? await fetchYouTubeChannelAvatar(channel.externalId, bounded) : undefined;

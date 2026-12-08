@@ -1,7 +1,7 @@
 
 import type { FetchLike } from './discord-api';
 
-const VARIANT = /^https:\/\/(?:i(?:[1-4])?\.ytimg\.com|img\.youtube\.com)\/vi\/([A-Za-z0-9_-]{11})\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/;
+const VARIANT = /^https:\/\/(?:i(?:[1-4])?\.ytimg\.com|img\.youtube\.com)\/vi\/([A-Za-z0-9_-]{11})\/(?:mqdefault|hqdefault|sddefault|maxresdefault|hq720|hq720_2)\.jpg$/;
 
 /** A strict video link, not a profile/playlist or a redirect URL. */
 export function youtubeVideoIdFromUrl(value: string): string | undefined {
@@ -21,7 +21,7 @@ export function youtubeVideoIdFromThumbnail(url: string): string | undefined {
   return VARIANT.exec(url)?.[1];
 }
 
-export function youtubeThumbnailUrl(videoId: string, size: 'mqdefault' | 'maxresdefault'): string {
+export function youtubeThumbnailUrl(videoId: string, size: 'mqdefault' | 'maxresdefault' | 'hq720' | 'hq720_2'): string {
   return /^[A-Za-z0-9_-]{11}$/.test(videoId) ? `https://i.ytimg.com/vi/${videoId}/${size}.jpg` : '';
 }
 
@@ -49,7 +49,34 @@ function findMaxresItem(items: unknown[], videoId: string): string | undefined {
   }
 }
 
-// Only probe YouTube's fixed CDN path; its 404 placeholder is itself a JPEG.
+// Prefer the authored cover, then a wide official frame when YouTube has no HD cover.
+const CREATOR_ARTWORK_SIZES = ['maxresdefault', 'hq720', 'hq720_2', 'mqdefault'] as const;
+
+export function preferWideYouTubeThumbnail(videoId: string, fresh: string, previous?: string): string {
+  if (!previous || youtubeVideoIdFromThumbnail(previous) !== videoId) return fresh;
+  const rank = (url: string) => CREATOR_ARTWORK_SIZES.findIndex(size => url.endsWith('/' + size + '.jpg'));
+  const previousRank = rank(previous);
+  return previousRank >= 0 && previousRank < rank(fresh)
+    ? youtubeThumbnailUrl(videoId, CREATOR_ARTWORK_SIZES[previousRank])
+    : fresh;
+}
+
+export async function resolveWideYouTubeThumbnail(videoId: string, fetcher: FetchLike): Promise<string> {
+  const fallback = youtubeThumbnailUrl(videoId, 'mqdefault');
+  if (!fallback) return '';
+  const signal = AbortSignal.timeout(1750);
+  for (const variant of ['maxresdefault', 'hq720', 'hq720_2'] as const) {
+    const url = youtubeThumbnailUrl(videoId, variant);
+    try {
+      const response = await fetcher(url, { method: 'HEAD', redirect: 'manual', signal });
+      if (response.ok && /^image\/jpeg(?:;|$)/i.test(response.headers.get('content-type') ?? '')) return url;
+      if (response.status === 429 || response.status >= 500) break;
+    } catch { break; }
+  }
+  return fallback;
+}
+
+// Compact and secondary previews do not need to probe alternate HD stills.
 export async function resolveYouTubeThumbnail(videoId: string, fetcher: FetchLike): Promise<string> {
   const max = youtubeThumbnailUrl(videoId, 'maxresdefault');
   if (!max) return '';
@@ -57,7 +84,7 @@ export async function resolveYouTubeThumbnail(videoId: string, fetcher: FetchLik
     const response = await fetcher(max, { method: 'HEAD', redirect: 'manual', signal: AbortSignal.timeout(1750) });
     if (response.ok && /^image\/jpeg(?:;|$)/i.test(response.headers.get('content-type') ?? '')) return max;
   } catch {
-    // A failed thumbnail probe must not block the Discord alert.
+    // A failed thumbnail probe must not block delivery.
   }
   return youtubeThumbnailUrl(videoId, 'mqdefault');
 }

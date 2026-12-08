@@ -1,4 +1,5 @@
 import { CreatorHubTransferDialog } from '@/components/CreatorHubTransferDialog';
+import { creatorBrandAssetPath, findCreatorBrand } from '../../shared/creator-brand';
 import { CreatorArtworkDialog } from '@/components/CreatorArtworkDialog';
 import { exportCreatorPreview, loadArtworkFile, putCreatorCover } from '@/lib/creator-artwork';
 import { socialPlatformColor } from '../../shared/social-platform-colors';
@@ -584,6 +585,8 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
         {hub.sections.map((section, index) => {
           const image = section.avatarOverrideUrl || section.avatarUrl;
           const latest = visibleCreatorCards(section)[0];
+          const brand = findCreatorBrand(section.platform);
+          const chosenMark = brand?.variants.find(item => item.id === section.postBrand?.variant);
           const latestSource = latest && (section.mode === 'automatic' ? creatorEditorialCards(section).find(card => card.url === latest.url) : latest);
           const editedImage = latest && section.cardOverrides?.find(override => override.url === latest.url)?.imageUrl;
           const canDesign = latest && (section.mode !== 'automatic' || section.cardOverrides?.some(override => override.url === latest.url) ||
@@ -651,10 +654,40 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                   onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadProfilePhoto(index, section, file); }} />
               </label>
             </div>
+            {brand && <div className="space-y-2 border-t pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium">Branding for future posts</p>
+                {chosenMark && <img src={creatorBrandAssetPath(chosenMark.file)} alt="" className="h-7 max-w-28 object-contain" />}
+              </div>
+              <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                <Select value={section.postBrand?.variant ?? 'none'} onValueChange={variant => {
+                  updateSection(index, current => ({ ...current, postBrand: variant === 'none' ? undefined : {
+                    variant, placement: current.postBrand?.placement ?? 'above',
+                  } }));
+                }}>
+                  <SelectTrigger aria-label="Official logo variant" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No logo</SelectItem>
+                    {brand.variants.map(item => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+                <Select value={section.postBrand?.placement ?? 'above'} disabled={!section.postBrand} onValueChange={placement => {
+                  if (placement === 'above' || placement === 'below') updateSection(index, current => current.postBrand ? {
+                    ...current, postBrand: { ...current.postBrand, placement },
+                  } : current);
+                }}>
+                  <SelectTrigger aria-label="Logo placement" className="w-full"><SelectValue /></SelectTrigger>
+                  <SelectContent><SelectItem value="above">Above thumbnail</SelectItem><SelectItem value="below">Below thumbnail</SelectItem></SelectContent>
+                </Select>
+              </div>
+              <p className="text-xs text-muted-foreground">The official logo stays in place when a new thumbnail arrives. It sits beside the post text, so the thumbnail stays untouched.</p>
+            </div>}
             {latest && <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium">Featured post preview</p>
                 <p className="max-w-sm truncate text-xs text-muted-foreground" title={latest.title}>{latest.title}</p>
+                {latest.imageUrl?.endsWith('/hq720_2.jpg') &&
+                  <p className="text-xs text-muted-foreground">YouTube HD video still. High-resolution cover art is unavailable.</p>}
               </div>
               <div className="flex flex-wrap gap-2">
                 {editedImage && <Button type="button" variant="ghost" size="sm" disabled={busy}

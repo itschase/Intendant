@@ -55,7 +55,7 @@ export function buildSocialAlertDraft(message: SocialAlertMessage): EmbedMessage
 export function withYouTubeAlertThumbnail(draft: EmbedMessageDraft, url: string): EmbedMessageDraft {
   const message = readSocialAlertMessage((draft as EmbedMessageDraft & { socialMessage?: unknown }).socialMessage);
   if (!message || !(message.showThumbnail ?? message.layout === 'card')) return draft;
-  if (!/^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/.test(url)) return draft;
+  if (!/^https:\/\/i\.ytimg\.com\/vi\/[A-Za-z0-9_-]{11}\/(?:mqdefault|hqdefault|sddefault|maxresdefault|hq720|hq720_2)\.jpg$/.test(url)) return draft;
   const gallery: EmbedMessageDraft['componentsV2'][number] = {
     id: 'social-video-cover', type: 'media_gallery',
     items: [{ id: 'social-video-cover-image', url }],

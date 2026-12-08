@@ -315,3 +315,26 @@ it('retains both YouTube avatars alongside approved lead artwork in a five-accou
   expect(json).toContain('lead-0.webp');
   expect(json).toContain('lead-1.webp');
 });
+
+it('keeps the official badge and chosen placement when the featured upload refreshes', () => {
+  const hub = hubFixture();
+  const section = hub.sections[0];
+  hub.sections = [{ ...section, platform: 'YouTube', profileUrl: 'https://www.youtube.com/@creator',
+    postBrand: { placement: 'below', variant: 'white' },
+    cards: [{ ...section.cards[0], url: 'https://youtu.be/cg8F68vxWjk', imageUrl: 'https://i.ytimg.com/vi/cg8F68vxWjk/maxresdefault.jpg' }],
+  }];
+  const first = validateCreatorHub(hub);
+  const before = JSON.stringify(createCreatorHubDraft(first));
+  const media = 'https://i.ytimg.com/vi/ByhQjJ_f8xo/hq720_2.jpg';
+  const after = JSON.stringify(createCreatorHubDraft(validateCreatorHub({ ...first, sections: [{
+    ...first.sections[0], cards: [{ ...first.sections[0].cards[0], url: 'https://youtu.be/ByhQjJ_f8xo', imageUrl: media }],
+  }] })));
+  expect(before).toContain('/creator-brand/youtube-white.png');
+  expect(after).toContain('/creator-brand/youtube-white.png');
+  expect(after).not.toContain('maxresdefault.jpg');
+  expect(after.indexOf(media)).toBeGreaterThan(0);
+  expect(after.indexOf(media)).toBeLessThan(after.indexOf('/creator-brand/youtube-white.png'));
+  expect(validateCreatorHub({ ...first, sections: [{ ...first.sections[0],
+    postBrand: { variant: 'https://random.test/logo.png', placement: 'above' },
+  }] }).sections[0].postBrand).toBeUndefined();
+});

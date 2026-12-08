@@ -77,13 +77,13 @@ describe('YouTube Creator feeds', () => {
     const fetcher = vi.fn<FetchLike>(async (url, init) => {
       if (url === origin + '/@Creator') return new Response(html, { headers: { 'Content-Type': 'text/html' } });
       if (url === origin + '/feeds/videos.xml?channel_id=' + channel) return feed(entry('44444444444', '04'));
-      expect(url).toBe('https://i.ytimg.com/vi/44444444444/maxresdefault.jpg');
+      expect(String(url)).toMatch(/^https:\/\/i\.ytimg\.com\/vi\/44444444444\/(maxresdefault|hq720|hq720_2)\.jpg$/);
       expect(init).toMatchObject({ method: 'HEAD', redirect: 'manual' });
       return new Response(null, { status: 302, headers: { Location: 'https://untrusted.example/thumb' } });
     });
     const result = await refreshCreatorFeed(origin + '/@Creator', fetcher);
     expect(result).toMatchObject({ status: 'ok', posts: [{ imageUrl: 'https://i.ytimg.com/vi/44444444444/mqdefault.jpg' }] });
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(5);
   });
 
   it('checks a channel ID directly and does not follow a feed redirect off-provider', async () => {
@@ -222,4 +222,39 @@ it('repairs exact saved YouTube videos and a canonical channel avatar without re
     cards: [{ url: selected, imageUrl: max }],
   });
   expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it('uses an unaltered official HD still for the lead when both preferred thumbnails are missing', async () => {
+  const id = 'ByhQjJ_f8xo';
+  const artwork = 'https://i.ytimg.com/vi/' + id + '/';
+  const fetcher = vi.fn<FetchLike>(async (url, init) => {
+    if (url === origin + '/@Creator') return new Response(html, { headers: { 'Content-Type': 'text/html' } });
+    if (url === origin + '/feeds/videos.xml?channel_id=' + channel) return feed(entry(id, '04') + entry('33333333333', '03'));
+    expect(init).toMatchObject({ method: 'HEAD', redirect: 'manual' });
+    return new Response(null, { status: url === artwork + 'hq720_2.jpg' ? 200 : 404, headers: { 'Content-Type': 'image/jpeg' } });
+  });
+  const result = await refreshCreatorFeed(origin + '/@Creator', fetcher);
+  expect(result).toMatchObject({ status: 'ok', posts: [
+    { imageUrl: artwork + 'hq720_2.jpg' },
+    { imageUrl: 'https://i.ytimg.com/vi/33333333333/mqdefault.jpg' },
+  ] });
+  expect(fetcher.mock.calls.slice(2).map(([url]) => url)).toEqual(
+    ['maxresdefault.jpg', 'hq720.jpg', 'hq720_2.jpg'].map(name => artwork + name),
+  );
+});
+
+it('repairs the chosen lead into HD while retaining all three reviewed URLs and the six-request cap', async () => {
+  const ids = ['ByhQjJ_f8xo', '44444444444', '33333333333'];
+  const cards = ids.map(id => ({ url: 'https://youtu.be/' + id }));
+  const still = 'https://i.ytimg.com/vi/' + ids[0] + '/hq720_2.jpg';
+  const fetcher = vi.fn<FetchLike>(async (url, init) => {
+    if (url === origin + '/channel/' + channel) return new Response(html, { headers: { 'Content-Type': 'text/html' } });
+    expect(init).toMatchObject({ method: 'HEAD', redirect: 'manual' });
+    return new Response(null, { status: url === still ? 200 : 404, headers: { 'Content-Type': 'image/jpeg' } });
+  });
+  expect(await repairCreatorMedia(origin + '/channel/' + channel, cards, fetcher)).toMatchObject({
+    avatarUrl: 'https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s96-c-k-c0x00ffffff-no-rj',
+    cards: cards.map((card, i) => ({ ...card, imageUrl: i === 0 ? still : 'https://i.ytimg.com/vi/' + ids[i] + '/mqdefault.jpg' })),
+  });
+  expect(fetcher).toHaveBeenCalledTimes(6);
 });

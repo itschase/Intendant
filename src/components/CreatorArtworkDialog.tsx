@@ -10,7 +10,7 @@ import { Slider as Range } from '@/components/ui/slider';
 import { detectArtworkMark, platformArtworkMarks } from '@/lib/creator-artwork-marks';
 import { readArtworkRecipe, saveArtworkRecipe } from '@/lib/creator-artwork-recipes';
 import {
-  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, defaultArtworkFraming, drawArtwork, exportArtwork, exportCreatorPreview, loadArtworkFile, logoStylePresets, makePlatformLogo,
+  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, defaultArtworkFraming, drawArtwork, exportArtwork, exportCreatorPreview, loadArtworkFile, loadOfficialMark, logoStylePresets, makePlatformLogo,
   readArtworkStyle, saveArtworkStyle, encodeArtworkStyleCode, decodeArtworkStyleCode, MAX_ARTWORK_STYLE_CODE_LENGTH,
   type ArtworkLogo, type ArtworkLogoStyle,
 } from '@/lib/creator-artwork';
@@ -126,6 +126,12 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
   const [error, setError] = useState('');
   const active = logos.find(logo => logo.id === selectedId);
   const builtin = logos.find(logo => logo.mark);
+  const [official, setOfficial] = useState<{ key: string; image: ImageBitmap } | null>(null);
+  const hasBackground = Boolean(background);
+  const stockMark = builtin?.mark;
+  const stockVariant = builtin?.officialVariant;
+  const stockKey = stockMark ? stockMark + ':' + (stockVariant ?? '') : '';
+  const forCanvas = (layers: ArtworkLogo[]) => layers.map(layer => layer.mark && official?.key === stockKey ? { ...layer, image: official.image } : layer);
   const drag = useRef<{ id: number; x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -178,8 +184,23 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
   }, [restoreKey]);
 
   useEffect(() => {
-    if (canvas.current) drawArtwork(canvas.current, background, logos, framing);
-  }, [background, logos, framing]);
+    if (!stockMark || !hasBackground) return;
+    const controller = new AbortController();
+    let loaded: ImageBitmap | undefined;
+    void loadOfficialMark(stockMark, stockVariant, controller.signal).then(bitmap => {
+      if (controller.signal.aborted) { bitmap.close(); return; }
+      loaded = bitmap;
+      setOfficial({ key: stockKey, image: bitmap });
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('Official artwork could not load. Choose another mark or no platform logo.');
+    });
+    return () => { controller.abort(); loaded?.close(); };
+  }, [stockMark, stockVariant, stockKey, hasBackground]);
+
+  useEffect(() => {
+    if (canvas.current) drawArtwork(canvas.current, background,
+      logos.map(layer => layer.mark && official?.key === stockKey ? { ...layer, image: official.image } : layer), framing);
+  }, [background, logos, framing, stockKey, official]);
 
   function change(id: string, values: Partial<ArtworkLogo>) {
     setLogos(previous => previous.map(logo => logo.id === id ? { ...logo, ...values } : logo));
@@ -195,7 +216,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
     if (!mark || (!builtin && logos.length >= 3)) return;
     const replacement = makePlatformLogo(mark);
     setLogos(previous => builtin
-      ? previous.map(logo => logo.id === builtin.id ? { ...logo, name: replacement.name, mark } : logo)
+      ? previous.map(logo => logo.id === builtin.id ? { ...logo, name: replacement.name, mark, officialVariant: replacement.officialVariant } : logo)
       : [replacement, ...previous]);
     setSelectedId(replacement.id);
   }
@@ -234,11 +255,11 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
     }
   }
   async function finish() {
-    if (!background || job.current) return;
+    if (!background || job.current || (stockKey && official?.key !== stockKey)) return;
     job.current = true;
     setError(''); setWorking(true);
     try {
-      const file = await (target === 'post' ? exportCreatorPreview : exportArtwork)(background, logos, framing);
+      const file = await (target === 'post' ? exportCreatorPreview : exportArtwork)(background, forCanvas(logos), framing);
       if (!mounted.current) return;
       if (onApply) {
         const nextCoverUrl = await onApply(file);
@@ -248,7 +269,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
               background: backgroundFile.current,
               layers: logos.map(logo => ({ id: logo.id, name: logo.name, mark: logo.mark,
                 x: logo.x, y: logo.y, size: logo.size, opacity: logo.opacity, tint: logo.tint,
-                glow: logo.glow, glowColor: logo.glowColor, variant: logo.variant, file: logoFiles.current.get(logo.id) })),
+                glow: logo.glow, glowColor: logo.glowColor, variant: logo.variant, officialVariant: logo.officialVariant, file: logoFiles.current.get(logo.id) })),
               framing,
             });
           } catch {
@@ -321,7 +342,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
         <Select value={builtin?.mark ?? 'none'} onValueChange={chooseMark} disabled={working || (!builtin && logos.length >= 3)}>
           <SelectTrigger id={logoId + '-mark'}><SelectValue /></SelectTrigger>
           <SelectContent>
-            {Object.entries(platformArtworkMarks).map(([key, mark]) => <SelectItem key={key} value={key}>{mark.name}</SelectItem>)}
+            {Object.entries(platformArtworkMarks).map(([key, mark]) => <SelectItem key={key} value={key}>{mark.label}</SelectItem>)}
             <SelectItem value="none">No platform mark</SelectItem>
           </SelectContent>
         </Select>
@@ -350,15 +371,23 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
           setLogos(rest); setSelectedId(rest.at(-1)?.id ?? '');
         }}><IconTrash aria-hidden /></Button>
       </div>
-      <div className="flex flex-wrap gap-2" aria-label="Cover style presets">
+      {active.mark ? <div className="flex flex-wrap gap-2" aria-label="Logo placement presets">
+        <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, { x: 85, y: 78, size: 23 })}>Bottom right</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, { x: 50, y: 50, size: 28 })}>Centered</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, { x: 15, y: 22, size: 23 })}>Top left</Button>
+      </div> : <div className="flex flex-wrap gap-2" aria-label="Cover style presets">
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.whiteGlow)}>White corner glow</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.platformColor)}>{active.mark ? 'Platform color' : 'Original corner'}</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.centered)}>Centered white</Button>
-      </div>
-      {target === 'post' && active.mark && <div className="flex flex-wrap gap-2" aria-label="Platform logo variants">
-        {([['icon', 'Logo only'], ['badge', 'Logo badge'], ['label', 'Logo with platform name']] as const).map(([variant, label]) =>
-          <Button key={variant} type="button" size="sm" variant={(active.variant ?? 'icon') === variant ? 'secondary' : 'outline'}
-            aria-pressed={(active.variant ?? 'icon') === variant} onClick={() => change(active.id, { variant })}>{label}</Button>)}
+      </div>}
+      {active.mark && <div className="space-y-1.5">
+        <Label htmlFor={logoId + '-variant'}>Official logo variant</Label>
+        <Select value={active.officialVariant ?? platformArtworkMarks[active.mark].variants[0].id}
+          onValueChange={officialVariant => { setError(''); change(active.id, { officialVariant }); }}>
+          <SelectTrigger id={logoId + '-variant'}><SelectValue /></SelectTrigger>
+          <SelectContent>{platformArtworkMarks[active.mark].variants.map(variant =>
+            <SelectItem key={variant.id} value={variant.id}>{variant.label}</SelectItem>)}</SelectContent>
+        </Select>
       </div>}
       {recipeScope && <div className="flex flex-wrap items-center gap-2">
         <Button type="button" size="sm" variant="outline" onClick={() => {
@@ -379,26 +408,26 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
         <Slider name="Horizontal position (%)" value={active.x} onChange={x => change(active.id, { x })} />
         <Slider name="Vertical position (%)" value={active.y} onChange={y => change(active.id, { y })} />
         <Slider name="Logo size (%)" value={active.size} min={5} max={85} onChange={size => change(active.id, { size })} />
-        <Slider name="Logo opacity (%)" value={active.opacity} onChange={opacity => change(active.id, { opacity })} />
+        {!active.mark && <><Slider name="Logo opacity (%)" value={active.opacity} onChange={opacity => change(active.id, { opacity })} />
         <Slider name="Glow (px)" value={active.glow} max={60} onChange={glow => change(active.id, { glow })} />
         <label className="flex flex-wrap items-center justify-between gap-2 text-sm">Glow color
-          <Input type="color" value={active.glowColor} className="w-14 p-1" onChange={event => change(active.id, { glowColor: event.target.value })} /></label>
+          <Input type="color" value={active.glowColor} className="w-14 p-1" onChange={event => change(active.id, { glowColor: event.target.value })} /></label></>}
       </div>
-      <div className="flex flex-wrap gap-2">
+      {!active.mark && <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant={active.tint ? 'outline' : 'secondary'} onClick={() => change(active.id, { tint: null })}>Original colors</Button>
         <Button type="button" size="sm" variant={active.tint === '#ffffff' ? 'secondary' : 'outline'} onClick={() => change(active.id, { tint: '#ffffff' })}>White logo</Button>
         <Button type="button" size="sm" variant={active.glow ? 'outline' : 'secondary'} onClick={() => change(active.id, { glow: 0 })}>No glow</Button>
         <Button type="button" size="sm" variant={active.glow === 24 ? 'secondary' : 'outline'} onClick={() => change(active.id, { glow: 24, glowColor: active.tint ?? '#ffffff' })}>Soft glow</Button>
         <label className="flex items-center gap-2 text-sm">Logo tint
           <Input type="color" value={active.tint ?? '#ffffff'} className="w-14 p-1" onInput={event => change(active.id, { tint: event.currentTarget.value })} /></label>
-      </div>
+      </div>}
     </fieldset>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="max-w-sm text-xs text-muted-foreground">{onApply
         ? target === 'post' ? 'Saves one lossless WebP for this post. Later posts use their own thumbnail.' : 'Saves one WebP to Guild Media and sets it as the draft cover. Anyone with the image link can view it.'
         : 'Artwork is rendered on this device. Download it to keep a copy.'}</p>
-      <Button type="button" disabled={!background || working} onClick={() => applied ? onDone() : void finish()}>
+      <Button type="button" disabled={!background || working || Boolean(stockKey && official?.key !== stockKey)} onClick={() => applied ? onDone() : void finish()}>
         {applied ? 'Done' : working ? 'Working…' : onApply ? target === 'post' ? 'Use as post preview' : 'Use as cover' : 'Download WebP'}
       </Button>
     </div>

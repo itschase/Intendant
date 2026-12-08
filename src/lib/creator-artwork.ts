@@ -1,3 +1,4 @@
+import { creatorBrandAssetPath } from '../../shared/creator-brand';
 import type { GuildMediaAsset } from '../../shared/types';
 import { platformArtworkMarks, type PlatformArtworkMark } from './creator-artwork-marks';
 
@@ -18,6 +19,7 @@ export interface ArtworkLogo {
   glow: number;
   glowColor: string;
   variant?: 'icon' | 'badge' | 'label';
+  officialVariant?: string;
 }
 
 export type ArtworkLogoStyle = Pick<ArtworkLogo, 'x' | 'y' | 'size' | 'opacity' | 'tint' | 'glow' | 'glowColor'>;
@@ -76,7 +78,16 @@ export const logoStylePresets = {
 } satisfies Record<string, ArtworkLogoStyle>;
 
 export function makePlatformLogo(mark: PlatformArtworkMark): ArtworkLogo {
-  return { id: 'platform-mark', mark, name: platformArtworkMarks[mark].name, ...logoStylePresets.whiteGlow };
+  return { id: 'platform-mark', mark, name: platformArtworkMarks[mark].label, officialVariant: platformArtworkMarks[mark].variants[0].id, ...logoStylePresets.platformColor };
+}
+
+export async function loadOfficialMark(mark: PlatformArtworkMark, id: string | undefined, signal: AbortSignal) {
+  const choices = platformArtworkMarks[mark].variants;
+  const asset = choices.find(option => option.id === id) ?? choices[0];
+  const response = await fetch(creatorBrandAssetPath(asset.file), { signal, credentials: 'same-origin' });
+  if (!response.ok) throw new Error('Official logo could not load.');
+  const file = await response.blob();
+  return createImageBitmap(file);
 }
 
 export function artworkPercent(value: number, extent: number) {
@@ -114,31 +125,14 @@ export function drawArtwork(canvas: HTMLCanvasElement, image: ImageBitmap | null
     ctx.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
   }
   for (const logo of logos) {
-    const mark = logo.mark ? platformArtworkMarks[logo.mark] : null;
-    if (!logo.image && !mark) continue;
-    const sourceWidth = logo.image?.width ?? 24, sourceHeight = logo.image?.height ?? 24;
+    if (!logo.image) continue;
+    const sourceWidth = logo.image.width, sourceHeight = logo.image.height;
     const scale = Math.min(width * logo.size / 100 / sourceWidth, height * .55 / sourceHeight);
     const w = Math.max(1, Math.round(sourceWidth * scale));
     const h = Math.max(1, Math.round(sourceHeight * scale));
-    let source: CanvasImageSource | undefined = logo.image;
-    if (mark) {
-      const layer = canvas.ownerDocument.createElement('canvas');
-      layer.width = w;
-      layer.height = h;
-      const vector = layer.getContext('2d');
-      if (vector) {
-        vector.scale(w / 24, h / 24);
-        vector.fillStyle = vector.strokeStyle = logo.tint ?? mark.color;
-        vector.lineWidth = 2;
-        vector.lineCap = vector.lineJoin = 'round';
-        for (const path of mark.paths) {
-          const geometry = new Path2D(path);
-          if (mark.outline) vector.stroke(geometry);
-          else vector.fill(geometry, 'evenodd');
-        }
-        source = layer;
-      }
-    } else if (logo.tint && logo.image) {
+    let source: CanvasImageSource = logo.image;
+    // Official files retain their exact colors and proportions.
+    if (!logo.mark && logo.tint) {
       const tinted = document.createElement('canvas');
       tinted.width = w;
       tinted.height = h;
@@ -152,37 +146,15 @@ export function drawArtwork(canvas: HTMLCanvasElement, image: ImageBitmap | null
       }
     }
 
-    const variant = mark ? logo.variant : 'icon';
-    const pad = variant === 'badge' || variant === 'label' ? Math.max(6, Math.round(Math.min(w, h) * .16)) : 0;
-    const fontSize = Math.max(10, Math.round(h * .4));
+    const x = Math.min(width - w, Math.max(0, width * logo.x / 100 - w / 2));
+    const y = Math.min(height - h, Math.max(0, height * logo.y / 100 - h / 2));
     ctx.save();
-    ctx.font = '700 ' + fontSize + 'px system-ui, sans-serif';
-    const hasLabel = variant === 'label' && !!mark && w + pad * 3 + ctx.measureText(mark.name).width < width;
-    const extra = hasLabel ? pad + Math.ceil(ctx.measureText(mark.name).width) : 0;
-    const panelWidth = w + pad * 2 + extra;
-    const panelHeight = h + pad * 2;
-    const x = Math.min(Math.max(0, width - panelWidth), Math.max(0, width * logo.x / 100 - panelWidth / 2));
-    const y = Math.min(Math.max(0, height - panelHeight), Math.max(0, height * logo.y / 100 - panelHeight / 2));
-    ctx.globalAlpha = logo.opacity / 100;
-    if (pad) {
-      ctx.beginPath();
-      ctx.roundRect(x, y, panelWidth, panelHeight, pad);
-      ctx.fillStyle = 'rgba(12, 13, 16, 0.88)';
-      ctx.fill();
-    }
-    if (hasLabel && mark) {
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(mark.name, x + w + pad * 2, y + panelHeight / 2);
-    }
-    ctx.restore();
-    ctx.save();
-    ctx.globalAlpha = logo.opacity / 100;
-    if (logo.glow) {
+    ctx.globalAlpha = logo.mark ? 1 : logo.opacity / 100;
+    if (!logo.mark && logo.glow) {
       ctx.shadowColor = logo.glowColor;
       ctx.shadowBlur = logo.glow * width / ARTWORK_WIDTH;
     }
-    if (source) ctx.drawImage(source, x + pad, y + pad, w, h);
+    if (source) ctx.drawImage(source, x, y, w, h);
     ctx.restore();
   }
 }
