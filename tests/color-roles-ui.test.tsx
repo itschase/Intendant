@@ -1,7 +1,10 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { DEFAULT_COLOR_PALETTE_STYLE, type ColorRoleGroupSettings } from '../shared/color-roles';
+import { ColorRolesPreview } from '../src/components/ColorRolesPreview';
+import { ColorRolesView } from '../src/components/ColorRolesView';
 import { FanSubscriptionsView, RolePanelsView } from '../src/components/RolePanelsView';
 import { buildDashboardPath, parseDashboardUrl } from '../src/lib/routing';
 
@@ -15,6 +18,7 @@ afterEach(() => {
   localStorage.removeItem(storageKey);
   localStorage.removeItem(createdRolesKey);
   localStorage.removeItem(gatewayKey);
+  vi.unstubAllGlobals();
 });
 
 it('roundtrips Role Panels Color Roles deep links cleanly', () => {
@@ -48,6 +52,57 @@ it('keeps Role panels and Fan subscriptions working alongside Color roles', () =
   render(<RolePanelsView guildId={guild} csrfToken={null} fixture />);
   expect(screen.getByRole('tab', { name: 'Role panels' })).toHaveAttribute('aria-selected', 'true');
   expect(screen.getByRole('tab', { name: 'Color roles' })).toBeVisible();
+  expect(screen.getByRole('tabpanel', { name: 'Role panels' })).toBeVisible();
+});
+
+const savedSettings: ColorRoleGroupSettings = {
+  title: 'Existing color picker', description: '', channelId: '910000000000000001', transportMode: 'buttons',
+  singleChoice: true, allowDeselect: true, paletteStyle: DEFAULT_COLOR_PALETTE_STYLE,
+  options: [{ roleId: '920000000000000099', label: 'Deleted blue role', colorHexSnapshot: '#2244ff' }],
+};
+
+it('fails closed on invalid inventory and offers retry without posting', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ groups: [], inventory: { roles: null } }))
+    .mockResolvedValueOnce(Response.json({ groups: [], inventory: null }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ColorRolesView guildId={guild} csrfToken="fixture-token" fixture={false} />);
+  await screen.findByText('Discord channels and roles could not be verified.');
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Review & publish' }));
+  expect(screen.getByRole('button', { name: 'Post to Discord' })).toBeDisabled();
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  expect(fetchMock.mock.calls.every(([, options]) => !options.method)).toBe(true);
+});
+
+it('blocks a saved palette whose role has disappeared from the verified inventory', async () => {
+  localStorage.setItem(storageKey, JSON.stringify([{
+    ...savedSettings, id: 'a'.repeat(32), revision: 'b'.repeat(32), styleHash: 'fixture-style', enabled: false, pages: [],
+  }]));
+  render(<RolePanelsView guildId={guild} csrfToken={null} fixture panelTab="color-roles" />);
+  expect(screen.getByRole('tabpanel', { name: 'Color roles' })).toBeVisible();
+  fireEvent.click(await screen.findByRole('button', { name: /Existing color picker/ }));
+  expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Review & publish' }));
+  const review = within(await screen.findByRole('alertdialog', { name: 'Review color picker publication' }));
+  expect(review.getByText(/missing or cannot be assigned: Deleted blue role/)).toBeVisible();
+  expect(review.getByRole('button', { name: 'Apply in fixture' })).toBeDisabled();
+});
+
+it('discards an exact image request after editing the draft and never displays stale artwork', async () => {
+  let finish!: (value: { url: string; width: number; height: number }) => void;
+  const request = vi.fn<(page: number, signal: AbortSignal) => Promise<{ url: string; width: number; height: number }>>(
+    () => new Promise((resolve) => { finish = resolve; }),
+  );
+  const preview = (settings: ColorRoleGroupSettings) => <ColorRolesPreview guildId={guild} settings={settings} inventoryRoles={[]} fixture={false} onRenderWebp={request} />;
+  const view = render(preview(savedSettings));
+  fireEvent.click(screen.getByRole('button', { name: 'Preview exact WebP' }));
+  const signal = request.mock.calls[0][1];
+  view.rerender(preview({ ...savedSettings, title: 'New title' }));
+  expect(signal.aborted).toBe(true);
+  await act(async () => finish({ url: 'data:image/webp;base64,b2xk', width: 300, height: 200 }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Preview exact WebP' })).toBeEnabled());
+  expect(screen.queryByRole('img', { name: /Rendered lossless WebP/ })).not.toBeInTheDocument();
 });
 
 it('builds, reorders, previews phone width, creates checked preset roles, and warns on Gateway reaction readiness', async () => {

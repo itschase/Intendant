@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   COLOR_ROLE_PRESETS,
   detectPresetRoleConflicts,
@@ -33,6 +33,7 @@ type Props = {
   existingRoles: readonly ColorRoleInventoryRole[];
   disabled?: boolean;
   busy?: boolean;
+  remainingSlots?: number;
   onConfirmCreate: (roles: Array<{ name: string; colorHex: string; emoji?: string }>) => Promise<{
     created: Array<{ id: string; name: string; position: number; colorHex: string | null; emoji?: string }>;
     error?: string;
@@ -50,12 +51,13 @@ function rowsForPreset(presetId: typeof COLOR_ROLE_PRESETS[number]['id']): Edita
   }));
 }
 
-export function ColorRolePresetDialog({ existingRoles, disabled, busy, onConfirmCreate }: Props) {
+export function ColorRolePresetDialog({ existingRoles, disabled, busy, remainingSlots = 25, onConfirmCreate }: Props) {
   const [open, setOpen] = useState(false);
   const [presetId, setPresetId] = useState<typeof COLOR_ROLE_PRESETS[number]['id']>('essentials');
   const [rows, setRows] = useState<EditablePresetRow[]>(() => rowsForPreset('essentials'));
   const [confirmStep, setConfirmStep] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
   const [error, setError] = useState('');
 
   const selectPreset = (id: typeof COLOR_ROLE_PRESETS[number]['id']) => {
@@ -84,6 +86,7 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, onConfirm
   const validationIssue = useMemo(() => {
     if (!checkedRows.length) return 'Select at least one color role to create.';
     if (checkedRows.length > 25) return 'Create up to 25 roles per confirmation.';
+    if (checkedRows.length > remainingSlots) return `This set has ${remainingSlots} slot${remainingSlots === 1 ? '' : 's'} left. Uncheck excess rows first.`;
     const seenNames = new Set<string>();
     for (const row of checkedRows) {
       const cleanName = row.name.trim();
@@ -100,10 +103,11 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, onConfirm
       }
     }
     return null;
-  }, [checkedRows, conflictMap]);
+  }, [checkedRows, conflictMap, remainingSlots]);
 
   const handleCreate = async () => {
-    if (validationIssue) return;
+    if (validationIssue || inFlight.current || busy) return;
+    inFlight.current = true;
     setSubmitting(true);
     setError('');
     try {
@@ -126,12 +130,17 @@ export function ColorRolePresetDialog({ existingRoles, disabled, busy, onConfirm
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Role creation failed.');
     } finally {
+      inFlight.current = false;
       setSubmitting(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) { setConfirmStep(false); setError(''); } }}>
+    <Dialog open={open} onOpenChange={(next) => {
+      if (!next && inFlight.current) return;
+      setOpen(next);
+      if (!next) { setConfirmStep(false); setError(''); }
+    }}>
       <DialogTrigger asChild>
         <Button type="button" variant="outline" size="sm" disabled={disabled || busy}>
           Create preset color roles

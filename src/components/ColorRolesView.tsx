@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   colorRoleMaxTotalOptions,
   colorRolePageCapacity,
+  colorRoleSnowflake,
   DEFAULT_COLOR_PALETTE_STYLE,
   describeRoleColorHonesty,
   detectRoleColorDrift,
@@ -17,8 +18,8 @@ import {
   type ColorRoleInventoryRole,
   type ColorRoleOption,
   type ColorTransportMode,
-  type RoleColorDriftItem,
 } from '../../shared/color-roles';
+import { hasNeutralAutoRolePermissions } from '../../shared/auto-role-permissions';
 import { reactionEmojiKey } from '../../shared/reaction-role-events';
 import type { AutoRoleOption } from './AutoRolesCard';
 import { ColorRolePresetDialog } from './ColorRolePresetDialog';
@@ -41,6 +42,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -66,6 +68,54 @@ type ApiState = {
   groups: ColorRoleGroup[];
   inventory: ColorRoleInventory | null;
 };
+
+const objectRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function readGroup(value: unknown): ColorRoleGroup {
+  const settings = parseColorRoleSettings(value);
+  if (!objectRecord(value) || !settings ||
+    typeof value.id !== 'string' || typeof value.revision !== 'string' || typeof value.enabled !== 'boolean' ||
+    typeof value.styleHash !== 'string' || !Array.isArray(value.pages) || !value.pages.every(page =>
+      objectRecord(page) && Number.isInteger(page.pageIndex) &&
+      (page.messageId === null || typeof page.messageId === 'string' && colorRoleSnowflake(page.messageId)) &&
+      typeof page.attachmentName === 'string' && typeof page.contentHash === 'string')) {
+    throw new Error('Saved color sets could not be read.');
+  }
+  return { ...settings, id: value.id, revision: value.revision, enabled: value.enabled, styleHash: value.styleHash, pages: value.pages };
+}
+
+function readInventoryRole(role: unknown): role is ColorRoleInventoryRole {
+  return objectRecord(role) && typeof role.id === 'string' && colorRoleSnowflake(role.id) &&
+    typeof role.name === 'string' && typeof role.position === 'number' && Number.isFinite(role.position) &&
+    (role.colorHex === null || typeof role.colorHex === 'string' && /^#[0-9a-f]{6}$/i.test(role.colorHex)) &&
+    (role.roleColorStyle === 'none' || role.roleColorStyle === 'solid' || role.roleColorStyle === 'gradient' || role.roleColorStyle === 'holographic') &&
+    typeof role.assignable === 'boolean' && (role.blockedReason === null || typeof role.blockedReason === 'string');
+}
+
+function readApiState(value: unknown): ApiState {
+  if (!objectRecord(value) || !Array.isArray(value.groups)) throw new Error('Color roles could not be read.');
+  const groups = value.groups.map(readGroup);
+  const inventory = value.inventory;
+  if (inventory === null) return { groups, inventory };
+  if (!objectRecord(inventory) || !Array.isArray(inventory.channels) || !Array.isArray(inventory.roles) ||
+    typeof inventory.canReadAuditLog !== 'boolean' || typeof inventory.reactionGatewayReady !== 'boolean' ||
+    typeof inventory.reactionGatewayNote !== 'string' || !inventory.roles.every(readInventoryRole) ||
+    !inventory.channels.every(channel => objectRecord(channel) && typeof channel.id === 'string' &&
+      colorRoleSnowflake(channel.id) && typeof channel.name === 'string' && (channel.type === 0 || channel.type === 5))) {
+    throw new Error('Discord channels and roles could not be verified.');
+  }
+  return { groups, inventory: inventory as unknown as ColorRoleInventory };
+}
+
+function readFixtureCreated(key: string): ColorRoleInventoryRole[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+    return Array.isArray(value) ? value.filter(readInventoryRole) : [];
+  } catch {
+    return [];
+  }
+}
 
 const blankSettings = (): ColorRoleGroupSettings => ({
   title: 'Display Name Color Roles',
@@ -108,28 +158,29 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [driftItems, setDriftItems] = useState<RoleColorDriftItem[]>([]);
+  const operation = useRef(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
 
   const buildFixtureInventory = useCallback((): ColorRoleInventory => {
-    let createdCustom: ColorRoleInventoryRole[];
-    try {
-      createdCustom = JSON.parse(localStorage.getItem(fixtureRolesKey) ?? '[]') as ColorRoleInventoryRole[];
-    } catch {
-      createdCustom = [];
-    }
+    const createdCustom = readFixtureCreated(fixtureRolesKey);
+    const baseline = roles?.find((role) => role.isEveryone)?.rawPermissions ?? '0';
     const baseRoles: ColorRoleInventoryRole[] = roles?.length
       ? roles
           .filter((r) => !r.isEveryone)
-          .map((r) => ({
-            id: r.id,
-            name: r.name,
-            position: r.position ?? 0,
-            colorHex: r.colorHex ?? null,
-            roleColorStyle: r.roleColorStyle ?? (r.colorHex ? 'solid' : 'none'),
-            assignable: r.manageability === 'manageable',
-            blockedReason: r.manageability === 'manageable' ? null : (r.manageabilityExplanation ?? 'Cannot be assigned by Intendant'),
-          }))
+          .map((r) => {
+            const neutral = !r.hasAdministrator && hasNeutralAutoRolePermissions(r.rawPermissions, baseline) && r.channelOverwrites.length === 0;
+            const assignable = r.manageability === 'manageable' && neutral;
+            return {
+              id: r.id,
+              name: r.name,
+              position: r.position ?? 0,
+              colorHex: r.colorHex ?? null,
+              roleColorStyle: r.roleColorStyle ?? (r.colorHex ? 'solid' : 'none'),
+              assignable,
+              blockedReason: assignable ? null : !neutral ? 'This role changes member permissions.' :
+                r.manageabilityExplanation ?? 'Cannot be assigned by Intendant',
+            };
+          })
       : FIXTURE_ROLES;
     const mergedRoles = [...createdCustom, ...baseRoles];
     const reactionReady = localStorage.getItem(`intendant:fixture:color-roles:gateway:${guildId}`) === '1';
@@ -144,27 +195,27 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     };
   }, [channels, fixtureRolesKey, guildId, roles]);
 
+  const getFixtureInventory = fixture ? buildFixtureInventory : null;
+
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
-      if (fixture) {
-        const groups = JSON.parse(localStorage.getItem(storageKey) ?? '[]') as ColorRoleGroup[];
-        return { groups, inventory: buildFixtureInventory() };
+      if (getFixtureInventory) {
+        const stored: unknown = JSON.parse(localStorage.getItem(storageKey) ?? '[]');
+        return readApiState({ groups: stored, inventory: getFixtureInventory() });
       }
       const response = await fetch(endpoint, { signal: controller.signal, credentials: 'same-origin' });
       if (!response.ok) {
         const detail = (await response.json().catch(() => null)) as { error?: string } | null;
         throw new Error(detail?.error ?? 'Could not load color roles.');
       }
-      return (await response.json()) as ApiState;
+      return readApiState(await response.json());
     }
     void load().then(
       (data) => {
         if (controller.signal.aborted) return;
         setState(data);
-        if (data.inventory) {
-          setDriftItems(detectRoleColorDrift(draft.options, data.inventory.roles));
-        }
+        setError('');
       },
       (err) => {
         if (!controller.signal.aborted) {
@@ -173,19 +224,19 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       },
     );
     return () => controller.abort();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [endpoint, fixture, refreshCount, storageKey]);
+  }, [endpoint, getFixtureInventory, refreshCount, storageKey]);
 
   const openGroup = (group: ColorRoleGroup | null) => {
     setSelected(group);
     setDraft(group ? { ...group, paletteStyle: { ...group.paletteStyle }, options: group.options.map((o) => ({ ...o })) } : blankSettings());
     setError('');
     setNotice('');
-    setDriftItems(group && state?.inventory ? detectRoleColorDrift(group.options, state.inventory.roles) : []);
+
   };
 
   const inventory = state?.inventory ?? null;
   const inventoryRoles = useMemo(() => inventory?.roles ?? [], [inventory?.roles]);
+  const driftItems = useMemo(() => inventory ? detectRoleColorDrift(draft.options, inventory.roles) : [], [draft.options, inventory]);
 
   const updateDraft = <K extends keyof ColorRoleGroupSettings>(key: K, value: ColorRoleGroupSettings[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -232,8 +283,11 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   };
 
   const refreshColors = async () => {
+    if (operation.current) return;
+    operation.current = true;
     setBusy(true);
     setError('');
+    setNotice('');
     try {
       let nextInventory = inventory;
       if (fixture) {
@@ -242,30 +296,30 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       } else {
         const res = await fetch(endpoint, { credentials: 'same-origin' });
         if (!res.ok) throw new Error('Could not reload Discord roles.');
-        const data = (await res.json()) as ApiState;
+        const data = readApiState(await res.json());
         setState(data);
         nextInventory = data.inventory;
       }
-      if (nextInventory) {
-        const diffs = detectRoleColorDrift(draft.options, nextInventory.roles);
-        setDriftItems(diffs);
-        const byId = new Map(nextInventory.roles.map((r) => [r.id, r]));
-        updateDraft(
-          'options',
-          draft.options.map((opt) => {
-            const live = byId.get(opt.roleId);
-            return live ? { ...opt, colorHexSnapshot: live.colorHex, roleColorStyle: live.roleColorStyle } : opt;
-          }),
-        );
-        setNotice(
-          diffs.length
-            ? `Refreshed role colors (${diffs.length} ${diffs.length === 1 ? 'role' : 'roles'} changed in Discord). Save or update messages to apply.`
-            : 'All role colors match Discord.',
-        );
-      }
+      if (!nextInventory) throw new Error('Discord channels and roles could not be verified. Try Refresh colors again.');
+      const diffs = detectRoleColorDrift(draft.options, nextInventory.roles);
+      const byId = new Map(nextInventory.roles.map((r) => [r.id, r]));
+      updateDraft(
+        'options',
+        draft.options.map((opt) => {
+          const live = byId.get(opt.roleId);
+          return live ? { ...opt, colorHexSnapshot: live.colorHex, roleColorStyle: live.roleColorStyle } : opt;
+        }),
+      );
+      setNotice(
+        diffs.length
+          ? `Refreshed role colors (${diffs.length} ${diffs.length === 1 ? 'role' : 'roles'} changed in Discord). Save or update messages to apply.`
+          : 'All role colors match Discord.',
+      );
     } catch (err) {
+      setState((previous) => previous ? { ...previous, inventory: null } : previous);
       setError(err instanceof Error ? err.message : 'Could not refresh role colors.');
     } finally {
+      operation.current = false;
       setBusy(false);
     }
   };
@@ -274,7 +328,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     toCreate: Array<{ name: string; colorHex: string; emoji?: string }>,
   ) => {
     if (fixture) {
-      const existingCustom = JSON.parse(localStorage.getItem(fixtureRolesKey) ?? '[]') as ColorRoleInventoryRole[];
+      const existingCustom = readFixtureCreated(fixtureRolesKey);
       const createdRoles: ColorRoleInventoryRole[] = toCreate.map((item, idx) => ({
         id: String(920000000000000100n + BigInt(existingCustom.length + idx + 1)),
         name: item.name,
@@ -351,7 +405,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     return { created: createdList };
   };
 
-  const handleRenderExactWebp = async (pageIndex: number) => {
+  const handleRenderExactWebp = async (pageIndex: number, signal: AbortSignal) => {
     const parsed = parseColorRoleSettings({ ...draft, channelId: draft.channelId || '100000000000000000' });
     if (!parsed) throw new Error('Complete all role options before rendering WebP.');
     const res = await fetch(endpoint, {
@@ -359,19 +413,25 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
       body: JSON.stringify({ action: 'render-preview', settings: parsed, pageIndex }),
+      signal,
     });
-    const body = (await res.json().catch(() => null)) as { base64?: string; width?: number; height?: number; error?: string } | null;
-    if (!res.ok || !body?.base64) {
+    const body = (await res.json().catch(() => null)) as { base64?: string; width?: number; height?: number; contentType?: string; pageIndex?: number; error?: string } | null;
+    if (!res.ok || typeof body?.base64 !== 'string' || !body.base64 || body.contentType !== 'image/webp' ||
+      body.pageIndex !== pageIndex || !Number.isInteger(body.width) || !Number.isInteger(body.height) ||
+      body.width! <= 0 || body.height! <= 0 || body.width! > 2048 || body.height! > 4096) {
       throw new Error(body?.error ?? 'Could not render WebP preview.');
     }
     return {
       url: `data:image/webp;base64,${body.base64}`,
-      width: body.width ?? 760,
-      height: body.height ?? 320,
+      width: body.width!,
+      height: body.height!,
     };
   };
 
   const persist = async (action: 'save' | 'publish' | 'disable') => {
+    if (operation.current || !editable || (action === 'publish' && publishBlockedReason) ||
+      (action === 'save' && (hasPublishedMessages || inventoryBlockReason))) return;
+    operation.current = true;
     setBusy(true);
     setError('');
     setNotice('');
@@ -398,7 +458,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
           id: selected?.id ?? newKey(),
           revision: newKey(),
           styleHash: 'fixture-style',
-          enabled: action === 'publish',
+          enabled: action === 'publish' || (action === 'save' && selected?.enabled === true),
           pages,
           updatedAt: Date.now(),
         };
@@ -425,7 +485,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
         if (!res.ok || !body?.group) {
           throw new Error(body?.error ?? 'Could not save color roles.');
         }
-        nextGroup = body.group;
+        nextGroup = readGroup(body.group);
         warnings = body.warnings ?? [];
         controlsRemoved = body.controlsRemoved === true;
       }
@@ -439,7 +499,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
             }
           : prev,
       );
-      setDriftItems([]);
+
       if (action === 'save') {
         setNotice('Draft saved.');
       } else if (action === 'disable') {
@@ -459,6 +519,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not update color roles.');
     } finally {
+      operation.current = false;
       setBusy(false);
     }
   };
@@ -470,28 +531,26 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const selectedReactionBlocked = draft.transportMode === 'reactions' && Boolean(inventory && !inventory.reactionGatewayReady);
 
   const unassignableSelected = draft.options.filter(
-    (opt) => opt.roleId && inventoryRoles.some((r) => r.id === opt.roleId && !r.assignable),
+    (opt) => opt.roleId && !inventoryRoles.some((r) => r.id === opt.roleId && r.assignable),
   );
   const noColorSelected = draft.options.filter((opt) => opt.colorHexSnapshot === null);
   const enhancedSelected = draft.options.filter(
     (opt) => opt.roleColorStyle === 'gradient' || opt.roleColorStyle === 'holographic',
   );
 
-  const publishBlockedReason =
-    !editable
-      ? 'Sign in again before publishing.'
-      : !inventory
-        ? 'Discord inventory could not be verified.'
-        : !selected
-          ? 'Save draft before publishing.'
-          : draftIssues[0] ??
-            (unassignableSelected.length
-              ? `These roles are not assignable by Intendant: ${unassignableSelected.map((u) => u.label).join(', ')}.`
-              : !inventory.canReadAuditLog
-                ? 'Intendant needs View Audit Log in Discord before publishing.'
-                : selectedReactionBlocked
-                  ? inventory.reactionGatewayNote
-                  : null);
+  const inventoryBlockReason = !inventory
+    ? 'Discord channels and roles could not be verified. Refresh colors to try again.'
+    : draft.channelId && !inventory.channels.some((channel) => channel.id === draft.channelId)
+      ? 'The selected channel is no longer available for posting.'
+      : unassignableSelected.length
+        ? `These roles are missing or cannot be assigned: ${unassignableSelected.map((role) => role.label).join(', ')}.`
+        : null;
+  const publishBlockedReason = !editable ? 'Sign in again before publishing.'
+    : inventoryBlockReason
+      ?? (!inventory?.canReadAuditLog ? 'Intendant needs View Audit Log in Discord before publishing.' : null)
+      ?? (selectedReactionBlocked ? inventory?.reactionGatewayNote ?? 'The reaction receiver is unavailable.' : null)
+      ?? draftIssues[0]
+      ?? (!selected ? 'Save draft before publishing.' : null);
 
   const filteredRoles = useMemo(() => {
     const q = roleSearch.trim().toLowerCase();
@@ -502,7 +561,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const perPage = colorRolePageCapacity(draft.transportMode);
 
   if (!state && !error) {
-    return <Skeleton className="h-64 w-full" />;
+    return <div aria-busy="true" aria-label="Loading color roles"><Skeleton className="h-64 w-full" /></div>;
   }
 
   return (
@@ -550,6 +609,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   size="sm"
                   variant={selected?.id === g.id ? 'secondary' : 'outline'}
                   className="h-auto gap-2 py-1.5"
+                  aria-pressed={selected?.id === g.id}
+                  disabled={busy}
                   onClick={() => openGroup(g)}
                 >
                   <span className="max-w-[14rem] truncate">{g.title}</span>
@@ -569,11 +630,11 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                 guildId={guildId}
                 pageIds={selected?.pages}
                 fixture={fixture}
-                onRenderWebp={handleRenderExactWebp}
+                onRenderWebp={editable && inventory && !busy ? handleRenderExactWebp : undefined}
               />
             </div>
 
-            <div className="min-w-0 space-y-4">
+            <fieldset disabled={busy} className="min-w-0 space-y-4">
               <Card className="min-w-0">
                 <CardHeader>
                   <CardTitle className="text-base">{selected ? 'Edit color message' : 'Message & channel'}</CardTitle>
@@ -616,8 +677,9 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label>Picker mode</Label>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Picker mode">
+                    <Label id="cr-mode-label">Picker mode</Label>
+                    <RadioGroup className="grid-cols-1 gap-2 sm:grid-cols-3" aria-labelledby="cr-mode-label"
+                      value={draft.transportMode} onValueChange={(value) => updateDraft('transportMode', value as ColorTransportMode)}>
                       {(
                         [
                           { id: 'buttons', label: 'Buttons', limit: '20 / page' },
@@ -625,20 +687,16 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                           { id: 'reactions', label: 'Emoji reactions', limit: '20 / page' },
                         ] as const
                       ).map((mode) => (
-                        <Button
-                          key={mode.id}
-                          type="button"
-                          variant={draft.transportMode === mode.id ? 'default' : 'outline'}
-                          className="h-auto flex-col items-start gap-0.5 px-3 py-2 text-left"
-                          aria-checked={draft.transportMode === mode.id}
-                          role="radio"
-                          onClick={() => updateDraft('transportMode', mode.id as ColorTransportMode)}
-                        >
-                          <span className="text-xs font-semibold">{mode.label}</span>
-                          <span className="text-[11px] opacity-80">{mode.limit}</span>
-                        </Button>
+                        <Label htmlFor={`cr-mode-${mode.id}`} key={mode.id}
+                          className="flex cursor-pointer items-start gap-2 rounded-md border px-3 py-2">
+                          <RadioGroupItem value={mode.id} id={`cr-mode-${mode.id}`} />
+                          <span className="flex min-w-0 flex-col gap-1">
+                            <span className="text-xs font-semibold">{mode.label}</span>
+                            <span className="text-[11px] text-muted-foreground">{mode.limit}</span>
+                          </span>
+                        </Label>
                       ))}
-                    </div>
+                    </RadioGroup>
                   </div>
 
                   {selectedReactionBlocked && (
@@ -679,7 +737,8 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                     </Button>
                     <ColorRolePresetDialog
                       existingRoles={inventoryRoles}
-                      disabled={!editable || !inventory}
+                      remainingSlots={Math.max(0, colorRoleMaxTotalOptions(draft.transportMode) - draft.options.length)}
+                      disabled={!editable || !inventory || draft.options.length >= colorRoleMaxTotalOptions(draft.transportMode)}
                       busy={busy}
                       onConfirmCreate={handleCreateRoles}
                     />
@@ -719,9 +778,10 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                               key={opt.roleId}
                               draggable
                               onDragStart={() => setDragIndex(idx)}
+                              onDragEnd={() => setDragIndex(null)}
                               onDragOver={(e) => e.preventDefault()}
                               onDrop={() => {
-                                if (dragIndex === null || dragIndex === idx) return;
+                                if (dragIndex === null || dragIndex === idx || !draft.options[dragIndex]) return;
                                 const copy = [...draft.options];
                                 const [moved] = copy.splice(dragIndex, 1);
                                 copy.splice(idx, 0, moved);
@@ -951,7 +1011,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                   <Button
                     type="button"
                     variant={selected ? 'outline' : 'default'}
-                    disabled={!editable || draftIssues.length > 0 || busy || !inventory}
+                    disabled={!editable || draftIssues.length > 0 || busy || Boolean(inventoryBlockReason)}
                     onClick={() => void persist('save')}
                   >
                     Save draft
@@ -1019,12 +1079,24 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                 </AlertDialog>
 
                 {selected?.enabled && (
-                  <Button type="button" variant="outline" disabled={!editable || busy} onClick={() => void persist('disable')}>
-                    Disable picker
-                  </Button>
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button type="button" variant="outline" disabled={!editable || busy}>Disable picker</Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Disable this color picker?</AlertDialogTitle>
+                        <AlertDialogDescription>Members will keep their current roles. The posted picker will stop accepting new choices.</AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Keep enabled</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => void persist('disable')}>Disable picker</AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
                 )}
               </div>
-            </div>
+            </fieldset>
           </div>
         </div>
       )}

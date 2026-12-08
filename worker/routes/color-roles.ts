@@ -1,12 +1,12 @@
 import {
   buildColorRolePageMessage,
   COLOR_ROLE_GROUP_LIMIT,
+  type ColorRoleGroupSettings,
   colorPageAttachmentName,
   colorRoleKey,
   colorRoleSnowflake,
   computeColorPageDigest,
   computeColorStyleDigest,
-  emojiToDiscordReactionPathSegment,
   normalizeHexInput,
   paginateColorRoleOptions,
   parseColorRoleSettings,
@@ -29,7 +29,6 @@ import {
   deleteDiscordBotReactions,
   editDiscordBotMessage,
   fetchDiscordGuildLiveContext,
-  putDiscordBotReaction,
   type FetchLike,
 } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
@@ -55,26 +54,61 @@ function encodeBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-async function readReactionGatewayStatus(env: Env, guildId: string) {
-  if (env.COMMUNITY_REACTION_ROLES_ENABLED !== 'true') {
-    return {
-      ready: false,
-      note: 'Emoji reactions require the External Gateway reaction intake flag (COMMUNITY_REACTION_ROLES_ENABLED) and an active Gateway host for this server. Buttons and Dropdown work immediately without the Gateway.',
-    };
+const maxColorRoleBodyBytes = 48_000;
+async function readColorRoleBody(request: Request): Promise<{ text?: string; tooLarge?: boolean }> {
+  const reader = request.body?.getReader();
+  if (!reader) return {};
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false });
+  let size = 0;
+  let text = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return { text: text + decoder.decode() };
+      size += value.byteLength;
+      if (size > maxColorRoleBodyBytes) return { tooLarge: true };
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return {};
+  } finally {
+    await reader.cancel().catch(() => {});
   }
-  const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?')
-    .bind(guildId)
-    .first<{ enabled: number }>();
-  if (intake?.enabled !== 1) {
-    return {
-      ready: false,
-      note: 'Community Event Intake is disabled for this server, so Discord reaction events cannot reach Intendant. Enable Intake (Setup / Community Gateway) to publish Reaction mode, or use Buttons or Dropdown.',
-    };
-  }
-  return {
-    ready: true,
-    note: 'External Gateway reaction intake is active for this server.',
+}
+
+const reactionGateway = {
+  ready: false,
+  note: 'Reactions are not supported for Color Roles by the current Gateway. Use Buttons or Dropdown.',
+};
+
+/** Locate a previously accepted, bot-authored page after an unconfirmed POST.
+ * Match its exact group, page and attempt revision, not a title or attachment. */
+async function recoverColorRolePage(env: Env, fetcher: FetchLike, args: {
+  channelId: string; groupId: string; pageIndex: number; pending: string;
+}): Promise<string | null> {
+  const revision = /^pending:([a-f0-9]{32}):[a-f0-9]{64}$/.exec(args.pending)?.[1];
+  if (!revision || !env.DISCORD_CLIENT_ID) return null;
+  const response = await panelDiscordFetch(env, fetcher, '/channels/' + args.channelId + '/messages?limit=50');
+  if (!response?.ok) return null;
+  const messages: unknown = await response.json().catch(() => null);
+  if (!Array.isArray(messages)) return null;
+  const prefix = 'icr:' + args.groupId + ':' + revision + ':' + args.pageIndex + ':';
+  const matchesControls = (value: unknown, depth: number): boolean => {
+    if (depth > 3 || !Array.isArray(value) || value.length > 40) return false;
+    return value.some(item => {
+      if (!item || typeof item !== 'object') return false;
+      const control = item as { custom_id?: unknown; components?: unknown };
+      return (typeof control.custom_id === 'string' && control.custom_id.startsWith(prefix)) ||
+        matchesControls(control.components, depth + 1);
+    });
   };
+  const matching = messages.slice(0, 50).filter((message: unknown): message is { id: string } => {
+    const candidate = message as { id?: unknown; components?: unknown } | null;
+    return colorRoleSnowflake(candidate?.id) &&
+      Boolean(ownedReactionMessage(message, env.DISCORD_CLIENT_ID!, args.channelId, candidate.id)) &&
+      matchesControls(candidate.components, 0);
+  });
+  return matching.length === 1 ? matching[0].id : null;
 }
 
 export async function handleColorRoles(
@@ -84,8 +118,12 @@ export async function handleColorRoles(
   fetcher: FetchLike = fetch,
 ): Promise<Response> {
   if (!colorRoleSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
+  if (request.method !== 'GET' && request.method !== 'POST') return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
   const auth = await resolveAuthenticatedSession(request, env);
   if (!auth) return errorResponse(401, 'Sign in to continue.', 'UNAUTHENTICATED');
+  if (request.method === 'POST' && (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, auth.session.csrf_token_hash)))) {
+    return errorResponse(403, 'Request verification failed.', 'REQUEST_VERIFICATION_FAILED');
+  }
   const access = await authorizeGuildLive(auth, env, guildId, fetcher);
   if (!access.ok) return access.response;
   if (!access.guild.owner) {
@@ -94,29 +132,23 @@ export async function handleColorRoles(
 
   const now = Date.now();
   if (request.method === 'GET') {
-    const [groups, live, gateway] = await Promise.all([
+    const [groups, live] = await Promise.all([
       listColorGroups(env.DB, guildId),
       fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher),
-      readReactionGatewayStatus(env, guildId),
     ]);
     const inventory = buildColorRoleInventory({
       live,
       guildId,
       ownerId: auth.session.user_id,
       botId: env.DISCORD_CLIENT_ID,
-      reactionGatewayReady: gateway.ready,
-      reactionGatewayNote: gateway.note,
+      reactionGatewayReady: reactionGateway.ready,
+      reactionGatewayNote: reactionGateway.note,
     });
     return jsonResponse({ groups, inventory });
   }
 
-  if (request.method !== 'POST') return errorResponse(405, 'Method not allowed.', 'METHOD_NOT_ALLOWED');
-  if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, auth.session.csrf_token_hash))) {
-    return errorResponse(403, 'Request verification failed.', 'REQUEST_VERIFICATION_FAILED');
-  }
-
-  const raw = await request.text();
-  if (raw.length > 48_000) return errorResponse(413, 'Color role request is too large.', 'COLOR_ROLES_TOO_LARGE');
+  const read = await readColorRoleBody(request);
+  if (read.tooLarge) return errorResponse(413, 'Color role request is too large.', 'COLOR_ROLES_TOO_LARGE');
   let body: {
     action?: unknown;
     id?: unknown;
@@ -126,7 +158,7 @@ export async function handleColorRoles(
     roles?: unknown;
   } | null;
   try {
-    body = JSON.parse(raw);
+    body = read.text ? JSON.parse(read.text) : null;
   } catch {
     body = null;
   }
@@ -197,14 +229,13 @@ export async function handleColorRoles(
     }
 
     const live = await fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher);
-    const gateway = await readReactionGatewayStatus(env, guildId);
     const inventory = buildColorRoleInventory({
       live,
       guildId,
       ownerId: auth.session.user_id,
       botId: env.DISCORD_CLIENT_ID,
-      reactionGatewayReady: gateway.ready,
-      reactionGatewayNote: gateway.note,
+      reactionGatewayReady: reactionGateway.ready,
+      reactionGatewayNote: reactionGateway.note,
     });
     if (!inventory || !live.guild || !live.botMember) {
       return errorResponse(503, 'Could not verify Discord server permissions before creating roles.', 'DISCORD_UNAVAILABLE');
@@ -327,7 +358,7 @@ export async function handleColorRoles(
                 pageIndex: oldPage.page_index,
                 disabled: true,
               }).payload
-            : { flags: 0, content: '*This color picker has been paused.*', embeds: [], components: [] };
+            : { flags: 1 << 15, components: [{ type: 10, content: '*This color picker has been paused.*' }] };
           const patched = await panelDiscordFetch(env, fetcher, msgPath, {
             method: 'PATCH',
             headers: { 'Content-Type': 'application/json' },
@@ -335,7 +366,8 @@ export async function handleColorRoles(
           });
           if (!patched?.ok) controlsRemoved = false;
           if (group.transportMode === 'reactions') {
-            await deleteDiscordBotReactions(env, { channelId: previous.channel_id, messageId: oldPage.message_id }, fetcher);
+            const cleared = await deleteDiscordBotReactions(env, { channelId: previous.channel_id, messageId: oldPage.message_id }, fetcher);
+            if (!cleared) controlsRemoved = false;
           }
         }
       } else {
@@ -351,42 +383,43 @@ export async function handleColorRoles(
   }
 
   // 4. Save / Publish validation
-  const settings = parseColorRoleSettings(body.settings);
-  if (!settings) {
+  const parsedSettings = parseColorRoleSettings(body.settings);
+  if (!parsedSettings) {
     return errorResponse(
       400,
       'Choose a channel, a title, and distinct roles (with unique emojis in Reaction mode).',
       'INVALID_COLOR_ROLE_SETTINGS',
     );
   }
-  if (previousPages.some((p) => p.message_id) && previous && previous.channel_id !== settings.channelId) {
+  let settings: ColorRoleGroupSettings = parsedSettings;
+  if (previousPages.some((p) => p.message_id || p.content_hash.startsWith('pending:')) && previous && previous.channel_id !== settings.channelId) {
     return errorResponse(400, 'Create another color group to post in a different channel.', 'COLOR_CHANNEL_FIXED');
   }
-  if (action === 'save' && previousPages.some((p) => p.message_id)) {
+  if (action === 'save' && previousPages.some((p) => p.message_id || p.content_hash.startsWith('pending:'))) {
     return errorResponse(409, 'Use Update messages to save changes to a posted color picker.', 'COLOR_GROUP_PUBLISHED');
   }
-  if (action === 'publish' && settings.transportMode !== 'reactions' && !isInteractionsConfigured(env)) {
+  if (action === 'publish' && settings.transportMode === 'reactions') {
+    return errorResponse(409, reactionGateway.note, 'REACTION_GATEWAY_UNAVAILABLE');
+  }
+  if (action === 'publish' && !isInteractionsConfigured(env)) {
     return errorResponse(409, 'Discord interactions are not configured on this server.', 'INTERACTIONS_NOT_CONFIGURED');
   }
 
-  const [live, gateway] = await Promise.all([
-    fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher),
-    readReactionGatewayStatus(env, guildId),
-  ]);
+  const live = await fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher);
   const inventory = buildColorRoleInventory({
     live,
     guildId,
     ownerId: auth.session.user_id,
     botId: env.DISCORD_CLIENT_ID,
-    reactionGatewayReady: gateway.ready,
-    reactionGatewayNote: gateway.note,
+    reactionGatewayReady: reactionGateway.ready,
+    reactionGatewayNote: reactionGateway.note,
   });
 
   if (!inventory || !env.DISCORD_CLIENT_ID) {
     return errorResponse(503, 'Could not verify server channels and roles with Discord.', 'DISCORD_UNAVAILABLE');
   }
   if (!inventory.channels.some((ch) => ch.id === settings.channelId)) {
-    return errorResponse(400, 'Choose a verified text or announcement channel where Intendant can send and embed messages.', 'COLOR_CHANNEL_UNVERIFIED');
+    return errorResponse(400, 'Choose a verified text or announcement channel where Intendant can send messages, embed links, attach the palette, and read message history.', 'COLOR_CHANNEL_UNVERIFIED');
   }
 
   const roleById = new Map(inventory.roles.map((r) => [r.id, r]));
@@ -403,11 +436,13 @@ export async function handleColorRoles(
     if (!inventory.canReadAuditLog) {
       return errorResponse(400, 'Intendant needs View Audit Log to preserve moderator-assigned roles safely.', 'COLOR_AUDIT_PERMISSION');
     }
-    if (settings.transportMode === 'reactions' && !inventory.reactionGatewayReady) {
-      return errorResponse(409, inventory.reactionGatewayNote, 'REACTION_GATEWAY_UNAVAILABLE');
-    }
   }
 
+  // The palette represents Discord role colors, never a stale draft snapshot.
+  settings = { ...settings, options: settings.options.map(option => {
+    const role = roleById.get(option.roleId)!;
+    return { ...option, colorHexSnapshot: role.colorHex, roleColorStyle: role.roleColorStyle };
+  }) };
   const revision = newPanelKey();
   const styleHash = await sha256Hex(computeColorStyleDigest(settings));
   const settingsJson = JSON.stringify(settings);
@@ -451,12 +486,20 @@ export async function handleColorRoles(
   // Publish / update all paginated messages
   const lock = newPanelKey();
   const claimed = await env.DB.prepare(
-    `UPDATE color_role_groups SET publishing_key=?,publishing_until=?
+    `UPDATE color_role_groups SET enabled=0,publishing_key=?,publishing_until=?
      WHERE guild_id=? AND id=? AND revision=? AND publishing_until<=?`,
   )
     .bind(lock, now + 45_000, guildId, groupId, previous?.revision ?? revision, now)
     .run();
   if (!claimed.meta.changes) return conflict();
+
+  async function renewPublishLock() {
+    const time = Date.now();
+    const held = await env.DB.prepare(
+      'UPDATE color_role_groups SET publishing_until=? WHERE guild_id=? AND id=? AND publishing_key=? AND publishing_until>?',
+    ).bind(time + 45_000, guildId, groupId, lock, time).run();
+    return held.meta.changes === 1;
+  }
 
   const updatedPages: ColorRoleGroupPage[] = [];
   const warnings: string[] = [];
@@ -474,6 +517,15 @@ export async function handleColorRoles(
       const webp = await renderColorPalettePageWebp({ settings, pageIndex });
       const existingPage = previousPages.find((p) => p.page_index === pageIndex);
       let existingMessageId = existingPage?.message_id ?? null;
+      if (!existingMessageId && existingPage?.content_hash.startsWith('pending:')) {
+        existingMessageId = await recoverColorRolePage(env, fetcher, {
+          channelId: settings.channelId, groupId, pageIndex, pending: existingPage.content_hash,
+        });
+        if (!existingMessageId) {
+          return errorResponse(409, 'Discord did not confirm the earlier Page ' + (pageIndex + 1) +
+            ' post and it could not be located. Nothing was reposted. The picker remains paused.', 'COLOR_MESSAGE_UNCONFIRMED');
+        }
+      }
 
       if (existingMessageId) {
         const msgResp = await panelDiscordFetch(env, fetcher, `/channels/${settings.channelId}/messages/${existingMessageId}`);
@@ -488,7 +540,7 @@ export async function handleColorRoles(
             return errorResponse(404, 'The selected channel no longer exists.', 'COLOR_CHANNEL_MISSING');
           }
         } else if (!msgResp.ok || !ownedReactionMessage(await msgResp.json().catch(() => null), env.DISCORD_CLIENT_ID, settings.channelId, existingMessageId)) {
-          return errorResponse(409, `Existing Page ${pageIndex + 1} message is not owned by Intendant. No messages were sent.`, 'COLOR_MESSAGE_NOT_OWNED');
+          return errorResponse(409, `Existing Page ${pageIndex + 1} message is not owned by Intendant. The picker is paused.`, 'COLOR_MESSAGE_NOT_OWNED');
         }
       }
 
@@ -497,6 +549,15 @@ export async function handleColorRoles(
         contentType: 'image/webp',
         bytes: webp.bytes,
       };
+      if (!(await renewPublishLock())) return conflict();
+      if (!existingMessageId) {
+        const pending = await env.DB.prepare(
+          'INSERT INTO color_role_pages(guild_id,group_id,page_index,message_id,attachment_name,content_hash) ' +
+          'SELECT guild_id,id,?,NULL,?,? FROM color_role_groups WHERE guild_id=? AND id=? AND publishing_key=? ' +
+          'ON CONFLICT(guild_id,group_id,page_index) DO UPDATE SET message_id=NULL,attachment_name=excluded.attachment_name,content_hash=excluded.content_hash',
+        ).bind(pageIndex, built.attachmentName, 'pending:' + revision + ':' + contentHash, guildId, groupId, lock).run();
+        if (!pending.meta.changes) return conflict();
+      }
       const sendResult = existingMessageId
         ? await editDiscordBotMessage(
             env,
@@ -525,21 +586,24 @@ export async function handleColorRoles(
           );
 
       if (!sendResult.ok) {
+        if (!existingMessageId && (sendResult.kind === 'rate_limited' || sendResult.kind === 'blocked_permissions' ||
+          (sendResult.statusCode >= 400 && sendResult.statusCode < 500 && sendResult.kind !== 'ambiguous'))) {
+          await env.DB.prepare(
+            'DELETE FROM color_role_pages WHERE guild_id=? AND group_id=? AND page_index=? AND content_hash=? AND message_id IS NULL',
+          ).bind(guildId, groupId, pageIndex, 'pending:' + revision + ':' + contentHash).run();
+        }
         const status = sendResult.kind === 'rate_limited' ? 429 : sendResult.kind === 'blocked_permissions' ? 403 : 502;
-        return errorResponse(status, `Page ${pageIndex + 1} failed: ${sendResult.error}`, sendResult.errorCode);
+        return errorResponse(status, 'Page ' + (pageIndex + 1) + ' failed: ' + sendResult.error +
+          ' The picker is paused. Reload it before retrying.', sendResult.errorCode);
       }
 
       const finalMsgId = sendResult.messageId;
-      await env.DB.prepare(
-        `INSERT INTO color_role_pages(guild_id,group_id,page_index,message_id,attachment_name,content_hash)
-         VALUES (?,?,?,?,?,?)
-         ON CONFLICT(guild_id,group_id,page_index) DO UPDATE SET
-           message_id=excluded.message_id,
-           attachment_name=excluded.attachment_name,
-           content_hash=excluded.content_hash`,
-      )
-        .bind(guildId, groupId, pageIndex, finalMsgId, built.attachmentName, contentHash)
-        .run();
+      const stored = await env.DB.prepare(
+        'INSERT INTO color_role_pages(guild_id,group_id,page_index,message_id,attachment_name,content_hash) ' +
+        'SELECT guild_id,id,?,?,?,? FROM color_role_groups WHERE guild_id=? AND id=? AND publishing_key=? ' +
+        'ON CONFLICT(guild_id,group_id,page_index) DO UPDATE SET message_id=excluded.message_id,attachment_name=excluded.attachment_name,content_hash=excluded.content_hash',
+      ).bind(pageIndex, finalMsgId, built.attachmentName, contentHash, guildId, groupId, lock).run();
+      if (!stored.meta.changes) return conflict();
 
       updatedPages.push({
         pageIndex,
@@ -548,43 +612,41 @@ export async function handleColorRoles(
         contentHash,
       });
 
-      if (settings.transportMode === 'reactions') {
-        for (const opt of pages[pageIndex].options) {
-          if (!opt.emoji) continue;
-          const segment = emojiToDiscordReactionPathSegment(opt.emoji);
-          if (!segment) continue;
-          const seeded = await putDiscordBotReaction(
-            env,
-            { channelId: settings.channelId, messageId: finalMsgId, emojiSegment: segment },
-            fetcher,
-          );
-          if (!seeded.ok) {
-            warnings.push(
-              seeded.status === 429
-                ? `Reaction seeding paused on Page ${pageIndex + 1} (${opt.label}) due to Discord rate limit.`
-                : `Could not add bot reaction ${opt.emoji} on Page ${pageIndex + 1} (HTTP ${seeded.status}). Verify Add Reactions permission.`,
-            );
-            break;
-          }
-        }
-      }
     }
 
     // Remove overflow pages if palette shrank
     for (const stalePage of previousPages.filter((p) => p.page_index >= pages.length)) {
-      if (stalePage.message_id) {
-        const del = await deleteDiscordBotMessage(
-          env,
-          { targetChannelOrThreadId: settings.channelId, messageId: stalePage.message_id },
-          fetcher,
-        );
-        if (!del.ok) {
-          warnings.push(`Could not remove unused Page ${stalePage.page_index + 1} message (${stalePage.message_id}).`);
+      if (!await renewPublishLock()) return conflict();
+      let staleId = stalePage.message_id;
+      if (!staleId && stalePage.content_hash.startsWith('pending:')) {
+        staleId = await recoverColorRolePage(env, fetcher, {
+          channelId: settings.channelId, groupId, pageIndex: stalePage.page_index, pending: stalePage.content_hash,
+        });
+        if (!staleId) {
+          warnings.push('Unused Page ' + (stalePage.page_index + 1) + ' has an unconfirmed Discord post. Its record was kept.');
+          continue;
         }
       }
-      await env.DB.prepare('DELETE FROM color_role_pages WHERE guild_id=? AND group_id=? AND page_index=?')
-        .bind(guildId, groupId, stalePage.page_index)
-        .run();
+      if (staleId) {
+        const found = await panelDiscordFetch(env, fetcher, '/channels/' + settings.channelId + '/messages/' + staleId);
+        const detail = await found?.json().catch(() => null) as { code?: number } | null;
+        if (found?.status === 404 && detail?.code === 10008) {
+          // Discord proved it is already gone.
+        } else if (found?.ok && ownedReactionMessage(detail, env.DISCORD_CLIENT_ID, settings.channelId, staleId)) {
+          const deleted = await deleteDiscordBotMessage(env, { targetChannelOrThreadId: settings.channelId, messageId: staleId }, fetcher);
+          if (!deleted.ok) {
+            warnings.push('Could not remove unused Page ' + (stalePage.page_index + 1) + '. Its record was kept.');
+            continue;
+          }
+        } else {
+          warnings.push('Could not verify ownership of unused Page ' + (stalePage.page_index + 1) + '. It was not removed.');
+          continue;
+        }
+      }
+      await env.DB.prepare(
+        'DELETE FROM color_role_pages WHERE guild_id=? AND group_id=? AND page_index=? ' +
+        'AND EXISTS (SELECT 1 FROM color_role_groups WHERE guild_id=? AND id=? AND publishing_key=?)',
+      ).bind(guildId, groupId, stalePage.page_index, guildId, groupId, lock).run();
     }
 
     const done = await env.DB.prepare(
