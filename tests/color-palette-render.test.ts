@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { COLOR_PALETTE_MAX_HEIGHT, COLOR_PALETTE_WIDTH, colorPaletteInk, colorPaletteLayout } from '../shared/color-palette-layout';
+import { COLOR_PALETTE_MAX_HEIGHT, colorPaletteInk, colorPaletteLayout } from '../shared/color-palette-layout';
 import { DEFAULT_COLOR_PALETTE_STYLE, paginateColorRoleOptions, type ColorRoleGroupSettings } from '../shared/color-roles';
-import { renderColorPalettePageWebp } from '../worker/lib/color-palette-render';
+import { COLOR_PALETTE_RENDER_WIDTH, renderColorPalettePageWebp } from '../worker/lib/color-palette-render';
 import { decodeBannerWebp } from './banner-webp-helpers';
 
 const settings: ColorRoleGroupSettings = {
@@ -26,13 +26,15 @@ const settings: ColorRoleGroupSettings = {
   })),
 };
 
+const raster = (coordinate: number, logicalWidth: number) => Math.round(coordinate * COLOR_PALETTE_RENDER_WIDTH / logicalWidth);
+
 describe('Color Roles full-width palette artwork', () => {
   it('fits the maximum legacy page without clipping a final swatch', async () => {
     const page = colorPaletteLayout(settings.paletteStyle, 25);
     const rendered = await renderColorPalettePageWebp({ settings, pageIndex: 0 });
-    expect(rendered.width).toBe(COLOR_PALETTE_WIDTH);
-    expect(rendered.height).toBe(page.height);
-    expect(rendered.height).toBeLessThanOrEqual(COLOR_PALETTE_MAX_HEIGHT);
+    expect(rendered.width).toBe(COLOR_PALETTE_RENDER_WIDTH);
+    expect(rendered.height).toBe(raster(page.height, page.width));
+    expect(rendered.height).toBeLessThanOrEqual(raster(COLOR_PALETTE_MAX_HEIGHT, page.width));
     expect(page.columns).toBe(3);
     expect(new TextDecoder().decode(rendered.bytes.subarray(8, 16))).toBe('WEBPVP8L');
 
@@ -40,7 +42,7 @@ describe('Color Roles full-width palette artwork', () => {
     expect([pixels.width, pixels.height]).toEqual([rendered.width, rendered.height]);
     const x = page.padX + page.tileWidth - 10;
     const y = page.padY + page.headerHeight + 8 * (page.tileHeight + page.rowGap) + Math.floor(page.tileHeight / 2);
-    const pos = (y * pixels.width + x) * 4;
+    const pos = (raster(y, page.width) * pixels.width + raster(x, page.width)) * 4;
     expect([...pixels.rgba.subarray(pos, pos + 4)]).toEqual([26, 43, 60, 255]);
   });
 
@@ -51,11 +53,11 @@ describe('Color Roles full-width palette artwork', () => {
     expect(shape.tileHeight).toBeGreaterThan(90);
     expect(colorPaletteLayout(wideSettings.paletteStyle, 25).columns).toBe(4);
     const image = await renderColorPalettePageWebp({ settings: wideSettings, pageIndex: 0 });
-    expect([image.width, image.height]).toEqual([1024, shape.height]);
+    expect([image.width, image.height]).toEqual([COLOR_PALETTE_RENDER_WIDTH, raster(shape.height, shape.width)]);
     const data = await decodeBannerWebp(image.bytes);
     const x = shape.padX + (shape.tileWidth + shape.colGap) + 10;
     const y = shape.padY + shape.headerHeight + 2 * (shape.tileHeight + shape.rowGap) + 18;
-    const pos = (y * data.width + x) * 4;
+    const pos = (raster(y, shape.width) * data.width + raster(x, shape.width)) * 4;
     expect([...data.rgba.subarray(pos, pos + 4)]).toEqual([218, 85, 206, 255]);
   });
 
@@ -82,11 +84,11 @@ describe('Color Roles full-width palette artwork', () => {
     }
 
     const rendered = await renderColorPalettePageWebp({ settings: fit, pageIndex: 0 });
-    expect([rendered.width, rendered.height]).toEqual([768, layout.height]);
+    expect([rendered.width, rendered.height]).toEqual([COLOR_PALETTE_RENDER_WIDTH, raster(layout.height, layout.width)]);
     const { rgba } = await decodeBannerWebp(rendered.bytes);
     const x = layout.padX + layout.tileWidth - 10;
     const y = layout.padY + layout.headerHeight + 6 * (layout.tileHeight + layout.rowGap) + 12;
-    const offset = (y * rendered.width + x) * 4;
+    const offset = (raster(y, layout.width) * rendered.width + raster(x, layout.width)) * 4;
     expect([...rgba.subarray(offset, offset + 4)]).toEqual([26, 43, 60, 255]);
   });
   it('centers a partial row without stretching or adding any tiles', async () => {
@@ -96,7 +98,7 @@ describe('Color Roles full-width palette artwork', () => {
     const rendered = await renderColorPalettePageWebp({ settings: balanced, pageIndex: 0 });
     const { rgba } = await decodeBannerWebp(rendered.bytes);
     const y = layout.padY + layout.headerHeight + 11;
-    const pixel = (x: number) => [...rgba.subarray((y * rendered.width + x) * 4, (y * rendered.width + x) * 4 + 4)];
+    const pixel = (x: number) => [...rgba.subarray((raster(y, layout.width) * rendered.width + raster(x, layout.width)) * 4, (raster(y, layout.width) * rendered.width + raster(x, layout.width)) * 4 + 4)];
     expect(pixel(layout.padX + 10)).not.toEqual([218, 85, 206, 255]);
     expect(pixel(layout.padX + Math.floor((layout.tileWidth + layout.colGap) / 2) + 10)).toEqual([218, 85, 206, 255]);
   });
@@ -116,14 +118,14 @@ describe('Color Roles full-width palette artwork', () => {
       for (const page of pages) {
         const layout = colorPaletteLayout(palette.paletteStyle, page.options.length);
         const art = await renderColorPalettePageWebp({ settings: palette, pageIndex: page.pageIndex });
-        expect(art.width).toBe(768);
-        expect(art.height).toBeLessThanOrEqual(460);
+        expect(art.width).toBe(COLOR_PALETTE_RENDER_WIDTH);
+        expect(art.height).toBeLessThanOrEqual(raster(460, layout.width));
         expect(visibleWidth(art.width, art.height)).toBe(510);
         const last = page.options.length - 1;
         const { rgba } = await decodeBannerWebp(art.bytes);
         const x = layout.padX + (last % layout.columns) * (layout.tileWidth + layout.colGap) + layout.tileWidth - 10;
         const y = layout.padY + layout.headerHeight + Math.floor(last / layout.columns) * (layout.tileHeight + layout.rowGap) + 12;
-        expect([...rgba.subarray((y * art.width + x) * 4, (y * art.width + x) * 4 + 4)]).toEqual([218, 85, 206, 255]);
+        expect([...rgba.subarray((raster(y, layout.width) * art.width + raster(x, layout.width)) * 4, (raster(y, layout.width) * art.width + raster(x, layout.width)) * 4 + 4)]).toEqual([218, 85, 206, 255]);
       }
     }
   });
@@ -137,14 +139,14 @@ describe('Color Roles full-width palette artwork', () => {
     expect(pages.map(page => page.options.length)).toEqual([25]);
     const layout = colorPaletteLayout(single.paletteStyle, 25);
     const art = await renderColorPalettePageWebp({ settings: single, pageIndex: 0 });
-    expect(art.width).toBe(1024);
+    expect(art.width).toBe(COLOR_PALETTE_RENDER_WIDTH);
     expect(art.height / art.width).toBeLessThanOrEqual(0.6);
     expect(layout.columns).toBe(4);
     expect(new TextDecoder().decode(art.bytes.subarray(8, 16))).toBe('WEBPVP8L');
     const { rgba } = await decodeBannerWebp(art.bytes);
     const x = layout.padX + Math.floor(3 * (layout.tileWidth + layout.colGap) / 2) + layout.tileWidth - 10;
     const y = layout.padY + layout.headerHeight + 6 * (layout.tileHeight + layout.rowGap) + 12;
-    const offset = (y * art.width + x) * 4;
+    const offset = (raster(y, layout.width) * art.width + raster(x, layout.width)) * 4;
     expect([...rgba.subarray(offset, offset + 4)]).toEqual([26, 43, 60, 255]);
 
     // Tile 10 has two digits and a high-contrast badge. Check both the
@@ -155,7 +157,7 @@ describe('Color Roles full-width palette artwork', () => {
     let dark = 0;
     let glyph = 0;
     for (let py = 4; py < 32; py++) for (let px = 4; px < 36; px++) {
-      const i = ((badgeY + py) * art.width + badgeX + px) * 4;
+      const i = (raster(badgeY + py, layout.width) * art.width + raster(badgeX + px, layout.width)) * 4;
       if (rgba[i] === 0 && rgba[i + 1] === 0 && rgba[i + 2] === 0) dark++;
       if (rgba[i] === 218 && rgba[i + 1] === 85 && rgba[i + 2] === 206) glyph++;
     }

@@ -84,17 +84,15 @@ function channelLabelFontSize(label: string, width: number, preferred: number) {
 function createRgbaSurface(width: number, height: number, bg: Rgb) {
   const stride = width * 4 + 1;
   const rows = new Uint8Array(stride * height);
-  for (let y = 0; y < height; y++) {
-    const rowStart = y * stride;
-    rows[rowStart] = 0;
-    for (let x = 0; x < width; x++) {
-      const i = rowStart + 1 + x * 4;
-      rows[i] = bg[0];
-      rows[i + 1] = bg[1];
-      rows[i + 2] = bg[2];
-      rows[i + 3] = 255;
-    }
+  for (let x = 0; x < width; x++) {
+    const i = 1 + x * 4;
+    rows[i] = bg[0];
+    rows[i + 1] = bg[1];
+    rows[i + 2] = bg[2];
+    rows[i + 3] = 255;
   }
+  const background = rows.subarray(0, stride);
+  for (let y = 1; y < height; y++) rows.set(background, y * stride);
   const paint: Paint = (px, py, ink, opacity) => {
     const x = Math.round(px);
     const y = Math.round(py);
@@ -216,6 +214,8 @@ function drawSwatch(
   strokeRoundedRect(paint, x, y, size, size, radius, borderRgb, borderOpacity);
 }
 
+export const COLOR_PALETTE_RENDER_WIDTH = 1280;
+
 export async function renderColorPalettePageWebp(params: {
   settings: ColorRoleGroupSettings;
   pageIndex: number;
@@ -233,18 +233,38 @@ export async function renderColorPalettePageWebp(params: {
   const { width, fitDiscord, fitChannel, single, padX, padY, columns: cols, colGap, rowGap, headerHeight, tileHeight, height, tileWidth } =
     colorPaletteLayout(style, page.options.length);
 
-  const { rows, paint } = createRgbaSurface(width, height, palette.bg);
+  const rasterWidth = COLOR_PALETTE_RENDER_WIDTH;
+  const scale = rasterWidth / width;
+  const px = (value: number) => Math.round(value * scale);
+  const rasterHeight = px(height);
+  const { rows, paint } = createRgbaSurface(rasterWidth, rasterHeight, palette.bg);
+  const fill = (x: number, y: number, w: number, h: number, r: number, ink: Rgb, opacity?: number) =>
+    fillRoundedRect(paint, px(x), px(y), px(x + w) - px(x), px(y + h) - px(y), px(r), ink, opacity);
+  const stroke = (x: number, y: number, w: number, h: number, r: number, ink: Rgb, opacity?: number) =>
+    strokeRoundedRect(paint, px(x), px(y), px(x + w) - px(x), px(y + h) - px(y), px(r), ink, opacity);
+  const swatch = (x: number, y: number, size: number, item: ColorPaletteOptionPageItem, light: boolean) =>
+    drawSwatch(paint, px(x), px(y), px(size), item, light);
+  const text = (
+    value: string,
+    box: { x: number; y: number; w: number; h: number },
+    ink: Rgb,
+    typography: BannerTypography,
+    align: 'left' | 'center' | 'right',
+    maxLines: number,
+  ) => paintBannerText(paint, value,
+    { x: px(box.x), y: px(box.y), w: px(box.x + box.w) - px(box.x), h: px(box.y + box.h) - px(box.y) },
+    ink, { ...typography, fontSize: px(typography.fontSize) }, align, maxLines);
+
 
   // Subtle top accent bar across header
   const firstColor = page.options.find((o) => o.colorHexSnapshot)?.colorHexSnapshot ?? null;
   const accentRgb = parseHexRgb(style.accentColorHex ?? firstColor ?? '#5865f2');
-  fillRoundedRect(paint, 0, 0, width, 5, 0, accentRgb, 0.95);
+  fill(0, 0, width, 5, 0, accentRgb, 0.95);
 
   const stacked = settings.showAllCards === true;
   const pageTag = !stacked && pages.length > 1 && page.pageIndex === 0 ? `Page 1 of ${pages.length} · ` : '';
   const headerLabel = page.pageIndex === 0 ? `${settings.title} (${page.options.length})` : stacked ? `${page.options.length} colors` : `Page ${page.pageIndex + 1} of ${pages.length}`;
-  await paintBannerText(
-    paint,
+  await text(
     headerLabel,
     { x: padX, y: padY - 2, w: width - padX * 2 - (fitDiscord ? 266 : 254), h: 32 },
     palette.text,
@@ -252,8 +272,7 @@ export async function renderColorPalettePageWebp(params: {
     'left',
     1,
   );
-  await paintBannerText(
-    paint,
+  await text(
     `${pageTag}${settings.singleChoice ? 'Pick one color' : 'Pick colors'}`,
     { x: width - padX - (fitDiscord ? 254 : 244), y: padY, w: fitDiscord ? 254 : 244, h: 28 },
     palette.muted,
@@ -282,26 +301,26 @@ export async function renderColorPalettePageWebp(params: {
     const tileFill = filled ? parseHexRgb(filled) : palette.card;
     const ink = filled ? parseHexRgb(colorPaletteInk(filled)) : palette.text;
     const mutedInk = filled ? ink : palette.muted;
-    fillRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, tileFill);
-    strokeRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, filled ? ink : palette.border, filled ? 0.18 : 0.9);
+    fill(tx, ty, tileWidth, tileHeight, 10, tileFill);
+    stroke(tx, ty, tileWidth, tileHeight, 10, filled ? ink : palette.border, filled ? 0.18 : 0.9);
 
     if (!single && cols === 4 && (filled || fitDiscord)) {
       const centerX = tx + Math.floor(tileWidth / 2);
       if (!filled) {
         const chip = 32;
-        drawSwatch(paint, centerX - (showNumbers ? 44 : 16), ty + 8, chip, item, lightTheme);
+        swatch(centerX - (showNumbers ? 44 : 16), ty + 8, chip, item, lightTheme);
       }
       if (showNumbers) {
         const badge = { x: filled ? centerX - 25 : centerX - 4, y: ty + 8, w: 50, h: 35 };
-        fillRoundedRect(paint, badge.x, badge.y, badge.w, badge.h, 8, filled ? ink : palette.badgeBg, 1);
-        await paintBannerText(paint, String(item.displayNumber), badge, filled ? tileFill : palette.badgeText, baseTypography(25, 700, 'mono'), 'center', 1);
+        fill(badge.x, badge.y, badge.w, badge.h, 8, filled ? ink : palette.badgeBg, 1);
+        await text(String(item.displayNumber), badge, filled ? tileFill : palette.badgeText, baseTypography(25, 700, 'mono'), 'center', 1);
       }
       const labelTop = showNumbers || !filled ? ty + 43 : ty + 12;
       const detailsHeight = style.showHex ? 24 : 0;
-      await paintBannerText(paint, item.label, { x: tx + 8, y: labelTop, w: tileWidth - 16, h: ty + tileHeight - labelTop - detailsHeight - 4 }, ink, baseTypography(fitChannel ? channelLabelFontSize(item.label, tileWidth - 16, 26) : 29, 700, 'sans'), 'center', 1);
+      await text(item.label, { x: tx + 8, y: labelTop, w: tileWidth - 16, h: ty + tileHeight - labelTop - detailsHeight - 4 }, ink, baseTypography(fitChannel ? channelLabelFontSize(item.label, tileWidth - 16, 26) : 29, 700, 'sans'), 'center', 1);
       if (style.showHex) {
         const detail = `${item.colorHexSnapshot?.toUpperCase() ?? 'NO COLOR'}${item.roleColorStyle === 'gradient' ? ' GRAD' : item.roleColorStyle === 'holographic' ? ' HOLO' : ''}`;
-        await paintBannerText(paint, detail, { x: tx + 8, y: ty + tileHeight - 24, w: tileWidth - 16, h: 21 }, ink, baseTypography(16, 400, 'mono'), 'center', 1);
+        await text(detail, { x: tx + 8, y: ty + tileHeight - 24, w: tileWidth - 16, h: 21 }, ink, baseTypography(16, 400, 'mono'), 'center', 1);
       }
       continue;
     }
@@ -311,7 +330,7 @@ export async function renderColorPalettePageWebp(params: {
     let textLeft = tx + (fitDiscord ? 8 : 12);
     if (!filled) {
       const sy = ty + Math.floor((tileHeight - swatchSize) / 2);
-      drawSwatch(paint, textLeft, sy, swatchSize, item, lightTheme);
+      swatch(textLeft, sy, swatchSize, item, lightTheme);
       textLeft += swatchSize + (fitDiscord ? 6 : 10);
     }
 
@@ -319,10 +338,9 @@ export async function renderColorPalettePageWebp(params: {
       const numWidth = filled ? 40 : item.displayNumber >= 10 ? 38 : 34;
       const numHeight = filled ? 36 : 32;
       const ny = ty + Math.floor((tileHeight - numHeight) / 2);
-      fillRoundedRect(paint, textLeft, ny, numWidth, numHeight, 6, filled ? ink : palette.badgeBg, 1);
-      if (!filled) strokeRoundedRect(paint, textLeft, ny, numWidth, numHeight, 6, palette.border);
-      await paintBannerText(
-        paint,
+      fill(textLeft, ny, numWidth, numHeight, 6, filled ? ink : palette.badgeBg, 1);
+      if (!filled) stroke(textLeft, ny, numWidth, numHeight, 6, palette.border);
+      await text(
         String(item.displayNumber),
         { x: textLeft, y: ny, w: numWidth, h: numHeight },
         filled ? tileFill : palette.badgeText,
@@ -344,8 +362,7 @@ export async function renderColorPalettePageWebp(params: {
             ? `${item.colorHexSnapshot.toUpperCase()} · HOLO`
             : item.colorHexSnapshot.toUpperCase()
         : 'NO COLOR';
-      await paintBannerText(
-        paint,
+      await text(
         labelText,
         { x: textLeft, y: centerY + 7, w: textWidth, h: Math.floor(labelHeight / 2) - 4 },
         ink,
@@ -353,8 +370,7 @@ export async function renderColorPalettePageWebp(params: {
         'left',
         1,
       );
-      await paintBannerText(
-        paint,
+      await text(
         subText,
         { x: textLeft, y: centerY + Math.floor(labelHeight / 2) + 1, w: textWidth, h: Math.floor(labelHeight / 2) - 6 },
         mutedInk,
@@ -363,8 +379,7 @@ export async function renderColorPalettePageWebp(params: {
         1,
       );
     } else {
-      await paintBannerText(
-        paint,
+      await text(
         labelText,
         { x: textLeft, y: ty + 4, w: textWidth, h: tileHeight - 8 },
         ink,
@@ -375,6 +390,6 @@ export async function renderColorPalettePageWebp(params: {
     }
   }
 
-  const bytes = await encodeAnnouncementWebp(rows, width, height, true);
-  return { bytes, width, height };
+  const bytes = await encodeAnnouncementWebp(rows, rasterWidth, rasterHeight, true);
+  return { bytes, width: rasterWidth, height: rasterHeight };
 }

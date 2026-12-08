@@ -420,7 +420,7 @@ describe('shared color roles validation, pagination, color honesty, and switchin
     const p1 = await renderColorPalettePageWebp({ settings, pageIndex: 1 });
 
     for (const rendered of [p0, p1]) {
-      expect(rendered.width).toBe(1024);
+      expect(rendered.width).toBe(1280);
       expect(rendered.height).toBeGreaterThan(100);
       expect(rendered.height).toBeLessThanOrEqual(920);
       const header = new TextDecoder().decode(rendered.bytes.subarray(0, 16));
@@ -658,7 +658,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     const previewRes = await callApi({ action: 'render-preview', settings: draft25, pageIndex: 1 });
     expect(previewRes.status).toBe(200);
     const previewJson = (await previewRes.json()) as { base64: string; width: number };
-    expect(previewJson.width).toBe(1024);
+    expect(previewJson.width).toBe(1280);
     expect(atob(previewJson.base64).startsWith('RIFF')).toBe(true);
     expect(atob(previewJson.base64)).toContain('VP8L');
 
