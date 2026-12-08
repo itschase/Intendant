@@ -147,8 +147,7 @@ function DraftOrder({ original, busy, renderApply }: { original: PlannedRole[]; 
         {changes.map(({ role, before, after }) => <li key={role.id} className="flex min-w-0 flex-wrap justify-between gap-2">
           <span className="break-words">{role.name}</span>
           <span className="whitespace-nowrap tabular-nums">{before} → {after}</span>
-          </li>;
-      })}
+        </li>)}
       </ul>
       <a className="inline-flex text-sm font-medium underline underline-offset-2" download="intendant-role-order-plan.txt"
         href={'data:text/plain;charset=utf-8,' + encodeURIComponent(formatRoleOrderPlan(rows, original))}>Download plan</a>
