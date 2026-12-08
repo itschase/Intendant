@@ -145,9 +145,11 @@ describe('shared color roles validation, pagination, color honesty, and switchin
     const stack = buildColorRoleAllCardsMessage(all, 'a'.repeat(32), 'b'.repeat(32));
     const serialized = JSON.stringify(stack.payload);
     expect(serialized.split('Only one introduction')).toHaveLength(2);
-    expect(serialized).toContain('**Page 2 of 5**');
+    expect(serialized).not.toMatch(/Page [0-9]+ of [0-9]+/i);
+    expect(serialized.split('Clear color')).toHaveLength(2);
     const cards = (stack.payload.components[0] as {components: Array<{type: number; components?: Array<{type: number}>}>}).components;
     expect(cards.filter(card => card.type === 12)).toHaveLength(5);
+    expect(cards.at(-1)).toMatchObject({ type: 1, components: [{ type: 2, label: 'Clear color' }] });
     expect(cards.flatMap(card => card.components ?? []).filter(item => item.type === 3)).toHaveLength(5);
     expect(1 + cards.length + cards.flatMap(card => card.components ?? []).length).toBeLessThanOrEqual(40);
     const even = { ...base.paletteStyle, columns: 4 as const, colorsPerPage: '15' as const, balanceRows: true };

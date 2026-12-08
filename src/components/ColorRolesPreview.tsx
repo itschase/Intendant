@@ -254,8 +254,8 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
             >
               <div className="space-y-1">
                 <p className="break-words text-sm font-semibold text-white">
-                  {safePageIndex === 0 ? settings.title.trim() || 'Display Name Color Roles' : `Page ${safePageIndex + 1} of ${pages.length}`}
-                  {safePageIndex === 0 && pages.length > 1 ? ` · Page 1 of ${pages.length}` : ''}
+                  {safePageIndex === 0 ? settings.title.trim() || 'Display Name Color Roles' : settings.showAllCards ? '' : `Page ${safePageIndex + 1} of ${pages.length}`}
+                  {safePageIndex === 0 && pages.length > 1 && !settings.showAllCards ? ` · Page 1 of ${pages.length}` : ''}
                 </p>
                 {safePageIndex === 0 && settings.description.trim() && (
                   <p className="whitespace-pre-wrap break-words text-xs text-zinc-300">
@@ -299,9 +299,9 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
               ) : (
                 <div className={`rounded-md border p-2.5 ${paletteTone.frame} w-full`} data-testid="color-palette-card">
                   <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate font-semibold">{safePageIndex === 0 ? settings.title.trim() || 'Color Palette' : `Page ${safePageIndex + 1} of ${pages.length}`}</span>
+                    <span className="truncate font-semibold">{safePageIndex === 0 ? settings.title.trim() || 'Color Palette' : settings.showAllCards ? '' : `Page ${safePageIndex + 1} of ${pages.length}`}</span>
                     <span className={`shrink-0 ${paletteTone.muted}`}>
-                      {safePageIndex === 0 && pages.length > 1 ? `Page 1/${pages.length} · ` : ''}
+                      {safePageIndex === 0 && pages.length > 1 && !settings.showAllCards ? `Page 1/${pages.length} · ` : ''}
                       {page.options.length} {page.options.length === 1 ? 'color' : 'colors'}
                     </span>
                   </div>
@@ -393,7 +393,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                           </button>
                         );
                       })}
-                      {settings.allowDeselect && (
+                      {settings.allowDeselect && (!settings.showAllCards || safePageIndex === pages.length - 1) && (
                         <button
                           type="button"
                           onClick={() => handleSimulatedChoice('x')}
@@ -412,7 +412,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                         onValueChange={(val) => handleSimulatedChoice('s', val ? [val] : [])}
                       >
                         <SelectTrigger aria-label="Simulate choosing a color" className="h-9 w-full border-zinc-700 bg-[#1e1f22] text-xs text-zinc-100">
-                          <SelectValue placeholder={pages.length > 1 ? `Choose a color (Page ${safePageIndex + 1} of ${pages.length})` : 'Choose a color'} />
+                          <SelectValue placeholder={pages.length > 1 && !settings.showAllCards ? `Choose a color (Page ${safePageIndex + 1} of ${pages.length})` : 'Choose a color'} />
                         </SelectTrigger>
                         <SelectContent>
                           {page.options.map((opt) => (
@@ -425,7 +425,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                           ))}
                         </SelectContent>
                       </Select>
-                      {settings.allowDeselect && (
+                      {settings.allowDeselect && (!settings.showAllCards || safePageIndex === pages.length - 1) && (
                         <button
                           type="button"
                           onClick={() => handleSimulatedChoice('x')}
