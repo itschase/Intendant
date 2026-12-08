@@ -410,10 +410,8 @@ describe('Intendant UI flows and state isolation', () => {
     expect(document.documentElement).toHaveClass('dark');
 
     // Open account DropdownMenu
-    const accountTrigger = document.querySelector('[data-slot="dropdown-menu-trigger"]');
-    expect(accountTrigger).not.toBeNull();
-    fireEvent.pointerDown(accountTrigger!, { button: 0, ctrlKey: false });
-    fireEvent.click(accountTrigger!);
+    const accountTrigger = screen.getByRole('button', { name: 'Example Operator' });
+    fireEvent.keyDown(accountTrigger, { key: 'Enter' });
     expect(await screen.findByText('@operator_example')).toBeInTheDocument();
   });
 
