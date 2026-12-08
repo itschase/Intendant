@@ -116,6 +116,7 @@ const SECTION_LABELS: Record<NavTab, string> = {
   'channel-directory': 'Channel Directory',
   'launch-desk': 'Launch Desk',
   'publishing-calendar': 'Publishing Calendar',
+  'server-operations': 'Server Operations',
   activity: 'Activity',
   notifications: 'Notifications',
   members: 'Members',
@@ -139,6 +140,8 @@ function lazyDashboardRoute<Props extends object>(
   };
 }
 
+const ServerOperationsView = lazyDashboardRoute('Server Operations', async () =>
+  (await import('@/components/ServerOperationsView')).ServerOperationsView);
 const ChannelDirectoryView = lazyDashboardRoute('Channel Directory', async () =>
   (await import('@/components/ChannelDirectoryView')).ChannelDirectoryView);
 const LaunchDeskView = lazyDashboardRoute('Launch Desk', async () =>
@@ -1843,6 +1846,20 @@ export default function App({
       );
     }
 
+    if (activeTab === 'server-operations') {
+      if (!guildDetail || guildDetail.guild.id !== selectedGuildId) return <DashboardLoadingSkeleton label="Checking server access" />;
+      if (!guildDetail.userAuthority.authorized) return <AccessDeniedState serverLabel={guildDetail.guild.name} message="You need permission to manage this server." />;
+      return <ServerOperationsView key={String(session?.user?.id) + ':' + selectedGuildId + ':' + String(isFixture)}
+        guild={guildDetail.guild} guilds={guilds} inventory={rolesData?.guild.id === selectedGuildId ? rolesData : null}
+        loading={loadingRoles} error={rolesError} fixture={isFixture} csrfToken={session?.csrfToken ?? null} adapter={adapter}
+        view={routeQuery.ops ?? 'display'} onViewChange={ops => updateRouteQuery({ ops: ops === 'display' ? undefined : ops })}
+        onRead={() => void loadGuildRoles(selectedGuildId)}
+        onOpenWorkspace={(guildId, tab) => {
+          if (guildId === selectedGuildId) requestStudioNavigation({ kind: 'tab', tab });
+          else if (guilds.some(guild => guild.id === guildId)) handleSelectGuild(guildId, tab);
+        }} />;
+    }
+
     if (activeTab === 'channel-directory' || activeTab === 'launch-desk' || activeTab === 'publishing-calendar') {
       if (!guildDetail || guildDetail.guild.id !== selectedGuildId) {
         return <DashboardLoadingSkeleton label="Checking server access" />;
@@ -1918,7 +1935,9 @@ export default function App({
       return (
         <>
           <RolesPermissionsView
-            key={'role-inspector:' + (selectedGuildId ?? 'none')}
+            key={'role-inspector:' + String(session?.user?.id) + ':' + selectedGuildId}
+            accountId={session?.user?.id}
+            onRoleViewChange={({ filter, searchQuery }) => updateRouteQuery({ filter: filter === 'all' ? undefined : filter, q: searchQuery || undefined })}
             guildName={
               guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Server'
             }
@@ -2028,7 +2047,8 @@ export default function App({
           : null;
       return (
         <MembersView
-          key={selectedGuildId}
+          key={String(session?.user?.id) + ':' + selectedGuildId}
+          onLoadRoleInventory={() => adapter.getGuildRoles(selectedGuildId)}
           guildId={selectedGuildId}
           guildName={
             guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Server'
@@ -2090,7 +2110,8 @@ export default function App({
     if (activeTab === 'moderation' && selectedGuildId) {
       return (
         <ModerationView
-          key={selectedGuildId}
+          key={String(session?.user?.id) + ':' + selectedGuildId}
+          onLoadRoleInventory={() => adapter.getGuildRoles(selectedGuildId)}
           guildId={selectedGuildId}
           client={moderationClient}
           initialActionFilter={routeQuery.action ?? 'all'}

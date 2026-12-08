@@ -54,6 +54,7 @@ export const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label
     { id: 'multi-server-publish', label: 'Multi-Server Publishing', icon: Speakerphone },
   ] },
   { label: 'Operations', items: [
+    { id: 'server-operations', label: 'Server Operations', icon: SlidersHorizontal },
     { id: 'operator-review', label: 'Review Queue', icon: ClipboardList },
     { id: 'issues', label: 'Diagnostics', icon: Bell },
     { id: 'activity', label: 'Activity', icon: Activity },

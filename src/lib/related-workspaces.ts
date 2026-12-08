@@ -1,9 +1,9 @@
 import type { NavTab } from '../../shared/types';
 
 const related: Partial<Record<NavTab, readonly NavTab[]>> = {
-  overview: ['setup', 'channel-directory', 'operator-review'],
+  overview: ['setup', 'channel-directory', 'server-operations'],
   setup: ['roles', 'channel-directory', 'issues'],
-  roles: ['channel-directory', 'role-panels', 'activity'],
+  roles: ['server-operations', 'role-panels', 'activity'],
   issues: ['operator-review', 'activity', 'channel-directory'],
   activity: ['issues', 'operator-review', 'roles'],
   notifications: ['issues', 'activity'],
@@ -30,6 +30,7 @@ const related: Partial<Record<NavTab, readonly NavTab[]>> = {
   'fan-subscriptions': ['role-panels', 'member-perks', 'roles'],
   'channel-directory': ['roles', 'announcements', 'embeds'],
   'launch-desk': ['campaign-briefs', 'publishing-calendar', 'content-bundles'],
+  'server-operations': ['roles', 'channel-directory', 'networks'],
   'publishing-calendar': ['embeds', 'launch-desk', 'issues'],
 };
 

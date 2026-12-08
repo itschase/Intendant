@@ -24,6 +24,7 @@ type Option =
   | { kind: 'studio'; id: StudioFinderSection; label: string; section: string; keywords: string };
 
 const keywords: Partial<Record<NavTab, string>> = {
+  'server-operations': 'bulk mass role batch sort hierarchy rename hoist compare fleet server administration',
   'channel-directory': 'discord channel list bot access posting attachments webhook destinations',
   'launch-desk': 'plan release rollout checklist handoff delivery receipts',
   'publishing-calendar': 'schedule date timezone upcoming paused completed delayed studio',

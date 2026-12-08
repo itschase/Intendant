@@ -37,6 +37,7 @@ export const VALID_NAV_TABS: readonly NavTab[] = [
   'channel-directory',
   'launch-desk',
   'publishing-calendar',
+  'server-operations',
 ] as const;
 
 export type IssueStatusFilter = 'all' | IssueLifecycleStatus;
@@ -49,6 +50,7 @@ export type MemberTypeFilter = 'all' | 'human' | 'bot';
 export type ModerationActionFilter = 'all' | 'warn' | 'timeout' | 'untimeout' | 'kick' | 'ban' | 'unban';
 
 export interface RouteQueryState {
+  ops?: 'display' | 'order' | 'fleet';
   q?: string;
   status?: IssueStatusFilter;
   severity?: IssueSeverityFilter;
@@ -202,6 +204,9 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
     if (q) query.q = q;
     if (archived === '1' || archived === 'true') query.archived = true;
     if (preview === 'mobile') query.preview = 'mobile';
+  } else if (tab === 'server-operations') {
+    const ops = params.get('ops');
+    if (ops === 'order' || ops === 'fleet') query.ops = ops;
   } else if (tab === 'social') {
     const provider = params.get('provider');
     if (provider && VALID_SOCIAL_PROVIDERS.has(provider)) {
@@ -445,6 +450,8 @@ export function buildDashboardPath(input: {
       if (q.archived) params.set('archived', '1');
       if (q.studio) params.set('studio', q.studio);
       if (q.preview === 'mobile') params.set('preview', 'mobile');
+    } else if (input.tab === 'server-operations') {
+      if (q.ops === 'order' || q.ops === 'fleet') params.set('ops', q.ops);
     } else if (input.tab === 'social') {
       if (q.provider && VALID_SOCIAL_PROVIDERS.has(q.provider)) params.set('provider', q.provider);
     }

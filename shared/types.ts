@@ -63,7 +63,8 @@ export type NavTab =
   | 'fan-subscriptions'
   | 'channel-directory'
   | 'launch-desk'
-  | 'publishing-calendar';
+  | 'publishing-calendar'
+  | 'server-operations';
 
 export interface PermissionDiagnosticItem {
   key: string;
