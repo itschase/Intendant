@@ -46,3 +46,18 @@ it('keeps Color Roles and Creator Hub addressable in the same dashboard', async 
   expect(window.location.search).toContain('panelTab=color-roles');
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('opens Color Roles directly from Roles & Permissions, without updating any Discord setting', async () => {
+  vi.stubGlobal('matchMedia', (media: string) => ({ matches: false, media, addEventListener: () => {}, removeEventListener: () => {} }));
+  const guild = FIXTURE_GUILDS[0];
+  window.history.replaceState({}, '', '/app/servers/' + guild.id + '/roles');
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<App adapter={new FixturePreviewAdapter('dual_operator', 'normal')} />);
+  fireEvent.keyDown(await screen.findByRole('button', { name: 'Related workspaces' }, { timeout: 8000 }), { key: 'Enter' });
+  const shortcut = await screen.findByRole('menuitem', { name: 'Set up color roles' });
+  expect(shortcut.getAttribute('href')).toBe('/app/servers/' + guild.id + '/role-panels?panelTab=color-roles');
+  fireEvent.click(shortcut);
+  await waitFor(() => expect(document.title).toBe('Intendant | Color Roles'));
+  expect(fetcher).not.toHaveBeenCalled();
+});
