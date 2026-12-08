@@ -301,7 +301,7 @@ it('retains both YouTube avatars alongside approved lead artwork in a five-accou
   const account = (i: number) => ({
     platform: i < 2 ? 'YouTube' : ['Twitch', 'Kick', 'Instagram'][i - 2],
     handle: 'creator' + i, mode: 'links' as const, accent: '#778899', subtitle: '',
-    profileUrl: 'https://example.com/profile/' + i, avatarUrl: 'https://example.com/photo-' + i + '.webp',
+    profileUrl: ['https://www.youtube.com/@creator0', 'https://www.youtube.com/@creator1', 'https://www.twitch.tv/creator2', 'https://kick.com/creator3', 'https://www.instagram.com/creator4/'][i], avatarUrl: 'https://example.com/photo-' + i + '.webp',
     ...(i === 2 || i === 3 ? { coverUrl: 'https://example.com/cover-' + i + '.webp' } : {}),
     cards: i < 2 ? [{ title: 'Video ' + i, description: '', buttonLabel: 'Watch',
       url: 'https://www.youtube.com/watch?v=' + ['cg8F68vxWjk', 'uzhHbl1dnJc'][i],
