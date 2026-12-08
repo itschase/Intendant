@@ -17,3 +17,9 @@ dist/
 .DS_Store
 *.tsbuildinfo
 .intendant-cache/
+
+# Windows companion credentials and operating data
+*.dpapi
+/desktop/**/Credentials/
+/desktop/**/Data/
+/desktop/**/Runtime/

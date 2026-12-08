@@ -48,6 +48,7 @@ function setup(initial: GatewayCheckpoint | null = null) {
       .mockResolvedValue(undefined),
     deliver: vi.fn(async (_event: unknown, signal: AbortSignal) => signal.throwIfAborted()),
     observeLiveDispatch: vi.fn(),
+    onConnected: vi.fn(),
     onDisconnect: vi.fn(),
     onResumeDrained: vi.fn(),
     report: vi.fn(),
@@ -67,6 +68,7 @@ it('identifies after Hello, heartbeats during a slow delivery, and resumes from 
   await flush();
   const first = sockets[0];
   expect(first.send).not.toHaveBeenCalled();
+  expect(options.onConnected).not.toHaveBeenCalled();
   first.receive(hello);
   await flush();
   expect(options.acquireIdentify).toHaveBeenCalledOnce();
@@ -75,6 +77,7 @@ it('identifies after Hello, heartbeats during a slow delivery, and resumes from 
   first.receive({ op: 11 });
   first.receive(ready);
   await flush();
+  expect(options.onConnected.mock.calls).toEqual([["new"]]);
   first.receive(join);
   await flush();
   first.receive({ op: 1 });
@@ -98,6 +101,7 @@ it('identifies after Hello, heartbeats during a slow delivery, and resumes from 
   sockets[1].receive({ op: 0, t: 'RESUMED', s: 3, d: {} });
   sockets[1].receive(join);
   await flush();
+  expect(options.onConnected.mock.calls).toEqual([["new"],["resumed"]]);
   expect(options.deliver).toHaveBeenCalledTimes(2);
   expect(options.saveCheckpoint).toHaveBeenLastCalledWith({ ...saved, sequence: 3 }, expect.any(AbortSignal));
   controller.abort();
@@ -154,6 +158,7 @@ it('replays a delivered event if checkpoint storage fails and resumes from the p
   expect(sockets[1].send).toHaveBeenCalledWith({ op: 6, d: expect.objectContaining({ seq: 1 }) });
   sockets[1].receive(join);
   await flush();
+  expect(options.onConnected).not.toHaveBeenCalled();
   expect(options.deliver).toHaveBeenCalledTimes(2);
   expect(options.saveCheckpoint).toHaveBeenLastCalledWith({ ...saved, sequence: 2 }, expect.any(AbortSignal));
   controller.abort();

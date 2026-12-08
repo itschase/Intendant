@@ -1,0 +1,45 @@
+Intendant Gateway for Windows
+=============================
+
+This is the tray companion, not the Intendant dashboard or bot server.
+It listens for Discord member events while this PC is awake. The website
+still manages announcement settings and posts messages.
+
+Requirements
+- 64-bit Windows with .NET Framework 4.8 and Node.js 22 or later.
+  Use the official Windows installer from https://nodejs.org/.
+- A local folder you can write to. No administrator rights are needed.
+
+Install or update
+1. Extract the entire ZIP to one folder. Keep Runtime beside the EXE.
+   Example: D:\Platforms\Windows Applications\Intendant Gateway
+2. To update, use Quit in the old tray app first. Replace only the EXE,
+   Runtime and this readme. Keep your existing Data and Credentials folders.
+3. Open Intendant Gateway.exe. Use the icon in the notification area to
+   reopen the window. X and Minimize hide it; Quit closes the app.
+
+Pair the server
+1. Choose Pair server and enter the Discord server ID.
+2. Generate key, then Copy key. In the Intendant Cloudflare Worker add the
+   exact name shown (COMMUNITY_RECEIVER_KEY_<guild-id>) as a Secret, not Text.
+   Paste the key value there. Never share it in chat or commit it.
+3. Select Test and save. A failing test will not replace your saved pairing.
+   A server owner or operator must have already allowed the server and
+   enabled its event intake.
+4. Use Bot token to verify the existing Intendant bot token directly with
+   Discord. It stays encrypted on this Windows account; it is not your
+   gateway key. The bot needs Server Members Intent.
+5. Start receiver. A Connected status only verifies Discord connectivity.
+   Use Announcements > Delivery history on the website to verify actual
+   message receipts. Pairing does not enable delivery by itself.
+
+Sign-in and sleep
+- To start at sign-in, add a Windows startup shortcut to the EXE with
+  --tray after the closing quote. It starts the receiver only if paired
+  and the Discord token is saved.
+- While open the app requests that Windows stay awake, not that the
+  display stay on. Manual sleep and shutdown still interrupt it.
+- Reset pairing only unpairs this Windows copy. Remove the Cloudflare
+  Secret to revoke its server-side key, or replace it to rotate it.
+
+No tokens, settings, logs, or workstation credentials ship in this ZIP.

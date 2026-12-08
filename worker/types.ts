@@ -1,6 +1,7 @@
 import type { AnnouncementGateway } from './lib/announcement-gateway';
 
 export interface Env {
+  [key: `COMMUNITY_RECEIVER_KEY_${string}`]: string | undefined;
   ANNOUNCEMENT_GATEWAY?: DurableObjectNamespace<AnnouncementGateway>;
   COMMUNITY_GATEWAY_GUILD_ID?: string;
   COMMUNITY_GATEWAY_GUILD_IDS?: string;

@@ -36,7 +36,7 @@ LIMIT 1`;
 async function activateExternalAnnouncementIntake(env: Env, guildId: string) {
   if (
     env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' ||
-    !hasExternalAnnouncementReceiver(env) ||
+    !hasExternalAnnouncementReceiver(env, guildId) ||
     !isManagedAnnouncementGuild(env, guildId)
   ) {
     return;

@@ -21,6 +21,7 @@ interface CompanionOptions {
   deliver(event: CommunityEvent, signal: AbortSignal): Promise<void>;
   deliverReaction?(event: ReactionRoleEvent, signal: AbortSignal): Promise<void>;
   observeLiveDispatch?(type: 'GUILD_CREATE' | 'GUILD_DELETE' | 'MESSAGE_CREATE' | 'VOICE_STATE_UPDATE', data: unknown, observedAt: number): void;
+  onConnected?(session: 'new' | 'resumed'): void;
   onDisconnect?(): void;
   onResumeDrained?(): void;
   report?(state: 'coverage_gap' | 'blocked' | 'reconnecting', reason: string): void;
@@ -121,7 +122,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
     let sessionReady = false;
     let awaitingAck = false;
     let observedSequence: number | null = null;
-    const queue: { frame: unknown; observedAt: number; replayed: boolean; resumeBoundary: boolean }[] = [];
+    const queue: { frame: unknown; observedAt: number; replayed: boolean; resumeBoundary: boolean; readyBoundary: boolean }[] = [];
     let dispatch: Promise<void> | undefined;
     let authentication: Promise<void> | undefined;
     let outcome = reconnect as Outcome;
@@ -251,7 +252,7 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
             finish({ kind: 'resume', reason: 'dispatch_backlog_limit' });
             return;
           }
-          queue.push({ frame, observedAt: now(), replayed: !!saved && !sessionReady, resumeBoundary });
+          queue.push({ frame, observedAt: now(), replayed: !!saved && !sessionReady, resumeBoundary, readyBoundary: !saved && packet.t === 'READY' });
           startDispatch();
         }
       }
@@ -275,7 +276,14 @@ export async function runGatewayCompanion(options: CompanionOptions, signal: Abo
           if (committed !== checkpoint && !attemptSignal.aborted) {
             await options.saveCheckpoint(committed, attemptSignal);
             checkpoint = committed;
-            if (next.resumeBoundary && !attemptSignal.aborted) options.onResumeDrained?.();
+            if (!attemptSignal.aborted) {
+              if (next.resumeBoundary) {
+                options.onConnected?.('resumed');
+                options.onResumeDrained?.();
+              } else if (next.readyBoundary) {
+                options.onConnected?.('new');
+              }
+            }
           }
         }
       } catch (error) {

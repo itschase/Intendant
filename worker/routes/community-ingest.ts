@@ -6,7 +6,7 @@ import {
   communityClockWindowMs as clockWindow, communityInboxRetentionMs as retention,
   deriveCommunityGuildKey, isAnnouncementWakeEnvelope, verifyCommunitySignature,
 } from '../../shared/community-ingest-auth';
-import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild } from '../lib/announcement-scope';
+import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild, readAnnouncementReceiverKey } from '../lib/announcement-scope';
 import { createAnnouncementDispatchWake } from '../lib/announcement-dispatch-wake';
 import { runGuildAnnouncementTick } from '../lib/announcement-tick';
 import type { FetchLike } from '../lib/discord-api';
@@ -66,12 +66,13 @@ export async function handleCommunityIngest(
   const keyring = [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT].filter(
     (key): key is string => typeof key === 'string' && key.length >= 32,
   );
-  if (!keyring.length) return new Response(null, { status: 404 });
-
   const guild = request.headers.get('X-Intendant-Guild') ?? '';
+  const validGuild = /^\d{17,20}$/.test(guild);
+  const receiverKey = validGuild ? readAnnouncementReceiverKey(env, guild) : null;
+  if (!keyring.length && !receiverKey) return new Response(null, { status: 404 });
   const timestamp = request.headers.get('X-Intendant-Timestamp') ?? '';
   const signature = request.headers.get('X-Intendant-Signature') ?? '';
-  if (!/^\d{17,20}$/.test(guild) || !/^\d{13}$/.test(timestamp) ||
+  if (!validGuild || !/^\d{13}$/.test(timestamp) ||
       Math.abs(now - Number(timestamp)) > clockWindow || !/^[a-f0-9]{64}$/.test(signature)) {
     return new Response(null, { status: 401 });
   }
@@ -93,8 +94,10 @@ export async function handleCommunityIngest(
 
   const body = bytes.subarray(0, size);
   const mac = Uint8Array.from(signature.match(/../g) ?? [], (byte) => parseInt(byte, 16));
-  let verified = false;
+  let verified = receiverKey !== null && await verifyCommunitySignature(receiverKey, guild, timestamp, body, mac);
+  const verifiedByReceiver = verified;
   for (const root of keyring) {
+    if (verified) break;
     const scoped = await deriveCommunityGuildKey(root, guild);
     if (await verifyCommunitySignature(scoped, guild, timestamp, body, mac)) {
       verified = true;
@@ -109,7 +112,17 @@ export async function handleCommunityIngest(
   } catch {
     return new Response(null, { status: 400 });
   }
+  if (event && typeof event === 'object' && 'type' in event && event.type === 'receiver_check') {
+    if (!('version' in event) || event.version !== 1 || !('guildId' in event) || event.guildId !== guild) {
+      return new Response(null, { status: 400 });
+    }
+    if (!isManagedAnnouncementGuild(env, guild)) return new Response(null, { status: 403 });
+    const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?')
+      .bind(guild).first<{ enabled: number }>();
+    return new Response(null, { status: intake?.enabled === 1 ? 204 : 409 });
+  }
   if (event && typeof event === 'object' && 'type' in event && event.type === 'reaction_role') {
+    if (verifiedByReceiver) return new Response(null, { status: 403 });
     if (!isReactionRoleEvent(event) || event.guildId !== guild ||
         event.observedAt > now + clockWindow) return new Response(null, { status: 400 });
     if (env.COMMUNITY_REACTION_ROLES_ENABLED === 'true' && event.observedAt > now - reactionRoleWindowMs) {
@@ -120,6 +133,7 @@ export async function handleCommunityIngest(
   // Activity envelopes share signature verification but never enter the member-event inbox.
   if (event && typeof event === 'object' && 'version' in event && event.version === 1 &&
       'type' in event && event.type === 'stats_minute') {
+    if (verifiedByReceiver) return new Response(null, { status: 403 });
     if (!('guildId' in event) || event.guildId !== guild || !('kind' in event) ||
         (event.kind !== 'messages' && event.kind !== 'voice') || !('minute' in event) ||
         !('channels' in event) || !validActivityMinute(event as ActivityMinute, now)) return new Response(null, { status: 400 });
@@ -134,7 +148,7 @@ export async function handleCommunityIngest(
     if (
       options.waitUntil &&
       env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' &&
-      hasExternalAnnouncementReceiver(env) &&
+      hasExternalAnnouncementReceiver(env, guild) &&
       isManagedAnnouncementGuild(env, guild) &&
       await hasDueAnnouncementWorkOrDelivery(env.DB, guild, now)
     ) {
@@ -145,13 +159,20 @@ export async function handleCommunityIngest(
   if (!isCommunityEvent(event) || event.guildId !== guild || event.observedAt > now + clockWindow ||
       event.observedAt <= now - retention) return new Response(null, { status: 400 });
 
-  const persisted = await persistCommunityMemberEvent(env, event, now);
+  const persisted = await persistCommunityMemberEvent(env, event, now, verifiedByReceiver);
+  if (verifiedByReceiver && !persisted.inboxInserted) {
+    // On the normal insert path the existing write proved that intake is enabled.
+    // Only a dedupe or a disabled server needs a separate read.
+    const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?')
+      .bind(event.guildId).first<{ enabled: number }>();
+    if (intake?.enabled !== 1) return new Response(null, { status: 409 });
+  }
   if (
     options.waitUntil &&
     persisted.workCreated &&
     persisted.dueAt <= now &&
     env.COMMUNITY_ANNOUNCEMENTS_ENABLED === 'true' &&
-    hasExternalAnnouncementReceiver(env) &&
+    hasExternalAnnouncementReceiver(env, event.guildId) &&
     isManagedAnnouncementGuild(env, event.guildId)
   ) {
     scheduleGuildAnnouncementWake(env, guild, now, options);

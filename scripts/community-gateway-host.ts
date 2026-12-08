@@ -5,7 +5,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { createDepartureWakeScheduler } from '../worker/lib/announcement-departure-wake';
 import { communityIntakePath, type AnnouncementWakeEnvelope } from '../shared/community-ingest-auth';
 import { createCommunityIntakeDelivery, connectGatewayWebSocket } from '../shared/community-gateway-adapters';
-import { runGatewayCompanion } from '../shared/community-gateway-companion';
+import { GatewayDeliveryError, runGatewayCompanion } from '../shared/community-gateway-companion';
 import type { StatsMinuteEnvelope } from '../shared/community-stats';
 import type { CommunityEvent } from '../shared/community-events';
 import { createGatewayVoiceMinutes } from '../shared/gateway-voice-minutes';
@@ -166,11 +166,29 @@ async function readGatewayBudget(token: string, signal: AbortSignal, fetcher: ty
   return value.url;
 }
 
+async function checkReceiverPairing(config: ReturnType<typeof readCommunityHostConfig>, deliver = createCommunityIntakeDelivery(config.endpoint, config.keys)) {
+  const signal = AbortSignal.timeout(8000);
+  for (const guildId of config.announcementGuilds) {
+    await deliver({ type: 'receiver_check', version: 1, guildId }, signal);
+  }
+}
+
 async function main() {
   if (process.argv[2] !== '--run' && process.env.INTENDANT_GATEWAY_START === '1') {
     throw new Error('Specify --run explicitly to start the Gateway.');
   }
   const config = readCommunityHostConfig(process.env);
+  if (process.argv[2] === '--pairing-check') {
+    if (config.keys.size !== 1 || config.announcementGuilds.size !== 1) throw new Error('Pair one server at a time.');
+    try {
+      await checkReceiverPairing(config);
+      console.log('PAIRING_STATUS 204');
+    } catch (error) {
+      console.log('PAIRING_STATUS ' + (error instanceof GatewayDeliveryError ? error.status : 'network'));
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (process.argv[2] !== '--run') {
     if (process.argv[2] && process.argv[2] !== '--check') throw new Error('Use --check or --run.');
     console.log('Configuration valid for ' + config.keys.size + ' guild(s). No network requests made.');
@@ -181,9 +199,24 @@ async function main() {
   const controller = new AbortController();
   const stop = () => controller.abort();
   process.once('SIGINT', stop); process.once('SIGTERM', stop);
+  const managed = process.env.INTENDANT_GATEWAY_TRAY === '1';
+  const reportTray = (kind: string, detail: string) => {
+    if (managed) console.log('INTENDANT_TRAY\t' + kind + '\t' + detail);
+  };
   const state = await openSingleHostState(config.storage, config.intents);
+  if (managed) {
+    // The parent closes its pipe to request a graceful stop on Windows.
+    process.stdin.once('end', stop);
+    process.stdin.resume();
+  }
   const deliver = createCommunityIntakeDelivery(config.endpoint, config.keys);
-  const announcements = createHostAnnouncementCoordinator(config.announcementGuilds, deliver, controller.signal);
+  const announcements = createHostAnnouncementCoordinator(config.announcementGuilds, async (wake, signal) => {
+    try { await deliver(wake, signal); }
+    catch (error) {
+      if (!signal.aborted) reportTray('wake_failed', error instanceof GatewayDeliveryError ? String(error.status) : 'network');
+      throw error;
+    }
+  }, controller.signal);
   const activity = [
     ...(config.messageStats.size ? [createGatewayMessageMinutes(config.messageStats)] : []),
     ...(config.voiceStats.size ? [createGatewayVoiceMinutes(config.voiceStats)] : []),
@@ -213,6 +246,14 @@ async function main() {
     if (dropped) { console.error(JSON.stringify({ kind: 'stats_coverage_gap', droppedMinutes: dropped })); dropped = 0; }
   }, 1_000);
   try {
+    if (managed) {
+      try { await checkReceiverPairing(config, deliver); }
+      catch (error) {
+        reportTray('pairing_failed', error instanceof GatewayDeliveryError ? String(error.status) : 'network');
+        process.exitCode = 1;
+        return;
+      }
+    }
     const url = await readGatewayBudget(token, controller.signal, fetch);
     let lastIdentify = 0;
     await runGatewayCompanion({
@@ -224,7 +265,13 @@ async function main() {
       },
       loadCheckpoint: () => state.load(), saveCheckpoint: checkpoint => state.save(checkpoint),
       deliver: async (event, signal) => {
-        await deliver(event, signal);
+        if (!config.keys.has(event.guildId)) return;
+        try { await deliver(event, signal); }
+        catch (error) {
+          if (!signal.aborted) reportTray('intake_failed', error instanceof GatewayDeliveryError ? String(error.status) : 'network');
+          throw error;
+        }
+        reportTray('intake_accepted', event.kind);
         announcements.observeEvent(event);
       },
       deliverReaction: config.reactionGuilds.size ? async (event, signal) => {
@@ -233,13 +280,21 @@ async function main() {
       observeLiveDispatch: activity.length ? (type, data, at) => emit(activity.flatMap(collector => collector.observe(type, data, at))) : undefined,
       onResumeDrained: () => announcements.wakeAfterResume(),
       onDisconnect: () => activity.forEach(collector => collector.disconnect()),
-      report: (kind, reason) => console.error(JSON.stringify({ kind, reason })),
+      onConnected: session => reportTray('connected', session),
+      report: (kind, reason) => {
+        console.error(JSON.stringify({ kind, reason }));
+        reportTray(kind, reason);
+      },
     }, controller.signal);
   } finally {
     if (timer) clearInterval(timer);
     controller.abort();
     await announcements.drainWakes();
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
+    if (managed) {
+      process.stdin.off('end', stop);
+      process.stdin.pause();
+    }
     await state.close();
   }
 }

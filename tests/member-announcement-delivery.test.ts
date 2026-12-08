@@ -115,6 +115,47 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     }
   });
 
+  it('pairs one managed server using a scoped key without recording any event or waking delivery', async () => {
+    const receiverEnv = { ...env, COMMUNITY_INGEST_ROOT: undefined, [`COMMUNITY_RECEIVER_KEY_${guild}`]: 'ab'.repeat(32) };
+    const key = Uint8Array.from({ length: 32 }, () => 0xab).buffer;
+    const w = vi.fn();
+    const probe = async (target: string, signingKey = key, at = start) => {
+      const proof = await signCommunityEvent({ version: 1, type: 'receiver_check', guildId: target }, signingKey, at);
+      return handleCommunityIngest(new Request('https://fixture.example/api/internal/community/events', {
+        method: 'POST', ...proof,
+      }), receiverEnv, start, { fetcher, waitUntil: w });
+    };
+    expect((await probe(guild)).status).toBe(204);
+    expect((await probe(guild, new Uint8Array(32).buffer)).status).toBe(401);
+    expect((await probe(guild, key, start - 301_000)).status).toBe(401);
+    expect((await probe(foreignGuild)).status).toBe(404);
+    await db.prepare('UPDATE community_event_intake SET enabled = 0 WHERE guild_id = ?').bind(guild).run();
+    expect((await probe(guild)).status).toBe(409);
+    expect(w).not.toHaveBeenCalled();
+    expect(posts).toHaveLength(0);
+    expect(unexpectedDiscordCalls).toHaveLength(0);
+    expect(await db.prepare('SELECT COUNT(*) AS total FROM community_event_inbox').first('total')).toBe(0);
+  });
+
+  it('uses the scoped key for a real join envelope without falling back to the legacy root', async () => {
+    const receiverEnv = { ...env, COMMUNITY_INGEST_ROOT: undefined, [`COMMUNITY_RECEIVER_KEY_${guild}`]: 'ab'.repeat(32) };
+    const key = Uint8Array.from({ length: 32 }, () => 0xab).buffer;
+    const welcomed = normalizeCommunityDispatch({
+      op: 0, t: 'GUILD_MEMBER_ADD', s: 1,
+      d: { guild_id: guild, user: { id: member(13), username: 'FixtureMember13' }, joined_at: rootTime, pending: false },
+    }, 'scoped-receiver', start)!;
+    const proof = await signCommunityEvent(welcomed, key, start);
+    const queue: Promise<unknown>[] = [];
+    for (let i = 0; i < 2; i++) {
+      expect((await handleCommunityIngest(new Request('https://fixture.example/api/internal/community/events', {
+        method: 'POST', ...proof,
+      }), receiverEnv, start, { fetcher, waitUntil: (p) => queue.push(p) })).status).toBe(204);
+      await Promise.all(queue);
+    }
+    expect(queue).toHaveLength(1);
+    expect(posts).toEqual([expect.objectContaining({ channel: welcomeChannel, content: 'join: FixtureMember13' })]);
+  });
+
   async function frame(
     type: string, sequence: number, n: number, at: number,
     fields: Record<string, unknown> = {}, scope = guild, session = 'fixture-gateway', replayed = false,

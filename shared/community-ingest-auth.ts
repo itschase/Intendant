@@ -50,8 +50,14 @@ export function isAnnouncementWakeEnvelope(value: unknown): value is Announcemen
     && item.observedAt >= 0;
 }
 
+export interface ReceiverCheckEnvelope {
+  version: 1;
+  type: 'receiver_check';
+  guildId: string;
+}
+
 export async function signCommunityEvent(
-  event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent | AnnouncementWakeEnvelope,
+  event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent | AnnouncementWakeEnvelope | ReceiverCheckEnvelope,
   key: ArrayBuffer,
   now: number,
 ) {
