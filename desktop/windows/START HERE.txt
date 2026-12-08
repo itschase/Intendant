@@ -39,3 +39,7 @@ Daily use
   Pairing the app does not switch on any announcement setting.
 
 The ZIP contains no secrets, history, server settings, or website files.
+
+Recovery: if a configured receiver exits unexpectedly, the app retries
+up to three times. A lasting or confirmed issue restores the window.
+No periodic reconnect is forced while the connection is healthy.

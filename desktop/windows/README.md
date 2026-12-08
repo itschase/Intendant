@@ -21,3 +21,5 @@ On Windows x64 with .NET Framework 4.8 and Node.js 22+, run `npm run build:commu
 ```
 
 The installed app has a top-level EXE and separate Runtime, Data and Credentials folders. The release ZIP and SHA-256 sidecar are built from a fixed public file list. No credentials, runtime history or installer settings are part of the package. Run the EXE with `--self-test` for offline checks. Use a standalone `windows-gateway-v<version>` tag under [GitHub Releases](https://github.com/itschase/Intendant/releases).
+
+The tray recovers an unexpectedly exited receiver with up to three local retries and opens the window once for a sustained or definite connection problem. Incomplete setup never raises a recovery issue. Healthy sessions are not restarted and this does not add website polling.
