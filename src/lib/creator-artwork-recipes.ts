@@ -1,7 +1,7 @@
-import type { ArtworkLogo } from './creator-artwork';
+import type { ArtworkFraming, ArtworkLogo } from './creator-artwork';
 
 export type SavedArtworkLayer = Omit<ArtworkLogo, 'image'> & { file?: File };
-export type ArtworkRecipe = { background: File; layers: SavedArtworkLayer[] };
+export type ArtworkRecipe = { background: File; layers: SavedArtworkLayer[]; framing?: ArtworkFraming };
 
 const STORE = 'covers';
 const MAX_RECIPES = 8;
@@ -31,7 +31,7 @@ export async function readArtworkRecipe(scope: string, coverUrl: string): Promis
       const request = db.transaction(STORE, 'readonly').objectStore(STORE).get(id);
       request.onsuccess = () => {
         const entry = request.result as Record | undefined;
-        resolve(entry && { background: entry.background, layers: entry.layers });
+        resolve(entry && { background: entry.background, layers: entry.layers, framing: entry.framing });
       };
       request.onerror = () => reject(request.error);
     });

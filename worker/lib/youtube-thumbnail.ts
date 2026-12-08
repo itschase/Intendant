@@ -1,7 +1,21 @@
 
 import type { FetchLike } from './discord-api';
 
-const VARIANT = /^https:\/\/i(?:[1-4])?\.ytimg\.com\/vi\/([A-Za-z0-9_-]{11})\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/;
+const VARIANT = /^https:\/\/(?:i(?:[1-4])?\.ytimg\.com|img\.youtube\.com)\/vi\/([A-Za-z0-9_-]{11})\/(?:mqdefault|hqdefault|sddefault|maxresdefault)\.jpg$/;
+
+/** A strict video link, not a profile/playlist or a redirect URL. */
+export function youtubeVideoIdFromUrl(value: string): string | undefined {
+  if (value.length > 500) return;
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return;
+    const onYoutube = /^(?:www\.|m\.)?youtube\.com$/.test(url.hostname);
+    const id = url.hostname === 'youtu.be' ? /^\/([A-Za-z0-9_-]{11})\/?$/.exec(url.pathname)?.[1] :
+      onYoutube && url.pathname === '/watch' && url.searchParams.getAll('v').length === 1 ? url.searchParams.get('v') :
+      onYoutube ? /^\/(?:shorts|live)\/([A-Za-z0-9_-]{11})\/?$/.exec(url.pathname)?.[1] : undefined;
+    return id && /^[A-Za-z0-9_-]{11}$/.test(id) ? id : undefined;
+  } catch { return; }
+}
 
 export function youtubeVideoIdFromThumbnail(url: string): string | undefined {
   return VARIANT.exec(url)?.[1];

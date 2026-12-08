@@ -5,10 +5,10 @@ import { handleCreatorHub } from '../worker/routes/creator-hub';
 import type { Env } from '../worker/types';
 
 const mocks = vi.hoisted(() => ({
-  refreshRead: vi.fn(), refreshSet: vi.fn(), refreshBind: vi.fn(), fetchFeed: vi.fn(), auth: vi.fn(), authorize: vi.fn(), csrf: vi.fn(), sameOrigin: vi.fn(), parent: vi.fn(),
+  refreshRead: vi.fn(), refreshSet: vi.fn(), refreshBind: vi.fn(), fetchFeed: vi.fn(), auth: vi.fn(), authorize: vi.fn(), csrf: vi.fn(), sameOrigin: vi.fn(), parent: vi.fn(), repairMedia: vi.fn(),
 }));
 vi.mock('../worker/lib/creator-hub-refresh', () => ({ readCreatorHubRefresh: mocks.refreshRead, setCreatorHubRefresh: mocks.refreshSet, bindCreatorHubPublication: mocks.refreshBind }));
-vi.mock('../worker/lib/creator-feed-provider', async (original) => ({ ...await original<typeof import('../worker/lib/creator-feed-provider')>(), refreshCreatorFeed: mocks.fetchFeed }));
+vi.mock('../worker/lib/creator-feed-provider', async (original) => ({ ...await original<typeof import('../worker/lib/creator-feed-provider')>(), refreshCreatorFeed: mocks.fetchFeed, repairCreatorMedia: mocks.repairMedia }));
 vi.mock('../worker/routes/auth', () => ({ resolveAuthenticatedSession: mocks.auth }));
 vi.mock('../worker/routes/guilds', () => ({ authorizeGuildLive: mocks.authorize }));
 vi.mock('../worker/lib/embeds-store', () => ({ ensureGuildParentRow: mocks.parent }));
@@ -155,4 +155,16 @@ describe('creator hub storage', () => {
     expect(prepare).not.toHaveBeenCalled();
     expect(mocks.parent).not.toHaveBeenCalled();
   });
+});
+
+it('repairs the artwork for a specific profile without writing the draft or publishing', async () => {
+  const url = 'https://www.youtube.com/watch?v=abcd1234567';
+  const section = { profileUrl: 'https://www.youtube.com/@example', cards: [{ url, title: 'Ignore editable fields' }] };
+  const imageUrl = 'https://i.ytimg.com/vi/abcd1234567/maxresdefault.jpg';
+  mocks.repairMedia.mockResolvedValueOnce({ cards: [{ url, imageUrl }] });
+  const response = await call(guildId, 'POST', { action: 'repair-media', section });
+  expect(await response.json()).toEqual({ cards: [{ url, imageUrl }] });
+  expect(mocks.repairMedia).toHaveBeenCalledWith(section.profileUrl, [{ url }], expect.any(Function), expect.any(Object));
+  expect(prepare).not.toHaveBeenCalled();
+  expect((await call(guildId, 'POST', { action: 'repair-media', section: { ...section, cards: Array(4).fill({ url }) } })).status).toBe(400);
 });

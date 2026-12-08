@@ -16,7 +16,7 @@ export function safeYouTubeChannelAvatar(input: unknown): string | undefined {
     const url = new URL(input.replaceAll('&amp;', '&'));
     if (url.protocol !== 'https:' || url.username || url.password || url.port ||
         !['yt3.googleusercontent.com', 'yt3.ggpht.com'].includes(url.hostname) ||
-        !/^\/[A-Za-z0-9_-]{16,}(?:=[A-Za-z0-9_-]+)?$/.test(url.pathname) || url.search || url.hash) return;
+        !/^\/(?:ytc\/)?[A-Za-z0-9_-]{16,}(?:=[A-Za-z0-9_-]+)?$/.test(url.pathname) || url.search || url.hash) return;
     // Channel OG images can be 900px. Request a small square for the dashboard.
     url.pathname = url.pathname.replace(/=.*$/, '') + '=s96-c-k-c0x00ffffff-no-rj';
     return url.toString();

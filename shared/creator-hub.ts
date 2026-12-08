@@ -293,42 +293,46 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
   if (intro) top.push({ id: 'hub-intro', type: 'text_display', content: intro });
   let room = DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX - top.length - Number(Boolean(hub.coverUrl)) -
     accounts.reduce((total, section) => total + 2 + (section.profileUrl ? 2 : 0) + (section.coverUrl ? 2 : 0), 0);
-  const splitRecent = accounts.map(section => {
-    const separate = section.platform.toLowerCase() === 'youtube' && section.cards.length > 0 && room >= 2;
-    if (separate) room -= 2;
-    return separate;
-  });
-  // Default YouTube showcase gets a single, full-width lead and a native
-  // action. Custom thumbnail-strip and text-only layouts remain opt-in.
-  const leadCards = accounts.map((section, i) => {
-    const lead = section.cards[0];
-    if (!splitRecent[i] || (section.layout ?? 'showcase') !== 'showcase' || !lead || !isCreatorYouTubeVideo(lead.url) || room < 2) return undefined;
-    room -= 2; // action row and link button
-    return lead;
-  });
-  const authoredAvatars = accounts.map(section => {
-    const fits = !!section.avatarOverrideUrl && room >= 2;
-    if (fits) room -= 2;
-    return fits;
-  });
-  const artwork = accounts.map((section, i) => {
+  // Identity is more important than secondary post artwork. Reserve avatars
+  // before optional media/controls so a second YouTube account does not lose its photo.
+  const avatars = accounts.map(() => false);
+  const byAvatarPriority = accounts.map((section, index) => ({ section, index })).sort((a, b) =>
+    Number(Boolean(b.section.avatarOverrideUrl)) - Number(Boolean(a.section.avatarOverrideUrl)) ||
+    Number(b.section.platform.toLowerCase() === 'youtube') - Number(a.section.platform.toLowerCase() === 'youtube'));
+  for (const { section, index } of byAvatarPriority) {
+    if (!(section.avatarOverrideUrl || section.avatarUrl) || room < 2) continue;
+    avatars[index] = true;
+    room -= 2;
+  }
+  const isYouTube = accounts.map(section => section.platform.toLowerCase() === 'youtube');
+  const leadCandidates = accounts.map((section, index) => isYouTube[index] && (section.layout ?? 'showcase') === 'showcase' &&
+    section.cards[0] && isCreatorYouTubeVideo(section.cards[0].url) ? section.cards[0] : undefined);
+  const artwork = accounts.map((section, index) => {
     if (!section.cards.length || section.layout === 'links') return [];
     if (section.previewBannerUrl) return [section.previewBannerUrl];
-    const lead = leadCards[i];
+    const lead = leadCandidates[index];
     return lead ? (lead.imageUrl ? [lead.imageUrl] : []) : section.cards.flatMap(card => card.imageUrl ? [card.imageUrl] : []);
   });
   const shown = accounts.map((): string[] => []);
-  // Lead artwork should not lose space to other accounts' optional galleries.
-  leadCards.forEach((lead, i) => {
-    const image = artwork[i][0];
-    if (!lead || !image || room < 2) return;
-    shown[i].push(image);
+  leadCandidates.forEach((lead, index) => {
+    if (!lead || !artwork[index][0] || room < 2) return;
+    shown[index].push(artwork[index][0]);
     room -= 2;
+  });
+  const splitRecent = accounts.map((section, index) => {
+    const separate = isYouTube[index] && section.cards.length > 0 && room >= 2;
+    if (separate) room -= 2;
+    return separate;
+  });
+  const leadCards = leadCandidates.map((lead, index) => {
+    if (!lead || !splitRecent[index] || room < 2) return undefined;
+    room -= 2;
+    return lead;
   });
   for (let order = 0; order < MAX_CREATOR_CARDS; order++) {
     for (const [index, images] of artwork.entries()) {
       const cost = order === 0 ? 2 : 1;
-      if (!leadCards[index] && images[order] && room >= cost) {
+      if (!leadCandidates[index] && images[order] && room >= cost) {
         shown[index].push(images[order]);
         room -= cost;
       }
@@ -353,8 +357,7 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     const rows = section.layout === 'rows' && !section.previewBannerUrl && section.cards.length > 0 && room >= rowExtra;
     if (rows) room -= rowExtra;
     const avatarUrl = section.avatarOverrideUrl || section.avatarUrl;
-    const avatar = avatarUrl && (authoredAvatars[i] || room >= 2);
-    if (avatar && !authoredAvatars[i]) room -= 2;
+    const avatar = avatarUrl && avatars[i];
     const postsHeading = '### ' + literal(creatorSectionHeading(section));
     const showcase = !splitRecent[i] && !rows && links.length > 0 && images.length > 0 && (section.layout ?? 'showcase') === 'showcase' && room >= 1;
     if (showcase) room -= 1;

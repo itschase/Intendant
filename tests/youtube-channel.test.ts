@@ -35,6 +35,8 @@ describe('YouTube alert channel resolution', () => {
     expect((await resolveYouTubeChannel('@Example', async () => page()))).toMatchObject({ ok: true, avatarUrl: expected });
     expect(await fetchYouTubeChannelAvatar(ID, async () => page())).toBe(expected);
     expect(await fetchYouTubeChannelAvatar(ID, async () => page('UC1111111111111111111111'))).toBeUndefined();
+    expect(safeYouTubeChannelAvatar('https://yt3.googleusercontent.com/ytc/ExampleChannelAvatarKey=s900-c-k')).toBe(
+      'https://yt3.googleusercontent.com/ytc/ExampleChannelAvatarKey=s96-c-k-c0x00ffffff-no-rj');
     expect(safeYouTubeChannelAvatar('https://i.ytimg.com/vi/jNQXAC9IVRw/hqdefault.jpg')).toBeUndefined();
     expect(safeYouTubeChannelAvatar('https://yt3.googleusercontent.com.evil.example/ExampleChannelAvatarKey')).toBeUndefined();
   });
