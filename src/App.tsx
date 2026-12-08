@@ -2048,7 +2048,13 @@ export default function App({
       return (
         <MembersView
           key={String(session?.user?.id) + ':' + selectedGuildId}
-          onLoadRoleInventory={() => adapter.getGuildRoles(selectedGuildId)}
+          onLoadRoleInventory={async () => {
+            try { return await adapter.getGuildRoles(selectedGuildId); }
+            catch (err) {
+              if (routeStateRef.current.guildId === selectedGuildId && routeStateRef.current.tab === 'members') handleGuildAuthError(err);
+              throw err;
+            }
+          }}
           guildId={selectedGuildId}
           guildName={
             guildDetail?.guild.name ?? selectedGuildSummary?.name ?? 'Server'
@@ -2111,7 +2117,13 @@ export default function App({
       return (
         <ModerationView
           key={String(session?.user?.id) + ':' + selectedGuildId}
-          onLoadRoleInventory={() => adapter.getGuildRoles(selectedGuildId)}
+          onLoadRoleInventory={async () => {
+            try { return await adapter.getGuildRoles(selectedGuildId); }
+            catch (err) {
+              if (routeStateRef.current.guildId === selectedGuildId && routeStateRef.current.tab === 'members') handleGuildAuthError(err);
+              throw err;
+            }
+          }}
           guildId={selectedGuildId}
           client={moderationClient}
           initialActionFilter={routeQuery.action ?? 'all'}
