@@ -106,3 +106,55 @@ it('filters Review and Later without changing totals or hiding stale findings pe
   expect(screen.getByRole('button', { name: 'All sources' })).toHaveFocus();
   expect(screen.getByText('Winter event')).toBeVisible();
 });
+
+it('starts a reusable runbook from Review Queue and keeps progress local to the account and server', () => {
+  const network = vi.fn();
+  vi.stubGlobal('fetch', network);
+  try {
+    const view = render(draw());
+    fireEvent.click(screen.getByRole('button', { name: 'Runbooks' }));
+    expect(screen.queryByRole('button', { name: 'Open Missing permission' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Prepare a Discord post' }));
+    const name = screen.getByRole('textbox', { name: 'Runbook name' });
+    expect(name).toHaveValue('Prepare a Discord post');
+    fireEvent.change(name, { target: { value: 'Release checklist' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save runbook' }));
+    const step = screen.getByRole('checkbox', { name: 'Check the destination channel' });
+    fireEvent.click(step);
+    expect(step).toBeChecked();
+    expect(screen.getByRole('button', { name: 'Release checklist 1/4 done' })).toBeVisible();
+
+    view.rerender(draw({ accountId: '450000000000009902' }));
+    expect(screen.queryByRole('button', { name: /Release checklist/ })).toBeNull();
+    view.rerender(draw({ guildId: '450000000000000002' }));
+    expect(screen.queryByRole('button', { name: /Release checklist/ })).toBeNull();
+    view.rerender(draw());
+    fireEvent.click(screen.getByRole('button', { name: 'Release checklist 1/4 done' }));
+    expect(screen.getByRole('checkbox', { name: 'Check the destination channel' })).toBeChecked();
+    expect(network).not.toHaveBeenCalled();
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it('keeps a custom draft while moving within Review Queue and can repeat a completed checklist', () => {
+  render(draw());
+  fireEvent.click(screen.getByRole('button', { name: 'Runbooks' }));
+  fireEvent.click(screen.getByRole('button', { name: 'New runbook' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Runbook name' }), { target: { value: 'Setup pass' } });
+  const steps = screen.getByRole('textbox', { name: 'Steps (one per line)' });
+  fireEvent.change(steps, { target: { value: 'First step\nFirst step' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save runbook' }));
+  expect(screen.getByRole('alert')).toHaveTextContent('Each step needs a different name.');
+  fireEvent.change(steps, { target: { value: 'First step\nSecond step' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review 1' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Runbooks' }));
+  expect(screen.getByRole('textbox', { name: 'Runbook name' })).toHaveValue('Setup pass');
+  fireEvent.click(screen.getByRole('button', { name: 'Save runbook' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'First step' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Second step' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Run again' }));
+  expect(screen.getByRole('checkbox', { name: 'First step' })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Second step' })).not.toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Keep runbook' }));
+  expect(screen.getByRole('button', { name: 'Setup pass 0/2 done' })).toBeVisible();
+});
