@@ -16,10 +16,15 @@ A tray companion for the single Discord Gateway connection used by this Intendan
 On Windows x64 with .NET Framework 4.8 and Node.js 22+, run `npm run build:community-gateway`. Use an install staging folder with `Runtime/Intendant.ico` and `Runtime/Intendant-logo.png` from approved branding. Then:
 
 ```powershell
-.\desktop\windows\Build-GatewayTray.ps1 -AppDirectory <built-folder>
-.\desktop\windows\Package-GatewayTray.ps1 -AppDirectory <built-folder> -OutputDirectory <output-folder>
+.\desktop\windows\Build-GatewayTray.ps1 -AppDirectory <built-folder> -Version 1.1.0
+.\desktop\windows\Package-GatewayTray.ps1 -AppDirectory <built-folder> -Version 1.1.0 -OutputDirectory <output-folder>
 ```
 
 The installed app has a top-level EXE and separate Runtime, Data and Credentials folders. The release ZIP and SHA-256 sidecar are built from a fixed public file list. No credentials, runtime history or installer settings are part of the package. Run the EXE with `--self-test` for offline checks. Use a standalone `windows-gateway-v<version>` tag under [GitHub Releases](https://github.com/itschase/Intendant/releases).
 
 The tray recovers an unexpectedly exited receiver with up to three local retries and opens the window once for a sustained or definite connection problem. Incomplete setup never raises a recovery issue. Healthy sessions are not restarted and this does not add website polling.
+## Windows updates
+
+**Settings** shows the installed version. **Check for updates** checks official Intendant Windows releases. The app also checks quietly 30 seconds after opening and once every 24 hours while it runs, without contacting Cloudflare. It ignores drafts, prereleases, older versions, unrelated tags, and source archives. Only the official x64 ZIP with a GitHub-provided SHA-256 digest and the expected five files can be saved from the app.
+
+Downloads do not restart the receiver, run installers, or replace any files. To install a verified ZIP, follow its **START HERE.txt** when you're ready to quit the gateway briefly. Leave the Data and Credentials folders in place. These checks do not auto-install updates.
