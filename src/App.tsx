@@ -300,7 +300,7 @@ export default function App({
     setLaunchDraftGuild(current => dirty ? guildId : current === guildId ? null : current);
   }, []);
   const [pendingStudioLeave, setPendingStudioLeave] = useState<{
-    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs' | 'launch-desk'; intent: {kind:'home'} | {kind:'tab';tab:NavTab;studio?:RouteQueryState['studio']} | {kind:'guild';guildId:string};
+    guildId:string; userId:string; tab: 'embeds' | 'campaign-briefs' | 'launch-desk'; intent: {kind:'home'} | {kind:'tab';tab:NavTab;studio?:RouteQueryState['studio'];schedule?:string} | {kind:'guild';guildId:string};
   } | null>(null);
   const studioLeaveTrigger = useRef<HTMLElement | null>(null);
   const studioLeaveConfirmed = useRef(false);
@@ -1204,11 +1204,11 @@ export default function App({
     void loadGuildDetail(guildId);
   };
 
-  const handleSelectTab = (tab: NavTab, studio?: RouteQueryState['studio']) => {
+  const handleSelectTab = (tab: NavTab, studio?: RouteQueryState['studio'], schedule?: string) => {
     if (!selectedGuildId) return;
     const lastQuery = tab === activeTab ? routeQuery : {};
     const studioJump = tab === 'embeds' && studio !== undefined;
-    const nextQuery = studioJump ? { ...lastQuery, studio } : lastQuery;
+    const nextQuery = studioJump ? { ...lastQuery, studio, schedule: studio === 'scheduled' ? schedule : undefined } : lastQuery;
     navigateToRoute({
       guildId: selectedGuildId,
       tab,
@@ -1264,7 +1264,7 @@ export default function App({
   function applyStudioNavigation(intent: StudioLeaveIntent) {
     if (intent.kind==='home') returnToServerHome();
     else if (intent.kind==='guild') handleSelectGuild(intent.guildId);
-    else handleSelectTab(intent.tab, intent.studio);
+    else handleSelectTab(intent.tab, intent.studio, intent.schedule);
   }
 
   function requestStudioNavigation(intent: StudioLeaveIntent, trigger?: HTMLElement) {
@@ -1878,7 +1878,7 @@ export default function App({
       return <PublishingCalendarView key={scope}
         workspace={embedsData?.guild.id === selectedGuildId ? embedsData : null} loading={loadingEmbeds} error={embedsError}
         onLoad={() => void loadEmbedsWorkspace(selectedGuildId)}
-        onOpenStudio={() => requestStudioNavigation({ kind: 'tab', tab: 'embeds', studio: 'scheduled' })} />;
+        onOpenStudio={schedule => requestStudioNavigation({ kind: 'tab', tab: 'embeds', studio: 'scheduled', schedule })} />;
     }
 
     if (activeTab === 'campaign-briefs') {
@@ -2160,7 +2160,9 @@ export default function App({
           accountId={session?.user?.id}
           workspace={activeEmbeds}
           section={routeQuery.studio ?? (selectedTemplateId ? 'templates' : 'compose')}
-          onSectionChange={(studio) => updateRouteQuery({ studio })}
+          focusedScheduleId={routeQuery.schedule}
+          onClearScheduleFocus={() => updateRouteQuery({ schedule: undefined })}
+          onSectionChange={(studio) => updateRouteQuery({ studio, schedule: undefined })}
           onUnsavedDraftsChange={reportStudioDrafts}
           loading={loadingEmbeds}
           error={embedsError}

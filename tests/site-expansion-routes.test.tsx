@@ -107,3 +107,36 @@ it('guards unsaved Launch Desk edits when following a related workspace link', a
   expect(screen.getByLabelText('Launch name')).toHaveValue('Unsaved launch');
   expect(window.location.pathname).toBe(pathFor('launch-desk'));
 });
+
+it('opens the exact saved schedule from the calendar and clears focus without another read', async () => {
+  window.history.replaceState({}, '', pathFor('publishing-calendar'));
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const fixture = await adapter.getEmbedsWorkspace(guildId);
+  const original = fixture.scheduledJobs[0];
+  const load = vi.spyOn(adapter, 'getEmbedsWorkspace').mockResolvedValue({
+    ...fixture, scheduleDelivery: 'active', scheduledJobs: [
+      { ...original, id: 'chosen', channelName: 'release-target', status: 'scheduled', nextRunAt: new Date(Date.now() + 420000).toISOString() },
+      { ...original, id: 'other', channelName: 'other-target', status: 'scheduled', nextRunAt: new Date(Date.now() + 480000).toISOString() },
+    ],
+  });
+  render(<App adapter={adapter} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Load schedules' }, { timeout: 5000 }));
+  await screen.findByText(/#release-target/);
+  fireEvent.click(screen.getByRole('button', { name: 'Review conflicts' }));
+  expect(await screen.findByText(/1 conflict group/)).toBeVisible();
+  fireEvent.click(screen.getAllByRole('button', { name: /Review schedule:/ })[0]);
+  await screen.findByRole('button', { name: 'Show all schedules' }, { timeout: 5000 });
+  expect(window.location.search).toBe('?studio=scheduled&schedule=chosen');
+  expect(screen.getByRole('article', { name: /release-target/ })).toBeVisible();
+  expect(screen.queryByRole('article', { name: /other-target/ })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Show all schedules' }));
+  expect(await screen.findByRole('article', { name: /other-target/ })).toBeVisible();
+  expect(load).toHaveBeenCalledExactlyOnceWith(guildId);
+});
+
+it('accepts schedule IDs only for the Scheduled section of Studio', () => {
+  const path = '/app/servers/' + guildId + '/embeds';
+  expect(parseDashboardUrl(path, '?studio=scheduled&schedule=job-123').query).toEqual({ studio: 'scheduled', schedule: 'job-123' });
+  expect(parseDashboardUrl(path, '?studio=compose&schedule=job-123').query).toEqual({ studio: 'compose' });
+  expect(parseDashboardUrl(path, '?studio=scheduled&schedule=foo%2Fbar').query).toEqual({ studio: 'scheduled' });
+});

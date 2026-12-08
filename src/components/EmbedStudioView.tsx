@@ -107,6 +107,8 @@ interface EmbedStudioViewProps {
   onUnsavedDraftsChange?: (guildId: string, count: number) => void;
   loading: boolean;
   error: string | null;
+  focusedScheduleId?: string;
+  onClearScheduleFocus?: () => void;
   selectedTemplateId: string | null;
   searchQuery: string;
   showArchived: boolean;
@@ -839,6 +841,8 @@ function EmbedStudioBody({
   onResumeDraft,
   focusResumedDraft,
   onResumeFocused,
+  focusedScheduleId,
+  onClearScheduleFocus,
   editor,
   updateEditor,
   onShelfCheckpoint,
@@ -909,7 +913,10 @@ function EmbedStudioBody({
   const composing = section === 'compose';
   const scheduling = section === 'scheduled';
   const editingTemplate = section === 'templates' && activeTemplate !== null;
-  const showDestination = composing || editingTemplate || (scheduling && activeTemplate !== null);
+  const focusedSchedule = scheduling ? focusedScheduleId : undefined;
+  const scheduledJobs = workspace.scheduledJobs.filter(job => job.guildId === workspace.guild.id &&
+    (!focusedSchedule || job.id === focusedSchedule));
+  const showDestination = composing || editingTemplate || (scheduling && !focusedSchedule && activeTemplate !== null);
   const { name, description, category, messageMode, draftPayload, sampleVars, changeNote } = editor;
   const templateNameField = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -1877,7 +1884,7 @@ function EmbedStudioBody({
         </CardContent>
       </Card>}
 
-      {scheduling && (workspace.templates.some(template => !template.archivedAt) ? (
+      {scheduling && !focusedSchedule && (workspace.templates.some(template => !template.archivedAt) ? (
         <div className="max-w-sm space-y-1.5">
           <Label htmlFor="schedule-template">Template</Label>
           <Select value={activeTemplate?.id ?? ''} onValueChange={onSelectTemplate}>
@@ -3180,14 +3187,14 @@ function EmbedStudioBody({
           {scheduling && <div className="min-w-0 xl:col-span-7 xl:row-start-1"><Card role="region" aria-label="Schedule publication">
               <CardHeader>
                 <CardTitle className="text-[17px] font-semibold">
-                  Schedule publication
+                  {focusedSchedule ? 'Scheduled publication' : 'Schedule publication'}
                 </CardTitle>
                 {!scheduleDeliveryActive ? <CardDescription>Scheduled delivery is off. Saved schedules won’t send. Use Templates to send a message now.</CardDescription>
                   : isFixture ? <CardDescription>Fixture schedules are simulated. Nothing is sent to Discord.</CardDescription>
                     : activeTemplate && <CardDescription>Choose a published revision to pin to the schedule. This does not use unsaved edits or the separate Revision to send choice.</CardDescription>}
               </CardHeader>
               <CardContent className="space-y-3">
-                {scheduleDeliveryActive && activeTemplate && <>
+                {!focusedSchedule && scheduleDeliveryActive && activeTemplate && <>
                 <div className="space-y-1.5">
                   <Label htmlFor="schedule-revision-select">Scheduled revision</Label>
                   <Select value={scheduleRevisionChoice} onValueChange={onScheduleRevisionChange} disabled={!availableScheduleRevisions.length || mutating}>
@@ -3264,9 +3271,13 @@ function EmbedStudioBody({
                 </Button>
                 </>}
 
-                {workspace.scheduledJobs.length > 0 ? (
+                {focusedSchedule && <div className="flex flex-wrap items-center gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={onClearScheduleFocus}>Show all schedules</Button>
+                  {!scheduledJobs.length && <p role="status" className="text-sm">This schedule is not in the loaded list.</p>}
+                </div>}
+                {scheduledJobs.length > 0 ? (
                   <div className="space-y-2 pt-2">
-                    {workspace.scheduledJobs.map((job) => {
+                    {scheduledJobs.map((job) => {
                       const template = workspace.templates.find(item => item.id === job.templateId);
                       const revision = template?.revisions.find(item => item.id === job.revisionId);
                       const publication = workspace.publications.find(item => item.id === job.lastPublicationId && item.guildId === job.guildId);
@@ -3314,7 +3325,7 @@ function EmbedStudioBody({
                       );
                     })}
                   </div>
-                ) : <p className="text-xs text-muted-foreground">No saved schedules.</p>}
+                ) : !focusedSchedule && <p className="text-xs text-muted-foreground">No saved schedules.</p>}
               </CardContent>
             </Card></div>}
 

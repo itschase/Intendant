@@ -66,6 +66,7 @@ export interface RouteQueryState {
   page?: number;
   preview?: 'desktop' | 'mobile';
   studio?: 'compose' | 'templates' | 'scheduled' | 'sent';
+  schedule?: string;
   archived?: boolean;
   provider?: SocialProviderId;
 }
@@ -199,6 +200,8 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
     const q = sanitizeSearchQuery(params.get('q'));
     const archived = params.get('archived');
     const studio = params.get('studio');
+    const schedule = params.get('schedule');
+    if (studio === 'scheduled' && isSafeRecordId(schedule)) query.schedule = schedule;
     if (studio === 'compose' || studio === 'templates' || studio === 'scheduled' || studio === 'sent') query.studio = studio;
     const preview = params.get('preview');
     if (q) query.q = q;
@@ -449,6 +452,7 @@ export function buildDashboardPath(input: {
     } else if (input.tab === 'embeds') {
       if (q.archived) params.set('archived', '1');
       if (q.studio) params.set('studio', q.studio);
+      if (q.studio === 'scheduled' && isSafeRecordId(q.schedule)) params.set('schedule', q.schedule);
       if (q.preview === 'mobile') params.set('preview', 'mobile');
     } else if (input.tab === 'server-operations') {
       if (q.ops === 'order' || q.ops === 'fleet') params.set('ops', q.ops);

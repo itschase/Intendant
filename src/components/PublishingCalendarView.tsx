@@ -1,6 +1,7 @@
 import { useId, useMemo, useState } from 'react';
 import type { EmbedsWorkspaceResponse } from '../../shared/types';
 import { calendarRows, filterCalendar, statusLabels, viewLabels, type CalendarRow, type CalendarView, type CalendarWindow } from '@/lib/publishing-calendar';
+import { PublishingConflictReview } from '@/components/PublishingConflictReview';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,7 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 
 type Props = {
   workspace: EmbedsWorkspaceResponse | null; loading: boolean; error: string | null;
-  onLoad: () => void; onOpenStudio: () => void;
+  onLoad: () => void; onOpenStudio: (schedule?: string) => void;
 };
 
 const dateFormat = (utc: boolean) => new Intl.DateTimeFormat(undefined, {
@@ -24,6 +25,7 @@ export function PublishingCalendarView({ workspace, loading, error, onLoad, onOp
   const id = useId();
   const [view, setView] = useState<CalendarView>('upcoming');
   const [range, setRange] = useState<CalendarWindow>('month');
+  const [conflictMode, setConflictMode] = useState(false);
   const [utc, setUtc] = useState(false);
   const [search, setSearch] = useState('');
   // The first load and every explicit refresh capture a stable snapshot clock.
@@ -50,7 +52,7 @@ export function PublishingCalendarView({ workspace, loading, error, onLoad, onOp
         <p className="mt-1 text-sm text-muted-foreground">Review saved schedules. Edit them in Embed Studio.</p>
       </div>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="outline" onClick={onOpenStudio}>Open Studio schedules</Button>
+        <Button type="button" variant="outline" onClick={() => onOpenStudio()}>Open Studio schedules</Button>
         <Button type="button" disabled={loading} onClick={() => { setRequestedAt(Date.now()); onLoad(); }}>
           {loading ? 'Checking schedules' : workspace ? 'Refresh schedules' : 'Load schedules'}
         </Button>
@@ -65,7 +67,13 @@ export function PublishingCalendarView({ workspace, loading, error, onLoad, onOp
           : workspace.scheduleDelivery === 'inactive' ? 'Studio schedule delivery is off. Saved jobs will not run while it is off.'
           : 'Studio schedule delivery could not be verified.'}
       </p>
-      <Tabs value={view} onValueChange={value => { if (views.some(option => option === value)) setView(value as CalendarView); }}>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Calendar view">
+        <Button type="button" size="sm" aria-pressed={!conflictMode} variant={!conflictMode ? 'secondary' : 'outline'} onClick={() => setConflictMode(false)}>Schedule list</Button>
+        <Button type="button" size="sm" aria-pressed={conflictMode} variant={conflictMode ? 'secondary' : 'outline'} onClick={() => setConflictMode(true)}>Review conflicts</Button>
+        {conflictMode && <Button type="button" size="sm" variant="ghost" aria-pressed={utc} onClick={() => setUtc(value => !value)}>{utc ? 'UTC' : 'Local time'}</Button>}
+      </div>
+      {conflictMode ? <PublishingConflictReview workspace={workspace} now={requestedAt} utc={utc} dateFormat={dates} onReview={onOpenStudio} />
+        : <Tabs value={view} onValueChange={value => { if (views.some(option => option === value)) setView(value as CalendarView); }}>
         <TabsList aria-label="Schedule status" className="max-w-full">
           {views.map(key => <TabsTrigger key={key} value={key} className="px-2 text-xs sm:px-3 sm:text-sm">
             {viewLabels[key]} <span className="hidden tabular-nums sm:inline">({rows.filter(row => row.group === key).length})</span>
@@ -99,6 +107,7 @@ export function PublishingCalendarView({ workspace, loading, error, onLoad, onOp
                 <p className="break-words text-sm text-muted-foreground">#{row.destination} · {repeat[row.recurrence]}{row.isThread ? ' · Thread' : ''}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-sm">
+                <Button type="button" size="sm" variant="ghost" aria-label={'Review schedule: ' + row.title} onClick={() => onOpenStudio(row.id)}>Review schedule</Button>
                 <Badge variant={row.status === 'failed' ? 'destructive' : 'secondary'}>{statusLabels[row.status]}</Badge>
                 {row.status === 'scheduled' && row.group === 'attention' && <span className="text-muted-foreground">{row.at === null ? 'No valid date' : 'Past due'}</span>}
                 {row.at !== null && <time dateTime={new Date(row.at).toISOString()} className="tabular-nums">{dates.format(new Date(row.at))}{utc ? ' UTC' : ''}</time>}
@@ -106,7 +115,7 @@ export function PublishingCalendarView({ workspace, loading, error, onLoad, onOp
             </li>)}
           </ul></section>)}</div> : <p role="status" className="rounded-md border p-4 text-sm text-muted-foreground">No matching schedules.</p>)}
         </TabsContent>)}
-      </Tabs>
+      </Tabs>}
     </> : <p className="rounded-md border p-4 text-sm text-muted-foreground">Load this server’s schedules to see what’s due, paused, or already finished.</p>}
   </section>;
 }

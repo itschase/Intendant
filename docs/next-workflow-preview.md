@@ -112,3 +112,9 @@ Channel Directory and Publishing Calendar make reads only when requested. Launch
 ### Launch playbooks
 
 In **Creators > Launch Desk**, pick a starter checklist for a creator launch, a network announcement, or an alert rollout. Review the steps and use them as a new draft. To reuse a saved launch on another server, choose **Export playbook**, review the file, and import it from the other server's Launch Desk. A playbook only carries the title, step names, and workspace types. Target dates, Discord receipt links, saved progress, server IDs, and delivery settings do not transfer. Always review free-text labels before sharing. Import is local and does not save or send anything until you explicitly save the resulting draft.
+
+### Publishing Calendar conflict review
+
+Load a server’s saved schedules, then open **Review conflicts**. Pick how far to look ahead and the minimum spacing you want between posts to the same channel or thread. The review groups nearby runs and labels projected daily or weekly repeats. Local time and UTC show the same underlying runs. Paused, late, ended, invalid, and other-server jobs are not projected. At most 250 eligible schedules are evaluated; a partial review is labeled.
+
+**Review schedule** opens only that saved schedule in Embed Studio. You can return to all schedules without reloading. The calendar never pauses, resumes, sends, or modifies a job, and uses the Studio data already loaded for the current server.
