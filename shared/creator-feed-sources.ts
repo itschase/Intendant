@@ -47,7 +47,7 @@ export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null
     if (/^(?:www\.)?instagram\.com$/.test(url.hostname)) {
       const handle = /^\/([A-Za-z0-9._]{1,30})$/.exec(path)?.[1];
       if (!handle || InstagramReserved.has(handle.toLowerCase()) || !/[A-Za-z0-9_]/.test(handle)) return null;
-      return { platform: 'Instagram', url: 'https://www.instagram.com/' + handle.toLowerCase() + '/', handle, automatic: false };
+      return { platform: 'Instagram', url: 'https://www.instagram.com/' + handle.toLowerCase() + '/', handle: handle.toLowerCase(), automatic: true };
     }
 
     if (/^(?:www\.|m\.)?twitch\.tv$/.test(url.hostname)) {

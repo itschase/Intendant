@@ -1,14 +1,135 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ARTWORK_MAX_BYTES, artworkPercent, coverCrop, exportArtwork, putCreatorCover } from '../src/lib/creator-artwork';
+import { CreatorArtworkDialog } from '../src/components/CreatorArtworkDialog';
+import { detectArtworkMark, platformArtworkMarks } from '../src/lib/creator-artwork-marks';
+import * as recipes from '../src/lib/creator-artwork-recipes';
+import { ARTWORK_MAX_BYTES, artworkPercent, coverCrop, decodeArtworkStyleCode, encodeArtworkStyleCode, exportArtwork, logoStylePresets, putCreatorCover } from '../src/lib/creator-artwork';
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+
+it('offers five local marks and defaults to the current platform with white corner glow', async () => {
+  expect(Object.keys(platformArtworkMarks)).toEqual(['youtube', 'instagram', 'tiktok', 'twitch', 'kick']);
+  expect(detectArtworkMark(' TikTok ')).toBe('tiktok');
+  expect(detectArtworkMark('Unlisted platform')).toBeUndefined();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  render(<CreatorArtworkDialog platform="TikTok" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByRole('combobox', { name: 'Platform mark' })).toHaveTextContent('TikTok');
+  expect(dialog.getByRole('spinbutton', { name: 'Glow (px)' })).toHaveValue(24);
+  expect(dialog.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(85);
+  expect(dialog.getByLabelText(/Upload a custom logo/)).toBeEnabled();
+  expect(dialog.getByRole('button', { name: 'Download WebP' })).toBeDisabled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Centered white' }));
+  expect(dialog.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(50);
+  fireEvent.click(dialog.getByRole('button', { name: 'White corner glow' }));
+  expect(dialog.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(85);
+  fireEvent.click(dialog.getByRole('button', { name: 'Remove TikTok' }));
+  expect(dialog.getByRole('combobox', { name: 'Platform mark' })).toHaveTextContent('No platform mark');
+});
 
 it('centers a wide background without distorting it and bounds logo positions', () => {
   expect(coverCrop(2400, 900, 1200, 675)).toEqual({ x: 400, y: 0, w: 1600, h: 900 });
   expect(artworkPercent(-3, 300)).toBe(0);
   expect(artworkPercent(304, 300)).toBe(100);
   expect(artworkPercent(75, 300)).toBe(25);
+});
+
+it('shares a custom style between platform covers without replacing their marks', () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const scope = 'same-account-and-server';
+  render(<CreatorArtworkDialog platform="TikTok" recipeScope={scope} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
+  const position = screen.getByRole('spinbutton', { name: 'Horizontal position (%)' });
+  fireEvent.change(position, { target: { value: '73' } });
+  fireEvent.blur(position);
+  fireEvent.click(screen.getByRole('button', { name: 'Save logo style' }));
+  cleanup();
+  render(<CreatorArtworkDialog platform="YouTube" recipeScope={scope} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use saved style' }));
+  expect(screen.getByRole('combobox', { name: 'Platform mark' })).toHaveTextContent('YouTube');
+  expect(screen.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(73);
+});
+
+it('rejects non-style fields, unsupported versions, coercion, and out-of-range transfer values', () => {
+  const style = logoStylePresets.whiteGlow;
+  const code = encodeArtworkStyleCode({ ...style, image: { fake: 'not transferred' } } as typeof style);
+  expect(JSON.parse(code)).toEqual({ v: 1, ...style });
+  expect(decodeArtworkStyleCode(code)).toEqual(style);
+  for (const extras of [{ v: 2 }, { x: '20' }, { size: 2 }, { glow: 61 }, { glowColor: 'red' },
+    { tint: 0 }, { image: 'https://example.test/private.webp' }, { accountId: '123' }]) {
+    expect(decodeArtworkStyleCode(JSON.stringify({ v: 1, ...style, ...extras }))).toBeNull();
+  }
+  expect(decodeArtworkStyleCode(' '.repeat(256) + code)).toBeNull();
+  expect(decodeArtworkStyleCode('not JSON')).toBeNull();
+});
+
+it('copies a short style from Design cover, then applies it only to a selected logo on another server', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const fetchMock = vi.fn();
+  vi.stubGlobal('fetch', fetchMock);
+  render(<CreatorArtworkDialog platform="TikTok" recipeScope="account:source-server" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
+  const sourceDialog = within(screen.getByRole('dialog'));
+  fireEvent.click(sourceDialog.getByRole('button', { name: 'Centered white' }));
+  fireEvent.click(sourceDialog.getByText('Transfer logo style'));
+  fireEvent.click(sourceDialog.getByRole('button', { name: 'Copy current style' }));
+  const code = (sourceDialog.getByRole('textbox', { name: 'Logo style code' }) as HTMLTextAreaElement).value;
+  await sourceDialog.findByText(/Select the code and copy it|Logo style copied/);
+  expect(JSON.parse(code)).toEqual({ v: 1, ...logoStylePresets.centered });
+  cleanup();
+
+  render(<CreatorArtworkDialog platform="Instagram" recipeScope="account:destination-server" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
+  const destinationDialog = within(screen.getByRole('dialog'));
+  fireEvent.click(destinationDialog.getByText('Transfer logo style'));
+  const codeField = destinationDialog.getByRole('textbox', { name: 'Logo style code' });
+  fireEvent.change(codeField, { target: { value: JSON.stringify({ ...JSON.parse(code), logoUrl: 'https://example.test/logo' }) } });
+  fireEvent.click(destinationDialog.getByRole('button', { name: 'Apply style code' }));
+  expect(destinationDialog.getByRole('alert')).toHaveTextContent('Paste a valid Intendant logo style code.');
+  expect(destinationDialog.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(85);
+  fireEvent.change(codeField, { target: { value: code } });
+  fireEvent.click(destinationDialog.getByRole('button', { name: 'Apply style code' }));
+  expect(destinationDialog.getByText('Style applied to Instagram.')).toBeVisible();
+  expect(destinationDialog.getByRole('combobox', { name: 'Platform mark' })).toHaveTextContent('Instagram');
+  expect(destinationDialog.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(50);
+  expect(destinationDialog.getByRole('button', { name: 'Use saved style' })).toBeDisabled();
+  expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it('saves the editable original and restores controls for the same account, server, and cover', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  vi.spyOn(HTMLCanvasElement.prototype, 'toBlob')
+    .mockImplementation(callback => callback(new Blob(['cover'], { type: 'image/webp' })));
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1200, height: 675, close: vi.fn() })));
+  const save = vi.spyOn(recipes, 'saveArtworkRecipe').mockResolvedValue(undefined);
+  const restore = vi.spyOn(recipes, 'readArtworkRecipe');
+  const scope = 'test-account:test-server';
+  const url = 'https://intendant.test/media/saved';
+  const onApply = vi.fn(async () => url);
+  const view = render(<CreatorArtworkDialog platform="TikTok" onApply={onApply} recipeScope={scope} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
+  const dialog = within(screen.getByRole('dialog'));
+  const file = new File(['background'], 'background.png', { type: 'image/png' });
+  fireEvent.change(dialog.getByLabelText('Background image'), { target: { files: [file] } });
+  await waitFor(() => expect(dialog.getByRole('button', { name: 'Use as cover' })).toBeEnabled());
+  fireEvent.click(dialog.getByRole('button', { name: 'Centered white' }));
+  fireEvent.click(dialog.getByRole('button', { name: 'Use as cover' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(onApply).toHaveBeenCalledExactlyOnceWith(expect.any(Blob));
+  const [storedScope, storedUrl, recipe] = save.mock.calls[0];
+  expect([storedScope, storedUrl]).toEqual([scope, url]);
+  expect(recipe.background).toBe(file);
+  expect(recipe.layers).toMatchObject([{ mark: 'tiktok', x: 50, y: 50, glow: 0 }]);
+  expect(recipe.layers[0]).not.toHaveProperty('image');
+  restore.mockResolvedValueOnce(recipe);
+  view.rerender(<CreatorArtworkDialog platform="TikTok" onApply={onApply} recipeScope={scope} coverUrl={url} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
+  await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(50));
+  expect(restore).toHaveBeenCalledExactlyOnceWith(scope, url);
 });
 
 it('tries smaller WebP encodes before accepting an oversized cover', async () => {

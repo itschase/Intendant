@@ -18,7 +18,7 @@ The Hub uses migration 0023 for saved layouts and 0031/0033 for refresh configur
 
 ## Creator front page
 
-Set the primary creator name, a short introduction, and a cover image in **Creator header**. Add up to eight ordered **Extra social links** alongside the five featured account sections. Extra links can also stand alone, and never fetch from the linked platforms.
+Set the primary creator name, a short introduction, and a cover image in **Creator header**. Turn off **Show hub title in Discord** to hide the title without deleting it or changing the creator name, artwork, introduction, or links. Add up to eight ordered **Extra social links** alongside the five featured account sections. Extra links can also stand alone, and never fetch from the linked platforms.
 
 Under **Customize** for each featured account, choose how many posts to show and use showcase artwork, individual cards, an ordered thumbnail strip, or text links. The strip uses current post thumbnails automatically when the feed supports them. YouTube uses a stand-alone profile card and a separate **Recent YouTube uploads** card when there are videos. A custom strip image is fixed artwork inside recent content, separate from both the creator cover and the account cover. Use it for a designed banner or collage; clear it to go back to live thumbnails. A custom avatar overrides provider artwork without changing the stored provider profile. Set **Profile only** to hide posts without removing fetched or curated content.
 
@@ -26,8 +26,11 @@ Connected profiles without automatic imports can still show hand-picked posts an
 
 ## Design a profile cover
 
-Under **Customize** on a profile, open **Design cover**. Choose a local background and up to three logo files. Drag a logo or set exact positions, change its size or transparency, and use its original colors, a white treatment, or a custom tint and glow. Transparent logo images give the cleanest edges.
+Under **Customize** on a profile, open **Design cover**. Choose a background. The matching platform mark is selected by default; switch marks or add your own files if you want. Drag a logo or set exact positions, change its size or transparency, and use its original colors, a white treatment, or a custom tint and glow. Transparent logo images give the cleanest edges.
 
-**Use as cover** stores one flattened WebP through existing Guild Media and adds it to the current draft. Save the Hub to keep that cover. Only the composite is uploaded; the source layers are not stored. The cover is served by a public asset link for Discord. Uploading or saving artwork does not send a message, and automatic feed updates do not rebuild it.
+**Use as cover** stores one flattened WebP through existing Guild Media and adds it to the current draft. Save the Hub to keep that cover. Only the composite is uploaded. The editable recipe stays on this browser, scoped to your account and server; covers made elsewhere remain flattened here. The cover is served by a public asset link for Discord. Uploading or saving artwork does not send a message, and automatic feed updates do not rebuild it.
+
+For a different server or browser, use **Transfer logo style** in **Design cover**. Copy the style code, then paste and apply it to the selected logo in the other cover. The code carries only position, size, opacity, tint, and glow. It never includes uploaded images, links, or account information.
 
 [Copy the Hub or open a one-time Embed Studio draft in another server.](creator-hub-transfer.md)
+**Save logo style** keeps the selected layer’s positioning, size, opacity, tint, and glow for reuse on a different cover in the same browser and server. Applying a saved style keeps that cover’s own logo. In the default YouTube Showcase layout, the latest video gets one wide image and a **Watch video** button; earlier uploads stay linked below it, separate from the profile’s permanent cover.

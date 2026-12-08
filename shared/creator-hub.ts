@@ -40,6 +40,8 @@ export interface CreatorSection {
 export interface CreatorProfileLink { label: string; url: string }
 export interface CreatorHub {
   creatorName?: string;
+  /** Hide the message heading without removing its saved name. */
+  hideTitle?: boolean;
   introduction?: string;
   profileLinks?: CreatorProfileLink[];
   title: string;
@@ -207,7 +209,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
   });
   const listedAccounts = new Set(sections.filter(section => section.profileUrl).map(section => normalizedProfile(section.profileUrl)));
   if (extraLinks.some(url => listedAccounts.has(url))) throw new Error('A social link is already listed as an account.');
-  return { title, ...(creatorName && { creatorName }), ...(introduction && { introduction }),
+  return { title, ...(creatorName && { creatorName }), ...(hub.hideTitle === true && { hideTitle: true }), ...(introduction && { introduction }),
     ...(coverUrl && { coverUrl }), ...(profileLinks.length > 0 && { profileLinks }), sections };
 }
 
@@ -263,23 +265,32 @@ export function defaultCreatorProfileLabel(section: CreatorSection): string {
   return name + suffix;
 }
 
+function isCreatorYouTubeVideo(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) return false;
+    if (parsed.hostname === 'youtu.be') return /^\/[A-Za-z0-9_-]{11}\/?$/.test(parsed.pathname);
+    if (!/^(?:www\.|m\.)?youtube\.com$/.test(parsed.hostname)) return false;
+    return parsed.pathname === '/watch' ? /^[A-Za-z0-9_-]{11}$/.test(parsed.searchParams.get('v') ?? '')
+      : /^\/(?:shorts|live)\/[A-Za-z0-9_-]{11}\/?$/.test(parsed.pathname);
+  } catch { return false; }
+}
+
 /** Keep all destinations and authored covers; share the remaining Discord
  * component budget fairly among automatic and hand-picked post artwork. */
 export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
   const accounts = hub.sections.map(section => ({ ...section, cards: visibleCreatorCards(section) }));
   const top: ComponentsV2Block[] = hub.coverUrl ? [gallery('hub-cover', [hub.coverUrl])] : [];
   const extraLinks = hub.profileLinks?.map(link => markdownLink(link.label, link.url)).join('  ·  ');
+  const visibleTitle = hub.hideTitle ? '' : hub.title;
+  const primaryHeading = hub.creatorName || visibleTitle;
   const intro = [
-    '# ' + literal(hub.creatorName || hub.title),
-    hub.creatorName && hub.title !== hub.creatorName && '## ' + literal(hub.title),
+    primaryHeading && '# ' + literal(primaryHeading),
+    hub.creatorName && visibleTitle && visibleTitle !== hub.creatorName && '## ' + literal(visibleTitle),
     hub.introduction && literal(hub.introduction),
     extraLinks && '### More socials\n' + extraLinks,
   ].filter(Boolean).join('\n');
-  top.push({ id: 'hub-intro', type: 'text_display', content: intro });
-  const artwork = accounts.map(section => !section.cards.length || section.layout === 'links' ? []
-    : section.previewBannerUrl ? [section.previewBannerUrl]
-    : section.cards.flatMap(card => card.imageUrl ? [card.imageUrl] : []));
-  const shown = accounts.map((): string[] => []);
+  if (intro) top.push({ id: 'hub-intro', type: 'text_display', content: intro });
   let room = DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX - top.length - Number(Boolean(hub.coverUrl)) -
     accounts.reduce((total, section) => total + 2 + (section.profileUrl ? 2 : 0) + (section.coverUrl ? 2 : 0), 0);
   const splitRecent = accounts.map(section => {
@@ -287,15 +298,37 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     if (separate) room -= 2;
     return separate;
   });
+  // Default YouTube showcase gets a single, full-width lead and a native
+  // action. Custom thumbnail-strip and text-only layouts remain opt-in.
+  const leadCards = accounts.map((section, i) => {
+    const lead = section.cards[0];
+    if (!splitRecent[i] || (section.layout ?? 'showcase') !== 'showcase' || !lead || !isCreatorYouTubeVideo(lead.url) || room < 2) return undefined;
+    room -= 2; // action row and link button
+    return lead;
+  });
   const authoredAvatars = accounts.map(section => {
     const fits = !!section.avatarOverrideUrl && room >= 2;
     if (fits) room -= 2;
     return fits;
   });
+  const artwork = accounts.map((section, i) => {
+    if (!section.cards.length || section.layout === 'links') return [];
+    if (section.previewBannerUrl) return [section.previewBannerUrl];
+    const lead = leadCards[i];
+    return lead ? (lead.imageUrl ? [lead.imageUrl] : []) : section.cards.flatMap(card => card.imageUrl ? [card.imageUrl] : []);
+  });
+  const shown = accounts.map((): string[] => []);
+  // Lead artwork should not lose space to other accounts' optional galleries.
+  leadCards.forEach((lead, i) => {
+    const image = artwork[i][0];
+    if (!lead || !image || room < 2) return;
+    shown[i].push(image);
+    room -= 2;
+  });
   for (let order = 0; order < MAX_CREATOR_CARDS; order++) {
     for (const [index, images] of artwork.entries()) {
       const cost = order === 0 ? 2 : 1;
-      if (images[order] && room >= cost) {
+      if (!leadCards[index] && images[order] && room >= cost) {
         shown[index].push(images[order]);
         room -= cost;
       }
@@ -352,6 +385,27 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     ] });
     const profile: ComponentsV2Block = { id, type: 'container', accentColorHex: section.accent, blocks };
     if (!splitRecent[i]) return [profile];
+    const lead = leadCards[i];
+    if (lead) {
+      const remainingLinks = links.slice(1).map(link => '- ' + link).join('\n');
+      const separateLinks = remainingLinks && room >= 1;
+      if (separateLinks) room -= 1;
+      return [profile, {
+        id: id + '-uploads', type: 'container', accentColorHex: section.accent,
+        blocks: [
+          { id: id + '-uploads-heading', type: 'text_display',
+            content: postsHeading + '\n**' + literal(lead.title) + '**' + (lead.description ? '\n' + literal(lead.description) : '') +
+              (!separateLinks && remainingLinks ? '\n\n' + remainingLinks : '') },
+          ...(images.length ? [postArt()] : []),
+          { id: id + '-watch-row', type: 'action_row', buttons: [
+            { id: id + '-watch', label: 'Watch video', url: lead.url },
+          ] },
+          ...(separateLinks ? [{
+            id: id + '-more-videos', type: 'text_display' as const, content: remainingLinks,
+          }] : []),
+        ],
+      }];
+    }
     const recent: ComponentsV2Block = {
       id: id + '-uploads', type: 'container', accentColorHex: section.accent,
       blocks: [

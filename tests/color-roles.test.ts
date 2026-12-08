@@ -402,7 +402,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         position: 5 + i,
         color: 0x224466 + i * 0x050505,
       })),
-      { id: botRole, name: 'Intendant', permissions: String((1n << 28n) | (1n << 7n) | (1n << 10n) | (1n << 11n) | (1n << 14n) | (1n << 15n) | (1n << 6n)), position: 40, color: 0 },
+      { id: botRole, name: 'Intendant', permissions: String((1n << 28n) | (1n << 7n) | (1n << 10n) | (1n << 11n) | (1n << 14n) | (1n << 15n) | (1n << 16n) | (1n << 6n)), position: 40, color: 0 },
     ];
 
     const calls: Array<{ method: string; path: string; isFormData: boolean; bodyText: string }> = [];
@@ -410,6 +410,8 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     let createRoleCounter = 0;
     let stopCreateWith429 = false;
     let unavailable = false;
+    let loseCreateReply = false;
+    let hideRecentMessages = false;
     const storedMessages = new Map<string, Record<string, unknown>>();
 
     const fetcher: FetchLike = vi.fn(async (url, init) => {
@@ -452,6 +454,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
           expect(file.type).toBe('image/webp');
           const msg = { id: msgId, author: { id: bot }, channel_id: channel, ...payloadJson };
           storedMessages.set(msgId, msg);
+          if (loseCreateReply) { loseCreateReply = false; return new Response(null, { status: 503 }); }
           return Response.json(msg);
         }
         if (path.includes('/reactions/')) {
@@ -459,6 +462,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         }
         const msgId = path.split('/')[4];
         if (method === 'GET') {
+          if (seg === 'messages') return Response.json(hideRecentMessages ? [] : [...storedMessages.values()]);
           const found = storedMessages.get(msgId);
           return found ? Response.json(found) : Response.json({ code: 10008 }, { status: 404 });
         }
@@ -545,6 +549,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     const previewJson = (await previewRes.json()) as { base64: string; width: number };
     expect(previewJson.width).toBe(760);
     expect(atob(previewJson.base64).startsWith('RIFF')).toBe(true);
+    expect(atob(previewJson.base64)).toContain('VP8L');
 
     const saved = (await (await callApi({ action: 'save', settings: draft25 })).json()) as {
       group: { id: string; revision: string; pages: unknown[]; enabled: boolean };
@@ -590,6 +595,27 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(pub2.group.pages[0].messageId).toBe(pub1.group.pages[0].messageId);
     expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith(`/${pub1.group.pages[1].messageId}`))).toBe(true);
 
+    // An accepted POST that timed out must never be blindly posted again.
+    const savedForRecovery = (await (await callApi({ action: 'save', settings: shrunkSettings })).json()) as {
+      group: { id: string; revision: string };
+    };
+    const retryPayload = { action: 'publish', ...savedForRecovery.group, settings: shrunkSettings };
+    const countCreates = () => calls.filter(c => c.method === 'POST' && c.path === '/channels/' + channel + '/messages').length;
+    const createsBefore = countCreates();
+    loseCreateReply = true;
+    expect((await callApi(retryPayload)).status).toBe(502);
+    expect(countCreates()).toBe(createsBefore + 1);
+    const pending = await db.prepare(
+      'SELECT g.enabled,p.message_id,p.content_hash FROM color_role_pages p JOIN color_role_groups g ON g.id=p.group_id AND g.guild_id=p.guild_id WHERE g.guild_id=? AND g.id=?',
+    ).bind(guild, savedForRecovery.group.id).first<{ enabled: number; message_id: string | null; content_hash: string }>();
+    expect(pending).toMatchObject({ enabled: 0, message_id: null, content_hash: expect.stringMatching(/^pending:/) });
+    hideRecentMessages = true;
+    expect((await callApi(retryPayload)).status).toBe(409);
+    expect(countCreates()).toBe(createsBefore + 1);
+    hideRecentMessages = false;
+    expect((await callApi(retryPayload)).status).toBe(200);
+    expect(countCreates()).toBe(createsBefore + 1);
+
     // Proof: NEVER sends Discord role reorder (PATCH /guilds/:id/roles)
     expect(calls.some((c) => c.method === 'PATCH' && c.path === `/guilds/${guild}/roles`)).toBe(false);
 
@@ -604,7 +630,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(disabled.controlsRemoved).toBe(false);
   });
 
-  it('processes signed button/select interactions with audit preservation, higher-role notice, dedupe, and immediate signed reaction swaps', async () => {
+  it('processes signed button/select interactions with audit preservation, higher-role notice, dedupe, and fail-closed reactions', async () => {
     const now = Date.now();
     const joinedAt = new Date(now - 3_600_000).toISOString();
     const msgPage1 = '195000000000000201';
@@ -827,16 +853,17 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(responses.at(-1)).toContain('not granted by this color picker');
     expect(memberRoles).toContain(rRed);
 
-    // 5. Immediate Gateway reaction ingress swaps without waiting for cron and drops out-of-order stale sequences
+    // Valid legacy envelopes for this Color Roles message are suppressed until safely supported.
     memberRoles = [];
     audit = [];
-    const sendSignedReaction = async (packet: Record<string, unknown>) => {
+    const companion = { ...env, GATEWAY_TOKEN: 'f'.repeat(64), COMMUNITY_GATEWAY_GUILD_ID: guild };
+    const sendSignedReaction = async (packet: Record<string, unknown>, scoped = false) => {
       const normalized = normalizeReactionRoleDispatch(packet, 'gw-session-1', now)!;
-      const signed = await signCommunityEvent(normalized, await deriveCommunityGuildKey(ingestRoot, guild), now);
+      const signed = await signCommunityEvent(normalized, await deriveCommunityGuildKey(scoped ? companion.GATEWAY_TOKEN : ingestRoot, guild), now);
       let queued: Promise<unknown> | undefined;
       const res = await handleCommunityIngest(
         new Request('https://test.invalid/api/internal/community/events', { ...signed, method: 'POST' }),
-        env,
+        scoped ? companion : env,
         now,
         {
           fetcher,
@@ -857,9 +884,8 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         d: { guild_id: guild, channel_id: otherChannel, message_id: '195000000000000203', user_id: member, emoji: { id: null, name: '🔴' } },
       }),
     ).toBe(204);
-    expect(memberRoles).toEqual([rRed]);
+    expect(memberRoles).toEqual([]);
 
-    // Stale lower sequence dropped!
     expect(
       await sendSignedReaction({
         op: 0,
@@ -868,9 +894,8 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         d: { guild_id: guild, channel_id: otherChannel, message_id: '195000000000000203', user_id: member, emoji: { id: null, name: '🔵' } },
       }),
     ).toBe(204);
-    expect(memberRoles).toEqual([rRed]);
+    expect(memberRoles).toEqual([]);
 
-    // Higher sequence swaps 🔴 -> 🔵 immediately
     expect(
       await sendSignedReaction({
         op: 0,
@@ -879,9 +904,8 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         d: { guild_id: guild, channel_id: otherChannel, message_id: '195000000000000203', user_id: member, emoji: { id: null, name: '🔵' } },
       }),
     ).toBe(204);
-    expect(memberRoles).toEqual([rBlue]);
+    expect(memberRoles).toEqual([]);
 
-    // Removing 🔵 clears it immediately when allowDeselect=true
     expect(
       await sendSignedReaction({
         op: 0,
@@ -891,5 +915,11 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
       }),
     ).toBe(204);
     expect(memberRoles).toEqual([]);
+    const beforeUnsupported = writes.length;
+    expect(await sendSignedReaction({
+      op: 0, t: 'MESSAGE_REACTION_ADD', s: 13,
+      d: { guild_id: guild, channel_id: otherChannel, message_id: '195000000000000203', user_id: member, emoji: { id: null, name: '🔴' } },
+    }, true)).toBe(403);
+    expect(writes).toHaveLength(beforeUnsupported);
   });
 });

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCreatorHubDraft, moveCreatorItem, validateCreatorHub, visibleCreatorCards, type CreatorHub } from '../shared/creator-hub';
+import { makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub } from '../shared/portable-blueprints';
 import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 
 function hubFixture(): CreatorHub {
@@ -15,6 +16,29 @@ function hubFixture(): CreatorHub {
 }
 
 describe('creator hub Discord presentation', () => {
+  it('can omit the saved hub title without dropping the creator cover, introduction, or links', () => {
+    const hub = validateCreatorHub({
+      ...hubFixture(), hideTitle: true, creatorName: 'Creator', introduction: 'Welcome!',
+      coverUrl: 'https://cdn.example.com/hub.webp', profileLinks: [{ label: 'Shop', url: 'https://shop.example.com/' }],
+    });
+    expect(hub.title).toBe('Creator links');
+    const draft = createCreatorHubDraft(hub);
+    expect(draft.componentsV2).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'hub-cover', type: 'media_gallery' }),
+      expect.objectContaining({ id: 'hub-intro', content: '# Creator\nWelcome!\n### More socials\n[Shop](<https://shop.example.com/>)' }),
+    ]));
+    const output = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+    expect(output.errors).toEqual([]);
+    expect(JSON.stringify(output.discordPayload)).not.toContain('Creator links');
+    const portable = parsePortableBlueprint(JSON.stringify(makeCreatorBlueprint(hub)));
+    expect(portable.kind === 'creator-hub' && prepareBlueprintHub(portable.data)).toMatchObject({ title: 'Creator links', hideTitle: true });
+
+    const noHeading = validateCreatorHub({ ...hubFixture(), hideTitle: true });
+    expect(createCreatorHubDraft(noHeading).componentsV2[0].id).toBe('hub-0');
+    expect(createCreatorHubDraft(validateCreatorHub({ ...noHeading, hideTitle: false })).componentsV2[0])
+      .toMatchObject({ id: 'hub-intro', content: '# Creator links' });
+  });
+
   it('keeps independent account and clickable post order, with a native profile button last', () => {
     const fixture = hubFixture();
     fixture.sections = moveCreatorItem(fixture.sections, 2, -1);
@@ -238,4 +262,37 @@ it('preserves authored captions when the message exceeds the text budget and sur
   expect(rendered.valid).toBe(false);
   expect(rendered.errors.some(error => error.message.includes('4000 characters'))).toBe(true);
   clean.sections.forEach(section => section.cards.forEach(post => expect(JSON.stringify(draft)).toContain(post.description)));
+});
+
+it('keeps evergreen YouTube art separate and gives the newest video one widescreen image and an exact native Watch button', () => {
+  const hub = hubFixture();
+  const [original] = hub.sections;
+  const cover = 'https://example.com/youtube-cover.webp';
+  const lead = {
+    title: 'Latest upload', description: '', url: 'https://www.youtube.com/watch?v=abcdefghijk&t=15',
+    buttonLabel: 'Watch', imageUrl: 'https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg',
+  };
+  const older = { ...lead, title: 'Earlier upload', url: 'https://www.youtube.com/watch?v=123456789aa', imageUrl: 'https://i.ytimg.com/vi/123456789aa/mqdefault.jpg' };
+  hub.sections[0] = { ...original, profileUrl: 'https://www.youtube.com/@creator', coverUrl: cover, cards: [lead, older] };
+  const clean = validateCreatorHub(hub);
+  const draft = createCreatorHubDraft(clean);
+  const logoCard = draft.componentsV2.find(block => block.id === 'hub-0');
+  const uploads = draft.componentsV2.find(block => block.id === 'hub-0-uploads');
+  expect(JSON.stringify(logoCard)).toContain(cover);
+  expect(JSON.stringify(logoCard)).not.toContain(lead.imageUrl);
+  expect(uploads).toMatchObject({
+    blocks: [
+      { type: 'text_display', content: expect.stringContaining('Latest upload') },
+      { type: 'media_gallery', items: [{ url: lead.imageUrl }] },
+      { type: 'action_row', buttons: [{ url: lead.url, label: 'Watch video' }] },
+      { type: 'text_display', content: expect.stringContaining(older.url) },
+    ],
+  });
+  expect(JSON.stringify(uploads)).not.toContain(older.imageUrl);
+  const payload = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+  expect(payload.errors).toEqual([]);
+  expect(JSON.stringify(payload.discordPayload)).toContain('"style":5,"label":"Watch video","url":"' + lead.url + '"');
+  const refreshed = createCreatorHubDraft({ ...clean, sections: [{ ...clean.sections[0], cards: [older] }, ...clean.sections.slice(1)] });
+  expect(refreshed.componentsV2.find(block => block.id === 'hub-0')).toEqual(logoCard);
+  expect(JSON.stringify(refreshed.componentsV2.find(block => block.id === 'hub-0-uploads'))).toContain(older.imageUrl);
 });

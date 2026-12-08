@@ -1,4 +1,5 @@
 import type { GuildMediaAsset } from '../../shared/types';
+import { platformArtworkMarks, type PlatformArtworkMark } from './creator-artwork-marks';
 
 export const ARTWORK_WIDTH = 1200;
 export const ARTWORK_HEIGHT = 675;
@@ -7,7 +8,8 @@ export const ARTWORK_MAX_BYTES = 512 * 1024;
 export interface ArtworkLogo {
   id: string;
   name: string;
-  image: ImageBitmap;
+  image?: ImageBitmap;
+  mark?: PlatformArtworkMark;
   x: number;
   y: number;
   size: number;
@@ -15,6 +17,65 @@ export interface ArtworkLogo {
   tint: string | null;
   glow: number;
   glowColor: string;
+}
+
+export type ArtworkLogoStyle = Pick<ArtworkLogo, 'x' | 'y' | 'size' | 'opacity' | 'tint' | 'glow' | 'glowColor'>;
+
+function logoStyleKey(scope: string) { return 'intendant.cover-logo-style:' + scope; }
+const styleColor = /^#[0-9a-f]{6}$/i;
+export const MAX_ARTWORK_STYLE_CODE_LENGTH = 256;
+const styleKeys = ['x', 'y', 'size', 'opacity', 'tint', 'glow', 'glowColor'] as const;
+
+function normalizeArtworkStyle(value: unknown): ArtworkLogoStyle | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+  const { x, y, size, opacity, tint, glow, glowColor } = value as Record<string, unknown>;
+  const bounded = (value: unknown, minimum: number, maximum: number): value is number =>
+    typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= maximum;
+  if (!bounded(x, 0, 100) || !bounded(y, 0, 100) || !bounded(size, 5, 85) ||
+    !bounded(opacity, 0, 100) || !bounded(glow, 0, 60) ||
+    !(tint === null || typeof tint === 'string' && styleColor.test(tint)) ||
+    typeof glowColor !== 'string' || !styleColor.test(glowColor)) return null;
+  return { x, y, size, opacity, tint: tint?.toLowerCase() ?? null, glow, glowColor: glowColor.toLowerCase() };
+}
+
+export function encodeArtworkStyleCode(style: ArtworkLogoStyle): string {
+  const validated = normalizeArtworkStyle(style);
+  if (!validated) throw new Error('This logo style could not be copied.');
+  return JSON.stringify({ v: 1, ...validated });
+}
+
+export function decodeArtworkStyleCode(code: string): ArtworkLogoStyle | null {
+  if (!code || code.length > MAX_ARTWORK_STYLE_CODE_LENGTH) return null;
+  try {
+    const value: unknown = JSON.parse(code);
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
+    if (!('v' in value) || value.v !== 1) return null;
+    const keys = Object.keys(value);
+    if (keys.length !== styleKeys.length + 1 || !styleKeys.every(key => Object.hasOwn(value, key))) return null;
+    return normalizeArtworkStyle(value);
+  } catch { return null; }
+}
+
+export function readArtworkStyle(scope: string): ArtworkLogoStyle | null {
+  try {
+    return normalizeArtworkStyle(JSON.parse(localStorage.getItem(logoStyleKey(scope)) ?? 'null'));
+  } catch { return null; }
+}
+
+export function saveArtworkStyle(scope: string, style: ArtworkLogoStyle) {
+  const validated = normalizeArtworkStyle(style);
+  if (!validated) throw new Error('This logo style could not be saved.');
+  localStorage.setItem(logoStyleKey(scope), JSON.stringify(validated));
+}
+
+export const logoStylePresets = {
+  whiteGlow: { x: 85, y: 78, size: 23, opacity: 100, tint: '#ffffff', glow: 24, glowColor: '#ffffff' },
+  platformColor: { x: 85, y: 78, size: 23, opacity: 100, tint: null, glow: 0, glowColor: '#ffffff' },
+  centered: { x: 50, y: 50, size: 28, opacity: 100, tint: '#ffffff', glow: 0, glowColor: '#ffffff' },
+} satisfies Record<string, ArtworkLogoStyle>;
+
+export function makePlatformLogo(mark: PlatformArtworkMark): ArtworkLogo {
+  return { id: 'platform-mark', mark, name: platformArtworkMarks[mark].name, ...logoStylePresets.whiteGlow };
 }
 
 export function artworkPercent(value: number, extent: number) {
@@ -49,11 +110,31 @@ export function drawArtwork(canvas: HTMLCanvasElement, image: ImageBitmap | null
     ctx.drawImage(image, crop.x, crop.y, crop.w, crop.h, 0, 0, width, height);
   }
   for (const logo of logos) {
-    const scale = Math.min(width * logo.size / 100 / logo.image.width, height * .55 / logo.image.height);
-    const w = Math.max(1, Math.round(logo.image.width * scale));
-    const h = Math.max(1, Math.round(logo.image.height * scale));
-    let source: CanvasImageSource = logo.image;
-    if (logo.tint) {
+    const mark = logo.mark ? platformArtworkMarks[logo.mark] : null;
+    if (!logo.image && !mark) continue;
+    const sourceWidth = logo.image?.width ?? 24, sourceHeight = logo.image?.height ?? 24;
+    const scale = Math.min(width * logo.size / 100 / sourceWidth, height * .55 / sourceHeight);
+    const w = Math.max(1, Math.round(sourceWidth * scale));
+    const h = Math.max(1, Math.round(sourceHeight * scale));
+    let source: CanvasImageSource | undefined = logo.image;
+    if (mark) {
+      const layer = canvas.ownerDocument.createElement('canvas');
+      layer.width = w;
+      layer.height = h;
+      const vector = layer.getContext('2d');
+      if (vector) {
+        vector.scale(w / 24, h / 24);
+        vector.fillStyle = vector.strokeStyle = logo.tint ?? mark.color;
+        vector.lineWidth = 2;
+        vector.lineCap = vector.lineJoin = 'round';
+        for (const path of mark.paths) {
+          const geometry = new Path2D(path);
+          if (mark.outline) vector.stroke(geometry);
+          else vector.fill(geometry, 'evenodd');
+        }
+        source = layer;
+      }
+    } else if (logo.tint && logo.image) {
       const tinted = document.createElement('canvas');
       tinted.width = w;
       tinted.height = h;
@@ -74,7 +155,7 @@ export function drawArtwork(canvas: HTMLCanvasElement, image: ImageBitmap | null
       ctx.shadowColor = logo.glowColor;
       ctx.shadowBlur = logo.glow * width / ARTWORK_WIDTH;
     }
-    ctx.drawImage(source, x, y, w, h);
+    if (source) ctx.drawImage(source, x, y, w, h);
     ctx.restore();
   }
 }

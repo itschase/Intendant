@@ -3,10 +3,8 @@ import {
   COLOR_ROLE_GROUP_LIMIT,
   colorRoleSnowflake,
   findHigherColoredRoleOverride,
-  paginateColorRoleOptions,
   parseColorComponentCustomId,
   parseColorRoleSettings,
-  planColorRoleReaction,
   planColorRoleSelection,
   resolveRoleColorData,
   type ColorRoleGroup,
@@ -14,12 +12,11 @@ import {
   type ColorRoleInventory,
   type ColorRoleInventoryRole,
 } from '../../shared/color-roles';
-import { reactionEmojiKey, type ReactionRoleEvent } from '../../shared/reaction-role-events';
+import type { ReactionRoleEvent } from '../../shared/reaction-role-events';
 import type { DiscordMember, Env } from '../types';
 import { evaluateCommunityRoleChange } from './community-role-policy';
-import { fetchDiscordGuildLiveContext, type FetchLike } from './discord-api';
-import { isConfiguredValue, jsonResponse } from './http';
-import { createRoleDeliveryGuard } from './role-delivery-guard';
+import { DISCORD_PERMISSIONS, fetchDiscordGuildLiveContext, type FetchLike } from './discord-api';
+import { jsonResponse } from './http';
 import { auditConfirmsGrant, panelDiscordFetch } from './role-panels';
 import { compareRolesHighestFirst, FULL_DISCORD_PERMISSIONS as bits, isRoleStrictlyLowerThan } from './roles';
 
@@ -151,6 +148,9 @@ export function buildColorRoleInventory(params: {
     (highest, id) => (isRoleStrictlyLowerThan(highest, roleMap.get(id)!) ? roleMap.get(id)! : highest),
     everyone,
   );
+  if (channels.some(ch => (ch.permission_overwrites ?? []).some(ow => !/^\d+$/.test(ow.allow) || !/^\d+$/.test(ow.deny)))) {
+    return null;
+  }
   const restricted = new Set(
     channels.flatMap((c) =>
       (c.permission_overwrites ?? [])
@@ -208,8 +208,10 @@ export function buildColorRoleInventory(params: {
           }
         }
         effective = (effective & ~deny) | allow;
+        const memberOverwrite = ch.permission_overwrites?.find(ow => ow.type === 1 && ow.id === params.botId);
+        if (memberOverwrite) effective = (effective & ~BigInt(memberOverwrite.deny)) | BigInt(memberOverwrite.allow);
       }
-      const needed = bits.VIEW_CHANNEL | bits.SEND_MESSAGES | bits.EMBED_LINKS;
+      const needed = bits.VIEW_CHANNEL | bits.SEND_MESSAGES | bits.EMBED_LINKS | DISCORD_PERMISSIONS.ATTACH_FILES | DISCORD_PERMISSIONS.READ_MESSAGE_HISTORY;
       return (effective & bits.ADMINISTRATOR) !== 0n || (effective & needed) === needed;
     })
     .map((ch) => ({ id: ch.id, name: ch.name ?? ch.id, type: ch.type }));
@@ -280,22 +282,22 @@ async function applyMemberColorMutation(params: {
   fetcher: FetchLike;
   guildId: string;
   groupId: string;
+  group: ColorRoleGroup;
   memberId: string;
   channelId: string;
   botId: string;
   eventTag: string;
-  revision: string;
   planFactory: (currentRoles: string[]) => ReturnType<typeof planColorRoleSelection>;
   startedAt: number;
   checkActive: () => Promise<boolean>;
 }): Promise<{ ok: boolean; message: string; rateLimited?: boolean }> {
-  const { env, fetcher, guildId, groupId, memberId, channelId, botId, eventTag, planFactory, startedAt, checkActive } = params;
+  const { env, fetcher, guildId, groupId, group, memberId, channelId, botId, eventTag, planFactory, startedAt, checkActive } = params;
   const memberPath = `/guilds/${guildId}/members/${memberId}`;
   const [context, memberResponse] = await Promise.all([
     fetchDiscordGuildLiveContext(env, guildId, null, null, fetcher),
     panelDiscordFetch(env, fetcher, memberPath),
   ]);
-  const member = memberResponse?.ok ? ((await memberResponse.json()) as DiscordMember) : null;
+  const member = memberResponse?.ok ? ((await memberResponse.json().catch(() => null)) as DiscordMember | null) : null;
   const current = member?.roles;
   if (
     context.guild?.id !== guildId ||
@@ -307,13 +309,6 @@ async function applyMemberColorMutation(params: {
     !Array.isArray(current)
   ) {
     return { ok: false, message: 'Could not verify your server membership or the color channel. No roles changed.' };
-  }
-
-  const groupRow = await readColorGroup(env.DB, guildId, groupId);
-  const groupPages = await readColorGroupPages(env.DB, guildId, groupId);
-  const group = groupRow ? groupFromRows(groupRow, groupPages) : null;
-  if (!group) {
-    return { ok: false, message: 'This color picker is no longer active.' };
   }
 
   const plan = planFactory(current);
@@ -356,7 +351,7 @@ async function applyMemberColorMutation(params: {
     ).results;
     if (grants.length) {
       const audit = await panelDiscordFetch(env, fetcher, `/guilds/${guildId}/audit-logs?action_type=25&limit=100`);
-      const entries = audit?.ok ? ((await audit.json()) as { audit_log_entries?: unknown }).audit_log_entries : null;
+      const entries = audit?.ok ? ((await audit.json().catch(() => null)) as { audit_log_entries?: unknown } | null)?.audit_log_entries : null;
       confirmedRemove = grants
         .filter((grant) => auditConfirmsGrant(entries, grant, memberId, botId, Date.parse(member.joined_at ?? '')))
         .map((grant) => grant.role_id);
@@ -466,11 +461,13 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
   const group = row ? groupFromRows(row, pages) : null;
   const matches = (r: ColorRoleGroupRow | null, p: ColorRolePageRow[]) =>
     r?.enabled === 1 &&
+    r.publishing_until <= Date.now() &&
     r.revision === click.revision &&
     r.channel_id === click.channelId &&
     p.some((page) => page.page_index === click.pageIndex && page.message_id === click.messageId);
 
-  if (!matches(row, pages) || !group) {
+  if (!matches(row, pages) || !group || group.transportMode === 'reactions' ||
+      (group.transportMode === 'select' ? click.choice !== 's' && click.choice !== 'x' : click.choice === 's')) {
     return 'This color picker is no longer active. Use the current picker.';
   }
 
@@ -510,17 +507,16 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
       fetcher,
       guildId,
       groupId,
+      group,
       memberId,
       channelId: click.channelId,
       botId: click.appId,
       eventTag: id,
-      revision: click.revision,
       startedAt: now,
-      checkActive: async () => {
-        const nextRow = await readColorGroup(env.DB, guildId, groupId);
-        const nextPages = await readColorGroupPages(env.DB, guildId, groupId);
-        return matches(nextRow, nextPages);
-      },
+      checkActive: async () => Boolean(await env.DB.prepare(
+        'SELECT 1 FROM color_role_groups g JOIN color_role_pages p ON p.guild_id=g.guild_id AND p.group_id=g.id ' +
+        'WHERE g.guild_id=? AND g.id=? AND g.enabled=1 AND g.publishing_until<=? AND g.channel_id=? AND g.revision=? AND p.page_index=? AND p.message_id=?',
+      ).bind(guildId, groupId, Date.now(), click.channelId, click.revision, click.pageIndex, click.messageId).first()),
       planFactory: (currentRoles) =>
         planColorRoleSelection({
           settings: group,
@@ -567,121 +563,13 @@ export function handleColorRoleComponent(
   return jsonResponse({ type: 5, data: { flags: 64 } });
 }
 
-export async function handleColorRoleReactionIngress(params: {
-  env: Env;
-  event: ReactionRoleEvent;
-  now: number;
-  fetcher: FetchLike;
-  waitUntil?: (promise: Promise<unknown>) => void;
-}): Promise<{ matched: boolean; processed?: Promise<void> }> {
-  const { env, event, now, fetcher, waitUntil } = params;
-  const pageMatch = await env.DB.prepare(
-    `SELECT p.group_id, p.page_index, g.channel_id, g.revision, g.settings_json, g.style_hash, g.enabled, g.publishing_until, g.updated_at
-     FROM color_role_pages p
-     JOIN color_role_groups g ON g.guild_id=p.guild_id AND g.id=p.group_id
-     JOIN community_event_intake i ON i.guild_id=p.guild_id AND i.enabled=1
-     WHERE p.guild_id=? AND p.message_id=? AND g.channel_id=? AND g.enabled=1
-     LIMIT 1`,
-  )
-    .bind(event.guildId, event.messageId, event.channelId)
-    .first<ColorRoleGroupRow & { group_id: string; page_index: number }>();
-
-  if (!pageMatch) return { matched: false };
-  if (event.kind !== 'add' && event.kind !== 'remove') return { matched: true };
-  if (!event.memberId || !event.emojiKey || !isConfiguredValue(env.DISCORD_CLIENT_ID)) return { matched: true };
-  if (env.COMMUNITY_REACTION_ROLES_ENABLED !== 'true') return { matched: true };
-
-  let settings: ReturnType<typeof parseColorRoleSettings>;
-  try {
-    settings = parseColorRoleSettings(JSON.parse(pageMatch.settings_json));
-  } catch {
-    return { matched: true };
-  }
-  if (!settings || settings.transportMode !== 'reactions') return { matched: true };
-
-  const pages = paginateColorRoleOptions(settings.options, 'reactions');
-  const page = pages[pageMatch.page_index];
-  if (!page || !page.options.some((o) => o.emoji && reactionEmojiKey(o.emoji) === event.emojiKey)) {
-    return { matched: true };
-  }
-
-  const eventKey = `${event.sessionId}:${event.sequence}`;
-  const claim = await env.DB.prepare(
-    `INSERT INTO color_role_claims(guild_id,group_id,member_id,event_key,session_id,sequence,observed_at,busy_until)
-     VALUES (?,?,?,?,?,?,?,?)
-     ON CONFLICT(guild_id,group_id,member_id) DO UPDATE SET
-       event_key=excluded.event_key,
-       session_id=excluded.session_id,
-       sequence=excluded.sequence,
-       observed_at=excluded.observed_at,
-       busy_until=excluded.busy_until
-     WHERE color_role_claims.busy_until <= ?
-       AND (
-         (color_role_claims.session_id = excluded.session_id AND COALESCE(color_role_claims.sequence, -1) < excluded.sequence)
-         OR (color_role_claims.session_id IS NOT excluded.session_id AND color_role_claims.observed_at <= excluded.observed_at)
-       )`,
-  )
-    .bind(
-      event.guildId,
-      pageMatch.group_id,
-      event.memberId,
-      eventKey,
-      event.sessionId,
-      event.sequence,
-      event.observedAt,
-      now + 30_000,
-      now,
-    )
-    .run();
-
-  if (!claim.meta.changes) return { matched: true };
-
-  const botId = env.DISCORD_CLIENT_ID!;
-  const memberId = event.memberId;
-  const work = (async () => {
-    try {
-      const guard = createRoleDeliveryGuard(env.DB, fetcher, now);
-      if (await guard.backedOff()) return;
-      const departed = await env.DB.prepare(
-        `SELECT 1 FROM community_event_inbox WHERE guild_id=? AND subject_id=? AND kind IN ('member_leave','ban_add') AND observed_at>=? LIMIT 1`,
-      )
-        .bind(event.guildId, memberId, event.observedAt)
-        .first();
-      if (departed) return;
-
-      await applyMemberColorMutation({
-        env,
-        fetcher: guard.fetcher,
-        guildId: event.guildId,
-        groupId: pageMatch.group_id,
-        memberId,
-        channelId: event.channelId,
-        botId,
-        eventTag: eventKey,
-        revision: pageMatch.revision,
-        startedAt: now,
-        checkActive: async () => {
-          const row = await readColorGroup(env.DB, event.guildId, pageMatch.group_id);
-          return row?.enabled === 1 && row.revision === pageMatch.revision && row.channel_id === event.channelId;
-        },
-        planFactory: (currentRoles) =>
-          planColorRoleReaction({
-            settings: settings!,
-            pageIndex: pageMatch.page_index,
-            emojiKey: event.emojiKey,
-            kind: event.kind,
-            currentRoles,
-          }),
-      });
-    } finally {
-      await env.DB.prepare(
-        'UPDATE color_role_claims SET busy_until=0 WHERE guild_id=? AND group_id=? AND member_id=? AND event_key=?',
-      )
-        .bind(event.guildId, pageMatch.group_id, memberId, eventKey)
-        .run();
-    }
-  })().catch(() => {});
-
-  waitUntil?.(work);
-  return { matched: true, processed: work };
+/** Existing Color Roles pages must not accidentally fall through to the
+ * ordinary reaction-grant route; no current receiver can reconcile their
+ * single-choice add/remove semantics. Buttons and dropdowns use Discord HTTP. */
+export async function ownsColorRoleReactionMessage(db: D1Database, event: ReactionRoleEvent): Promise<boolean> {
+  const found = await db.prepare(
+    'SELECT 1 FROM color_role_pages p JOIN color_role_groups g ON g.guild_id=p.guild_id AND g.id=p.group_id ' +
+    'WHERE p.guild_id=? AND g.channel_id=? AND p.message_id=? LIMIT 1',
+  ).bind(event.guildId, event.channelId, event.messageId).first();
+  return found !== null;
 }

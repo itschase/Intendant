@@ -9,7 +9,7 @@ import type { FetchLike } from '../worker/lib/discord-api';
 import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../worker/lib/creator-hub-refresh';
 
 const provider = vi.hoisted(() => vi.fn());
-vi.mock('../worker/lib/creator-feed-provider', () => ({ refreshCreatorFeed: provider }));
+vi.mock('../worker/lib/creator-feed-provider', async (original) => ({ ...await original<typeof import('../worker/lib/creator-feed-provider')>(), refreshCreatorFeed: provider }));
 const day = 24 * 60 * 60 * 1000;
 const scheduled = Date.UTC(2026, 11, 8, 6, 25);
 const guild = '110000000000000001', separate = '110000000000000002', paused = '110000000000000003';

@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 
 type Choice = { id: string; name: string };
@@ -67,29 +67,27 @@ export function RolePanelsView(props: Props) {
     setLocalTab(next);
     props.onPanelTabChange?.(next);
   };
+  if (props.purpose) return <RolePanelWorkspace key={props.guildId + ':' + props.purpose} {...props} />;
   return (
-    <div className="space-y-4">
-      {!props.purpose && (
-        <Tabs value={activeTab} onValueChange={(v) => setTab(v === 'color-roles' ? 'color-roles' : 'role-panels')}>
-          <TabsList>
-            <TabsTrigger value="role-panels">Role panels</TabsTrigger>
-            <TabsTrigger value="color-roles">Color roles</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      )}
-      {activeTab === 'color-roles' ? (
+    <Tabs className="gap-4" value={activeTab} activationMode="manual" onValueChange={(v) => setTab(v === 'color-roles' ? 'color-roles' : 'role-panels')}>
+      <TabsList aria-label="Role pickers">
+        <TabsTrigger value="role-panels">Role panels</TabsTrigger>
+        <TabsTrigger value="color-roles">Color roles</TabsTrigger>
+      </TabsList>
+      <TabsContent value="role-panels">
+        <RolePanelWorkspace key={props.guildId} {...props} />
+      </TabsContent>
+      <TabsContent value="color-roles">
         <ColorRolesView
-          key={'color-roles:' + props.guildId}
+          key={'color-roles:' + props.guildId + ':' + props.fixture}
           guildId={props.guildId}
           roles={props.roles}
           channels={props.channels}
           csrfToken={props.csrfToken}
           fixture={props.fixture}
         />
-      ) : (
-        <RolePanelWorkspace key={props.guildId + ':' + (props.purpose ?? '')} {...props} />
-      )}
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }
 

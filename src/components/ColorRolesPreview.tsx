@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   buildColorRolePageMessage,
+  colorPageAttachmentName,
   describeRoleColorHonesty,
   paginateColorRoleOptions,
   planColorRoleReaction,
@@ -19,7 +20,7 @@ type Props = {
   guildId: string;
   pageIds?: Array<{ pageIndex: number; messageId: string | null }>;
   fixture: boolean;
-  onRenderWebp?: (pageIndex: number) => Promise<{ url: string; width: number; height: number }>;
+  onRenderWebp?: (pageIndex: number, signal: AbortSignal) => Promise<{ url: string; width: number; height: number }>;
 };
 
 const BACKPLATE_STYLES = {
@@ -48,13 +49,24 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
   const [activePage, setActivePage] = useState(0);
   const [simulatedRoles, setSimulatedRoles] = useState<string[]>([]);
   const [simStatus, setSimStatus] = useState<string>('');
-  const [webpPreview, setWebpPreview] = useState<{ pageIndex: number; url: string; width: number; height: number } | null>(null);
-  const [renderingWebp, setRenderingWebp] = useState(false);
-  const [webpError, setWebpError] = useState('');
+  type RenderResult = { url: string; width: number; height: number };
+  const [webp, setWebp] = useState<{
+    settings: ColorRoleGroupSettings; pageIndex: number; result?: RenderResult; error?: string;
+  } | null>(null);
+  const renderRequest = useRef<AbortController | null>(null);
 
   const pages = paginateColorRoleOptions(settings.options, settings.transportMode);
   const safePageIndex = pages.length ? Math.min(activePage, pages.length - 1) : 0;
   const page = pages[safePageIndex];
+  const currentWebp = webp?.settings === settings && webp.pageIndex === safePageIndex ? webp : null;
+  const webpPreview = currentWebp?.result;
+  const webpError = currentWebp?.error;
+  const renderingWebp = currentWebp !== null && !webpPreview && !webpError;
+
+  useEffect(() => () => {
+    renderRequest.current?.abort();
+    renderRequest.current = null;
+  }, [settings, safePageIndex]);
   const paletteTone = BACKPLATE_STYLES[settings.paletteStyle.backplateTone];
 
   const resolvedAccent = settings.paletteStyle.accentColorHex
@@ -140,16 +152,18 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
   };
 
   const triggerExactWebp = async () => {
-    if (!onRenderWebp || !page) return;
-    setRenderingWebp(true);
-    setWebpError('');
+    if (!onRenderWebp || !page || renderRequest.current) return;
+    const controller = new AbortController();
+    renderRequest.current = controller;
+    const scope = { settings, pageIndex: safePageIndex };
+    setWebp(scope);
     try {
-      const rendered = await onRenderWebp(safePageIndex);
-      setWebpPreview({ pageIndex: safePageIndex, ...rendered });
+      const result = await onRenderWebp(safePageIndex, controller.signal);
+      if (!controller.signal.aborted) setWebp({ ...scope, result });
     } catch (err) {
-      setWebpError(err instanceof Error ? err.message : 'Could not render WebP.');
+      if (!controller.signal.aborted) setWebp({ ...scope, error: err instanceof Error ? err.message : 'Could not render WebP.' });
     } finally {
-      setRenderingWebp(false);
+      if (renderRequest.current === controller) renderRequest.current = null;
     }
   };
 
@@ -176,6 +190,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
             type="button"
             size="sm"
             variant={!phoneWidth ? 'secondary' : 'ghost'}
+            aria-pressed={!phoneWidth}
             onClick={() => setPhoneWidth(false)}
           >
             Desktop
@@ -184,6 +199,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
             type="button"
             size="sm"
             variant={phoneWidth ? 'secondary' : 'ghost'}
+            aria-pressed={phoneWidth}
             onClick={() => setPhoneWidth(true)}
           >
             Phone width
@@ -192,13 +208,14 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
       </CardHeader>
       <CardContent className="space-y-3">
         {pages.length > 1 && (
-          <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Preview pages">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Preview pages">
             {pages.map((p) => (
               <Button
                 key={p.pageIndex}
                 type="button"
                 size="sm"
                 variant={safePageIndex === p.pageIndex ? 'default' : 'outline'}
+                aria-pressed={safePageIndex === p.pageIndex}
                 onClick={() => setActivePage(p.pageIndex)}
               >
                 Page {p.pageIndex + 1} ({p.options.length})
@@ -249,18 +266,25 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                 <div className="rounded-md border border-dashed border-zinc-700 p-4 text-center text-xs text-zinc-400">
                   Add existing roles or create a preset palette to preview the swatch card.
                 </div>
-              ) : webpPreview && webpPreview.pageIndex === safePageIndex ? (
+              ) : webpPreview ? (
                 <div className="space-y-1.5">
                   <img
                     src={webpPreview.url}
                     alt={`Rendered lossless WebP color palette for page ${safePageIndex + 1}`}
                     className="w-full rounded-md border border-zinc-700"
                   />
-                  <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>Exact WebP output ({webpPreview.width}×{webpPreview.height})</span>
-                    <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs text-zinc-200" onClick={() => setWebpPreview(null)}>
-                      Back to live layout
-                    </Button>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    <span>Exact WebP output ({webpPreview.width} × {webpPreview.height})</span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {/^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(webpPreview.url) && (
+                        <Button asChild size="sm" variant="ghost" className="h-7 px-2 text-xs text-zinc-100">
+                          <a href={webpPreview.url} download={colorPageAttachmentName(safePageIndex)}>Download WebP</a>
+                        </Button>
+                      )}
+                      <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs text-zinc-200" onClick={() => setWebp(null)}>
+                        Back to live layout
+                      </Button>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -341,6 +365,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                           <button
                             key={opt.roleId || opt.globalIndex}
                             type="button"
+                            aria-pressed={held}
                             onClick={() => handleSimulatedChoice(String(localIdx))}
                             className={`inline-flex max-w-full items-center gap-1 rounded px-2.5 py-1.5 text-xs font-medium transition ${
                               held
@@ -371,7 +396,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                         value={page.options.find((o) => simulatedRoles.includes(o.roleId))?.roleId ?? ''}
                         onValueChange={(val) => handleSimulatedChoice('s', val ? [val] : [])}
                       >
-                        <SelectTrigger className="h-9 w-full border-zinc-700 bg-[#1e1f22] text-xs text-zinc-100">
+                        <SelectTrigger aria-label="Simulate choosing a color" className="h-9 w-full border-zinc-700 bg-[#1e1f22] text-xs text-zinc-100">
                           <SelectValue placeholder={pages.length > 1 ? `Choose a color (Page ${safePageIndex + 1} of ${pages.length})` : 'Choose a color'} />
                         </SelectTrigger>
                         <SelectContent>
@@ -400,7 +425,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                   {settings.transportMode === 'reactions' && (
                     <div className="space-y-1.5">
                       <p className="text-[11px] text-zinc-400">
-                        Bot seeds reactions below on publish. Click an emoji to simulate reacting:
+                        Preview only. Use Buttons or Dropdown to publish a color picker.
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {page.options.map((opt) => {
@@ -411,6 +436,8 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                               key={opt.roleId || opt.globalIndex}
                               type="button"
                               aria-label={`React ${emojiText} for ${opt.label}`}
+                              aria-pressed={held}
+                              disabled={!opt.emoji || !reactionEmojiKey(opt.emoji)}
                               onClick={() => opt.emoji && handleSimulatedReaction(opt.emoji)}
                               className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs ${
                                 held
@@ -443,7 +470,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
             {webpError && <p className="text-destructive">{webpError}</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {onRenderWebp && !fixture && page && page.options.length > 0 && builtPayload && (
+            {onRenderWebp && !fixture && !webpPreview && page && page.options.length > 0 && builtPayload && (
               <Button type="button" size="sm" variant="outline" disabled={renderingWebp} onClick={() => void triggerExactWebp()}>
                 {renderingWebp ? 'Rendering WebP…' : 'Preview exact WebP'}
               </Button>
