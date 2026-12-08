@@ -1,0 +1,12 @@
+# Color Roles
+
+Open **Community → Role Panels → Color roles** in the server you want to manage. Choose existing eligible roles or review the colors from a preset before creating them. Palette order affects the picker, not Discord’s role hierarchy.
+
+**Save** keeps a draft without posting. Use the local preview to check the order and colors. **Preview exact WebP** requests the rendered Discord image on demand. Publish to a verified channel where Intendant can send messages and attach files. Use **Buttons** or **Dropdown**; eligible members can switch between colors in the same group without having unrelated roles removed.
+
+## Release checks
+
+- Apply the additive `0034_color_roles.sql` migration to the correct D1 database before deploying a Worker that serves this feature. Verify all four `color_role_*` tables exist. Rolling back the Worker does not remove the tables.
+- Reactions are unavailable for Color Roles in this version. The scoped Windows Gateway and the Worker need an explicit reaction capability and ordered event handling before reaction selections can safely change roles. Existing Reaction Roles are separate.
+- Preview and mocked Discord tests do not prove a live Discord message was sent or a role was changed. A live test should use an authorized test server, two disposable roles below the bot, and a dedicated channel.
+- If Discord may have accepted a publish request, do not blindly post again. The update flow should recover only a bot-owned message in the configured channel with this panel’s controls; otherwise inspect the channel before taking another action.
