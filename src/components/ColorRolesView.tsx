@@ -506,6 +506,38 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
     };
   };
 
+  const setColorHandoff = async (adopt: boolean) => {
+    if (!selected || operation.current || !editable || !hasPublishedMessages) return;
+    operation.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      let next: ColorRoleGroup;
+      if (fixture) {
+        next = { ...selected, adoptedRoleIds: adopt ? selected.options.map(option => option.roleId) : [] };
+        localStorage.setItem(storageKey, JSON.stringify((state?.groups ?? []).map(group => group.id === next.id ? next : group)));
+      } else {
+        const res = await fetch(endpoint, {
+          method: 'POST', credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
+          body: JSON.stringify({ action: 'adopt-colors', id: selected.id, revision: selected.revision, adopt }),
+        });
+        const value = await res.json().catch(() => null);
+        if (!res.ok || !value?.group) throw new Error(value?.error ?? 'Could not update existing color handling.');
+        next = readGroup(value.group);
+      }
+      setSelected(next);
+      setDraft(prev => ({ ...prev, adoptedRoleIds: next.adoptedRoleIds }));
+      setState(prev => prev ? { ...prev, groups: prev.groups.map(group => group.id === next.id ? next : group) } : prev);
+      setNotice(adopt ? 'Existing colors can now be changed with this picker.' : 'Existing colors are protected again.');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update existing color handling.');
+    } finally {
+      operation.current = false;
+      setBusy(false);
+    }
+  };
+
   const persist = async (action: 'save' | 'publish' | 'disable') => {
     if (operation.current || !editable || (action === 'publish' && publishBlockedReason) ||
       (action === 'save' && (hasPublishedMessages || inventoryBlockReason))) return;
@@ -686,6 +718,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
 
   const availableMatches = filteredRoles.filter(role => role.assignable && !selectedRoleIds.has(role.id));
   const groups = state?.groups ?? [];
+  const adoptedCount = selected?.adoptedRoleIds?.length ?? 0;
   const perPage = colorRolePageCapacity(draft.transportMode, draft.paletteStyle);
 
   if (!state && !error) {
@@ -707,6 +740,24 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          {selected && hasPublishedMessages && <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button type="button" variant="outline" disabled={!editable || busy}>Existing colors{adoptedCount ? ' (' + adoptedCount + ' managed)' : ''}</Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Existing color roles</AlertDialogTitle>
+                <AlertDialogDescription>
+                  Let this picker replace its {selected.options.length} published color roles, including colors assigned by another bot or staff. Member roles change only when they pick or clear a color. Other roles stay untouched.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                {adoptedCount > 0 && <AlertDialogAction variant="outline" onClick={() => void setColorHandoff(false)}>Stop managing existing colors</AlertDialogAction>}
+                <AlertDialogAction onClick={() => void setColorHandoff(true)}>Manage published colors</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>}
           {selected && <Button type="button" variant="outline" disabled={!editable || busy} onClick={duplicatePalette}>Duplicate palette</Button>}
           <Button type="button" variant="outline" disabled={!state || busy} onClick={() => openGroup(null)}>
             New color set
