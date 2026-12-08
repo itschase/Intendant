@@ -177,7 +177,7 @@ export async function handleColorRoles(
     const pageIndex = typeof body.pageIndex === 'number' && Number.isInteger(body.pageIndex) && body.pageIndex >= 0
       ? body.pageIndex
       : 0;
-    const pages = paginateColorRoleOptions(settings.options, settings.transportMode);
+    const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
     if (pageIndex >= pages.length) {
       return errorResponse(400, 'Preview page index is out of range.', 'INVALID_PAGE_INDEX');
     }
@@ -340,7 +340,7 @@ export async function handleColorRoles(
     let controlsRemoved = true;
     try {
       if (group && env.DISCORD_CLIENT_ID) {
-        const disabledPages = paginateColorRoleOptions(group.options, group.transportMode);
+        const disabledPages = paginateColorRoleOptions(group.options, group.transportMode, group.paletteStyle);
         for (const oldPage of previousPages) {
           if (!oldPage.message_id) continue;
           const msgPath = `/channels/${previous.channel_id}/messages/${oldPage.message_id}`;
@@ -387,7 +387,7 @@ export async function handleColorRoles(
   if (!parsedSettings) {
     return errorResponse(
       400,
-      'Choose a channel, a title, and distinct roles (with unique emojis in Reaction mode).',
+      'Enter a title and choose distinct color roles (with unique emojis in Reaction mode).',
       'INVALID_COLOR_ROLE_SETTINGS',
     );
   }
@@ -400,6 +400,9 @@ export async function handleColorRoles(
   }
   if (action === 'publish' && settings.transportMode === 'reactions') {
     return errorResponse(409, reactionGateway.note, 'REACTION_GATEWAY_UNAVAILABLE');
+  }
+  if (action === 'publish' && !settings.channelId) {
+    return errorResponse(400, 'Choose a Discord channel before publishing. You can save a draft without one.', 'COLOR_CHANNEL_REQUIRED');
   }
   if (action === 'publish' && !isInteractionsConfigured(env)) {
     return errorResponse(409, 'Discord interactions are not configured on this server.', 'INTERACTIONS_NOT_CONFIGURED');
@@ -418,7 +421,7 @@ export async function handleColorRoles(
   if (!inventory || !env.DISCORD_CLIENT_ID) {
     return errorResponse(503, 'Could not verify server channels and roles with Discord.', 'DISCORD_UNAVAILABLE');
   }
-  if (!inventory.channels.some((ch) => ch.id === settings.channelId)) {
+  if (settings.channelId && !inventory.channels.some((ch) => ch.id === settings.channelId)) {
     return errorResponse(400, 'Choose a verified text or announcement channel where Intendant can send messages, embed links, attach the palette, and read message history.', 'COLOR_CHANNEL_UNVERIFIED');
   }
 
@@ -505,7 +508,7 @@ export async function handleColorRoles(
   const warnings: string[] = [];
 
   try {
-    const pages = paginateColorRoleOptions(settings.options, settings.transportMode);
+    const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
     for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
       const built = buildColorRolePageMessage({
         settings,

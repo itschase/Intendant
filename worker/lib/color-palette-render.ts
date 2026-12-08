@@ -1,6 +1,8 @@
+import { COLOR_PALETTE_WIDTH, colorPaletteInk, colorPaletteLayout } from '../../shared/color-palette-layout';
 import type { BannerTypography } from '../../shared/announcement-design';
 import {
   paginateColorRoleOptions,
+  showColorRoleNumbers,
   type ColorPaletteOptionPageItem,
   type ColorRoleGroupSettings,
 } from '../../shared/color-roles';
@@ -91,7 +93,13 @@ function createRgbaSurface(width: number, height: number, bg: Rgb) {
     const y = Math.round(py);
     if (opacity <= 0 || x < 0 || y < 0 || x >= width || y >= height) return;
     const i = y * stride + 1 + x * 4;
-    const a = Math.min(1, opacity);
+    if (opacity >= 1) {
+      rows[i] = ink[0];
+      rows[i + 1] = ink[1];
+      rows[i + 2] = ink[2];
+      return;
+    }
+    const a = opacity;
     const inv = 1 - a;
     rows[i] = Math.round(rows[i] * inv + ink[0] * a);
     rows[i + 1] = Math.round(rows[i + 1] * inv + ink[1] * a);
@@ -112,7 +120,8 @@ function fillRoundedRect(
 ) {
   for (let dy = 0; dy < h; dy++) {
     for (let dx = 0; dx < w; dx++) {
-      const a = radiusAlpha(dx, dy, w, h, r);
+      const inCorner = (dx < r || dx >= w - r) && (dy < r || dy >= h - r);
+      const a = inCorner ? radiusAlpha(dx, dy, w, h, r) : 1;
       if (a > 0) paint(x + dx, y + dy, fill, a * opacity);
     }
   }
@@ -131,7 +140,14 @@ function strokeRoundedRect(
   const innerR = Math.max(0, r - 1);
   for (let dy = 0; dy < h; dy++) {
     for (let dx = 0; dx < w; dx++) {
-      if (dx >= 2 && dx < w - 2 && dy >= 2 && dy < h - 2 && dx >= r && dx < w - r && dy >= r && dy < h - r) continue;
+      if (dx >= 2 && dx < w - 2 && dy >= 2 && dy < h - 2) {
+        const inCorner = (dx < r || dx >= w - r) && (dy < r || dy >= h - r);
+        if (!inCorner) {
+          if (dy >= r && dy < h - r) dx = w - 3;
+          else if (dx >= r && dx < w - r) dx = w - r - 1;
+          continue;
+        }
+      }
       const outer = radiusAlpha(dx, dy, w, h, r);
       if (outer <= 0) continue;
       const inner = radiusAlpha(dx - 1, dy - 1, w - 2, h - 2, innerR);
@@ -139,18 +155,6 @@ function strokeRoundedRect(
       if (ring > 0) paint(x + dx, y + dy, stroke, ring * opacity);
     }
   }
-}
-
-function resolveGridColumns(
-  style: ColorRoleGroupSettings['paletteStyle'],
-  itemCount: number,
-): 1 | 2 | 3 {
-  if (style.columns === 1 || style.columns === 2 || style.columns === 3) {
-    return style.columns;
-  }
-  if (itemCount <= 1) return 1;
-  if (itemCount <= 12) return 2;
-  return 3;
 }
 
 function drawNoColorSwatch(paint: Paint, x: number, y: number, size: number, r: number, lightBg: boolean) {
@@ -210,7 +214,7 @@ export async function renderColorPalettePageWebp(params: {
   pageIndex: number;
 }): Promise<{ bytes: Uint8Array; width: number; height: number }> {
   const { settings, pageIndex } = params;
-  const pages = paginateColorRoleOptions(settings.options, settings.transportMode);
+  const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
   const page = pages[pageIndex] ?? pages[0];
   if (!page) {
     throw new Error('Cannot render an empty color palette.');
@@ -219,17 +223,9 @@ export async function renderColorPalettePageWebp(params: {
   const style = settings.paletteStyle;
   const palette = BACKPLATES[style.backplateTone];
   const lightTheme = style.backplateTone === 'light';
-  const width = 760;
-  const padX = 22;
-  const padY = 20;
-  const cols = resolveGridColumns(style, page.options.length);
-  const colGap = 12;
-  const rowGap = style.density === 'compact' ? 8 : 11;
-  const headerHeight = 42;
-  const tileHeight = style.density === 'compact' ? (style.showHex ? 48 : 42) : (style.showHex ? 58 : 48);
-  const rowsCount = Math.ceil(page.options.length / cols);
-  const height = Math.min(920, padY * 2 + headerHeight + rowsCount * tileHeight + Math.max(0, rowsCount - 1) * rowGap);
-  const tileWidth = Math.floor((width - padX * 2 - colGap * (cols - 1)) / cols);
+  const width = COLOR_PALETTE_WIDTH;
+  const { padX, padY, columns: cols, colGap, rowGap, headerHeight, tileHeight, height, tileWidth } =
+    colorPaletteLayout(style, page.options.length);
 
   const { rows, paint } = createRgbaSurface(width, height, palette.bg);
 
@@ -243,24 +239,25 @@ export async function renderColorPalettePageWebp(params: {
   await paintBannerText(
     paint,
     headerLabel,
-    { x: padX, y: padY - 2, w: width - padX * 2 - 190, h: 26 },
+    { x: padX, y: padY - 2, w: width - padX * 2 - 254, h: 32 },
     palette.text,
-    baseTypography(18, 700, 'sans'),
+    baseTypography(24, 700, 'sans'),
     'left',
     1,
   );
   await paintBannerText(
     paint,
     `${pageTag}${settings.singleChoice ? 'Pick one color' : 'Pick colors'}`,
-    { x: width - padX - 188, y: padY, w: 188, h: 22 },
+    { x: width - padX - 244, y: padY, w: 244, h: 28 },
     palette.muted,
-    baseTypography(13, 400, 'sans'),
+    baseTypography(17, 400, 'sans'),
     'right',
     1,
   );
 
-  const swatchSize = style.density === 'compact' ? 28 : 34;
+  const swatchSize = style.density === 'compact' ? 35 : 43;
   const startY = padY + headerHeight;
+  const showNumbers = showColorRoleNumbers(settings.transportMode, style);
 
   for (let i = 0; i < page.options.length; i++) {
     const item = page.options[i];
@@ -269,25 +266,50 @@ export async function renderColorPalettePageWebp(params: {
     const tx = padX + col * (tileWidth + colGap);
     const ty = startY + row * (tileHeight + rowGap);
 
-    fillRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, palette.card, 1);
-    strokeRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, palette.border, 0.9);
+    const filled = style.swatchAppearance === 'filled' && item.colorHexSnapshot && item.roleColorStyle !== 'none'
+      ? item.colorHexSnapshot
+      : null;
+    const tileFill = filled ? parseHexRgb(filled) : palette.card;
+    const ink = filled ? parseHexRgb(colorPaletteInk(filled)) : palette.text;
+    const mutedInk = filled ? ink : palette.muted;
+    fillRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, tileFill);
+    strokeRoundedRect(paint, tx, ty, tileWidth, tileHeight, 10, filled ? ink : palette.border, filled ? 0.18 : 0.9);
 
-    const sx = tx + 10;
-    const sy = ty + Math.floor((tileHeight - swatchSize) / 2);
-    drawSwatch(paint, sx, sy, swatchSize, item, lightTheme);
+    if (filled && cols === 4) {
+      const centerX = tx + Math.floor(tileWidth / 2);
+      if (showNumbers) {
+        const badge = { x: centerX - 25, y: ty + 8, w: 50, h: 34 };
+        fillRoundedRect(paint, badge.x, badge.y, badge.w, badge.h, 8, ink, 1);
+        await paintBannerText(paint, String(item.displayNumber), badge, tileFill, baseTypography(24, 700, 'mono'), 'center', 1);
+      }
+      const labelTop = showNumbers ? ty + 43 : ty + 10;
+      const detailsHeight = style.showHex ? 24 : 0;
+      await paintBannerText(paint, item.label, { x: tx + 8, y: labelTop, w: tileWidth - 16, h: ty + tileHeight - labelTop - detailsHeight - 4 }, ink, baseTypography(29, 700, 'sans'), 'center', 1);
+      if (style.showHex) {
+        const detail = `${filled.toUpperCase()}${item.roleColorStyle === 'gradient' ? ' GRAD' : item.roleColorStyle === 'holographic' ? ' HOLO' : ''}`;
+        await paintBannerText(paint, detail, { x: tx + 8, y: ty + tileHeight - 24, w: tileWidth - 16, h: 21 }, ink, baseTypography(16, 400, 'mono'), 'center', 1);
+      }
+      continue;
+    }
 
-    let textLeft = sx + swatchSize + 10;
-    if (style.showNumbers) {
-      const numWidth = item.displayNumber >= 10 ? 28 : 22;
-      const numHeight = 20;
+    let textLeft = tx + 12;
+    if (!filled) {
+      const sy = ty + Math.floor((tileHeight - swatchSize) / 2);
+      drawSwatch(paint, textLeft, sy, swatchSize, item, lightTheme);
+      textLeft += swatchSize + 10;
+    }
+
+    if (showNumbers) {
+      const numWidth = filled ? 44 : item.displayNumber >= 10 ? 34 : 26;
+      const numHeight = filled ? 34 : 26;
       const ny = ty + Math.floor((tileHeight - numHeight) / 2);
-      fillRoundedRect(paint, textLeft, ny, numWidth, numHeight, 6, palette.badgeBg, 1);
+      fillRoundedRect(paint, textLeft, ny, numWidth, numHeight, 6, filled ? ink : palette.badgeBg, 1);
       await paintBannerText(
         paint,
         String(item.displayNumber),
         { x: textLeft, y: ny, w: numWidth, h: numHeight },
-        palette.badgeText,
-        baseTypography(12, 700, 'mono'),
+        filled ? tileFill : palette.badgeText,
+        baseTypography(filled ? 23 : 15, 700, 'mono'),
         'center',
         1,
       );
@@ -295,9 +317,7 @@ export async function renderColorPalettePageWebp(params: {
     }
 
     const textWidth = Math.max(40, tx + tileWidth - 10 - textLeft);
-    const labelText = settings.transportMode === 'reactions' && item.emoji
-      ? item.label
-      : item.label;
+    const labelText = item.label;
 
     if (style.showHex) {
       const subText = item.colorHexSnapshot
@@ -311,8 +331,8 @@ export async function renderColorPalettePageWebp(params: {
         paint,
         labelText,
         { x: textLeft, y: ty + 7, w: textWidth, h: Math.floor(tileHeight / 2) - 4 },
-        palette.text,
-        baseTypography(style.density === 'compact' ? 14 : 15, 700, 'sans'),
+        ink,
+        baseTypography(filled ? 26 : style.density === 'compact' ? 18 : 20, 700, 'sans'),
         'left',
         1,
       );
@@ -320,8 +340,8 @@ export async function renderColorPalettePageWebp(params: {
         paint,
         subText,
         { x: textLeft, y: ty + Math.floor(tileHeight / 2) + 1, w: textWidth, h: Math.floor(tileHeight / 2) - 6 },
-        palette.muted,
-        baseTypography(11, 400, 'mono'),
+        mutedInk,
+        baseTypography(14, 400, 'mono'),
         'left',
         1,
       );
@@ -330,8 +350,8 @@ export async function renderColorPalettePageWebp(params: {
         paint,
         labelText,
         { x: textLeft, y: ty + 4, w: textWidth, h: tileHeight - 8 },
-        palette.text,
-        baseTypography(style.density === 'compact' ? 15 : 16, 700, 'sans'),
+        ink,
+        baseTypography(filled ? 28 : style.density === 'compact' ? 19 : 21, 700, 'sans'),
         'left',
         1,
       );

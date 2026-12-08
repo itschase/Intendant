@@ -12,7 +12,7 @@ export type ColorTransportMode = 'buttons' | 'select' | 'reactions';
 export type ColorRoleStyle = 'none' | 'solid' | 'gradient' | 'holographic';
 export type ColorBackplateTone = 'charcoal' | 'slate' | 'light';
 export type ColorPaletteDensity = 'compact' | 'comfortable';
-export type ColorPaletteColumns = 'auto' | 1 | 2 | 3;
+export type ColorPaletteColumns = 'auto' | 1 | 2 | 3 | 4;
 
 export interface ColorPaletteStyle {
   columns: ColorPaletteColumns;
@@ -21,6 +21,9 @@ export interface ColorPaletteStyle {
   showNumbers: boolean;
   backplateTone: ColorBackplateTone;
   accentColorHex: string | null;
+  buttonLabelMode?: 'name' | 'number' | 'both';
+  swatchAppearance?: 'chip' | 'filled';
+  colorsPerPage?: 'auto' | '10';
 }
 
 export interface ColorRoleOption {
@@ -212,7 +215,8 @@ export function describeRoleColorHonesty(colorHex: string | null, style: ColorRo
   return colorHex.toUpperCase();
 }
 
-export function colorRolePageCapacity(mode: ColorTransportMode): number {
+export function colorRolePageCapacity(mode: ColorTransportMode, style?: ColorPaletteStyle): number {
+  if (mode !== 'reactions' && style?.colorsPerPage === '10') return 10;
   if (mode === 'select') return COLOR_ROLE_SELECT_PER_PAGE;
   if (mode === 'reactions') return COLOR_ROLE_REACTIONS_PER_PAGE;
   return COLOR_ROLE_BUTTONS_PER_PAGE;
@@ -236,8 +240,9 @@ export interface PaginatedColorRolePage {
 export function paginateColorRoleOptions(
   options: readonly ColorRoleOption[],
   mode: ColorTransportMode,
+  style?: ColorPaletteStyle,
 ): PaginatedColorRolePage[] {
-  const perPage = colorRolePageCapacity(mode);
+  const perPage = colorRolePageCapacity(mode, style);
   const pages: PaginatedColorRolePage[] = [];
   for (let start = 0; start < options.length; start += perPage) {
     const slice = options.slice(start, start + perPage);
@@ -272,7 +277,7 @@ export function normalizeEmojiInput(value: unknown): string | undefined {
 export function parsePaletteStyle(raw: unknown): ColorPaletteStyle {
   const input = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
   const columns: ColorPaletteColumns =
-    input.columns === 1 || input.columns === 2 || input.columns === 3 || input.columns === 'auto'
+    input.columns === 1 || input.columns === 2 || input.columns === 3 || input.columns === 4 || input.columns === 'auto'
       ? input.columns
       : DEFAULT_COLOR_PALETTE_STYLE.columns;
   const density: ColorPaletteDensity =
@@ -291,6 +296,10 @@ export function parsePaletteStyle(raw: unknown): ColorPaletteStyle {
     showNumbers: typeof input.showNumbers === 'boolean' ? input.showNumbers : DEFAULT_COLOR_PALETTE_STYLE.showNumbers,
     backplateTone,
     accentColorHex,
+    ...((input.buttonLabelMode === 'name' || input.buttonLabelMode === 'number' || input.buttonLabelMode === 'both')
+      ? { buttonLabelMode: input.buttonLabelMode } : {}),
+    ...(input.swatchAppearance === 'filled' ? { swatchAppearance: 'filled' as const } : {}),
+    ...(input.colorsPerPage === '10' ? { colorsPerPage: '10' as const } : {}),
   };
 }
 
@@ -307,7 +316,7 @@ export function parseColorRoleSettings(raw: unknown): ColorRoleGroupSettings | n
   if (
     !title || title.length > 100 ||
     description.length > 1500 ||
-    !colorRoleSnowflake(channelId) ||
+    (channelId !== '' && !colorRoleSnowflake(channelId)) ||
     (transportMode !== 'buttons' && transportMode !== 'select' && transportMode !== 'reactions') ||
     !Array.isArray(value.options)
   ) {
@@ -375,7 +384,7 @@ export function validateColorRoleDraft(settings: Partial<ColorRoleGroupSettings>
   if (!settings.title?.trim()) issues.push('Enter a message title.');
   else if (settings.title.trim().length > 100) issues.push('Title must be 100 characters or fewer.');
   if ((settings.description ?? '').trim().length > 1500) issues.push('Message text must be 1500 characters or fewer.');
-  if (!colorRoleSnowflake(settings.channelId)) issues.push('Choose a verified text or announcement channel.');
+  if (settings.channelId && !colorRoleSnowflake(settings.channelId)) issues.push('Choose a verified text or announcement channel.');
   const mode: ColorTransportMode = settings.transportMode === 'select' || settings.transportMode === 'reactions' ? settings.transportMode : 'buttons';
   const opts = settings.options ?? [];
   if (!opts.length) issues.push('Add at least one color role.');
@@ -466,6 +475,16 @@ function truncateLabel(value: string, max: number): string {
   return `${clean.slice(0, Math.max(1, max - 1))}…`;
 }
 
+export function showColorRoleNumbers(mode: ColorTransportMode, style: ColorPaletteStyle): boolean {
+  return style.showNumbers || (mode === 'buttons' && (style.buttonLabelMode === 'number' || style.buttonLabelMode === 'both'));
+}
+
+export function colorRoleButtonLabel(option: ColorPaletteOptionPageItem, style: ColorPaletteStyle): string {
+  const mode = style.buttonLabelMode ?? (style.showNumbers ? 'both' : 'name');
+  const label = mode === 'number' ? String(option.displayNumber) : mode === 'both' ? `${option.displayNumber}. ${option.label}` : option.label;
+  return truncateLabel(label, DISCORD_LIMITS.BUTTON_LABEL_MAX);
+}
+
 export function buildColorRolePageMessage(params: {
   settings: ColorRoleGroupSettings;
   groupId: string;
@@ -478,7 +497,7 @@ export function buildColorRolePageMessage(params: {
   page: PaginatedColorRolePage;
   totalPages: number;
 } {
-  const pages = paginateColorRoleOptions(params.settings.options, params.settings.transportMode);
+  const pages = paginateColorRoleOptions(params.settings.options, params.settings.transportMode, params.settings.paletteStyle);
   const page = pages[params.pageIndex] ?? pages[0];
   if (!page) {
     throw new Error('Color role group has no pages.');
@@ -508,6 +527,9 @@ export function buildColorRolePageMessage(params: {
   } else if (params.disabled) {
     descriptionLines.push('', '*This color picker has been paused.*');
   }
+  const numberedButtonLegend = !params.disabled && params.settings.transportMode === 'buttons' && params.settings.paletteStyle.buttonLabelMode === 'number'
+    ? page.options.map((option) => `${option.displayNumber}. ${option.label.replace(/[\r\n]+/g, ' ').replace(/([\\*_~`|<>[\]])/g, '\\$1')}`).join(' · ')
+    : null;
 
   let bodyText = descriptionLines.join('\n');
   if (bodyText.length > DISCORD_LIMITS.V2_TEXT_TOTAL_MAX) {
@@ -521,21 +543,20 @@ export function buildColorRolePageMessage(params: {
       items: [
         {
           media: { url: `attachment://${attachmentName}` },
-          description: truncateLabel(`Color palette for ${params.settings.title}`, 256),
         },
       ],
     },
   ];
 
   if (!params.disabled) {
+    if (numberedButtonLegend) containerBlocks.push({ type: 10, content: numberedButtonLegend });
     if (params.settings.transportMode === 'buttons') {
       const buttons = page.options.map((opt, localIdx) => {
-        const prefix = params.settings.paletteStyle.showNumbers ? `${opt.displayNumber}. ` : '';
-        const emoji = emojiToDiscordComponentEmoji(opt.emoji);
+        const emoji = params.settings.paletteStyle.buttonLabelMode === 'number' ? undefined : emojiToDiscordComponentEmoji(opt.emoji);
         return {
           type: 2,
           style: 2,
-          label: truncateLabel(`${prefix}${opt.label}`, DISCORD_LIMITS.BUTTON_LABEL_MAX),
+          label: colorRoleButtonLabel(opt, params.settings.paletteStyle),
           ...(emoji ? { emoji } : {}),
           custom_id: colorComponentCustomId(params.groupId, params.revision, page.pageIndex, String(localIdx)),
         };
@@ -646,7 +667,7 @@ export function planColorRoleSelection(params: {
     return { status: 'apply', add: [], remove: heldGroupRoles, selectedRoleId: null };
   }
 
-  const pages = paginateColorRoleOptions(settings.options, settings.transportMode);
+  const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
   const page = pages[pageIndex];
   if (!page) {
     return { status: 'invalid', add: [], remove: [], selectedRoleId: null };
@@ -864,7 +885,7 @@ export function computeColorPageDigest(params: {
   settings: ColorRoleGroupSettings;
   pageIndex: number;
 }): string {
-  const page = paginateColorRoleOptions(params.settings.options, params.settings.transportMode)[params.pageIndex];
+  const page = paginateColorRoleOptions(params.settings.options, params.settings.transportMode, params.settings.paletteStyle)[params.pageIndex];
   return JSON.stringify({
     title: params.settings.title,
     description: params.settings.description,

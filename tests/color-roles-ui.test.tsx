@@ -114,7 +114,7 @@ it('builds, reorders, previews phone width, creates checked preset roles, and wa
   // Blocked role (Moderator) stays disabled and explains why
   expect(screen.getByText(/Above Intendant’s highest role/)).toBeVisible();
   const modRow = screen.getByText('Moderator').closest('div')!.parentElement!.parentElement!;
-  expect(within(modRow).getByRole('button', { name: 'Blocked' })).toBeDisabled();
+  expect(within(modRow).getByRole('button', { name: 'Moderator blocked' })).toBeDisabled();
 
   // Honest gradient & no-color labels are shown
   expect(screen.getByText(/#A855F7 · Gradient role \(base color previewed\)/i)).toBeVisible();
@@ -122,7 +122,7 @@ it('builds, reorders, previews phone width, creates checked preset roles, and wa
 
   const addFor = (roleName: string) => {
     const row = screen.getByText(roleName).closest('div')!.parentElement!.parentElement!;
-    fireEvent.click(within(row).getByRole('button', { name: 'Add' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Add ' + roleName }));
   };
   addFor('Ruby');
   addFor('Amber');
@@ -284,16 +284,92 @@ it('duplicates a published palette as a new local draft without its destination 
   expect(screen.getByRole('textbox', { name: 'Message title' })).toHaveFocus();
   expect(screen.getByLabelText(/^Label for /)).toHaveValue('Original ruby');
   expect(screen.queryByRole('button', { name: 'Disable picker' })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled();
   expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual([original]);
-  fireEvent.click(screen.getByRole('combobox', { name: 'Channel' }));
-  fireEvent.click(await screen.findByRole('option', { name: '#color-roles' }));
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
   await screen.findByText('Draft saved.');
   const stored = JSON.parse(localStorage.getItem(storageKey)!);
   expect(stored).toHaveLength(2);
   expect(stored[0]).toEqual(original);
-  expect(stored[1]).toMatchObject({ title: 'My palette (copy)', channelId: '910000000000000002', enabled: false, pages: [{ messageId: null }] });
+  expect(stored[1]).toMatchObject({ title: 'My palette (copy)', channelId: '', enabled: false, pages: [{ messageId: null }] });
   expect(stored[1].id).not.toBe(original.id);
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('saves a draft before a channel exists and refreshes choices without losing edits', async () => {
+  const activeRole = { id: savedSettings.options[0].roleId, name: 'Ocean Blue', colorHex: '#2244ff', position: 1, roleColorStyle: 'solid', assignable: true, blockedReason: null };
+  const inventory = {
+    channels: [], roles: [activeRole], canReadAuditLog: true, reactionGatewayReady: false, reactionGatewayNote: 'Unavailable.',
+  };
+  const draftGroup = {
+    ...savedSettings, title: 'New palette', channelId: '', options: [{ roleId: activeRole.id, label: activeRole.name, colorHexSnapshot: activeRole.colorHex, roleColorStyle: 'solid' }],
+    id: 'a'.repeat(32), revision: 'b'.repeat(32), styleHash: 'test', enabled: false, pages: [],
+  };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ groups: [], inventory }))
+    .mockResolvedValueOnce(Response.json({ group: draftGroup }))
+    .mockResolvedValueOnce(Response.json({
+      groups: [draftGroup],
+      inventory: { ...inventory, channels: [{ id: savedSettings.channelId, name: 'new-color-channel', type: 0 }] },
+    }));
+  vi.stubGlobal('fetch', fetchMock);
+  render(<ColorRolesView guildId={guild} csrfToken="fixture-token" fixture={false} />);
+  fireEvent.change(await screen.findByLabelText('Message title'), { target: { value: 'New palette' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add Ocean Blue' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  await screen.findByText('Draft saved.');
+  expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toMatchObject({ action: 'save', settings: { channelId: '' } });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Review & publish' }));
+  const dialog = within(await screen.findByRole('alertdialog', { name: 'Review color picker publication' }));
+  expect(dialog.getByText('Choose a channel before publishing.')).toBeVisible();
+  expect(dialog.getByRole('button', { name: 'Post to Discord' })).toBeDisabled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Back' }));
+  fireEvent.change(screen.getByLabelText('Label for Ocean Blue'), { target: { value: 'Ocean' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh Discord lists' }));
+  expect(await screen.findByText('Channel and role lists refreshed.')).toBeVisible();
+  expect(screen.getByLabelText('Label for Ocean Blue')).toHaveValue('Ocean');
+  fireEvent.click(screen.getByRole('combobox', { name: 'Channel' }));
+  fireEvent.click(await screen.findByRole('option', { name: '#new-color-channel' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review & publish' }));
+  expect(screen.getByRole('button', { name: 'Post to Discord' })).toBeEnabled();
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it('sorts only the available role list and searches across name and hex', async () => {
+  render(<ColorRolesView guildId={guild} csrfToken={null} fixture />);
+  const list = within(await screen.findByRole('group', { name: 'Matching Discord roles' }));
+  const labels = () => list.getAllByRole('button').map(button => button.getAttribute('aria-label'));
+  expect(labels()[0]).toBe('Moderator blocked');
+  fireEvent.change(screen.getByLabelText('Sort roles'), { target: { value: 'name' } });
+  expect(labels().slice(0, 3)).toEqual(['Add Amber', 'Add Aurora', 'Add Default Grey']);
+  fireEvent.change(screen.getByLabelText('Show roles'), { target: { value: 'available' } });
+  expect(list.queryByRole('button', { name: 'Moderator blocked' })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Add existing Discord roles'), { target: { value: 'ruby E11D48' } });
+  expect(labels()).toEqual(['Add Ruby']);
+  fireEvent.click(list.getByRole('button', { name: 'Add Ruby' }));
+  expect(list.getByText('No matching roles found.')).toBeVisible();
+  expect(screen.getByLabelText('Label for Ruby')).toHaveValue('Ruby');
+});
+
+
+it('defaults new palettes to filled swatches and ten colors per page without altering saved layouts', async () => {
+  localStorage.setItem(storageKey, JSON.stringify([{
+    ...savedSettings, id: 'a'.repeat(32), revision: 'b'.repeat(32), styleHash: 'fixture-style', enabled: false, pages: [],
+  }, {
+    ...savedSettings, title: 'Number-only picker', id: 'c'.repeat(32), revision: 'd'.repeat(32),
+    styleHash: 'fixture-style', enabled: false, pages: [],
+    paletteStyle: { ...DEFAULT_COLOR_PALETTE_STYLE, showNumbers: false, buttonLabelMode: 'number' },
+  }]));
+  render(<ColorRolesView guildId={guild} csrfToken={null} fixture />);
+  expect(await screen.findByLabelText('Colors per page')).toHaveTextContent('10 colors');
+  expect(screen.getByLabelText('Swatches')).toHaveTextContent('Filled tile');
+  fireEvent.click(screen.getByRole('button', { name: /Existing color picker/ }));
+  expect(screen.getByLabelText('Colors per page')).toHaveTextContent('Automatic');
+  expect(screen.getByLabelText('Swatches')).toHaveTextContent('Color chip');
+  fireEvent.click(screen.getByRole('button', { name: /Number-only picker/ }));
+  expect(screen.getByLabelText('Button labels')).toHaveTextContent('Numbers only');
+  const numbers = screen.getByRole('checkbox', { name: 'Swatch numbers required for numbered buttons' });
+  expect(numbers).toBeChecked();
+  expect(numbers).toBeDisabled();
 });

@@ -185,6 +185,15 @@ describe('shared color roles validation, pagination, color honesty, and switchin
     expect(buttons).toHaveLength(6);
     expect(buttons[4].label.length).toBeLessThanOrEqual(80);
     expect(buttons[5].custom_id).toBe(`icr:${'a'.repeat(32)}:${'b'.repeat(32)}:1:x`);
+    const numbered = { ...settings25, paletteStyle: { ...settings25.paletteStyle, showNumbers: false, colorsPerPage: '10' as const, buttonLabelMode: 'number' as const } };
+    const compact = buildColorRolePageMessage({ settings: numbered, groupId: 'a'.repeat(32), revision: 'b'.repeat(32), pageIndex: 1 });
+    expect(compact.totalPages).toBe(3);
+    expect(compact.page.options[0].displayNumber).toBe(11);
+    expect(compact.payload.components).toEqual(expect.arrayContaining([expect.objectContaining({components: expect.arrayContaining([
+      expect.objectContaining({type: 10, content: expect.stringContaining('11. ')}),
+      expect.objectContaining({type: 1, components: expect.arrayContaining([expect.objectContaining({label: '11'})])}),
+    ])})]));
+    expect(planColorRoleSelection({ settings: numbered, pageIndex: 1, choice: '0', currentRoles: [] }).selectedRoleId).toBe(numbered.options[10].roleId);
   });
 
   it('plans cross-page single-choice swaps, deselect toggles, reaction plans, conflicts, drift, and higher role overrides', () => {
@@ -324,12 +333,12 @@ describe('shared color roles validation, pagination, color honesty, and switchin
     const p1 = await renderColorPalettePageWebp({ settings, pageIndex: 1 });
 
     for (const rendered of [p0, p1]) {
-      expect(rendered.width).toBe(760);
+      expect(rendered.width).toBe(1024);
       expect(rendered.height).toBeGreaterThan(100);
       expect(rendered.height).toBeLessThanOrEqual(920);
       const header = new TextDecoder().decode(rendered.bytes.subarray(0, 16));
       expect(header.startsWith('RIFF')).toBe(true);
-      expect(header.slice(8, 16)).toBe('WEBPVP8L');
+      expect(new TextDecoder().decode(rendered.bytes.subarray(8, 16))).toBe('WEBPVP8L');
     }
     expect(p0.bytes.length).toBeGreaterThan(1500);
     expect(p1.bytes.length).toBeGreaterThan(800);
@@ -450,6 +459,9 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
           const msgId = `990000000000000${++msgCounter}`;
           expect(isFormData).toBe(true);
           const payloadJson = JSON.parse(String((init!.body as FormData).get('payload_json')));
+          const gallery = payloadJson.components[0].components.find((item: { type: number }) => item.type === 12);
+          expect(gallery.items[0]).toEqual({ media: { url: expect.stringMatching(/^attachment:\/\//) } });
+          expect(payloadJson.attachments[0]).not.toHaveProperty('description');
           const file = (init!.body as FormData).get('files[0]') as Blob;
           expect(file.type).toBe('image/webp');
           const msg = { id: msgId, author: { id: bot }, channel_id: channel, ...payloadJson };
@@ -547,13 +559,22 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     const previewRes = await callApi({ action: 'render-preview', settings: draft25, pageIndex: 1 });
     expect(previewRes.status).toBe(200);
     const previewJson = (await previewRes.json()) as { base64: string; width: number };
-    expect(previewJson.width).toBe(760);
+    expect(previewJson.width).toBe(1024);
     expect(atob(previewJson.base64).startsWith('RIFF')).toBe(true);
     expect(atob(previewJson.base64)).toContain('VP8L');
 
-    const saved = (await (await callApi({ action: 'save', settings: draft25 })).json()) as {
-      group: { id: string; revision: string; pages: unknown[]; enabled: boolean };
+    const noDestination = { ...draft25, channelId: '' };
+    const savedResponse = await callApi({ action: 'save', settings: noDestination });
+    expect(savedResponse.status).toBe(200);
+    const saved = await savedResponse.json() as {
+      group: { id: string; revision: string; pages: unknown[]; enabled: boolean; channelId: string };
     };
+    expect(saved.group.channelId).toBe('');
+    const reloaded = await (await callApi()).json() as { groups: Array<{ id: string; channelId: string }> };
+    expect(reloaded.groups.find(g => g.id === saved.group.id)?.channelId).toBe('');
+    const noPublish = await callApi({ action: 'publish', id: saved.group.id, revision: saved.group.revision, settings: noDestination });
+    expect(noPublish.status).toBe(400);
+    expect(calls.some(c => c.path.includes('/messages'))).toBe(false);
     expect(saved.group.enabled).toBe(false);
     expect(saved.group.pages).toEqual([]);
 
@@ -704,6 +725,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         .bind(guild, groupReact, 0, '195000000000000203', 'color-palette-p1.webp', 'c3'),
     ]);
 
+    let actor = member;
     let memberRoles = [higherColored];
     let audit: unknown[] = [];
     const responses: string[] = [];
@@ -736,8 +758,8 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
       if (path.endsWith(`/members/${bot}`)) {
         return Response.json({ user: { id: bot }, roles: [botRole] });
       }
-      if (path.endsWith(`/members/${member}`)) {
-        return Response.json({ user: { id: member }, roles: memberRoles, joined_at: joinedAt });
+      if (path.endsWith(`/members/${actor}`)) {
+        return Response.json({ user: { id: actor }, roles: memberRoles, joined_at: joinedAt });
       }
       if (path.endsWith('/audit-logs')) {
         return Response.json({ audit_log_entries: audit });
@@ -757,7 +779,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
           audit.unshift({
             id: timestampSnowflake(now + 100),
             action_type: 25,
-            target_id: member,
+            target_id: actor,
             user_id: bot,
             reason: decodeURIComponent(new Headers(init.headers).get('X-Audit-Log-Reason')!),
             changes: [{ key: '$add', new_value: [{ id: target }] }],
@@ -783,7 +805,7 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
         data: { custom_id: `icr:${groupButtons}:${opts.revision ?? revButtons}:${pageIndex}:${choice}`, component_type: 2 },
         token: 'tok',
         message: { id: messageId, channel_id: channel, author: { id: bot } },
-        member: { user: { id: member } },
+        member: { user: { id: actor } },
       });
       const ts = String(Math.floor(now / 1000));
       const sig = await crypto.subtle.sign('Ed25519', pair.privateKey, new TextEncoder().encode(ts + body));
@@ -852,6 +874,21 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     await click(0, 1);
     expect(responses.at(-1)).toContain('not granted by this color picker');
     expect(memberRoles).toContain(rRed);
+
+    // The owner can assign themself a neutral swatch even if their unrelated Founder role is higher.
+    actor = owner;
+    memberRoles = [higherColored];
+    discordRoles.find(role => role.id === higherColored)!.position = 70;
+    const writesBeforeOwner = writes.length;
+    await click(0, 0);
+    expect(writes.slice(writesBeforeOwner)).toEqual([{ method: 'PUT', role: rRed }]);
+    expect(memberRoles).toEqual([higherColored, rRed]);
+    expect(responses.at(-1)).toContain('**Founder**');
+    discordRoles.find(role => role.id === rBlue)!.permissions = String(1n << 3n);
+    await click(0, 1);
+    expect(writes).toHaveLength(writesBeforeOwner + 1);
+    expect(memberRoles).toEqual([higherColored, rRed]);
+    actor = member;
 
     // Valid legacy envelopes for this Color Roles message are suppressed until safely supported.
     memberRoles = [];

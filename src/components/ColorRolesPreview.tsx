@@ -2,13 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import {
   buildColorRolePageMessage,
   colorPageAttachmentName,
+  colorRoleButtonLabel,
   describeRoleColorHonesty,
   paginateColorRoleOptions,
   planColorRoleReaction,
   planColorRoleSelection,
+  showColorRoleNumbers,
   type ColorRoleGroupSettings,
   type ColorRoleInventoryRole,
 } from '../../shared/color-roles';
+import { colorPaletteInk, colorPaletteLayout } from '../../shared/color-palette-layout';
 import { reactionEmojiKey } from '../../shared/reaction-role-events';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -55,7 +58,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
   } | null>(null);
   const renderRequest = useRef<AbortController | null>(null);
 
-  const pages = paginateColorRoleOptions(settings.options, settings.transportMode);
+  const pages = paginateColorRoleOptions(settings.options, settings.transportMode, settings.paletteStyle);
   const safePageIndex = pages.length ? Math.min(activePage, pages.length - 1) : 0;
   const page = pages[safePageIndex];
   const currentWebp = webp?.settings === settings && webp.pageIndex === safePageIndex ? webp : null;
@@ -73,11 +76,10 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
     ?? page?.options.find((o) => o.colorHexSnapshot)?.colorHexSnapshot
     ?? '#5865f2';
 
-  const cols = settings.paletteStyle.columns === 'auto'
-    ? (page && page.options.length <= 1 ? 1 : page && page.options.length <= 12 ? 2 : 3)
-    : settings.paletteStyle.columns;
+  const { columns: cols, requestedColumns } = colorPaletteLayout(settings.paletteStyle, page?.options.length ?? 0);
 
-  const gridClass = cols === 1 ? 'grid-cols-1' : cols === 2 ? 'grid-cols-2' : 'grid-cols-3';
+  const showNumbers = showColorRoleNumbers(settings.transportMode, settings.paletteStyle);
+  const gridClass = cols === 1 ? 'grid-cols-1' : cols === 2 ? 'grid-cols-2' : cols === 3 ? 'grid-cols-3' : 'grid-cols-4';
 
   const higherColoredRole = (() => {
     const activeRoleId = simulatedRoles.find((id) => settings.options.some((o) => o.roleId === id));
@@ -262,16 +264,23 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                 )}
               </div>
 
+              {cols > requestedColumns && !webpPreview && (
+                <p className="text-xs text-zinc-300">This page uses {cols} columns to fit every color.</p>
+              )}
               {!page || page.options.length === 0 ? (
                 <div className="rounded-md border border-dashed border-zinc-700 p-4 text-center text-xs text-zinc-400">
                   Add existing roles or create a preset palette to preview the swatch card.
                 </div>
               ) : webpPreview ? (
-                <div className="space-y-1.5">
+                <div className="-mx-1 space-y-1.5">
                   <img
                     src={webpPreview.url}
-                    alt={`Rendered lossless WebP color palette for page ${safePageIndex + 1}`}
-                    className="w-full rounded-md border border-zinc-700"
+                    alt=""
+                    role="img"
+                    aria-label={`Rendered lossless WebP color palette for page ${safePageIndex + 1}`}
+                    width={webpPreview.width}
+                    height={webpPreview.height}
+                    className="block h-auto w-full rounded-md"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
                     <span>Exact WebP output ({webpPreview.width} × {webpPreview.height})</span>
@@ -300,14 +309,18 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                     {page.options.map((item) => {
                       const isActive = simulatedRoles.includes(item.roleId);
                       const hasColor = item.colorHexSnapshot !== null && item.roleColorStyle !== 'none';
+                      const filled = settings.paletteStyle.swatchAppearance === 'filled' && hasColor
+                        ? item.colorHexSnapshot : null;
+                      const ink = filled ? colorPaletteInk(filled) : undefined;
                       return (
                         <div
                           key={item.roleId || item.globalIndex}
-                          className={`flex min-w-0 items-center gap-2 rounded border ${
+                          className={`flex min-w-0 items-center rounded border ${filled && cols === 4 ? 'min-h-14 flex-col justify-center gap-0.5 text-center' : 'gap-2'} ${
                             settings.paletteStyle.density === 'compact' ? 'px-1.5 py-1' : 'px-2 py-1.5'
                           } ${paletteTone.card} ${isActive ? 'ring-1 ring-sky-400' : ''}`}
+                          style={filled ? { backgroundColor: filled, color: ink } : undefined}
                         >
-                          <span
+                          {filled ? <span className="sr-only">{describeRoleColorHonesty(item.colorHexSnapshot, item.roleColorStyle)}</span> : <span
                             aria-label={describeRoleColorHonesty(item.colorHexSnapshot, item.roleColorStyle)}
                             className="relative size-6 shrink-0 rounded border border-white/25"
                             style={
@@ -324,19 +337,19 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                                       'repeating-linear-gradient(135deg, #4b5563 0 4px, #374151 4px 8px)',
                                   }
                             }
-                          />
-                          {settings.paletteStyle.showNumbers && (
-                            <span className={`shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold ${paletteTone.badge}`}>
+                          />}
+                          {showNumbers && (
+                            <span className={`shrink-0 rounded px-1 py-0.5 font-mono text-[10px] font-semibold ${paletteTone.badge}`} style={filled ? { color: filled, backgroundColor: ink } : undefined}>
                               {item.displayNumber}
                             </span>
                           )}
-                          <div className="min-w-0 flex-1">
+                          <div className={`min-w-0 ${filled && cols === 4 ? 'w-full' : 'flex-1'}`}>
                             <p className="truncate text-xs font-semibold leading-tight">
                               {settings.transportMode === 'reactions' && item.emoji ? `${item.emoji} ` : ''}
                               {item.label.trim() || 'Unnamed role'}
                             </p>
                             {settings.paletteStyle.showHex && (
-                              <p className={`truncate font-mono text-[10px] leading-tight ${paletteTone.muted}`}>
+                              <p className={`truncate font-mono text-[10px] leading-tight ${filled ? '' : paletteTone.muted}`}>
                                 {item.colorHexSnapshot
                                   ? item.roleColorStyle === 'gradient'
                                     ? `${item.colorHexSnapshot.toUpperCase()} · Grad`
@@ -360,7 +373,6 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                     <div className="flex flex-wrap gap-1.5">
                       {page.options.map((opt, localIdx) => {
                         const held = simulatedRoles.includes(opt.roleId);
-                        const prefix = settings.paletteStyle.showNumbers ? `${opt.displayNumber}. ` : '';
                         return (
                           <button
                             key={opt.roleId || opt.globalIndex}
@@ -374,7 +386,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                             }`}
                           >
                             {opt.emoji && <span>{opt.emoji}</span>}
-                            <span className="truncate">{prefix}{opt.label.trim() || 'Color'}</span>
+                            <span className="truncate">{colorRoleButtonLabel(opt, settings.paletteStyle)}</span>
                           </button>
                         );
                       })}
@@ -403,7 +415,7 @@ export function ColorRolesPreview({ settings, inventoryRoles, guildId, pageIds, 
                           {page.options.map((opt) => (
                             <SelectItem key={opt.roleId || opt.globalIndex} value={opt.roleId}>
                               {opt.emoji ? `${opt.emoji} ` : ''}
-                              {settings.paletteStyle.showNumbers ? `${opt.displayNumber}. ` : ''}
+                              {showNumbers ? `${opt.displayNumber}. ` : ''}
                               {opt.label.trim() || 'Color'}
                               {opt.colorHexSnapshot ? ` (${opt.colorHexSnapshot.toUpperCase()})` : ' (No color)'}
                             </SelectItem>
