@@ -436,3 +436,29 @@ it('accepts confirmed Instagram media from the authorized resolver', async () =>
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ action: 'resolve', url: section.profileUrl });
 });
+
+it('previews a single lead YouTube thumbnail and opens that exact video from Watch video', async () => {
+  const lead = {
+    title: 'Latest upload', url: 'https://www.youtube.com/watch?v=abcdefghijk&t=15', description: '', buttonLabel: 'Watch',
+    imageUrl: 'https://i.ytimg.com/vi/abcdefghijk/maxresdefault.jpg',
+  };
+  const older = {
+    ...lead, title: 'Earlier upload', url: 'https://www.youtube.com/watch?v=123456789aa',
+    imageUrl: 'https://i.ytimg.com/vi/123456789aa/mqdefault.jpg',
+  };
+  const evergreen = 'https://cdn.example.com/profile.webp';
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({
+    version: 1, hub: { title: 'Social profiles', sections: [{
+      mode: 'automatic', platform: 'YouTube', handle: '@creator', profileUrl: 'https://www.youtube.com/@creator',
+      accent: '#ff0033', subtitle: '', coverUrl: evergreen, cards: [lead, older],
+    }] },
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  const preview = within(await screen.findByTestId('discord-message-preview'));
+  expect(preview.getByRole('link', { name: 'Watch video' })).toHaveAttribute('href', lead.url);
+  expect(preview.getByRole('link', { name: 'Earlier upload' })).toHaveAttribute('href', older.url);
+  const displayedArtwork = preview.queryAllByAltText('').map(node => node.getAttribute('src'));
+  expect(displayedArtwork).toEqual([evergreen, lead.imageUrl]);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
