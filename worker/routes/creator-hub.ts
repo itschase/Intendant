@@ -63,6 +63,12 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
       const section: CreatorSection = { ...emptyCreatorSection(), accent: socialPlatformColor(source.platform), platform: source.platform, handle: source.handle, profileUrl: source.url, mode: connected ? 'automatic' : 'links' };
       if (!connected) return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [section] }).sections[0] });
       const result = await refreshCreatorFeed(source.url, fetcher, undefined, feedEnv);
+      if (result.status !== 'ok' && source.platform === 'Instagram') {
+        // The public profile link is still useful if Meta access needs reconnecting.
+        return jsonResponse({ section: validateCreatorHub({
+          title: 'Creator Hub', sections: [{ ...section, mode: 'links' }],
+        }).sections[0] });
+      }
       if (result.status !== 'ok') return errorResponse(502, result.message, 'CREATOR_SOURCE_UNAVAILABLE');
       const normal = (value: string, max: number) => Array.from(value, c => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? ' ' : c).join('').trim().slice(0, max);
       const resolved: CreatorSection = { ...section, displayName: normal(result.profile.label, 80), ...(result.profile.avatarUrl && { avatarUrl: result.profile.avatarUrl }),

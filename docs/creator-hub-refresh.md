@@ -28,7 +28,7 @@ This integration is off until the operator configures all four values in the Wor
 | --- | --- |
 | `CREATOR_INSTAGRAM_GUILD_ID` | The one Discord server approved to import this creator's posts |
 | `CREATOR_INSTAGRAM_USERNAME` | The exact lowercase Instagram username, without `@` |
-| `CREATOR_INSTAGRAM_GRAPH_VERSION` | A currently supported version for your Meta app, such as `v27.0` |
+| `CREATOR_INSTAGRAM_GRAPH_VERSION` | The Graph version enabled for your Meta app, using the `vNN.0` format |
 | `CREATOR_INSTAGRAM_ACCESS_TOKEN` | The Instagram user access token. Set as a **Worker secret**, not a plain variable, frontend setting, or repository value. |
 
 Add or reselect the profile in Creator Hub after authorization, verify the imported cards, and save. The provider checks the token's username first, then reads at most one small page of recent media; the Hub shows up to three public post links. Photo and carousel previews use the provided cover, and videos use their thumbnail rather than the video itself. CDN image links may expire; each existing feed refresh renews available URLs. The token is never stored in the Hub or put into a request URL. There is no new timer or automatic token renewal; rotate or revoke the secret with the approved Meta app workflow. If a check fails or the account does not match, the last saved cards are preserved.

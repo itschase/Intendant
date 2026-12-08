@@ -630,7 +630,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
           {section.mode === 'automatic' ? <div className="space-y-2">
             <CreatorSourceStatus section={section} refresh={refresh} dirty={dirty}
               canCheck={!!csrfToken && !busy && !isFixture} onCheck={() => void refreshNow()} />
-            <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New uploads replace older ones automatically.</p>
+            <p className="text-sm text-muted-foreground">{section.cards.length} recent {section.cards.length === 1 ? 'post' : 'posts'}. New {section.platform.toLowerCase() === 'youtube' ? 'uploads' : 'posts'} replace older ones automatically.</p>
             <CreatorEditorialControls section={section} busy={busy}
               onSectionChange={change => updateSection(index, change)}
               onOverride={(url, patch) => overrideCard(index, url, patch)} />
