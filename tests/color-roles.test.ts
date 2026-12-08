@@ -723,13 +723,13 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith(`/${pub1.group.pages[1].messageId}`))).toBe(true);
 
     const beforeHandoff = calls.filter(c => c.method !== 'GET').length;
-    const adopted = await (await callApi({ action: 'adopt-colors', id: pub2.group.id, revision: pub2.group.revision, adopt: true })).json();
+    const adopted = await (await callApi({ action: 'adopt-colors', id: pub2.group.id, revision: pub2.group.revision, adopt: true })).json() as { group: ColorRoleGroupSettings };
     expect(adopted.group).toMatchObject({ id: pub2.group.id, revision: pub2.group.revision,
       adoptedRoleIds: shrunkSettings.options.map(option => option.roleId),
       pages: [expect.objectContaining({ messageId: pub2.group.pages[0].messageId })] });
     expect(calls.filter(c => c.method !== 'GET')).toHaveLength(beforeHandoff);
     expect((await callApi({ action: 'adopt-colors', id: pub2.group.id, revision: pub1.group.revision, adopt: false })).status).toBe(409);
-    const revoked = await (await callApi({ action: 'adopt-colors', id: pub2.group.id, revision: pub2.group.revision, adopt: false })).json();
+    const revoked = await (await callApi({ action: 'adopt-colors', id: pub2.group.id, revision: pub2.group.revision, adopt: false })).json() as { group: ColorRoleGroupSettings };
     expect(revoked.group.adoptedRoleIds).toEqual([]);
 
     // An accepted POST that timed out must never be blindly posted again.
