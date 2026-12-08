@@ -40,8 +40,8 @@ export function quotaViolations(config, workerSources) {
   if (config.vars?.COMMUNITY_ANNOUNCEMENTS_ENABLED !== undefined && config.vars.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'false') {
     errors.push('Announcements must be off in the default production configuration until the external receiver is verified.');
   }
-  if (!same(config.triggers?.crons ?? [], ['25 6 * * *'])) {
-    errors.push('Only the documented daily Creator Hub cron triggers may run in production; any other trigger needs an account-wide usage budget.');
+  if (!same(config.triggers?.crons ?? [], ['25 6 * * *', '2,7,12,17,22,27,32,37,42,47,52,57 * * * *'])) {
+    errors.push('Only the documented Creator Hub and bounded YouTube cron triggers may run in production; any other trigger needs an account-wide usage budget.');
   }
   if (!same(config.durable_objects, {
     bindings: [{ name: 'ANNOUNCEMENT_GATEWAY', class_name: 'AnnouncementGateway' }],
@@ -112,6 +112,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.error('Cloudflare usage gate blocked the build:\n' + failures.map(reason => '- ' + reason).join('\n'));
     process.exitCode = 1;
   } else {
-    console.log('Cloudflare usage gate passed: one bounded daily Creator Hub refresh; no callable Intendant Durable Object gateway.');
+    console.log('Cloudflare usage gate passed: bounded Creator Hub and YouTube alert triggers; no callable Intendant Durable Object gateway.');
   }
 }

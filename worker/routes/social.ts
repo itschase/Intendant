@@ -1,4 +1,5 @@
 import type { YouTubeUploadSendInput } from '../../shared/types';
+import { acknowledgeYouTubeLease, runYouTubeAlerts } from '../lib/youtube-alert-maintenance';
 import { fetchYouTubeChannelAvatar } from '../lib/youtube-channel';
 import { eventForPastYouTubeUpload, getYouTubeRecentUploads } from '../lib/youtube-uploads';
 import { readSocialAlertMessage, socialMessagePreset } from '../../shared/social-alert-message';
@@ -645,7 +646,12 @@ export async function handleTestOrCheckSocialRule(
       .bind(rule.sourceId)
       .first<RawSocialSourceRow>();
     if (!srcRow) return errorResponse(404, 'Source record not found.', 'NOT_FOUND');
-    const pollOut = await pollSocialSourceNow({ env, source: srcRow, fetcher, appOrigin });
+    const youtube = srcRow.provider === 'youtube' ? await runYouTubeAlerts(env, fetcher, Date.now(), srcRow.id) : null;
+    const pollOut = youtube ? {
+      ok: true, checked: youtube.checked > 0, newEventsCount: youtube.sent,
+      message: youtube.sent ? 'Delivered ' + youtube.sent + ' new YouTube upload(s).'
+        : youtube.checked ? 'Checked YouTube. No new alerts were sent.' : 'The next YouTube check is not due yet.',
+    } : await pollSocialSourceNow({ env, source: srcRow, fetcher, appOrigin });
     return jsonResponse({
       ...pollOut,
       rules: await listGuildSocialRules(env.DB, guildId),
@@ -1086,6 +1092,10 @@ export async function handleYouTubePubSubWebhook(
       `SELECT id FROM social_sources WHERE provider = 'youtube' AND external_id = ?`,
     ).bind(channelId).first();
     if (!source) return errorResponse(404, 'YouTube topic is not registered.', 'UNKNOWN_PUBSUB_TOPIC');
+    const lease = url.searchParams.get('lease');
+    if (lease !== null && !await acknowledgeYouTubeLease(env, channelId as string, lease, mode, url.searchParams.get('hub.lease_seconds'))) {
+      return errorResponse(404, 'YouTube lease was not requested.', 'UNKNOWN_PUBSUB_LEASE');
+    }
 
     return new Response(challenge, {
       status: 200,

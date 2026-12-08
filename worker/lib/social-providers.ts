@@ -147,11 +147,11 @@ export function getSocialProviderCapabilities(env: Env): SocialProviderCapabilit
       transport: 'pubsub_atom',
       ready: ytSigned,
       setupNote: ytSigned
-        ? 'Register the channel feed with the YouTube hub using /api/webhooks/youtube as the callback and the configured signing secret.'
+        ? 'Intendant registers and renews enabled YouTube uploads automatically.'
         : 'Set YOUTUBE_PUBSUB_SECRET on the Worker to receive signed YouTube updates.',
       eventTypes: [{ id: 'upload', label: 'New video upload (ignores title/description edits)' }],
       accountRequirement: 'YouTube @handle or channel URL',
-      freshnessNote: 'Push notifications begin after the channel feed is subscribed at the hub.',
+      freshnessNote: 'Signed push is backed up by a bounded recent-upload check.',
       sampleHandlePlaceholder: '@creator or youtube.com/@creator',
     },
     {
@@ -811,6 +811,7 @@ export async function dispatchNormalizedSocialEvent(params: {
   event: NormalizedSocialEvent;
   isTest?: boolean;
   targetRuleId?: string;
+  sourceTransport?: 'feed';
   manualPost?: { pingRoles: boolean; actorLabel: string; resendId?: string; freshAfterId?: string };
 }): Promise<{
   providerEventId: string;
@@ -875,9 +876,9 @@ export async function dispatchNormalizedSocialEvent(params: {
       .first<{ id: string }>();
     if (storedEvent) providerEventId = storedEvent.id;
 
-    if (automated) await env.DB.prepare(
-      `UPDATE social_sources SET last_event_at = ?, subscription_status = 'active', last_error = NULL, updated_at = ? WHERE id = ?`,
-    )
+    if (automated) await env.DB.prepare(params.sourceTransport === 'feed'
+      ? 'UPDATE social_sources SET last_event_at = ?, updated_at = ? WHERE id = ?'
+      : `UPDATE social_sources SET last_event_at = ?, subscription_status = 'active', last_error = NULL, updated_at = ? WHERE id = ?`)
       .bind(nowIso, nowIso, sourceId)
       .run();
   }

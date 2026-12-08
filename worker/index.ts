@@ -2,6 +2,7 @@ import { handleMemberRoleBatch } from './routes/member-role-batch';
 import { handleRoleReorder } from './routes/role-reorder';
 import { handleBatchRoleDisplay } from './routes/batch-role-display';
 import { handleDeliveryDiagnostics } from './routes/delivery-diagnostics';
+import { youtubeAlertCron, runYouTubeAlerts } from './lib/youtube-alert-maintenance';
 import { scheduledTasksCron } from './lib/studio-schedule-delivery';
 import { handleCreatorTeams } from './routes/creator-teams';
 import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
@@ -119,6 +120,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
 
   return {
     async scheduled(event: Pick<ScheduledController, 'cron'> & Partial<Pick<ScheduledController, 'scheduledTime'>>, env: Env): Promise<void> {
+      if (event.cron === youtubeAlertCron) {
+        await runYouTubeAlerts(env, fetcher, deps.nowMs ?? Date.now());
+        return;
+      }
       if (event.cron === creatorHubRefreshCron) {
         await runCreatorHubRefresh(env, fetcher, event.scheduledTime ?? deps.nowMs, deps.nowMs);
         return;
