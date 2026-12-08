@@ -24,6 +24,9 @@ type Option =
   | { kind: 'studio'; id: StudioFinderSection; label: string; section: string; keywords: string };
 
 const keywords: Partial<Record<NavTab, string>> = {
+  'channel-directory': 'discord channel list bot access posting attachments webhook destinations',
+  'launch-desk': 'plan release rollout checklist handoff delivery receipts',
+  'publishing-calendar': 'schedule date timezone upcoming paused completed delayed studio',
   setup: 'install bot onboarding configure add server',
   announcements: 'welcome goodbye leave join boost bans greeting',
   embeds: 'compose message draft template publish scheduled receipt',

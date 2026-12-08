@@ -1854,7 +1854,7 @@ export default function App({
         return <ChannelDirectoryView key={scope} guildId={selectedGuildId} guildName={guildDetail.guild.name} adapter={adapter} />;
       }
       if (activeTab === 'launch-desk') {
-        return <LaunchDeskView key={scope} guildId={selectedGuildId} accountId={session?.user?.id} isFixture={isFixture}
+        return <LaunchDeskView key={scope} guildId={selectedGuildId} accountId={session?.user?.id} isFixture={isFixture} onDirtyChange={reportLaunchDraft}
           onOpenWorkspace={tab => requestStudioNavigation({ kind: 'tab', tab })} />;
       }
       return <PublishingCalendarView key={scope}

@@ -1,5 +1,7 @@
 import {
   IconActivity as Activity,
+  IconCalendar as Calendar,
+  IconRocket as Rocket,
   IconBell as Bell,
   IconBroadcast as Broadcast,
   IconClipboardList as ClipboardList,
@@ -19,9 +21,13 @@ import {
 import type { NavTab } from '../../shared/types';
 
 export const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> }> = [
-  { label: 'Server', items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }] },
+  { label: 'Server', items: [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'channel-directory', label: 'Channel Directory', icon: Hash },
+  ] },
   { label: 'Messages', items: [
     { id: 'embeds', label: 'Embed Studio', icon: MessageCode },
+    { id: 'publishing-calendar', label: 'Publishing Calendar', icon: Calendar },
     { id: 'announcements', label: 'Announcements', icon: Speakerphone },
     { id: 'social', label: 'Social Alerts', icon: Broadcast },
   ] },
@@ -31,6 +37,7 @@ export const WORKSPACES: Array<{ label: string; items: Array<{ id: NavTab; label
     { id: 'creator-hub', label: 'Creator Hub', icon: Broadcast },
     { id: 'content-bundles', label: 'Content Bundles', icon: MessageCode },
     { id: 'campaign-briefs', label: 'Campaign Briefs', icon: ClipboardList },
+    { id: 'launch-desk', label: 'Launch Desk', icon: Rocket },
   ] },
   { label: 'Community', items: [
     { id: 'roles', label: 'Roles & Permissions', icon: Shield },

@@ -4,7 +4,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, it, vi } from 'vitest';
 import App from '@/App';
 import { FixturePreviewAdapter } from '@/fixture/fixture-adapter';
-import { buildDashboardPath, parseDashboardUrl } from '@/lib/routing';
+import { WORKSPACES } from '@/lib/workspace-categories';
+import { VALID_NAV_TABS, buildDashboardPath, parseDashboardUrl } from '@/lib/routing';
 import { calendarRows, filterCalendar } from '@/lib/publishing-calendar';
 
 const guildId = '100000000000000001';
@@ -67,7 +68,12 @@ it('does not reveal directory controls when the account cannot manage the target
   const adapter = new FixturePreviewAdapter('alder_owner', 'normal');
   const load = vi.spyOn(adapter, 'getGuildRoles');
   render(<App adapter={adapter} />);
-  expect(await screen.findByText(/you need.*access|access denied|not authorized|no longer have access|can't manage|do not have access/i, {}, { timeout: 5000 })).toBeVisible();
+  expect(await screen.findByText(/access revoked or missing|server access denied/i, {}, { timeout: 5000 })).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'Channel Directory' })).toBeNull();
   expect(load).not.toHaveBeenCalled();
+});
+
+it('keeps every routable workspace in one sidebar and Finder category', () => {
+  const sidebarTabs = WORKSPACES.flatMap(group => group.items.map(item => item.id));
+  expect([...sidebarTabs].sort()).toEqual([...VALID_NAV_TABS].sort());
 });
