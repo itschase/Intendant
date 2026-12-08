@@ -118,3 +118,9 @@ In **Creators > Launch Desk**, pick a starter checklist for a creator launch, a 
 Load a server’s saved schedules, then open **Review conflicts**. Pick how far to look ahead and the minimum spacing you want between posts to the same channel or thread. The review groups nearby runs and labels projected daily or weekly repeats. Local time and UTC show the same underlying runs. Paused, late, ended, invalid, and other-server jobs are not projected. At most 250 eligible schedules are evaluated; a partial review is labeled.
 
 **Review schedule** opens only that saved schedule in Embed Studio. You can return to all schedules without reloading. The calendar never pauses, resumes, sends, or modifies a job, and uses the Studio data already loaded for the current server.
+
+### Creator source evidence
+
+**Creator Sources** now shows the last saved Hub feed check next to the alert's provider, destination, and delivery evidence. **Needs attention** finds explicit problems, such as failed checks, a revoked connection, or a verified destination lacking permissions. A link-only profile, paused alert, missing thread observation, or missing delivery receipt is not treated as a confirmed failure. Check and delivery timestamps are separate; a previous receipt is not proof that today's alert will work.
+
+**Reload source status** reads the two existing workspaces. Filters and evidence interactions do not call providers, retry alerts, or enable refresh. Open the relevant Hub or alert for any change.

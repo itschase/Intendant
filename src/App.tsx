@@ -1886,7 +1886,7 @@ export default function App({
     }
 
     if (activeTab === 'creator-sources') {
-      return <CreatorSourcesView key={selectedGuildId} guildId={selectedGuildId} isFixture={isFixture} adapter={adapter} />;
+      return <CreatorSourcesView key={String(session?.user?.id) + ':' + selectedGuildId} guildId={selectedGuildId} isFixture={isFixture} adapter={adapter} />;
     }
     if (activeTab === 'fan-subscriptions') {
       return <FanSubscriptionsView key={selectedGuildId} guildId={selectedGuildId} csrfToken={session?.csrfToken ?? null} fixture={isFixture} />;

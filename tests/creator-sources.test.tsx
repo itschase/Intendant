@@ -133,3 +133,53 @@ it('does not silently replace a different source waiting in the destination work
   expect(saveCreatorSourceDraft(anotherGuild, 'creator-hub', 'https://www.youtube.com/@different')).toBe(true);
   expect(saveCreatorSourceDraft(guildId, 'social', 'https://www.youtube.com/@different')).toBe(true);
 });
+
+it('shows joint feed and alert evidence, keeps old delivery separate, and only reloads on request', async () => {
+  const url = 'https://www.twitch.tv/alderstreamer';
+  const checked = '2026-12-07T23:30:00Z';
+  const delivered = '2026-12-07T23:12:00Z';
+  fixtureHubs.set(guildId, {
+    version: 1, hub: { title: 'Configured', sections: [{ ...sampleHub.hub.sections[0], platform: 'Twitch', handle: '@streamer', profileUrl: url, mode: 'automatic' }] },
+    refresh: { enabled: true, status: 'source_unavailable', publicationId: null, nextCheckAt: null,
+      lastCheckedAt: checked, lastSuccessAt: delivered, sources: [{ sourceUrl: url, status: 'unavailable', lastCheckedAt: checked, lastSuccessAt: delivered }] },
+  });
+  const existing = await adapter.getSocialWorkspace(guildId);
+  const rule = existing.rules.find(row => row.provider === 'twitch')!;
+  const read = vi.fn(async () => ({
+    ...existing, capabilities: existing.capabilities.map(row => row.provider === 'twitch' ? { ...row, ready: true } : row),
+    rules: [{ ...rule, enabled: true, lastDeliveredAt: delivered, lastReceivedAt: checked,
+      source: { ...rule.source, subscriptionStatus: 'revoked' as const, lastCheckedAt: checked } }],
+  }));
+  render(<CreatorSourcesView guildId={guildId} isFixture adapter={{ getSocialWorkspace: read }} />);
+  const row = await screen.findByRole('article', { name: 'Twitch: @streamer' });
+  expect(within(row).getByText('Last feed check failed')).toBeVisible();
+  expect(within(row).getByText('Alert source connection needed')).toBeVisible();
+  expect(within(row).getByText('Last good check:')).toBeVisible();
+  expect(within(row).getByText('Last delivery:')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /Needs attention/ }));
+  expect(read).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Reload source status' }));
+  expect(await screen.findByText('Alert source connection needed')).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('does not combine another profile’s check or treat a missing thread as a permission denial', async () => {
+  const url = 'https://www.twitch.tv/alderstreamer';
+  fixtureHubs.set(guildId, {
+    version: 1, hub: { title: 'Configured', sections: [{ ...sampleHub.hub.sections[0], platform: 'Twitch', handle: '@streamer', profileUrl: url, mode: 'automatic' }] },
+    refresh: { enabled: true, status: 'current', publicationId: null, nextCheckAt: null,
+      lastCheckedAt: '2026-12-07T23:30:00Z', lastSuccessAt: '2026-12-07T23:30:00Z',
+      sources: [{ sourceUrl: 'https://www.twitch.tv/another', status: 'current', lastCheckedAt: '2026-12-07T23:30:00Z', lastSuccessAt: '2026-12-07T23:30:00Z' }] },
+  });
+  const existing = await adapter.getSocialWorkspace(guildId);
+  const rule = existing.rules.find(row => row.provider === 'twitch')!;
+  render(<CreatorSourcesView guildId={guildId} isFixture adapter={{ getSocialWorkspace: async () => ({
+    ...existing, capabilities: existing.capabilities.map(row => row.provider === 'twitch' ? { ...row, ready: true } : row),
+    rules: [{ ...rule, enabled: true, threadId: '100000000000004444', lastError: null,
+      source: { ...rule.source, subscriptionStatus: 'active', leaseExpiresAt: null, lastError: null } }],
+  }) }} />);
+  const row = await screen.findByRole('article', { name: 'Twitch: @streamer' });
+  expect(within(row).getByText('No profile-specific feed check')).toBeVisible();
+  expect(within(row).getByText('Destination not in this check')).toBeVisible();
+  expect(within(row).queryByText('Destination permissions need review')).toBeNull();
+});
