@@ -1,4 +1,10 @@
-# Embed Studio: opening an older revision
+# Embed Studio: editing and revisions
+
+## Edit the Discord preview
+
+In **Compose** or a template using **Components V2**, click a preview block to open its settings, or grab its handle and drop it at the indicated position. A container can accept supported blocks; it cannot contain another container. The block editor's move controls are also available without dragging. **Clean view** hides the editing handles so you can inspect the Discord layout.
+
+**Managed** is a directory, not a second editor. Search for the message you want to change and open its owning feature. Standalone drafts, templates, scheduled messages, and completed sends remain in their existing tabs.
 
 ## Personal template collections
 

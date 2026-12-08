@@ -51,6 +51,7 @@ import {
 import { BrandedCardModal } from '@/components/BrandedCardModal';
 import { EmbedPreview } from '@/components/EmbedPreview';
 import { StudioV2Builder } from '@/components/StudioV2Builder';
+import { focusStudioBlock, useStudioPreviewEditor } from '@/components/StudioPreviewEditor';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -105,6 +106,8 @@ const studioSections: { id: EmbedStudioSection; label: string }[] = [
 
 interface EmbedStudioViewProps {
   bundleSeed?: ContentBundleDraft | null;
+  creatorHubSeed?: { title: string; draft: EmbedMessageDraft } | null;
+  onClearCreatorHubSeed?: () => void;
   onOpenManagedWorkspace?: (tab: NavTab, trigger: HTMLElement) => void;
   onClearBundleSeed?: () => void;
   accountId?: string;
@@ -776,6 +779,22 @@ export function EmbedStudioView(props: EmbedStudioViewProps) {
       </div>
       {localCompose && <p className="w-full text-xs text-muted-foreground">This copy will not replace the draft already open.</p>}
     </div>}
+    {section === 'compose' && props.creatorHubSeed && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3">
+      <p className="min-w-0 break-words text-sm"><span className="font-medium">{props.creatorHubSeed.title}</span> · Creator Hub copy</p>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="ghost" size="sm" onClick={props.onClearCreatorHubSeed}>Dismiss Hub copy</Button>
+        <Button type="button" variant="outline" size="sm" disabled={Boolean(localCompose) || props.mutating} onClick={() => {
+          if (localCompose || !props.creatorHubSeed) return;
+          const draftPayload = props.creatorHubSeed.draft;
+          setLocalDrafts(current => ({ ...current, [composeScope]: { version: '', draft: { ...savedEditor,
+            messageMode: 'components_v2', draftPayload,
+          } } }));
+          setBundleEditorGeneration(generation => generation + 1);
+          props.onClearCreatorHubSeed?.();
+        }}>Load Hub copy</Button>
+      </div>
+      {localCompose && <p className="w-full text-xs text-muted-foreground">This copy will not replace the draft already open.</p>}
+    </div>}
     {section === 'managed' && props.onOpenManagedWorkspace && <ManagedMessages onOpen={props.onOpenManagedWorkspace} />}
     {section !== 'managed' && <EmbedStudioBody
       key={`${scope}:${version}:${section === 'compose' ? bundleEditorGeneration : 0}`}
@@ -1134,6 +1153,11 @@ function EmbedStudioBody({
     [messageMode, activePayload, sampleVars, senderMode, workspace.mediaAssets],
   );
 
+  const studioInspector = useRef<HTMLElement>(null);
+  const studioPreviewEditor = useStudioPreviewEditor(draftPayload.componentsV2,
+    componentsV2 => setDraftPayload(prev => ({ ...prev, componentsV2 })),
+    id => focusStudioBlock(Array.from(studioInspector.current?.querySelectorAll<HTMLDetailsElement>('[data-studio-inspector]') ?? [])
+      .find(block => block.dataset.studioInspector === id)));
   const sendValidation = composing ? previewValidation : publishedValidation;
 
   const previewRevision = activeTemplate?.revisions.find(revision =>
@@ -1870,7 +1894,23 @@ function EmbedStudioBody({
 
       {(composing || editingTemplate || scheduling || section === 'sent') && (
         <div className={composing || editingTemplate || scheduling ? 'grid gap-6 xl:grid-cols-12' : 'max-w-4xl'}>
-          {(composing || editingTemplate) && <div className="min-w-0 space-y-6 xl:col-span-7">
+          {showDestination && (composing || editingTemplate) && <div className="min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1 xl:row-span-2">
+            <Card className="xl:sticky xl:top-4">
+              <CardContent className="p-4 xl:max-h-[72dvh] xl:overflow-y-auto">
+                <EmbedPreview
+                  messageMode={messageMode}
+                  validation={previewValidation}
+                  senderName={effectiveSenderName}
+                  senderAvatarUrl={effectiveSenderAvatar}
+                  mediaAssets={workspace.mediaAssets}
+                  previewWidth={previewWidth}
+                  onPreviewWidthChange={onPreviewWidthChange}
+                  studioEditor={messageMode === 'components_v2' ? studioPreviewEditor : undefined}
+                />
+              </CardContent>
+            </Card>
+          </div>}
+          {(composing || editingTemplate) && <div className="min-w-0 space-y-6 xl:col-start-1 xl:col-span-7 xl:row-start-1">
             <Card>
               <CardHeader>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2404,7 +2444,7 @@ function EmbedStudioBody({
                         </div>
                       </>
                     ) : (
-                      <StudioV2Builder blocks={draftPayload.componentsV2} media={workspace.mediaAssets}
+                      <StudioV2Builder blocks={draftPayload.componentsV2} media={workspace.mediaAssets} inspectorRef={studioInspector}
                         validation={previewValidation}
                         onChange={componentsV2 => setDraftPayload(prev => ({ ...prev, componentsV2 }))} />
                     )}
@@ -2677,20 +2717,8 @@ function EmbedStudioBody({
             </Card>
           </div>}
 
-          {showDestination && <div className={scheduling ? 'min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1' : 'min-w-0 space-y-6 xl:col-span-5'}>
-            {(composing || editingTemplate) && <Card>
-              <CardContent className="pt-6">
-                <EmbedPreview
-                  messageMode={messageMode}
-                  validation={previewValidation}
-                  senderName={effectiveSenderName}
-                  senderAvatarUrl={effectiveSenderAvatar}
-                  mediaAssets={workspace.mediaAssets}
-                  previewWidth={previewWidth}
-                  onPreviewWidthChange={onPreviewWidthChange}
-                />
-              </CardContent>
-            </Card>}
+          {showDestination && <div className={scheduling ? 'min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1' : 'min-w-0 space-y-6 xl:col-start-1 xl:col-span-7 xl:row-start-2'}>
+
 
             <Card>
               <CardHeader>

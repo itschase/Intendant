@@ -66,7 +66,7 @@ it('sends only an explicitly published saved Discord preview and shows its recei
   expect(request).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': 'fixture-csrf' } });
   expect(JSON.parse(request.body)).toMatchObject({
     messageMode: 'components_v2', channelId, senderMode: 'bot', idempotencyKey: `creator_hub_v1_${channelId}`,
-    draft: { componentsV2: [{ type: 'container' }] },
+    draft: { componentsV2: [{ type: 'text_display', content: '# Creator links' }, { type: 'container' }, { type: 'container', id: 'hub-0-uploads' }] },
   });
 });
 
@@ -342,4 +342,66 @@ it('saves the creator header, extra profile links, and fixed artwork without fet
   expect(screen.getByLabelText('Social link label')).toHaveValue('Bluesky');
   expect(screen.getAllByLabelText('Custom post strip image URL')[0]).toHaveValue('https://example.com/strip.webp');
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('adds TikTok as the fifth profile from a pasted URL, prefills identity, and saves its Discord button', async () => {
+  const fixtureGuild = '921456789012345678';
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  const view = render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  const field = screen.getByRole('textbox', { name: 'Social profile URL' });
+  for (const url of ['youtube.com/@ExampleChannel', 'kick.com/example', 'instagram.com/example', 'tiktok.com/@Example.Name?lang=en']) {
+    fireEvent.change(field, { target: { value: url } });
+    expect(screen.getByRole('button', { name: 'Add profile' })).toBeEnabled();
+    fireEvent.keyDown(field, { key: 'Enter' });
+    await waitFor(() => expect(field).toHaveValue(''));
+  }
+  expect(screen.getByText('@example.name on TikTok')).toBeVisible();
+  const fifth = screen.getByRole('group', { name: 'Account 5 settings' });
+  expect(within(fifth).getByRole('heading', { name: 'TikTok' })).toBeVisible();
+  expect(within(fifth).getByRole('link', { name: 'https://www.tiktok.com/@example.name' })).toBeVisible();
+  fireEvent.click(within(fifth).getByText('Customize TikTok'));
+  fireEvent.change(within(fifth).getByRole('textbox', { name: 'Display name' }), { target: { value: 'Example creator' } });
+  expect(screen.getByText('Example creator on TikTok')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Fixture saved locally.')).toBeVisible();
+  view.unmount();
+  render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  expect(screen.getByText('Example creator on TikTok')).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+it('drags a managed profile in the preview without separating YouTube uploads or publishing', async () => {
+  const fixtureGuild = '931456789012345678';
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={fixtureGuild} csrfToken={null} isFixture />);
+  fireEvent.change(screen.getByRole('textbox', { name: 'Social profile URL' }), { target: { value: 'tiktok.com/@secondcreator' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add profile' }));
+  const preview = screen.getByTestId('discord-message-preview');
+  const second = await within(preview).findByRole('button', { name: /Edit or drag TikTok/i });
+  const first = within(preview).getByRole('button', { name: /Edit or drag YouTube/i });
+  expect(within(preview).getAllByRole('button', { name: /Edit or drag/i })).toHaveLength(2);
+  fireEvent.click(second);
+  expect(screen.getByRole('group', { name: 'Account 2 settings' })).toHaveFocus();
+
+  const target = first.closest<HTMLElement>('[data-studio-canvas-block]')!;
+  Object.defineProperty(second, 'setPointerCapture', { value: vi.fn() });
+  vi.spyOn(target, 'getBoundingClientRect').mockReturnValue({ top: 10, bottom: 50, height: 40 } as DOMRect);
+  const original = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  Object.defineProperty(document, 'elementFromPoint', { value: () => target, configurable: true });
+  try {
+    fireEvent.pointerDown(second, { button: 0, isPrimary: true, pointerId: 1, clientX: 15, clientY: 70 });
+    fireEvent.pointerMove(second, { isPrimary: true, pointerId: 1, clientX: 15, clientY: 12 });
+    expect(target).toHaveAttribute('data-drop-edge', 'before');
+    fireEvent.pointerUp(second, { isPrimary: true, pointerId: 1, clientX: 15, clientY: 12 });
+    const [moved, nowSecond] = within(preview).getAllByRole('button', { name: /Edit or drag/i });
+    expect(moved).toHaveAccessibleName(/TikTok/);
+    expect(nowSecond).toHaveAccessibleName(/YouTube/);
+    expect(preview.textContent?.indexOf('Recent YouTube uploads')).toBeGreaterThan(preview.textContent?.indexOf('on YouTube') ?? 0);
+    expect(within(screen.getByRole('group', { name: 'Account 1 settings' })).getByRole('heading', { name: 'TikTok' })).toBeVisible();
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    if (original) Object.defineProperty(document, 'elementFromPoint', original);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
 });

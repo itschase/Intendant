@@ -1,3 +1,4 @@
+import type { EmbedMessageDraft } from '../shared/types';
 import type { ContentBundleDraft } from '../shared/content-bundles';
 import { workspaceLabels as SECTION_LABELS } from '@/lib/workspace-categories';
 import { RelatedWorkspaces } from '@/components/RelatedWorkspaces';
@@ -259,6 +260,7 @@ export default function App({
   const [savingAppearance, setSavingAppearance] = useState(false);
   const [mutatingEmbeds, setMutatingEmbeds] = useState(false);
   const [bundleStudioSeed, setBundleStudioSeed] = useState<{ guildId: string; accountId: string; isFixture: boolean; draft: ContentBundleDraft } | null>(null);
+  const [creatorStudioSeed, setCreatorStudioSeed] = useState<{ guildId: string; accountId: string; isFixture: boolean; seed: { title: string; draft: EmbedMessageDraft } } | null>(null);
   const [studioDraftScope, setStudioDraftScope] = useState<{guildId:string;count:number} | null>(null);
   const [campaignDraftGuild, setCampaignDraftGuild] = useState<string | null>(null);
   const reportCampaignDraft = useCallback((guildId: string, dirty: boolean) => {
@@ -1870,7 +1872,19 @@ export default function App({
     if (activeTab === 'creator-hub') {
       return <CreatorHubView key={selectedGuildId} guildId={selectedGuildId} accountId={session?.user?.id} csrfToken={session?.csrfToken ?? null} isFixture={isFixture}
         onOpenBundles={() => requestStudioNavigation({ kind: 'tab', tab: 'content-bundles' })}
-        onBrowseSources={() => requestStudioNavigation({ kind: 'tab', tab: 'creator-sources' })} />;
+        onBrowseSources={() => requestStudioNavigation({ kind: 'tab', tab: 'creator-sources' })}
+        transferDestinations={guilds.filter(guild => guild.id !== selectedGuildId && guild.installationStatus === 'installed')}
+        onOpenTransferStudio={(guildId, seed) => {
+          const accountId = session?.user?.id;
+          if (!accountId || !guilds.some(guild => guild.id === guildId && guild.installationStatus === 'installed')) return;
+          setCreatorStudioSeed({ guildId, accountId, isFixture, seed });
+          handleSelectGuild(guildId, 'embeds');
+        }}
+        onOpenTransferDestination={guildId => {
+          if (guilds.some(guild => guild.id === guildId && guild.installationStatus === 'installed')) {
+            handleSelectGuild(guildId, 'creator-hub');
+          }
+        }} />;
     }
 
     if (activeTab === 'networks') {
@@ -2141,6 +2155,9 @@ export default function App({
           bundleSeed={bundleStudioSeed?.guildId === selectedGuildId && bundleStudioSeed.accountId === session?.user?.id &&
             bundleStudioSeed.isFixture === isFixture ? bundleStudioSeed.draft : null}
           onClearBundleSeed={() => setBundleStudioSeed(null)}
+          creatorHubSeed={creatorStudioSeed?.guildId === selectedGuildId && creatorStudioSeed.accountId === session?.user?.id &&
+            creatorStudioSeed.isFixture === isFixture ? creatorStudioSeed.seed : null}
+          onClearCreatorHubSeed={() => setCreatorStudioSeed(null)}
           onOpenManagedWorkspace={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)}
           workspace={activeEmbeds}
           section={routeQuery.studio ?? (selectedTemplateId ? 'templates' : 'compose')}

@@ -21,6 +21,7 @@ beforeAll(() => {
   Element.prototype.scrollIntoView ??= vi.fn();
   HTMLElement.prototype.hasPointerCapture ??= vi.fn(() => false);
   HTMLElement.prototype.releasePointerCapture ??= vi.fn();
+  HTMLElement.prototype.setPointerCapture ??= vi.fn();
 });
 afterEach(() => { cleanup(); sessionStorage.clear(); localStorage.clear(); });
 
@@ -59,6 +60,40 @@ async function review() {
   fireEvent.click(reviewButton());
   return within(await screen.findByRole('alertdialog', { name: 'Publish message to Discord?' }));
 }
+
+it('drags a preview block and sends it in that order, without publishing during editing', async () => {
+  const { publish } = await open(undefined, undefined, true);
+  fireEvent.click(screen.getByRole('button', { name: 'Announcement card' }));
+  const preview = screen.getByTestId('discord-message-preview');
+  const textHandles = within(preview).getAllByRole('button', { name: 'Edit or drag Text' });
+  fireEvent.click(textHandles[1]);
+  expect(screen.getByText('3. Text', { selector: 'summary' })).toHaveFocus();
+  const target = textHandles[0].closest<HTMLElement>('[data-studio-canvas-block]')!;
+  const rect = { top: 10, bottom: 50, height: 40 } as DOMRect;
+  vi.spyOn(target, 'getBoundingClientRect').mockReturnValue(rect);
+  const oldHitTest = Object.getOwnPropertyDescriptor(document, 'elementFromPoint');
+  Object.defineProperty(document, 'elementFromPoint', { value: () => target, configurable: true });
+  const previewOrder = () => Array.from(preview.querySelectorAll('[data-studio-canvas-block][data-kind="text_display"]'))
+    .map(element => element.textContent);
+  try {
+    const first = previewOrder()[0];
+    fireEvent.pointerDown(textHandles[1], { button: 0, pointerId: 1, isPrimary: true, clientX: 15, clientY: 70 });
+    // Devices can continue dispatching events to the current hit target despite capture.
+    fireEvent.pointerMove(target, { pointerId: 1, isPrimary: true, clientX: 15, clientY: 12 });
+    expect(target).toHaveAttribute('data-drop-edge', 'before');
+    fireEvent.pointerUp(target, { pointerId: 1, isPrimary: true, clientX: 15, clientY: 12 });
+    expect(previewOrder()[1]).toBe(first);
+    expect(publish).not.toHaveBeenCalled();
+    await pick('Channel', '#general');
+    await act(async () => { fireEvent.click((await review()).getByRole('button', { name: 'Send now' })); });
+    const sent = publish.mock.calls[0][0].draft!.componentsV2[0];
+    expect(sent.type === 'container' && sent.blocks.map(block => block.type)).toEqual(['text_display', 'text_display', 'separator']);
+    expect(sent.type === 'container' && sent.blocks[0]).toMatchObject({ content: '-# Add a date or next step.' });
+  } finally {
+    if (oldHitTest) Object.defineProperty(document, 'elementFromPoint', oldHitTest);
+    else Reflect.deleteProperty(document, 'elementFromPoint');
+  }
+});
 
 it('opens a blank composer and sends its exact message without creating a template', async () => {
   const { publish, save } = await open();

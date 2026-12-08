@@ -1,6 +1,6 @@
 # Creator Hub
 
-Creator Hub is a server-scoped editor for one Discord message with up to four social accounts. Paste a supported profile URL or add a manual account. Order accounts separately and show up to three posts per account. Each account has a platform label, @handle, accent, optional cover and caption. Automatic accounts can pin and reorder up to two posts above the recent feed; per-post titles, captions, thumbnails and visibility can be changed without editing the source.
+Creator Hub is a server-scoped editor for one Discord message with up to five social accounts. Paste a YouTube, Twitch, Kick, TikTok, or Instagram profile URL to fill its platform, handle, color, and profile button automatically. Add a manual account only when you need other destinations. A TikTok link does not fetch recent videos; you can add TikTok posts manually. Drag profile cards to reorder them in the Discord preview or use Up and Down in the settings. Click a preview card to open its settings. The YouTube uploads card stays attached to its profile. Show up to three posts per account. Each account has a platform label, @handle, accent, optional cover and caption. Its native Discord link button defaults to the display name or handle followed by the platform name. Preview the Showcase, Individual cards, Thumbnail strip, and Text links layouts before sending. In dense hubs, Discord's component limit prioritizes authored covers and links before post thumbnails. Automatic accounts can pin and reorder up to two posts above the recent feed; per-post titles, captions, thumbnails and visibility can be changed without editing the source.
 
 Use the desktop or mobile Discord preview, save the Hub, then choose **Publish to Discord** and select an eligible channel. Sending creates a new message and returns a Discord link. Repeating the same saved version and channel uses the same send key rather than creating a duplicate. For a linked automatic Hub, use **Update Discord message** after saving a new layout or editorial changes.
 
@@ -18,8 +18,16 @@ The Hub uses migration 0023 for saved layouts and 0031/0033 for refresh configur
 
 ## Creator front page
 
-Set the primary creator name, a short introduction, and a cover image in **Creator header**. Add up to eight ordered **Extra social links** alongside the existing four featured account sections. Extra links can also stand alone, and never fetch from the linked platforms.
+Set the primary creator name, a short introduction, and a cover image in **Creator header**. Add up to eight ordered **Extra social links** alongside the five featured account sections. Extra links can also stand alone, and never fetch from the linked platforms.
 
-Under **Customize** for each featured account, choose how many posts to show and use individual cards, an ordered thumbnail strip, or text links. The strip uses current post thumbnails automatically when the feed supports them. A custom strip image is fixed artwork, separate from both the creator cover and the account cover. Use it for a designed banner or collage; clear it to go back to live thumbnails. A custom avatar overrides provider artwork without changing the stored provider profile. Set **Profile only** to hide posts without removing fetched or curated content.
+Under **Customize** for each featured account, choose how many posts to show and use showcase artwork, individual cards, an ordered thumbnail strip, or text links. The strip uses current post thumbnails automatically when the feed supports them. YouTube uses a stand-alone profile card and a separate **Recent YouTube uploads** card when there are videos. A custom strip image is fixed artwork inside recent content, separate from both the creator cover and the account cover. Use it for a designed banner or collage; clear it to go back to live thumbnails. A custom avatar overrides provider artwork without changing the stored provider profile. Set **Profile only** to hide posts without removing fetched or curated content.
 
 Connected profiles without automatic imports can still show hand-picked posts and thumbnails. No source is checked merely because it was added as an extra social link. The existing daily job checks opted-in automatic accounts, updates the thumbnail strip and post links in the same Discord message, and leaves the last known good content in place when a source fails. The editor does not generate images or add new Cloudflare jobs.
+
+## Design a profile cover
+
+Under **Customize** on a profile, open **Design cover**. Choose a local background and up to three logo files. Drag a logo or set exact positions, change its size or transparency, and use its original colors, a white treatment, or a custom tint and glow. Transparent logo images give the cleanest edges.
+
+**Use as cover** stores one flattened WebP through existing Guild Media and adds it to the current draft. Save the Hub to keep that cover. Only the composite is uploaded; the source layers are not stored. The cover is served by a public asset link for Discord. Uploading or saving artwork does not send a message, and automatic feed updates do not rebuild it.
+
+[Copy the Hub or open a one-time Embed Studio draft in another server.](creator-hub-transfer.md)
