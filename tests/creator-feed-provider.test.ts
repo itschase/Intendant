@@ -100,7 +100,7 @@ it('reuses a server-verified YouTube identity for the same profile, not across d
   const profile = { platform: 'YouTube' as const, handle: 'Creator', url: origin + '/channel/' + channel, label: 'Old', avatarUrl:
     'https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s900-c-k' };
   const cached = vi.fn(async () => feed(entry('44444444444', '04')));
-  await expect(refreshCreatorFeed(sourceUrl, cached, { sourceUrl, profile }, undefined, 'https://i.ytimg.com/vi/44444444444/mqdefault.jpg')).resolves.toMatchObject({
+  await expect(refreshCreatorFeed(sourceUrl, cached, { sourceUrl, profile }, undefined, 'https://i.ytimg.com/vi/44444444444/maxresdefault.jpg')).resolves.toMatchObject({
     status: 'ok', profile: { label: 'Alder & Birch' },
   });
   expect(cached).toHaveBeenCalledTimes(1);
@@ -177,4 +177,27 @@ describe('Twitch and Kick Creator Hub sources', () => {
       status: 'unavailable', platform: 'Twitch',
     });
   });
+});
+it('upgrades the same lead on the next regular refresh after a temporary thumbnail failure', async () => {
+  const sourceUrl = origin + '/@Creator';
+  const cache = { sourceUrl, profile: { platform: 'YouTube' as const, handle: 'Creator',
+    url: origin + '/channel/' + channel, label: 'Creator', avatarUrl: 'https://yt3.googleusercontent.com/ExampleChannelAvatarKey=s900-c-k' } };
+  const max = 'https://i.ytimg.com/vi/44444444444/maxresdefault.jpg';
+  const fallback = 'https://i.ytimg.com/vi/44444444444/mqdefault.jpg';
+  let probes = 0;
+  const fetcher = vi.fn<FetchLike>(async (input, init) => {
+    if (String(input) !== max) return feed(entry('44444444444', '04'));
+    expect(init).toMatchObject({ method: 'HEAD', redirect: 'manual' });
+    if (++probes === 1) throw new Error('CDN timed out');
+    return new Response(null, { headers: { 'content-type': 'image/jpeg' } });
+  });
+  const refresh = (previous?: string) => refreshCreatorFeed(sourceUrl, fetcher, cache, undefined, previous);
+  const original = await refresh();
+  expect(original).toMatchObject({ status: 'ok', posts: [{ imageUrl: fallback }] });
+  const recovered = await refresh(original.status === 'ok' ? original.posts[0]?.imageUrl : undefined);
+  expect(recovered).toMatchObject({ status: 'ok', posts: [{ imageUrl: max }] });
+  expect(await refresh(recovered.status === 'ok' ? recovered.posts[0]?.imageUrl : undefined))
+    .toMatchObject({ status: 'ok', posts: [{ imageUrl: max }] });
+  expect(probes).toBe(2);
+  expect(fetcher).toHaveBeenCalledTimes(5);
 });

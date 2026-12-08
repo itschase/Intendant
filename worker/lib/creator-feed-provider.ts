@@ -110,8 +110,8 @@ export async function refreshCreatorFeed(
     let leadThumbnail: string | undefined;
     if (leadId) {
       const max = youtubeThumbnailUrl(leadId, 'maxresdefault');
-      const wide = youtubeThumbnailUrl(leadId, 'mqdefault');
-      leadThumbnail = previousYouTubeLeadThumbnail === max || previousYouTubeLeadThumbnail === wide
+      // A fallback may be from a temporary CDN failure; retry only during the next normal refresh.
+      leadThumbnail = previousYouTubeLeadThumbnail === max
         ? previousYouTubeLeadThumbnail : await resolveYouTubeThumbnail(leadId, bounded);
     }
     const posts = newest.map((upload, i) => {
