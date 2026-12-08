@@ -16,10 +16,17 @@ A tray companion for the single Discord Gateway connection used by this Intendan
 On Windows x64 with .NET Framework 4.8 and Node.js 22+, run `npm run build:community-gateway`. Use an install staging folder with `Runtime/Intendant.ico` and `Runtime/Intendant-logo.png` from approved branding. Then:
 
 ```powershell
-.\desktop\windows\Build-GatewayTray.ps1 -AppDirectory <built-folder>
-.\desktop\windows\Package-GatewayTray.ps1 -AppDirectory <built-folder> -OutputDirectory <output-folder>
+.\desktop\windows\Build-GatewayTray.ps1 -AppDirectory <built-folder> -Version 1.1.0
+.\desktop\windows\Package-GatewayTray.ps1 -AppDirectory <built-folder> -Version 1.1.0 -OutputDirectory <output-folder>
 ```
 
 The installed app has a top-level EXE and separate Runtime, Data and Credentials folders. The release ZIP and SHA-256 sidecar are built from a fixed public file list. No credentials, runtime history or installer settings are part of the package. Run the EXE with `--self-test` for offline checks. Use a standalone `windows-gateway-v<version>` tag under [GitHub Releases](https://github.com/itschase/Intendant/releases).
 
 The tray recovers an unexpectedly exited receiver with up to three local retries and opens the window once for a sustained or definite connection problem. Incomplete setup never raises a recovery issue. Healthy sessions are not restarted and this does not add website polling.
+## Windows updates
+
+**Settings** shows the installed version. **Check for updates** checks official Intendant Windows releases. The app also checks quietly 30 seconds after opening and once every 24 hours while it runs, without contacting Cloudflare. It ignores drafts, prereleases, older versions, unrelated tags, and source archives. Only an official x64 ZIP with a GitHub-provided SHA-256 digest and the expected five files can be applied.
+
+Checking or downloading does not interrupt the receiver. **Install** restarts it briefly. The app prepares and checks the version-specific runtime before replacing the executable. If the new app fails to open, it restores and reopens the previous executable. The updater doesn't copy or replace Data, Credentials, or the legacy Runtime folder. If an interrupted update needs manual recovery, the previous executable is retained under Updates. After setup, a background check can download and verify an update without stopping the gateway. It installs on the next launch before the receiver starts, at most once per version automatically. It never restarts an open gateway to update it.
+
+To upgrade from a release without the updater (v1.0.0), follow the new release's **START HERE.txt** once. Run `Test-GatewayUpdate.ps1` with separate local baseline and candidate executables, the candidate ZIP, and an isolated test directory to exercise a successful replacement and a failed candidate startup without using Discord or the live installation.

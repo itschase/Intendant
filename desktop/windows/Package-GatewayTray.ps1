@@ -19,6 +19,9 @@ $files=[ordered]@{
 foreach($file in $files.Values){
     if(!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing release input: $file" }
 }
+if (([Reflection.AssemblyName]::GetAssemblyName($files['Intendant Gateway.exe'])).Version.ToString(3) -cne $Version) {
+    throw 'Package version must match the executable. Build with the same -Version.'
+}
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $partial=$package+'.partial'

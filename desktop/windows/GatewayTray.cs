@@ -16,13 +16,13 @@ using System.Web.Script.Serialization;
 
 [assembly: System.Reflection.AssemblyTitle("Intendant Gateway")]
 [assembly: System.Reflection.AssemblyProduct("Intendant Gateway")]
-[assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
+
 
 internal sealed class GatewayWindow : Form {
     const string BotId="1578506839908417609";
     const string Endpoint="https://intendant.itschase.workers.dev";
     static readonly string Root=AppDomain.CurrentDomain.BaseDirectory;
-    static readonly string Runtime=Path.Combine(Root,"Runtime");
+    static string Runtime { get { return GatewayUpdateInstall.RuntimeFor(Root,UpdateVersion); } }
     static readonly string State=Path.Combine(Root,"Data");
     static readonly string Credentials=Path.Combine(Root,"Credentials");
     static readonly string History=Path.Combine(State,"history.tsv");
@@ -55,18 +55,22 @@ internal sealed class GatewayWindow : Form {
     static readonly TimeSpan VisibleAfter=TimeSpan.FromSeconds(90);
 
     [STAThread] static int Main(string[] args) {
+      if(args.Length>0 && args[0]=="--apply-staged")return GatewayUpdateInstall.Apply(AppDomain.CurrentDomain.BaseDirectory,args);
+      if(args.Length==2 && args[0]=="--probe-update")return GatewayUpdateInstall.Probe(Root,UpdateVersion,args[1]);
       Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
       SetCurrentProcessExplicitAppUserModelID("Intendant.Windows.Gateway");
       bool self=args.Length==1 && args[0]=="--self-test";
-      bool hidden=args.Length==1 && args[0]=="--tray";
+      bool updated=(args.Length==2 || (args.Length==3 && args[2]=="tray")) && args[0]=="--updated" && GatewayUpdateInstall.IsId(args[1]);
+      bool hidden=(args.Length==1 && args[0]=="--tray") || (updated && args.Length==3);
       using (var signal=new EventWaitHandle(false,EventResetMode.AutoReset,"Local\\IntendantGatewayOpen"+(self?"SelfTest":"")))
-      using (var gate=new Mutex(false,"Local\\IntendantGatewayTray"+(self?"SelfTest":""))) {
+      using (var gate=new Mutex(false,GatewayUpdateInstall.MutexName+(self?"SelfTest":""))) {
         bool owned=false;
         try {
           try { owned=gate.WaitOne(0); } catch(System.Threading.AbandonedMutexException) { owned=true; }
           if(!owned) { if(!self && !hidden)signal.Set(); return self?2:0; }
           using(var app=new GatewayWindow(self)) {
             if (self) return app.SelfTest();
+            if (!updated && app.SetupComplete && GatewayUpdateInstall.TryApplyPending(Root,UpdateVersion,hidden)) return 0;
             using (var context=new ApplicationContext()) {
               IntPtr window=app.Handle;
               ApplyDarkTitle(window);
@@ -78,6 +82,7 @@ internal sealed class GatewayWindow : Form {
                 if(SetThreadExecutionState(Continuous|SystemRequired)==0)app.Record("Windows did not accept the keep-awake request");
                 if(!hidden)app.Show();
                 if(app.SetupComplete)app.StartReceiver();
+                if(updated)app.BeginInvoke((Action)(()=>GatewayUpdateInstall.SignalReady(args[1])));
                 Application.Run(context);
               } finally { notification.Unregister(null);SetThreadExecutionState(Continuous); }
             }
@@ -154,8 +159,58 @@ internal sealed class GatewayWindow : Form {
       FormClosing+=(s,e)=>{if(!exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;HideWindow();}else{StopChild();tray.Visible=false;}};
       if(!self) tray.Visible=true;
       LoadRows(); SetStoppedStatus();
-      if(!self){healthTimer.Tick+=(s,e)=>CheckHealth(DateTime.UtcNow);healthTimer.Start();}
+      if(!self){healthTimer.Tick+=(s,e)=>CheckHealth(DateTime.UtcNow);healthTimer.Start();updatesTimer.Tick+=(s,e)=>{updatesTimer.Interval=86400000;CheckUpdates(false);};updatesTimer.Start();}
     }
+    readonly System.Windows.Forms.Timer updatesTimer=new System.Windows.Forms.Timer{Interval=30000};
+    static readonly Version BuildVersion=typeof(GatewayWindow).Assembly.GetName().Version;
+    static readonly Version UpdateVersion=new Version(BuildVersion.Major,BuildVersion.Minor,BuildVersion.Build);
+    Version notifiedUpdate;
+    bool checkingUpdates;
+
+    async void CheckUpdates(bool manual) {
+      if (checkingUpdates) {
+        if(manual)MessageBox.Show(this,"Already checking for updates.","Intendant Gateway");
+        return;
+      }
+      checkingUpdates=true;
+      try {
+        var release=await GatewayUpdates.Check(UpdateVersion,CancellationToken.None);
+        if(IsDisposed || exiting)return;
+        if(!manual) {
+          if(release!=null && release.Version!=notifiedUpdate) {
+
+            if(SetupComplete && GatewayUpdateInstall.ShouldStage(Root,release.Version)) {
+              var prepared=await GatewayUpdates.Prepare(release,CancellationToken.None);
+              if(IsDisposed || exiting)return;
+              await Task.Run(()=>GatewayUpdateInstall.SavePending(Root,release,prepared));
+              if(IsDisposed || exiting)return;
+              tray.ShowBalloonTip(5000,"Intendant Gateway","Version "+release.Version+" is ready. It will install the next time you open the app.",ToolTipIcon.Info);
+            } else {
+              tray.ShowBalloonTip(5000,"Intendant Gateway","Version "+release.Version+" is available in Settings.",ToolTipIcon.Info);
+            }
+            notifiedUpdate=release.Version;
+          }
+          return;
+        }
+        if(release==null) {
+          MessageBox.Show(this,"You're up to date (v"+UpdateVersion+").","Intendant Gateway");
+          return;
+        }
+        if(MessageBox.Show(this,"Download v"+release.Version+"? Your receiver will keep running.","Intendant Gateway",
+          MessageBoxButtons.YesNo,MessageBoxIcon.Information)!=DialogResult.Yes)return;
+        var verified=await GatewayUpdates.Prepare(release,CancellationToken.None);
+        if(IsDisposed || exiting)return;
+        if(MessageBox.Show(this,"Install verified v"+release.Version+" now? The receiver will restart briefly.","Intendant Gateway",
+          MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes)return;
+        GatewayUpdateInstall.Begin(Root,release,verified);
+        exiting=true;receiverWanted=false;Close();
+      } catch(Exception ex) {
+        if(manual && !IsDisposed && !exiting)
+          MessageBox.Show(this,ex is InvalidDataException ? "The release could not be verified. No update was installed."
+           : "Couldn't check or save the update. Try again or choose a new filename. No update was installed.","Intendant Gateway");
+      } finally { checkingUpdates=false; }
+    }
+
     static Label MakeLabel(string text,float size,Color color,bool bold) {
       return new Label{Text=text,ForeColor=color,Font=new Font(bold?"Segoe UI Semibold":"Segoe UI",size),TextAlign=ContentAlignment.MiddleLeft,Dock=DockStyle.Fill,AutoEllipsis=true,Margin=new Padding(0)};
     }
@@ -190,7 +245,7 @@ internal sealed class GatewayWindow : Form {
     }
     Form CreateConnectionDialog(bool setup) {
       var dlg=new Form {
-        Text=setup?"Intendant setup":"Intendant settings",ClientSize=new Size(596,306),
+        Text=setup?"Intendant setup":"Intendant settings | v"+UpdateVersion,ClientSize=new Size(596,306),
         FormBorderStyle=FormBorderStyle.FixedDialog,MinimizeBox=false,MaximizeBox=false,
         StartPosition=FormStartPosition.CenterParent,BackColor=Bg,ForeColor=Ink,Font=Font,ShowInTaskbar=false,
         AutoScaleMode=AutoScaleMode.Dpi
@@ -215,7 +270,9 @@ internal sealed class GatewayWindow : Form {
       var close=MakeButton("Done",82,()=>dlg.Close());
       var check=MakeButton("Check pairing",128,()=>{dlg.Close();CheckSavedPairing();});
       check.Visible=File.Exists(Key) && !setup;
-      footer.Controls.Add(close);footer.Controls.Add(check);panel.Controls.Add(footer,0,4);
+      var updates=MakeButton("Check for updates",150,()=>{dlg.Close();CheckUpdates(true);});
+      updates.Visible=!setup;
+      footer.Controls.Add(close);footer.Controls.Add(check);footer.Controls.Add(updates);panel.Controls.Add(footer,0,4);
       return dlg;
     }
     Control ConnectionRow(string title,string hint,string label,Action action) {
@@ -535,6 +592,8 @@ internal sealed class GatewayWindow : Form {
       }catch(IOException){sub.Text="History could not be saved to the app folder.";}
     }
     int SelfTest() {
+      GatewayUpdates.SelfTest();
+      GatewayUpdateInstall.SelfTest(State);
       if(RecoveryDelay(0)!=5 || RecoveryDelay(2)!=45 || RecoveryDelay(3)!=0)throw new Exception("Automatic recovery limits mismatch");
       string prefix="INTENDANT_TRAY\t";int before=grid.Rows.Count;
       Observe(prefix+"connected\tnew");Observe(prefix+"intake_accepted\tmember_join");
@@ -559,7 +618,7 @@ internal sealed class GatewayWindow : Form {
         SaveProtected(sample,"MockOnly.NotValidOrSent_123456789");
         if(ReadProtected(sample)!="MockOnly.NotValidOrSent_123456789")throw new Exception("Credential storage failed");
       } finally { if(File.Exists(sample))File.Delete(sample); }
-      File.WriteAllText(Path.Combine(State,"self-test-result.txt"),"Passed: signed-intake wording, status updates, log redaction, history, encrypted credential storage and keep-awake. No network.");
+      File.WriteAllText(Path.Combine(State,"self-test-result.txt"),"Passed: signed-intake wording, status updates, log redaction, history, encrypted credential storage, keep-awake, release verification and atomic replacement/rollback. No network.");
       return 0;
     }
     static void CaptureDialog(Form dialog,string file) {
@@ -571,7 +630,7 @@ internal sealed class GatewayWindow : Form {
       }
       dialog.Hide();
     }
-    protected override void Dispose(bool disposing){if(disposing){healthTimer.Stop();healthTimer.Dispose();StopChild();tray.Visible=false;tray.Dispose();}base.Dispose(disposing);}
+    protected override void Dispose(bool disposing){if(disposing){healthTimer.Stop();healthTimer.Dispose();updatesTimer.Stop();updatesTimer.Dispose();StopChild();tray.Visible=false;tray.Dispose();}base.Dispose(disposing);}
 
     sealed class GatewayChild : IDisposable {
       Process p;
