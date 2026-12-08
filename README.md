@@ -7,6 +7,10 @@ Intendant is a Discord server management bot and dashboard. Each server has its 
 - **Develop or hand off work:** [Development and release](docs/development.md), [agent instructions](AGENTS.md), and the [AI Studio handoff](docs/ai-studio/README.md).
 - **Find the rest:** [Documentation index](docs/README.md).
 
+## Windows applications
+
+[Intendant Gateway](desktop/windows/README.md) receives Discord member events in the tray without a persistent Cloudflare connection. The Windows setup guide covers pairing, credential storage, sign-in startup, and building the executable.
+
 ## Local development
 
 Use Node 24 to match CI. In a clean checkout, run:

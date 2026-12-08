@@ -3,9 +3,16 @@ import type { Env } from '../types';
 
 const maxManagedGuilds = 100;
 
-export function hasExternalAnnouncementReceiver(env: Pick<Env, 'COMMUNITY_INGEST_ROOT' | 'COMMUNITY_INGEST_PREVIOUS_ROOT'>) {
-  return [env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
-    .some((root) => typeof root === 'string' && root.length >= 32);
+export function readGatewayHostKey(env: Env): string | null {
+  const value = env.GATEWAY_TOKEN?.trim();
+  return value && /^[a-f0-9]{64}$/i.test(value) ? value : null;
+}
+
+export function hasExternalAnnouncementReceiver(env: Env, guildId?: string) {
+  if ([env.COMMUNITY_INGEST_ROOT, env.COMMUNITY_INGEST_PREVIOUS_ROOT]
+    .some((root) => typeof root === 'string' && root.length >= 32)) return true;
+  return readGatewayHostKey(env) !== null &&
+    (guildId ? isManagedAnnouncementGuild(env, guildId) : hasManagedAnnouncementScope(env));
 }
 
 export interface ManagedAnnouncementScope {

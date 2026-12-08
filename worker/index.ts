@@ -18,7 +18,8 @@ import { runStatsCounterRefresh } from './lib/stats-counter-refresh';
 import { runReactionRoleTick } from './lib/reaction-role-tick';
 import { handleReactionRoles } from './routes/reaction-roles';
 import { handleColorPalettes } from './routes/color-palettes';
-import { communityIntakePath } from '../shared/community-ingest-auth';
+import { communityIntakePath, receiverPairingPath } from '../shared/community-ingest-auth';
+import { handleReceiverPairing } from './routes/community-receiver-pairing';
 import { handleCommunityIngest } from './routes/community-ingest';
 import { handlePersistentRoles } from './routes/persistent-roles';
 import { handleCommunityAutoRoles } from './routes/community-auto-roles';
@@ -154,6 +155,9 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         }
       }
 
+      if (pathname === receiverPairingPath && request.method === 'POST') {
+        return handleReceiverPairing(request, env, deps.nowMs);
+      }
       if (pathname === communityIntakePath && request.method === 'POST') {
         return handleCommunityIngest(request, env, deps.nowMs, {
           waitUntil: ctx?.waitUntil ? (promise) => ctx.waitUntil(promise) : undefined,

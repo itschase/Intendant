@@ -1,0 +1,45 @@
+Intendant Gateway for Windows
+=============================
+
+This tray companion listens for Discord member events while the PC is
+awake. Intendant on the web still manages settings and sends announcements.
+
+Install or update
+1. Install 64-bit Node.js 22 or later from https://nodejs.org/ if needed.
+   The app uses Windows .NET Framework 4.8.
+2. Extract the whole ZIP to a writable folder such as
+   D:\Platforms\Windows Applications\Intendant Gateway.
+3. Keep Runtime next to the EXE. For an update, quit the old app and
+   replace only the EXE, Runtime and this guide. Keep Data and Credentials.
+
+First-run setup
+1. Open Intendant Gateway.exe and select Set up Gateway token.
+2. Generate a key. Add its value as a Secret (not a text variable) to
+   the Intendant Cloudflare Worker:
+      GATEWAY_TOKEN
+3. Choose Test and save. The website supplies its enabled server scope.
+   There is no server ID to enter. If no servers are eligible, check the
+   deployment's server allowlist and member-event intake on the website.
+4. Select Verify Discord token and enter the existing Intendant bot
+   token. It is checked directly with Discord and never sent to the site.
+   Make sure Server Members Intent is enabled in Discord.
+5. Start the receiver. Both credentials are encrypted for this Windows
+   user only. There is no need to paste them each time.
+
+Daily use
+- Close or minimize to hide. Use the tray icon to reopen. Quit asks before stopping the receiver.
+- The main window shows the connection and recent history. Settings
+  lets you check pairing or replace credentials. A local Reset does not
+  revoke the Worker Secret. Rotate or remove it in Cloudflare if needed.
+- Add --tray to the executable's Windows sign-in shortcut to open
+  silently and start the receiver when setup is complete. It asks Windows
+  to stay awake while open without keeping the screen on.
+- Restart the receiver whenever the deployment's server scope changes.
+  Use Announcements > Delivery history to confirm actual Discord posts.
+  Pairing the app does not switch on any announcement setting.
+
+The ZIP contains no secrets, history, server settings, or website files.
+
+Recovery: if a configured receiver exits unexpectedly, the app retries
+up to three times. A lasting or confirmed issue restores the window.
+No periodic reconnect is forced while the connection is healthy.

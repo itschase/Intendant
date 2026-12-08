@@ -4,7 +4,7 @@ import { hasExternalAnnouncementReceiver, parseManagedAnnouncementScope } from '
 
 export function readAnnouncementDeliveryStatus(env: Env, guildId: string, intakeEnabled: boolean): AnnouncementDeliveryStatus {
   const scope = parseManagedAnnouncementScope(env);
-  const receiverConfigured = hasExternalAnnouncementReceiver(env);
+  const receiverConfigured = hasExternalAnnouncementReceiver(env, guildId);
   const dispatchBlockReason = env.COMMUNITY_ANNOUNCEMENTS_ENABLED !== 'true' || !receiverConfigured ? 'disabled'
     : !scope.configured || !scope.valid ? 'invalid_scope'
     : !scope.guildIds.has(guildId) ? 'outside_managed_guild' : null;
