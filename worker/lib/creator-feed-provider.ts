@@ -3,6 +3,7 @@ import { MAX_CREATOR_CARDS } from '../../shared/creator-hub';
 import type { FetchLike } from './discord-api';
 import { fetchYouTubeChannelAvatar, resolveYouTubeChannel, safeYouTubeChannelAvatar } from './youtube-channel';
 import { getYouTubeRecentUploads } from './youtube-uploads';
+import { resolveYouTubeThumbnail, youtubeThumbnailUrl } from './youtube-thumbnail';
 import { fetchTwitchCreatorFeed, twitchFeedConfigured, type TwitchFeedCredentials } from './creator-feed-twitch';
 
 export const MAX_CREATOR_PROVIDER_REQUESTS = 6;
@@ -40,6 +41,7 @@ export async function refreshCreatorFeed(
   fetcher: FetchLike = fetch,
   cache?: { sourceUrl: string; profile: VerifiedCreatorFeedProfile },
   env?: TwitchFeedCredentials,
+  previousYouTubeLeadThumbnail?: string,
 ): Promise<CreatorFeedResult> {
   const source = parseCreatorFeedSource(profileUrl);
   if (!source) return { status: 'invalid', message: 'Enter a YouTube, Twitch, Kick, TikTok or Instagram profile URL, not a post link.' };
@@ -79,15 +81,24 @@ export async function refreshCreatorFeed(
     const avatarUrl = channel.avatarUrl ?? await fetchYouTubeChannelAvatar(channel.externalId, bounded);
     const author = uploads[0]?.authorName;
     const label = line((author && author !== channel.externalId ? author : channel.displayName), 80) || source.handle;
-    const posts = uploads
-      .filter(upload => Number.isFinite(Date.parse(upload.publishedAt)))
-      .slice(0, MAX_CREATOR_CARDS)
-      .map(upload => ({
+    const newest = uploads.filter(upload => Number.isFinite(Date.parse(upload.publishedAt))).slice(0, MAX_CREATOR_CARDS);
+    const leadId = newest[0]?.id;
+    let leadThumbnail: string | undefined;
+    if (leadId) {
+      const max = youtubeThumbnailUrl(leadId, 'maxresdefault');
+      const wide = youtubeThumbnailUrl(leadId, 'mqdefault');
+      leadThumbnail = previousYouTubeLeadThumbnail === max || previousYouTubeLeadThumbnail === wide
+        ? previousYouTubeLeadThumbnail : await resolveYouTubeThumbnail(leadId, bounded);
+    }
+    const posts = newest.map((upload, i) => {
+      const max = youtubeThumbnailUrl(upload.id, 'maxresdefault');
+      return {
         title: line(upload.title, 80) || 'YouTube video',
         url: upload.url,
-        imageUrl: 'https://i.ytimg.com/vi/' + upload.id + '/hqdefault.jpg',
+        imageUrl: i === 0 ? leadThumbnail : previousYouTubeLeadThumbnail === max ? max : youtubeThumbnailUrl(upload.id, 'mqdefault'),
         publishedAt: new Date(upload.publishedAt).toISOString(),
-      }));
+      };
+    });
     return {
       status: 'ok', profile: { platform: 'YouTube', handle: source.handle, label, url: channel.canonicalUrl, ...(avatarUrl ? { avatarUrl } : {}) },
       posts,

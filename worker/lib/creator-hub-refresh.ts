@@ -216,7 +216,7 @@ async function refreshSection(
     return null;
   }
   try {
-    const result = await refreshCreatorFeed(section.profileUrl, fetcher, trusted, env);
+    const result = await refreshCreatorFeed(section.profileUrl, fetcher, trusted, env, section.cards[0]?.imageUrl);
     if (result.status !== 'ok') {
       recordFailure(remainingRequestBudget() < 0 ? 'deferred' : result.status === 'unsupported' ? 'not_connected' : 'unavailable', now);
       return null;
