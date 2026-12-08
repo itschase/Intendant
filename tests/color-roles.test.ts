@@ -722,6 +722,16 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     expect(pub2.group.pages[0].messageId).toBe(pub1.group.pages[0].messageId);
     expect(calls.some((c) => c.method === 'DELETE' && c.path.endsWith(`/${pub1.group.pages[1].messageId}`))).toBe(true);
 
+    const beforeHandoff = calls.filter(c => c.method !== 'GET').length;
+    const adopted = await (await callApi({ action: 'adopt-colors', id: pub2.group.id, revision: pub2.group.revision, adopt: true })).json();
+    expect(adopted.group).toMatchObject({ id: pub2.group.id, revision: pub2.group.revision,
+      adoptedRoleIds: shrunkSettings.options.map(option => option.roleId),
+      pages: [expect.objectContaining({ messageId: pub2.group.pages[0].messageId })] });
+    expect(calls.filter(c => c.method !== 'GET')).toHaveLength(beforeHandoff);
+    expect((await callApi({ action: 'adopt-colors', id: pub2.group.id, revision: pub1.group.revision, adopt: false })).status).toBe(409);
+    const revoked = await (await callApi({ action: 'adopt-colors', id: pub2.group.id, revision: pub2.group.revision, adopt: false })).json();
+    expect(revoked.group.adoptedRoleIds).toEqual([]);
+
     // An accepted POST that timed out must never be blindly posted again.
     const savedForRecovery = (await (await callApi({ action: 'save', settings: shrunkSettings })).json()) as {
       group: { id: string; revision: string };
@@ -1031,6 +1041,26 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
     await click(0, 1);
     expect(responses.at(-1)).toContain('not granted by this color picker');
     expect(memberRoles).toContain(rRed);
+
+    // Allow the picker to take over only the reviewed existing colors.
+    const beforeAdoption = writes.length;
+    await db.prepare('UPDATE color_role_groups SET settings_json=? WHERE guild_id=? AND id=?')
+      .bind(JSON.stringify({ ...buttonsSettings, adoptedRoleIds: [rRed, rBlue] }), guild, groupButtons).run();
+    await click(0, 1);
+    expect(writes.slice(beforeAdoption)).toEqual([{ method: 'PUT', role: rBlue }, { method: 'DELETE', role: rRed }]);
+    expect(memberRoles).toEqual([higherColored, rBlue]);
+    await click(0, 'x');
+    expect(memberRoles).toEqual([higherColored]);
+    // If an adopted role gains privileges after approval, neither role changes.
+    memberRoles.push(rRed);
+    const editedRole = discordRoles.find(role => role.id === rRed)!;
+    const originalPermissions = editedRole.permissions;
+    editedRole.permissions = String(1n << 3n);
+    const beforeElevated = writes.length;
+    await click(0, 1);
+    expect(writes).toHaveLength(beforeElevated);
+    expect(memberRoles).toEqual([higherColored, rRed]);
+    editedRole.permissions = originalPermissions;
 
     // The owner can assign themself a neutral swatch even if their unrelated Founder role is higher.
     actor = owner;

@@ -48,6 +48,7 @@ export interface ColorRoleGroupSettings {
   transportMode: ColorTransportMode;
   singleChoice: boolean;
   allowDeselect: boolean;
+  adoptedRoleIds?: string[];
   paletteStyle: ColorPaletteStyle;
   options: ColorRoleOption[];
 }
@@ -396,6 +397,7 @@ export function parseColorRoleSettings(raw: unknown): ColorRoleGroupSettings | n
     transportMode,
     singleChoice,
     allowDeselect,
+    ...(Array.isArray(value.adoptedRoleIds) && value.adoptedRoleIds.length <= options.length ? { adoptedRoleIds: options.filter(option => (value.adoptedRoleIds as unknown[]).includes(option.roleId)).map(option => option.roleId) } : {}),
     paletteStyle,
     options,
   };

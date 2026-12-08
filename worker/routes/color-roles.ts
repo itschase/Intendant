@@ -160,6 +160,7 @@ export async function handleColorRoles(
     pageIndex?: unknown;
     roles?: unknown;
     placementAfterRoleId?: unknown;
+    adopt?: unknown;
   } | null;
   try {
     body = read.text ? JSON.parse(read.text) : null;
@@ -168,7 +169,7 @@ export async function handleColorRoles(
   }
 
   const action = body?.action;
-  if (!body || !['save', 'publish', 'disable', 'render-preview', 'create-roles'].includes(String(action))) {
+  if (!body || !['save', 'publish', 'disable', 'render-preview', 'create-roles', 'adopt-colors'].includes(String(action))) {
     return errorResponse(400, 'Invalid color roles request.', 'INVALID_COLOR_ROLE_REQUEST');
   }
 
@@ -362,6 +363,23 @@ export async function handleColorRoles(
     return conflict();
   }
 
+  // Change ownership of the configured color options without reposting or
+  // changing message custom IDs. Only the verified server owner can do this.
+  if (action === 'adopt-colors') {
+    if (!previous || !previousPages.some(page => page.message_id) || typeof body.adopt !== 'boolean') {
+      return errorResponse(400, 'Choose a posted color picker first.', 'COLOR_GROUP_PUBLISHED_REQUIRED');
+    }
+    const group = groupFromRows(previous, previousPages);
+    if (!group) return conflict();
+    const adoptedRoleIds = body.adopt ? group.options.map(option => option.roleId) : [];
+    const updated = await env.DB.prepare(
+      "UPDATE color_role_groups SET settings_json=json_set(settings_json, '$.adoptedRoleIds', json(?)), updated_by=?, updated_at=? " +
+      'WHERE guild_id=? AND id=? AND revision=? AND publishing_until<=? AND settings_json=?',
+    ).bind(JSON.stringify(adoptedRoleIds), auth.session.user_id, now, guildId, groupId, previous.revision, now, previous.settings_json).run();
+    if (!updated.meta.changes) return conflict();
+    return jsonResponse({ group: { ...group, adoptedRoleIds } });
+  }
+
   // 3. Disable action (invalidates revision immediately even if Discord unreachable)
   if (action === 'disable') {
     if (!previous) return conflict();
@@ -369,9 +387,9 @@ export async function handleColorRoles(
     const lock = newPanelKey();
     const locked = await env.DB.prepare(
       `UPDATE color_role_groups SET enabled=0,revision=?,publishing_key=?,publishing_until=?,updated_by=?,updated_at=?
-       WHERE guild_id=? AND id=? AND revision=? AND publishing_until<=?`,
+       WHERE guild_id=? AND id=? AND revision=? AND publishing_until<=? AND settings_json=?`,
     )
-      .bind(disableRevision, lock, now + 30_000, auth.session.user_id, now, guildId, groupId, previous.revision, now)
+      .bind(disableRevision, lock, now + 30_000, auth.session.user_id, now, guildId, groupId, previous.revision, now, previous.settings_json)
       .run();
     if (!locked.meta.changes) return conflict();
 
@@ -430,7 +448,11 @@ export async function handleColorRoles(
       'INVALID_COLOR_ROLE_SETTINGS',
     );
   }
-  let settings: ColorRoleGroupSettings = parsedSettings;
+  const approved = new Set(previous ? groupFromRows(previous, previousPages)?.adoptedRoleIds ?? [] : []);
+  let settings: ColorRoleGroupSettings = {
+    ...parsedSettings,
+    adoptedRoleIds: parsedSettings.options.filter(option => approved.has(option.roleId)).map(option => option.roleId),
+  };
   if (previousPages.some((p) => p.message_id || p.content_hash.startsWith('pending:')) && previous && previous.channel_id !== settings.channelId) {
     return errorResponse(400, 'Create another color group to post in a different channel.', 'COLOR_CHANNEL_FIXED');
   }
@@ -519,9 +541,9 @@ export async function handleColorRoles(
     if (previous) {
       const updated = await env.DB.prepare(
         `UPDATE color_role_groups SET channel_id=?,revision=?,settings_json=?,style_hash=?,updated_by=?,updated_at=?
-         WHERE guild_id=? AND id=? AND revision=? AND publishing_until<=?`,
+         WHERE guild_id=? AND id=? AND revision=? AND publishing_until<=? AND settings_json=?`,
       )
-        .bind(settings.channelId, revision, settingsJson, styleHash, auth.session.user_id, now, guildId, groupId, previous.revision, now)
+        .bind(settings.channelId, revision, settingsJson, styleHash, auth.session.user_id, now, guildId, groupId, previous.revision, now, previous.settings_json)
         .run();
       if (!updated.meta.changes) return conflict();
     }
@@ -542,9 +564,9 @@ export async function handleColorRoles(
   const lock = newPanelKey();
   const claimed = await env.DB.prepare(
     `UPDATE color_role_groups SET enabled=0,publishing_key=?,publishing_until=?
-     WHERE guild_id=? AND id=? AND revision=? AND publishing_until<=?`,
+     WHERE guild_id=? AND id=? AND revision=? AND publishing_until<=? AND settings_json=?`,
   )
-    .bind(lock, now + 45_000, guildId, groupId, previous?.revision ?? revision, now)
+    .bind(lock, now + 45_000, guildId, groupId, previous?.revision ?? revision, now, previous?.settings_json ?? settingsJson)
     .run();
   if (!claimed.meta.changes) return conflict();
 

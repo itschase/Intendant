@@ -31,3 +31,7 @@ Open **Reorder Discord roles** from Color Roles, or use **Server Operations → 
 Check roles or use **Select visible colors**, then drag any checked role or choose **Move selected to…**.
 The group keeps its current order. Preview and apply separately. Shared Discord positions don't lock roles;
 managed roles and hierarchy limits still apply.
+
+### Switch from another color picker
+
+Open the posted color set and choose **Existing colors → Manage published colors**. Intendant can then replace those selected color roles even if another bot or staff originally assigned them. No one loses a role until they pick or clear a color. This does not affect unrelated, privileged, or integration-managed roles. Adding new roles to the palette does not adopt their existing assignments automatically.

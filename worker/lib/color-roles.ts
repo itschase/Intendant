@@ -350,21 +350,27 @@ async function applyMemberColorMutation(params: {
   }
 
   const configured = new Set(group.options.map((o) => o.roleId));
-  let confirmedRemove: string[] = [];
-  if (plan.remove.length) {
+  // The owner can explicitly delegate this picker's existing neutral colors.
+  // Do not invent a previous grant or touch unrelated/member-independent roles.
+  const adopted = new Set(group.adoptedRoleIds);
+  const adoptableHeld = new Set(context.guild.roles.filter(role => adopted.has(role.id) &&
+    configured.has(role.id) && resolveRoleColorData(role).colorHex !== null).map(role => role.id));
+  const requiresProof = plan.remove.filter(id => !adoptableHeld.has(id));
+  let confirmedRemove = plan.remove.filter(id => adoptableHeld.has(id));
+  if (requiresProof.length) {
     const grants = (
       await env.DB.prepare(
-        `SELECT role_id,grant_reason FROM color_role_grants WHERE guild_id=? AND group_id=? AND member_id=? AND role_id IN (${plan.remove.map(() => '?').join(',')})`,
+        `SELECT role_id,grant_reason FROM color_role_grants WHERE guild_id=? AND group_id=? AND member_id=? AND role_id IN (${requiresProof.map(() => '?').join(',')})`,
       )
-        .bind(guildId, groupId, memberId, ...plan.remove)
+        .bind(guildId, groupId, memberId, ...requiresProof)
         .all<ColorGrantRow>()
     ).results;
     if (grants.length) {
       const audit = await panelDiscordFetch(env, fetcher, `/guilds/${guildId}/audit-logs?action_type=25&limit=100`);
       const entries = audit?.ok ? ((await audit.json().catch(() => null)) as { audit_log_entries?: unknown } | null)?.audit_log_entries : null;
-      confirmedRemove = grants
+      confirmedRemove = [...confirmedRemove, ...grants
         .filter((grant) => auditConfirmsGrant(entries, grant, memberId, botId, Date.parse(member.joined_at ?? '')))
-        .map((grant) => grant.role_id);
+        .map((grant) => grant.role_id)];
     }
   }
 
@@ -398,10 +404,11 @@ async function applyMemberColorMutation(params: {
   let added = 0;
   let removed = 0;
   let resultingRoles = [...current];
-  const operations = [
-    ...confirmedRemove.map((roleId) => ({ roleId, add: false })),
-    ...plan.add.map((roleId) => ({ roleId, add: true })),
-  ];
+  const removals = confirmedRemove.map(roleId => ({ roleId, add: false }));
+  const additions = plan.add.map(roleId => ({ roleId, add: true }));
+  // Keep the existing color if Discord refuses to grant its replacement.
+  const operations = confirmedRemove.some(id => adoptableHeld.has(id))
+    ? [...additions, ...removals] : [...removals, ...additions];
 
   for (const { roleId, add } of operations) {
     if (Date.now() - startedAt > 22_000) {
@@ -443,8 +450,12 @@ async function applyMemberColorMutation(params: {
     }
   }
 
-  if (plan.add.length === 1) {
-    const chosenId = plan.add[0];
+  if (preserved > 0) {
+    return { ok: true, message: 'Kept your existing color role because it was not granted by this color picker.' };
+  }
+
+  if (plan.selectedRoleId) {
+    const chosenId = plan.selectedRoleId;
     const higher = findHigherColoredRoleOverride({
       guildRoles: context.guild.roles,
       memberRoles: resultingRoles,
@@ -459,9 +470,6 @@ async function applyMemberColorMutation(params: {
     return { ok: true, message: `Your display color is now **${labelOf(chosenId)}**.` };
   }
 
-  if (preserved > 0) {
-    return { ok: true, message: 'Kept your existing color role because it was not granted by this color picker.' };
-  }
   return { ok: true, message: 'Cleared your display color.' };
 }
 
@@ -531,8 +539,8 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
       signedSelfSelection: true,
       checkActive: async () => Boolean(await env.DB.prepare(
         'SELECT 1 FROM color_role_groups g JOIN color_role_pages p ON p.guild_id=g.guild_id AND p.group_id=g.id ' +
-        'WHERE g.guild_id=? AND g.id=? AND g.enabled=1 AND g.publishing_until<=? AND g.channel_id=? AND g.revision=? AND p.page_index=? AND p.message_id=?',
-      ).bind(guildId, groupId, Date.now(), click.channelId, click.revision, sourcePage, sourceId).first()),
+        'WHERE g.guild_id=? AND g.id=? AND g.enabled=1 AND g.publishing_until<=? AND g.channel_id=? AND g.revision=? AND g.settings_json=? AND p.page_index=? AND p.message_id=?',
+      ).bind(guildId, groupId, Date.now(), click.channelId, click.revision, row!.settings_json, sourcePage, sourceId).first()),
       planFactory: (currentRoles) =>
         planColorRoleSelection({
           settings: group,
