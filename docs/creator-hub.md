@@ -18,7 +18,7 @@ The Hub uses migration 0023 for saved layouts and 0031/0033 for refresh configur
 
 ## Creator front page
 
-Set the primary creator name, a short introduction, and a cover image in **Creator header**. Add up to eight ordered **Extra social links** alongside the five featured account sections. Extra links can also stand alone, and never fetch from the linked platforms.
+Set the primary creator name, a short introduction, and a cover image in **Creator header**. Turn off **Show hub title in Discord** to hide the title without deleting it or changing the creator name, artwork, introduction, or links. Add up to eight ordered **Extra social links** alongside the five featured account sections. Extra links can also stand alone, and never fetch from the linked platforms.
 
 Under **Customize** for each featured account, choose how many posts to show and use showcase artwork, individual cards, an ordered thumbnail strip, or text links. The strip uses current post thumbnails automatically when the feed supports them. YouTube uses a stand-alone profile card and a separate **Recent YouTube uploads** card when there are videos. A custom strip image is fixed artwork inside recent content, separate from both the creator cover and the account cover. Use it for a designed banner or collage; clear it to go back to live thumbnails. A custom avatar overrides provider artwork without changing the stored provider profile. Set **Profile only** to hide posts without removing fetched or curated content.
 

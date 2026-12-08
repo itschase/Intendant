@@ -469,7 +469,13 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
           <h2 className="text-base font-semibold" id="creator-header">Creator header</h2>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Creator name" value={hub.creatorName ?? ''} onChange={creatorName => draftChange(current => ({ ...current, creatorName }))} max={80} />
-            <Field label="Hub title" value={hub.title} onChange={(title) => draftChange((current) => ({ ...current, title }))} max={80} />
+            <div className="min-w-0 space-y-2">
+              <Field label="Hub title" value={hub.title} onChange={(title) => draftChange((current) => ({ ...current, title }))} max={80} />
+              <label className="flex items-center gap-2 text-sm">
+                <Checkbox checked={!hub.hideTitle} onCheckedChange={checked => draftChange(current => ({ ...current, hideTitle: checked !== true }))} />
+                Show hub title in Discord
+              </label>
+            </div>
           </div>
           <Field label="Introduction" placeholder="What should new members know?" value={hub.introduction ?? ''}
             onChange={introduction => draftChange(current => ({ ...current, introduction }))} max={180} />

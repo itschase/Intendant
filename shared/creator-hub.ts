@@ -40,6 +40,8 @@ export interface CreatorSection {
 export interface CreatorProfileLink { label: string; url: string }
 export interface CreatorHub {
   creatorName?: string;
+  /** Hide the message heading without removing its saved name. */
+  hideTitle?: boolean;
   introduction?: string;
   profileLinks?: CreatorProfileLink[];
   title: string;
@@ -207,7 +209,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
   });
   const listedAccounts = new Set(sections.filter(section => section.profileUrl).map(section => normalizedProfile(section.profileUrl)));
   if (extraLinks.some(url => listedAccounts.has(url))) throw new Error('A social link is already listed as an account.');
-  return { title, ...(creatorName && { creatorName }), ...(introduction && { introduction }),
+  return { title, ...(creatorName && { creatorName }), ...(hub.hideTitle === true && { hideTitle: true }), ...(introduction && { introduction }),
     ...(coverUrl && { coverUrl }), ...(profileLinks.length > 0 && { profileLinks }), sections };
 }
 
@@ -280,13 +282,15 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
   const accounts = hub.sections.map(section => ({ ...section, cards: visibleCreatorCards(section) }));
   const top: ComponentsV2Block[] = hub.coverUrl ? [gallery('hub-cover', [hub.coverUrl])] : [];
   const extraLinks = hub.profileLinks?.map(link => markdownLink(link.label, link.url)).join('  ·  ');
+  const visibleTitle = hub.hideTitle ? '' : hub.title;
+  const primaryHeading = hub.creatorName || visibleTitle;
   const intro = [
-    '# ' + literal(hub.creatorName || hub.title),
-    hub.creatorName && hub.title !== hub.creatorName && '## ' + literal(hub.title),
+    primaryHeading && '# ' + literal(primaryHeading),
+    hub.creatorName && visibleTitle && visibleTitle !== hub.creatorName && '## ' + literal(visibleTitle),
     hub.introduction && literal(hub.introduction),
     extraLinks && '### More socials\n' + extraLinks,
   ].filter(Boolean).join('\n');
-  top.push({ id: 'hub-intro', type: 'text_display', content: intro });
+  if (intro) top.push({ id: 'hub-intro', type: 'text_display', content: intro });
   let room = DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX - top.length - Number(Boolean(hub.coverUrl)) -
     accounts.reduce((total, section) => total + 2 + (section.profileUrl ? 2 : 0) + (section.coverUrl ? 2 : 0), 0);
   const splitRecent = accounts.map(section => {

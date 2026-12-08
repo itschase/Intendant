@@ -107,7 +107,7 @@ describe('creator hub storage', () => {
     expect((await call(guildId, 'PUT', { hub, version: 0 }, bindings)).status).toBe(200);
   });
 
-  it('saves a fifth profile and emits all five native Discord link buttons after reload', async () => {
+  it('saves a hidden title with a fifth profile and emits all five native Discord link buttons after reload', async () => {
     mocks.fetchFeed.mockResolvedValue({ status: 'ok', profile: { label: 'Example creator' }, posts: [] });
     const sections = await Promise.all([
       'https://www.youtube.com/@example', 'https://twitch.tv/example', 'https://kick.com/example',
@@ -117,15 +117,17 @@ describe('creator hub storage', () => {
       expect(response.status).toBe(200);
       return (await response.json() as { section: CreatorHub['sections'][number] }).section;
     }));
-    const saved = await call(guildId, 'PUT', { hub: { title: 'Creator links', sections }, version: 0 });
+    const saved = await call(guildId, 'PUT', { hub: { title: 'Creator links', hideTitle: true, sections }, version: 0 });
     expect(saved.status).toBe(200);
     const reloaded = await (await call(guildId)).json() as { hub: CreatorHub };
+    expect(reloaded.hub).toMatchObject({ title: 'Creator links', hideTitle: true });
     expect(reloaded.hub.sections[4]).toMatchObject({
       platform: 'TikTok', handle: '@example', mode: 'links', profileUrl: 'https://www.tiktok.com/@example', cards: [],
     });
     const rendered = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: createCreatorHubDraft(reloaded.hub) });
     expect(rendered.valid).toBe(true);
     const payload = JSON.stringify(rendered.discordPayload);
+    expect(payload).not.toContain('Creator links');
     expect(payload.match(/"style":5/g)).toHaveLength(5);
     expect(payload).toContain('"label":"@example on TikTok"');
     expect(mocks.fetchFeed).toHaveBeenCalledTimes(1);

@@ -28,6 +28,34 @@ it('lets fixture users save and reorder without calling any live endpoint', asyn
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it('hides just the Hub title in the Discord preview and retains its name after reopening', async () => {
+  const mockFetch = vi.fn();
+  vi.stubGlobal('fetch', mockFetch);
+  const isolatedGuild = '123456789012345679';
+  const view = render(<CreatorHubView guildId={isolatedGuild} csrfToken={null} isFixture />);
+  const title = screen.getByRole('textbox', { name: 'Hub title' });
+  fireEvent.change(title, { target: { value: 'Private editor name' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Creator name' }), { target: { value: 'Chad' } });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Introduction' }), { target: { value: 'See the latest clips.' } });
+  const preview = within(screen.getByTestId('discord-message-preview'));
+  expect(preview.getByText('Private editor name')).toBeVisible();
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Show hub title in Discord' }));
+  expect(preview.queryByText('Private editor name')).not.toBeInTheDocument();
+  expect(preview.getByText('Chad')).toBeVisible();
+  expect(preview.getByText('See the latest clips.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByText('Fixture saved locally.');
+  view.unmount();
+
+  render(<CreatorHubView guildId={isolatedGuild} csrfToken={null} isFixture />);
+  expect(screen.getByRole('textbox', { name: 'Hub title' })).toHaveValue('Private editor name');
+  const toggle = screen.getByRole('checkbox', { name: 'Show hub title in Discord' });
+  expect(toggle).not.toBeChecked();
+  fireEvent.click(toggle);
+  expect(within(screen.getByTestId('discord-message-preview')).getByText('Private editor name')).toBeVisible();
+  expect(mockFetch).not.toHaveBeenCalled();
+});
+
 it('sends only an explicitly published saved Discord preview and shows its receipt', async () => {
   const hub = {
     title: 'Creator links',

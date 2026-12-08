@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createCreatorHubDraft, moveCreatorItem, validateCreatorHub, visibleCreatorCards, type CreatorHub } from '../shared/creator-hub';
+import { makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub } from '../shared/portable-blueprints';
 import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 
 function hubFixture(): CreatorHub {
@@ -15,6 +16,29 @@ function hubFixture(): CreatorHub {
 }
 
 describe('creator hub Discord presentation', () => {
+  it('can omit the saved hub title without dropping the creator cover, introduction, or links', () => {
+    const hub = validateCreatorHub({
+      ...hubFixture(), hideTitle: true, creatorName: 'Creator', introduction: 'Welcome!',
+      coverUrl: 'https://cdn.example.com/hub.webp', profileLinks: [{ label: 'Shop', url: 'https://shop.example.com/' }],
+    });
+    expect(hub.title).toBe('Creator links');
+    const draft = createCreatorHubDraft(hub);
+    expect(draft.componentsV2).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'hub-cover', type: 'media_gallery' }),
+      expect.objectContaining({ id: 'hub-intro', content: '# Creator\nWelcome!\n### More socials\n[Shop](<https://shop.example.com/>)' }),
+    ]));
+    const output = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+    expect(output.errors).toEqual([]);
+    expect(JSON.stringify(output.discordPayload)).not.toContain('Creator links');
+    const portable = parsePortableBlueprint(JSON.stringify(makeCreatorBlueprint(hub)));
+    expect(portable.kind === 'creator-hub' && prepareBlueprintHub(portable.data)).toMatchObject({ title: 'Creator links', hideTitle: true });
+
+    const noHeading = validateCreatorHub({ ...hubFixture(), hideTitle: true });
+    expect(createCreatorHubDraft(noHeading).componentsV2[0].id).toBe('hub-0');
+    expect(createCreatorHubDraft(validateCreatorHub({ ...noHeading, hideTitle: false })).componentsV2[0])
+      .toMatchObject({ id: 'hub-intro', content: '# Creator links' });
+  });
+
   it('keeps independent account and clickable post order, with a native profile button last', () => {
     const fixture = hubFixture();
     fixture.sections = moveCreatorItem(fixture.sections, 2, -1);
