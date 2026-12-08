@@ -16,6 +16,7 @@ type Props = {
 
 export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInventory }: Props) {
   const id = useId();
+  const [expanded, setExpanded] = useState(false);
   const [selection, setSelection] = useState<string[]>([]);
   const [roles, setRoles] = useState<GuildRoleItem[] | null>(null);
   const [roleId, setRoleId] = useState('');
@@ -70,11 +71,11 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInv
     }
   }
 
-  return <details className="rounded-lg border border-border bg-card">
+  return <details onToggle={event => setExpanded(event.currentTarget.open)} className="rounded-lg border border-border bg-card">
     <summary className="cursor-pointer select-none rounded-lg p-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring">
       Role coverage for selected members
     </summary>
-    <div className="space-y-4 border-t border-border p-3" aria-labelledby={id + '-scope'}>
+    {expanded && <div className="space-y-4 border-t border-border p-3" aria-labelledby={id + '-scope'}>
       <p id={id + '-scope'} className="text-sm text-muted-foreground">Select up to {MAX_COHORT_MEMBERS} people from loaded pages. Bots and members still in screening are excluded. {hasMore ? 'More members are not loaded.' : 'This does not check the whole server.'}</p>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-medium tabular-nums" role="status">{picked.length} selected</p>
@@ -130,6 +131,6 @@ export function MemberRoleCohort({ guildId, roster, page, hasMore, onLoadRoleInv
           </div>)}
         <p className="text-sm text-muted-foreground sm:col-span-2">Role membership only. This does not verify whether a member can be edited or what channels they could access. No changes are made.</p>
       </section>}
-    </div>
+    </div>}
   </details>;
 }

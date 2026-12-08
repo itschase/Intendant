@@ -1451,8 +1451,8 @@ describe('Intendant UI flows and state isolation', () => {
     // Members: open member Sheet & run Channel Access Explainer
     fireEvent.click(within(sidebar).getByRole('button', { name: /^Members$/i }));
     expect(await screen.findByRole('heading', { name: 'Members' })).toBeInTheDocument();
-    const memberRows = await screen.findAllByText('Ops Lead');
-    fireEvent.click(memberRows[0]);
+    const memberRow = await screen.findByRole('row', { name: /Ops Lead/ });
+    fireEvent.click(memberRow);
     const sheet = await screen.findByRole('dialog');
     const checkAccessBtn = within(sheet).getByRole('button', { name: /Check channel access/i });
     fireEvent.click(checkAccessBtn);

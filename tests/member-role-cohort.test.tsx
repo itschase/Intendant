@@ -71,7 +71,7 @@ describe('member role cohort', () => {
     const props = view(roster, check);
     const tree = render(<MembersView {...props} />);
     fireEvent.click(screen.getByText('Role coverage for selected members'));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select @alder_owner' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select @alder_owner' }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select @operator_example' }));
     expect(screen.queryByRole('checkbox', { name: 'Select @intendant' })).toBeNull();
     expect(screen.getByText('2 selected')).toBeVisible();
@@ -94,7 +94,7 @@ describe('member role cohort', () => {
     const second = await adapter.getGuildMembers(birch);
     tree.rerender(<MembersView {...view(second, check)} />);
     fireEvent.click(screen.getByText('Role coverage for selected members'));
-    expect(screen.getByText('0 selected')).toBeVisible();
+    expect(await screen.findByText('0 selected')).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: 'Select @alder_owner' })).toBeNull();
   });
 
@@ -105,7 +105,7 @@ describe('member role cohort', () => {
     }));
     render(<MembersView {...view(roster, check)} />);
     fireEvent.click(screen.getByText('Role coverage for selected members'));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Select @alder_owner' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select @alder_owner' }));
     fireEvent.click(screen.getByRole('button', { name: 'Check roles' }));
     expect(await screen.findByText('Discord asked us to wait. Try again in 45 seconds.')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Check roles' }));
