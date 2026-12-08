@@ -397,7 +397,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     {hub && <div className="grid items-start gap-5 xl:grid-cols-2">
       <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
         {preview ? <><EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
-          onPreviewWidthChange={setPreviewWidth} studioEditor={previewEditor} /><DiscordPayloadPreview validation={preview} /></> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
+          onPreviewWidthChange={setPreviewWidth} studioEditor={previewEditor} enableV2PreviewLinks /><DiscordPayloadPreview validation={preview} /></> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
         <CreatorHubReview hub={cleanHub} saved={cleanSaved} validationError={reviewError} onEdit={focusReviewEdit} />
         {cleanSaved && accountId && onOpenBundles && <CreatorHubBundlePicker
           hub={cleanSaved} guildId={guildId} accountId={accountId} isFixture={isFixture} dirty={dirty} onOpenBundles={onOpenBundles} />}

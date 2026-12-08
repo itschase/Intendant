@@ -86,6 +86,7 @@ interface EmbedPreviewProps {
   onPreviewWidthChange: (width: 'desktop' | 'mobile') => void;
   socialComposer?: boolean;
   studioEditor?: StudioPreviewControls;
+  enableV2PreviewLinks?: boolean;
   timestampLocale?: string;
   previewSocialRoles?: Array<{ id: string; name: string }>;
 }
@@ -122,6 +123,7 @@ type V2BlockPreviewProps = {
   block: ComponentsV2Block;
   mediaAssets: GuildMediaAsset[];
   studioEditor?: StudioPreviewControls;
+  enableV2PreviewLinks?: boolean;
   socialComposer?: boolean;
 };
 
@@ -138,7 +140,7 @@ function PreviewV2Link({ label, url, className, editing }: { label: string; url:
     : <span className={className}>{content}</span>;
 }
 
-function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer }: V2BlockPreviewProps) {
+function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enableV2PreviewLinks }: V2BlockPreviewProps) {
   if (block.type === 'text_display') {
     return (
       <div className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
@@ -207,7 +209,7 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer }: V2
             target="_blank" rel="noreferrer" className="shrink-0">{thumbnail}</a>
         ) : thumbnail}
         {block.accessory?.type === 'link_button' ? (
-          <PreviewV2Link label={block.accessory.label} url={block.accessory.url} editing={Boolean(studioEditor)}
+          <PreviewV2Link label={block.accessory.label} url={block.accessory.url} editing={!enableV2PreviewLinks}
             className="inline-flex max-w-[55%] min-w-0 items-center gap-1 rounded border border-zinc-600 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100" />
         ) : null}
       </div>
@@ -217,7 +219,7 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer }: V2
     return (
       <div className="flex flex-wrap gap-2 pt-1">
         {block.buttons.map((btn) => (
-          <PreviewV2Link key={btn.id} label={btn.label} url={btn.url} editing={Boolean(studioEditor)}
+          <PreviewV2Link key={btn.id} label={btn.label} url={btn.url} editing={!enableV2PreviewLinks}
             className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100" />
         ))}
       </div>
@@ -234,7 +236,7 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer }: V2
         style={{ borderLeftWidth: '4px', borderLeftColor: validHex }}
       >
         {block.blocks.map((child) => (
-          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} studioEditor={studioEditor} socialComposer={socialComposer} />
+          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} studioEditor={studioEditor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} />
         ))}
       </div>
     );
@@ -252,6 +254,7 @@ export function EmbedPreview({
   onPreviewWidthChange,
   socialComposer,
   studioEditor,
+  enableV2PreviewLinks,
   timestampLocale,
   previewSocialRoles = [],
 }: EmbedPreviewProps) {
@@ -525,7 +528,7 @@ export function EmbedPreview({
                 {!includesIntro ? rolePreview : null}
                 {rendered.componentsV2.map((blk) => (
                   <Fragment key={blk.id}>
-                    <V2BlockPreview block={blk} mediaAssets={mediaAssets} studioEditor={editor} socialComposer={socialComposer} />
+                    <V2BlockPreview block={blk} mediaAssets={mediaAssets} studioEditor={editor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} />
                     {blk.id === 'social-intro' ? rolePreview : null}
                   </Fragment>
                 ))}
