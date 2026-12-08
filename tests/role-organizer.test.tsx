@@ -109,3 +109,19 @@ it('ignores malformed storage and strips fields not part of a personal view', ()
   ]));
   expect(readRoleViews(localStorage, key)).toEqual([{ name: 'Valid', searchQuery: 'staff', sort: 'name', filter: 'all' }]);
 });
+
+it('applies controlled filter and search together to preserve one route update', () => {
+  const key = roleViewStorageKey('operator-1', alder.guild.id, true)!;
+  localStorage.setItem(key, JSON.stringify([{ name: 'Staff', searchQuery: 'Zulu', sort: 'color', filter: 'elevated' }]));
+  const update = vi.fn();
+  const onFilterChange = vi.fn();
+  const onSearchChange = vi.fn();
+  render(<RolesPermissionsView {...props} searchQuery="" filter="all"
+    onRoleViewChange={update} onFilterChange={onFilterChange} onSearchChange={onSearchChange} />);
+  openSaved();
+  fireEvent.click(dialog().getByRole('button', { name: 'Staff' }));
+  expect(update).toHaveBeenCalledExactlyOnceWith({ filter: 'elevated', searchQuery: 'Zulu' });
+  expect(onFilterChange).not.toHaveBeenCalled();
+  expect(onSearchChange).not.toHaveBeenCalled();
+  expect(screen.getByRole('combobox', { name: 'Sort roles' })).toHaveTextContent('Role color');
+});
