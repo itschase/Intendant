@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from 'react';
 import type { EmbedsWorkspaceResponse } from '../../shared/types';
-import { calendarRows, filterCalendar, statusLabels, viewLabels, type CalendarView, type CalendarWindow } from '@/lib/publishing-calendar';
+import { calendarRows, filterCalendar, statusLabels, viewLabels, type CalendarRow, type CalendarView, type CalendarWindow } from '@/lib/publishing-calendar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -32,6 +32,16 @@ export function PublishingCalendarView({ workspace, loading, error, onLoad, onOp
   const rows = useMemo(() => workspace ? calendarRows(workspace, requestedAt) : [], [workspace, requestedAt]);
   const filtered = filterCalendar(rows, view, range, search, requestedAt);
   const dates = useMemo(() => dateFormat(utc), [utc]);
+  const days = useMemo(() => new Intl.DateTimeFormat(undefined, {
+    year: 'numeric', month: 'short', day: 'numeric', weekday: 'short', ...(utc ? { timeZone: 'UTC' } : {}),
+  }), [utc]);
+  const agenda = new Map<string, CalendarRow[]>();
+  for (const row of filtered) {
+    const day = row.at === null ? 'Date unavailable' : days.format(row.at);
+    const sameDay = agenda.get(day);
+    if (sameDay) sameDay.push(row);
+    else agenda.set(day, [row]);
+  }
 
   return <section className="space-y-5" aria-labelledby={id + '-title'}>
     <header className="flex flex-wrap items-start justify-between gap-3">
@@ -79,11 +89,14 @@ export function PublishingCalendarView({ workspace, loading, error, onLoad, onOp
           </div>}
         </div>
         {views.map(key => <TabsContent value={key} key={key}>
-          {view === key && (filtered.length ? <ul className="divide-y rounded-md border" aria-label={viewLabels[key] + ' schedules'}>
-            {filtered.map(row => <li key={row.id} className="grid min-w-0 gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_auto]">
+          {view === key && (filtered.length ? <div className="space-y-4" aria-label={viewLabels[key] + ' schedules'}>
+            {[...agenda].map(([date, entries]) => <section key={date} className="space-y-1.5">
+              <h2 className="text-sm font-medium">{date}</h2>
+              <ul className="divide-y rounded-md border">
+            {entries.map(row => <li key={row.id} className="grid min-w-0 gap-2 p-3 sm:grid-cols-[minmax(0,1fr)_auto]">
               <div className="min-w-0">
                 <p className="break-words font-medium">{row.title}</p>
-                <p className="break-words text-sm text-muted-foreground">#{row.destination} · {repeat[row.recurrence]}</p>
+                <p className="break-words text-sm text-muted-foreground">#{row.destination} · {repeat[row.recurrence]}{row.isThread ? ' · Thread' : ''}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2 text-sm">
                 <Badge variant={row.status === 'failed' ? 'destructive' : 'secondary'}>{statusLabels[row.status]}</Badge>
@@ -91,7 +104,7 @@ export function PublishingCalendarView({ workspace, loading, error, onLoad, onOp
                 {row.at !== null && <time dateTime={new Date(row.at).toISOString()} className="tabular-nums">{dates.format(new Date(row.at))}{utc ? ' UTC' : ''}</time>}
               </div>
             </li>)}
-          </ul> : <p role="status" className="rounded-md border p-4 text-sm text-muted-foreground">No matching schedules.</p>)}
+          </ul></section>)}</div> : <p role="status" className="rounded-md border p-4 text-sm text-muted-foreground">No matching schedules.</p>)}
         </TabsContent>)}
       </Tabs>
     </> : <p className="rounded-md border p-4 text-sm text-muted-foreground">Load this server’s schedules to see what’s due, paused, or already finished.</p>}
