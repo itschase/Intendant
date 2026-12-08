@@ -161,6 +161,7 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   const [reviewCopyStatus, setReviewCopyStatus] = useState('');
   const operation = useRef(false);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [customOrder, setCustomOrder] = useState<readonly string[] | null>(null);
 
   const buildFixtureInventory = useCallback((): ColorRoleInventory => {
     const createdCustom = readFixtureCreated(fixtureRolesKey);
@@ -229,10 +230,32 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
 
   const openGroup = (group: ColorRoleGroup | null) => {
     setSelected(group);
+    setCustomOrder(null);
+    setDragIndex(null);
     setDraft(group ? { ...group, paletteStyle: { ...group.paletteStyle }, options: group.options.map((o) => ({ ...o })) } : blankSettings());
     setError('');
     setNotice('');
 
+  };
+
+  const duplicatePalette = () => {
+    if (!selected || busy) return;
+    const suffix = ' (copy)';
+    const title = draft.title.trim() || selected.title;
+    const copy: ColorRoleGroupSettings = {
+      title: title.slice(0, 100 - suffix.length).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + suffix,
+      description: draft.description,
+      channelId: '',
+      transportMode: draft.transportMode,
+      singleChoice: draft.singleChoice,
+      allowDeselect: draft.allowDeselect,
+      paletteStyle: { ...draft.paletteStyle },
+      options: draft.options.map(option => ({ ...option })),
+    };
+    openGroup(null);
+    setDraft(copy);
+    setNotice('Copied into a new draft. Choose its channel before saving.');
+    document.getElementById('cr-title')?.focus();
   };
 
   const inventory = state?.inventory ?? null;
@@ -277,10 +300,33 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
   };
 
   const resetToDiscordOrder = () => {
-    const posById = new Map(inventoryRoles.map((r) => [r.id, r.position]));
-    const sorted = [...draft.options].sort((a, b) => (posById.get(b.roleId) ?? 0) - (posById.get(a.roleId) ?? 0));
+    if (!inventory || draft.options.length < 2) return;
+    // Inventory order breaks same-position ties; missing roles stay at the
+    // end in their original order and still block publishing until rechecked.
+    const rank = new Map(inventoryRoles.map((role, i) => [role.id, { position: role.position, index: i }]));
+    const sorted = [...draft.options].sort((a, b) => {
+      const left = rank.get(a.roleId);
+      const right = rank.get(b.roleId);
+      if (!left || !right) return Number(Boolean(right)) - Number(Boolean(left));
+      return right.position - left.position || left.index - right.index;
+    });
+    if (sorted.every((option, i) => option.roleId === draft.options[i].roleId)) {
+      setNotice('The palette already follows Discord role order.');
+      return;
+    }
+    setCustomOrder(draft.options.map(option => option.roleId));
     updateDraft('options', sorted);
     setNotice('Display order reset to Discord role list order (Discord roles themselves were not moved).');
+  };
+
+  const undoDiscordOrder = () => {
+    if (!customOrder) return;
+    const rank = new Map(customOrder.map((roleId, index) => [roleId, index]));
+    const restored = [...draft.options].sort((a, b) =>
+      (rank.get(a.roleId) ?? rank.size) - (rank.get(b.roleId) ?? rank.size));
+    updateDraft('options', restored);
+    setCustomOrder(null);
+    setNotice('Previous palette order restored.');
   };
 
   const refreshColors = async () => {
@@ -602,9 +648,12 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
             Members pick a display name color from an ordered palette image.
           </p>
         </div>
-        <Button type="button" variant="outline" disabled={!state || busy} onClick={() => openGroup(null)}>
-          New color set
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {selected && <Button type="button" variant="outline" disabled={!editable || busy} onClick={duplicatePalette}>Duplicate palette</Button>}
+          <Button type="button" variant="outline" disabled={!state || busy} onClick={() => openGroup(null)}>
+            New color set
+          </Button>
+        </div>
       </header>
 
       {error && (
@@ -786,9 +835,12 @@ export function ColorRolesView({ guildId, roles, channels, csrfToken, fixture }:
                         <span className="text-xs font-medium text-muted-foreground">
                           Panel order ({pages.length} {pages.length === 1 ? 'page' : 'pages'}, up to {perPage} per page)
                         </span>
-                        <Button type="button" size="sm" variant="ghost" onClick={resetToDiscordOrder}>
-                          Reset to Discord order
-                        </Button>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <Button type="button" size="sm" variant="ghost" onClick={resetToDiscordOrder} disabled={!inventory || draft.options.length < 2}>
+                            Reset to Discord order
+                          </Button>
+                          {customOrder && <Button type="button" size="sm" variant="ghost" onClick={undoDiscordOrder}>Undo order reset</Button>}
+                        </div>
                       </div>
                       <ul className="space-y-2" aria-label="Selected color roles">
                         {draft.options.map((opt, idx) => {

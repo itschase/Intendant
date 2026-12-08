@@ -134,6 +134,13 @@ it('builds, reorders, previews phone width, creates checked preset roles, and wa
 
   fireEvent.click(screen.getByRole('button', { name: 'Reset to Discord order' }));
   await screen.findByText(/Discord roles themselves were not moved/i);
+  expect(screen.getAllByLabelText(/^Label for /).map(input => (input as HTMLInputElement).value)).toEqual(['Ruby', 'Amber']);
+  fireEvent.change(screen.getAllByLabelText(/^Label for /)[0], { target: { value: 'Custom Ruby' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Undo order reset' }));
+  expect(screen.getAllByLabelText(/^Label for /).map(input => (input as HTMLInputElement).value)).toEqual(['Amber', 'Custom Ruby']);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Reset to Discord order' }));
+  fireEvent.change(screen.getAllByLabelText(/^Label for /)[0], { target: { value: 'Ruby' } });
 
   // Preset role creator dialog: detects conflict, allows unchecking, creates only after explicit confirmation
   fireEvent.click(screen.getByRole('button', { name: 'Create preset color roles' }));
@@ -257,4 +264,36 @@ it('shows an explicit recovery review for a saved unconfirmed Discord page', asy
   expect(dialog.getByText(/Discord did not confirm an earlier post/)).toBeVisible();
   expect(dialog.getByRole('button', { name: 'Check & recover' })).toBeEnabled();
   expect(fetchMock).toHaveBeenCalledTimes(1);
+});
+
+it('duplicates a published palette as a new local draft without its destination or Discord IDs', async () => {
+  HTMLElement.prototype.scrollIntoView ??= vi.fn();
+  const original = {
+    ...savedSettings, id: 'a'.repeat(32), revision: 'b'.repeat(32), styleHash: 'fixture-style', enabled: true,
+    options: [{ roleId: '920000000000000011', label: 'Original ruby', colorHexSnapshot: '#e11d48', roleColorStyle: 'solid' }],
+    pages: [{ pageIndex: 0, messageId: '930000000000000101', attachmentName: 'color-palette-p1.webp', contentHash: 'original' }],
+  };
+  localStorage.setItem(storageKey, JSON.stringify([original]));
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<ColorRolesView guildId={guild} csrfToken={null} fixture />);
+  fireEvent.click(await screen.findByRole('button', { name: /Existing color picker/ }));
+  fireEvent.change(screen.getByLabelText('Message title'), { target: { value: 'My palette' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Duplicate palette' }));
+  expect(screen.getByRole('textbox', { name: 'Message title' })).toHaveValue('My palette (copy)');
+  expect(screen.getByRole('textbox', { name: 'Message title' })).toHaveFocus();
+  expect(screen.getByLabelText(/^Label for /)).toHaveValue('Original ruby');
+  expect(screen.queryByRole('button', { name: 'Disable picker' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Save draft' })).toBeDisabled();
+  expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual([original]);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Channel' }));
+  fireEvent.click(await screen.findByRole('option', { name: '#color-roles' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  await screen.findByText('Draft saved.');
+  const stored = JSON.parse(localStorage.getItem(storageKey)!);
+  expect(stored).toHaveLength(2);
+  expect(stored[0]).toEqual(original);
+  expect(stored[1]).toMatchObject({ title: 'My palette (copy)', channelId: '910000000000000002', enabled: false, pages: [{ messageId: null }] });
+  expect(stored[1].id).not.toBe(original.id);
+  expect(fetcher).not.toHaveBeenCalled();
 });
