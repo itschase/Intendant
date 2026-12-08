@@ -148,7 +148,7 @@ internal sealed class GatewayWindow : Form {
       menu.Items.Add("Stop receiver",null,(s,e)=>StopReceiver());
       menu.Items.Add("Settings",null,(s,e)=>{ShowWindow();ShowSettings(false);});
       menu.Items.Add(new ToolStripSeparator());
-      menu.Items.Add("Quit",null,(s,e)=>{exiting=true;Close();});
+      menu.Items.Add("Quit Intendant Gateway",null,(s,e)=>AskQuit());
       tray.ContextMenuStrip=menu;tray.DoubleClick+=(s,e)=>ShowWindow();
       Resize+=(s,e)=>{if(WindowState==FormWindowState.Minimized)HideWindow();};
       FormClosing+=(s,e)=>{if(!exiting && e.CloseReason==CloseReason.UserClosing){e.Cancel=true;HideWindow();}else{StopChild();tray.Visible=false;}};
@@ -242,6 +242,16 @@ internal sealed class GatewayWindow : Form {
       else if(!File.Exists(Token)) StateLabel("Setup needed","Website pairing is saved. Connect the Intendant Discord bot next.",Amber);
       else StateLabel("Paired | receiver stopped","Start the receiver to listen for Discord events.",Muted);
       Buttons();
+    }
+    void AskQuit() {
+      string text=child!=null || receiverWanted
+        ? "Quit Intendant Gateway? Automatic announcements will pause until you start the receiver again."
+        : "Quit Intendant Gateway?";
+      var choice=Visible
+        ? MessageBox.Show(this,text,"Quit Intendant Gateway",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)
+        : MessageBox.Show(text,"Quit Intendant Gateway",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2);
+      if(choice!=DialogResult.Yes)return;
+      exiting=true;receiverWanted=false;Close();
     }
     void HideWindow(){if(!testing)Hide();}
     void ShowWindow(){Show();WindowState=FormWindowState.Normal;Activate();}

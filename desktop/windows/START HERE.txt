@@ -27,7 +27,7 @@ First-run setup
    user only. There is no need to paste them each time.
 
 Daily use
-- Close or minimize to hide. Use the tray icon to reopen; Quit exits.
+- Close or minimize to hide. Use the tray icon to reopen. Quit asks before stopping the receiver.
 - The main window shows the connection and recent history. Settings
   lets you check pairing or replace credentials. A local Reset does not
   revoke the Worker Secret. Rotate or remove it in Cloudflare if needed.
