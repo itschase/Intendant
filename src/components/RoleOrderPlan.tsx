@@ -1,5 +1,5 @@
 import { type DragEvent, type ReactNode, useId, useRef, useState } from 'react';
-import { GripVertical } from 'lucide-react';
+import { IconGripVertical } from '@tabler/icons-react';
 import type { GuildRolesResponse } from '../../shared/types';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -113,7 +113,7 @@ function DraftOrder({ original, busy, renderApply }: { original: PlannedRole[]; 
             }} onDragEnd={() => {
               dragRole.current = null;
               setDragOver(null);
-            }}>{draggable && <GripVertical className="size-4 shrink-0" />}{index + 1}.</span>
+            }}>{draggable && <IconGripVertical className="size-4 shrink-0" />}{index + 1}.</span>
           <div className="min-w-0">
             <p className="break-words text-sm font-medium"><span className="sr-only">Rank {index + 1}: </span><span>{role.name}</span></p>
             {anchor && <Badge variant="secondary" className="mt-0.5 whitespace-normal">{anchor}</Badge>}
