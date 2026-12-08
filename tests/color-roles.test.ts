@@ -715,7 +715,9 @@ describe('Color Roles Worker routes, Discord interactions, and immediate reactio
   });
 
   it('processes signed button/select interactions with audit preservation, higher-role notice, dedupe, and fail-closed reactions', async () => {
-    const now = Date.now();
+    // Always hit the sampled cleanup path so an immediate retry cannot silently lose its claim.
+    const clock = Date.now();
+    const now = clock - Number((BigInt(timestampSnowflake(clock)) >> 22n) % 32n);
     const joinedAt = new Date(now - 3_600_000).toISOString();
     const msgPage1 = '195000000000000201';
     const msgPage2 = '195000000000000202';

@@ -492,8 +492,8 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
   if ((BigInt(id) >> 22n) % 32n === 0n) {
     await env.DB.batch([
       env.DB.prepare(
-        `DELETE FROM color_role_claims WHERE rowid IN (SELECT rowid FROM color_role_claims WHERE busy_until < ? ORDER BY busy_until LIMIT 128)`,
-      ).bind(now - 600_000),
+        `DELETE FROM color_role_claims WHERE rowid IN (SELECT rowid FROM color_role_claims WHERE busy_until < ? AND observed_at < ? ORDER BY busy_until LIMIT 128)`,
+      ).bind(now - 600_000, now - 600_000),
       env.DB.prepare(
         `DELETE FROM color_role_grants WHERE rowid IN (SELECT rowid FROM color_role_grants WHERE granted_at < ? ORDER BY granted_at LIMIT 128)`,
       ).bind(now - 45 * 86_400_000),
@@ -547,9 +547,9 @@ async function applyColorClick(env: Env, fetcher: FetchLike, click: NonNullable<
     return result.message;
   } finally {
     await env.DB.prepare(
-      'UPDATE color_role_claims SET busy_until=0 WHERE guild_id=? AND group_id=? AND member_id=? AND event_key=?',
+      'UPDATE color_role_claims SET busy_until=? WHERE guild_id=? AND group_id=? AND member_id=? AND event_key=?',
     )
-      .bind(guildId, groupId, memberId, id)
+      .bind(Date.now(), guildId, groupId, memberId, id)
       .run();
   }
 }
