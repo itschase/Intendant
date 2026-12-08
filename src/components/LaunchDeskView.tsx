@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { NavTab } from '../../shared/types';
+import { ExportLaunchPlaybook, LaunchPlaybooks } from '@/components/LaunchPlaybooks';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -115,9 +116,12 @@ function LaunchDeskWorkspace(props: Props) {
         <h1 id="launch-heading" className="text-balance text-2xl font-semibold">Launch Desk</h1>
         <p className="text-pretty text-sm text-muted-foreground">Plan what goes out, in order. Saved in this browser; nothing is scheduled or sent.</p>
       </div>
-      <Button type="button" disabled={plans.length >= MAX_LAUNCHES} onClick={() => guard(() => { setShowArchived(false); open(blankLaunch()); })}>
-        New launch
-      </Button>
+      <div className="flex flex-wrap gap-2">
+        <LaunchPlaybooks disabled={plans.length >= MAX_LAUNCHES} onDraft={plan => guard(() => { setShowArchived(false); open(plan); })} />
+        <Button type="button" disabled={plans.length >= MAX_LAUNCHES} onClick={() => guard(() => { setShowArchived(false); open(blankLaunch()); })}>
+          New launch
+        </Button>
+      </div>
       {plans.length >= MAX_LAUNCHES && <p className="text-xs text-muted-foreground">Delete a plan to make room for another.</p>}
     </header>
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)]">
@@ -185,6 +189,7 @@ function LaunchDeskWorkspace(props: Props) {
             {!draft.archived && <Button type="button" disabled={!dirty} onClick={save}>Save launch</Button>}
             {saved && <>
               <LaunchHandoff plan={saved} />
+              <ExportLaunchPlaybook plan={saved} />
               <Button type="button" variant="outline" disabled={plans.length >= MAX_LAUNCHES} onClick={() => guard(() => {
                 setShowArchived(false); open(duplicateLaunch(saved));
               })}>Duplicate plan</Button>

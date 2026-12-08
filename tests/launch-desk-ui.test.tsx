@@ -137,3 +137,50 @@ it('reports dirty state for the shell guard and clears it when saved or unmounte
   expect(report).toHaveBeenLastCalledWith(guildId, false);
   expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
 });
+
+it('turns a starter playbook into a new draft without sending or overwriting a saved launch', () => {
+  render(<LaunchDeskView {...sample} onOpenWorkspace={open} />);
+  start('Existing launch'); click('Save launch');
+  click('Launch playbooks'); click('Network announcement');
+  const preview = screen.getByRole('dialog', { name: 'Launch playbooks' });
+  expect(within(preview).getByRole('list', { name: 'Playbook steps' })).toHaveTextContent('Review each network destination');
+  click('Use as new draft');
+  expect(screen.getByLabelText('Launch name')).toHaveValue('Network announcement');
+  expect(screen.getByLabelText('Target date')).toHaveValue('');
+  expect(readLaunchPlans(sample).map(item => item.title)).toEqual(['Existing launch']);
+  click('Save launch');
+  expect(readLaunchPlans(sample)[1].steps.map(step => step.workspace)).toEqual(['campaign-briefs', 'embeds', 'multi-server-publish', 'issues']);
+  expect(open).not.toHaveBeenCalled();
+});
+
+it('downloads a previewed portable playbook, excluding the local date, state and receipt', async () => {
+  render(<LaunchDeskView {...sample} onOpenWorkspace={open} />);
+  start('Portable launch');
+  fill('Discord message link for step 1', link);
+  await choose('Step 1 status', 'Checked by me');
+  click('Save launch'); click('Export playbook');
+  const dialog = screen.getByRole('dialog', { name: 'Export playbook' });
+  const download = within(dialog).getByRole('link', { name: 'Download playbook' });
+  const body = decodeURIComponent(download.getAttribute('href')!.split(',')[1]);
+  expect(JSON.parse(body)).toMatchObject({ title: 'Portable launch', steps: [{ title: 'Campaign Briefs', workspace: 'campaign-briefs' }] });
+  expect(body).not.toMatch(/discord\.com|checked|2026-12-31|guildId/);
+});
+
+it('imports a validated playbook without saving it and rejects incompatible files', async () => {
+  render(<LaunchDeskView {...sample} onOpenWorkspace={open} />);
+  click('Launch playbooks');
+  const fake = (content: unknown) => {
+    const raw = JSON.stringify(content);
+    return { size: raw.length, text: async () => raw };
+  };
+  fireEvent.change(screen.getByLabelText('Import playbook file'), { target: { files: [fake({ format: 'other' })] } });
+  expect(await screen.findByText('This file is not a valid Intendant launch playbook.')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Import playbook file'), { target: { files: [fake({
+    format: 'intendant.launch-playbook.v1', title: 'Outside handoff',
+    steps: [{ title: 'Review https://example.test/private', workspace: 'issues' }],
+  })] } });
+  expect(await screen.findByText('Review [link omitted]', { exact: false })).toBeVisible();
+  click('Use as new draft');
+  expect(screen.getByLabelText('Launch name')).toHaveValue('Outside handoff');
+  expect(readLaunchPlans(sample)).toEqual([]);
+});

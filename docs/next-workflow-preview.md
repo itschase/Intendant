@@ -108,3 +108,7 @@ The next stack adds three separately addressable pages without a new Worker endp
 | Roles & Permissions > Permission Atlas | Filter by direct grants and distinguish role manageability from what the role grants. Review changes without editing a member or a role. |
 
 Channel Directory and Publishing Calendar make reads only when requested. Launch Desk is local to this browser, account and server. None adds polling, background jobs, a migration or a Discord write.
+
+### Launch playbooks
+
+In **Creators > Launch Desk**, pick a starter checklist for a creator launch, a network announcement, or an alert rollout. Review the steps and use them as a new draft. To reuse a saved launch on another server, choose **Export playbook**, review the file, and import it from the other server's Launch Desk. A playbook only carries the title, step names, and workspace types. Target dates, Discord receipt links, saved progress, server IDs, and delivery settings do not transfer. Always review free-text labels before sharing. Import is local and does not save or send anything until you explicitly save the resulting draft.
