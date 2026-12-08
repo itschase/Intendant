@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { IconArrowGuide } from '@tabler/icons-react';
 import type { NavTab } from '../../shared/types';
 import { buildDashboardPath } from '@/lib/routing';
@@ -13,9 +13,10 @@ type Props = {
 
 export function RelatedWorkspaces({ guildId, tab, labels, onNavigate }: Props) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   const destinations = relatedWorkspaces(tab);
   if (!destinations.length) return null;
-  return <DropdownMenu>
+  return <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
     <DropdownMenuTrigger asChild>
       <Button ref={trigger} size="icon-sm" variant="ghost" type="button" aria-label="Related workspaces" title="Related workspaces">
         <IconArrowGuide aria-hidden="true" />
@@ -27,6 +28,7 @@ export function RelatedWorkspaces({ guildId, tab, labels, onNavigate }: Props) {
         <a href={buildDashboardPath({ guildId, tab: destination })} onClick={event => {
           if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           event.preventDefault();
+          setOpen(false);
           onNavigate(destination, trigger.current ?? undefined);
         }}>{labels[destination]}</a>
       </DropdownMenuItem>)}
