@@ -172,4 +172,3 @@ export function writeStudioShelf(storage: Storage, key: string, drafts: StudioSh
   if (drafts.length > maxStudioShelfDrafts || serialized.length > maxShelfSize) throw new Error('The draft shelf is full.');
   storage.setItem(key, serialized);
 }
-

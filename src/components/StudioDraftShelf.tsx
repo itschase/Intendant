@@ -167,4 +167,3 @@ export function StudioDraftShelf({ storageKey, payload, mode, sampleVars, replac
     </AlertDialog>
   </div>;
 }
-

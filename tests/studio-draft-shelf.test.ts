@@ -43,4 +43,3 @@ describe('Studio draft shelf', () => {
     expect(() => writeStudioShelf({ getItem: () => null, setItem: () => {} }, 'key', Array(13).fill(first))).toThrow('full');
   });
 });
-
