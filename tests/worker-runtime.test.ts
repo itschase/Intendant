@@ -1395,7 +1395,11 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     expect(await db.prepare('SELECT COUNT(*) AS count FROM guild_media_assets').first()).toEqual({ count: 0 });
     expect(await db.prepare('SELECT status FROM announcement_deliveries').first()).toEqual({ status: 'sent' });
     await db.prepare("UPDATE announcement_deliveries SET status = 'sending' WHERE rule_id = 'announcement-join'").run();
-    await runAnnouncementTick(activeEnv, mockFetcher, nowMs + 61_000);
+    const confirmed=await db.prepare('SELECT attempted_at FROM announcement_deliveries').first<{ attempted_at:number }>();
+    const attemptedAt=confirmed!.attempted_at;
+    // Artwork is prepared before the transport claim, so its timestamp may follow the wake.
+    expect(attemptedAt).toBeGreaterThanOrEqual(nowMs+1);
+    await runAnnouncementTick(activeEnv, mockFetcher, attemptedAt + 60_000);
     expect(channelMessagePostCount).toBe(1);
     expect(await db.prepare('SELECT status, error_code FROM announcement_deliveries').first())
       .toEqual({ status: 'ambiguous', error_code: 'SEND_INTERRUPTED' });
@@ -1406,7 +1410,7 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     const history = await handler.fetch(new Request(announcementsUrl, { headers: ownerHeaders }), activeEnv);
     expect(history.status).toBe(200);
     expect(await history.json()).toMatchObject({ recentDeliveries: [{
-      status: 'ambiguous', attempt_count: 1, attempted_at: nowMs + 1, next_attempt_at: 0, error_code: 'SEND_INTERRUPTED',
+      status: 'ambiguous', attempt_count: 1, attempted_at: attemptedAt, next_attempt_at: 0, error_code: 'SEND_INTERRUPTED',
     }] });
     const preview = await handler.fetch(new Request(announcementsUrl, { method: 'POST', headers: ownerHeaders,
       body: JSON.stringify({ preview: true, name: 'Welcome', artwork: { width: 320, height: 180, layout: 'left',
