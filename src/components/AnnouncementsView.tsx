@@ -1,4 +1,4 @@
-import { DiscordChannelPicker } from './DiscordChannelPicker';
+import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import type { AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, encodeAnnouncementHistoryCursor, type AnnouncementReceipt } from '../../shared/announcement-history';
 import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
@@ -16,7 +16,7 @@ import { AnnouncementLayerEditor, AnnouncementLayerPreview } from './Announcemen
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EmbedsWorkspaceResponse, DestinationChannelOption } from '../../shared/types';
-import { allowanceForPhotoShadows, announcementBackgroundPreview, announcementPresetAvatarGeometry, announcementPresetTextColor, estimatedPhotoShadowPixels, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
+import { allowanceForPhotoShadows, announcementCanvasMaxPixels, announcementCanvasMaxWidth, announcementBackgroundPreview, announcementPresetAvatarGeometry, announcementPresetTextColor, estimatedPhotoShadowPixels, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -34,6 +34,7 @@ type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number
 type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number; attempted_at?: number | null; attempt_count?: number; next_attempt_at?: number };
 type Workspace = AnnouncementDeliveryStatus & { eventRules?: SavedEvent[]; recentDeliveries: Delivery[]; moreDeliveries?: boolean };
 type AnnouncementResources = Pick<EmbedsWorkspaceResponse,'mediaAssets'|'channelsStatus'|'channelsNote'> & {
+  linkChannels?: DiscordChannelChoice[];
   guild:{id:string;name:string}; availableChannels:(DestinationChannelOption & {privateForEveryone?:boolean})[];
 };
 type Props = { guildId: string; adapter: IntendantAdapter; owner: boolean };
@@ -788,7 +789,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             </AlertDialogContent>
           </AlertDialog>
         </CardHeader>
-          <CardContent className="min-w-0"><fieldset disabled={working} className="min-w-0"><AnnouncementMessageBuilder key={kind} value={message} onChange={next=>update({message:next})} variables={sampleVariables.values} hasArtwork={artwork} mediaAssets={resources?.mediaAssets} bannerPreviewUrl={artwork && imagePreview?.key===artworkPreviewKey ? imagePreview.url : undefined}/></fieldset></CardContent>
+          <CardContent className="min-w-0"><fieldset disabled={working} className="min-w-0"><AnnouncementMessageBuilder key={kind} value={message} onChange={next=>update({message:next})} variables={sampleVariables.values} hasArtwork={artwork} mediaAssets={resources?.mediaAssets} guildId={guildId}
+            linkChannels={resources?.linkChannels ?? resources?.availableChannels} bannerPreviewUrl={artwork && imagePreview?.key===artworkPreviewKey ? imagePreview.url : undefined}/></fieldset></CardContent>
         </Card>
         <Card className="overflow-visible"><CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5"><CardTitle>Banner</CardTitle><CardDescription>Add a generated image with the member’s Discord profile photo.</CardDescription></div>
@@ -822,10 +824,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
                 <p className="text-pretty text-xs text-muted-foreground">Changes the whole banner. A corner radius above zero leaves transparent space outside the card.</p></div>
               <div className="grid min-w-0 gap-3 sm:grid-cols-2">
               <StudioSelect label="Canvas preset" value={artworkDraft.width+'x'+artworkDraft.height} onChange={value=>{const [width,height]=value.split('x').map(Number);if(width&&height)updateArtwork({width,height});}}
-                options={[{value:artworkDraft.width+'x'+artworkDraft.height,label:artworkDraft.width+' x '+artworkDraft.height+' px (current)'}, ...[[960,320,'Wide'],[900,450,'Standard'],[1024,500,'Wide landscape'],[800,450,'Landscape'],[560,560,'Square']]
+                options={[{value:artworkDraft.width+'x'+artworkDraft.height,label:artworkDraft.width+' x '+artworkDraft.height+' px (current)'}, ...[[1400,400,'Wide HD'],[960,320,'Wide'],[900,450,'Standard'],[1024,500,'Wide landscape'],[800,450,'Landscape'],[560,560,'Square']]
                   .filter(([w,h])=>w!==artworkDraft.width||h!==artworkDraft.height).map(([w,h,label])=>({value:w+'x'+h,label:label+' ('+w+' x '+h+')'}))]}/>
-                <BannerNumber name="Width (px)" min={320} max={1200} value={artworkDraft.width} onChange={width=>updateArtwork({width})}/>
-                <BannerNumber name="Height (px)" min={180} max={600} value={artworkDraft.height} onChange={height=>updateArtwork({height})}/>
+                <BannerNumber name="Width (px)" min={320} max={Math.min(announcementCanvasMaxWidth,Math.floor(announcementCanvasMaxPixels/artworkDraft.height))} value={artworkDraft.width} onChange={width=>updateArtwork({width})}/>
+                <BannerNumber name="Height (px)" min={180} max={Math.min(600,Math.floor(announcementCanvasMaxPixels/artworkDraft.width))} value={artworkDraft.height} onChange={height=>updateArtwork({height})}/>
                 <BannerAdjustment name="Banner corner radius (px)" min={0} max={300} value={artworkDraft.canvasRadius??0} onChange={canvasRadius=>updateArtwork({canvasRadius})}/>
               </div>
             </section>
@@ -935,7 +937,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             <AnnouncementLayerEditor layers={artworkDraft.layers} foreground={artworkDraft.foreground} accent={artworkDraft.accent}
               onChange={layers=>updateArtwork({layers})} media={resources?.mediaAssets??[]}/>
           </TabsContent>
-          {!artworkSettings&&<p role="alert" className="text-sm text-destructive">{shadowBudgetExceeded?'This design has too much combined shadow coverage. Reduce blur or spread, or turn off a layer shadow.':'Choose valid layers, text and dimensions. The canvas supports 320 x 180 through 1200 x 600, up to 600,000 pixels.'}</p>}
+          {!artworkSettings&&<p role="alert" className="text-sm text-destructive">{shadowBudgetExceeded?'This design has too much combined shadow coverage. Reduce blur or spread, or turn off a layer shadow.':'Check the layers and text. The canvas supports up to 1,400 px wide, within the 600,000-pixel limit.'}</p>}
         </Tabs>
         <div ref={previewPanel} className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">

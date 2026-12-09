@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, beforeAll, expect, it } from 'vitest';
 import { useState } from 'react';
 import { AnnouncementMessageBuilder } from '../src/components/AnnouncementMessageBuilder';
-import { defaultAnnouncementMessage } from '../shared/announcement-message';
+import { defaultAnnouncementMessage, validateAnnouncementMessage } from '../shared/announcement-message';
 
 beforeAll(()=>{Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:()=>undefined});});
 afterEach(cleanup);
@@ -57,4 +57,43 @@ it('does not insert into a different field if the chosen field has been removed'
   fireEvent.click(screen.getByRole('button',{name:'Insert variable'}));
   expect(message).toHaveValue(original);
   expect(screen.getByText('Select a visible message field first.')).toBeInTheDocument();
+});
+
+const server='100000000000000001', channel='100000000000000015';
+function LinkFixture({placement,artwork=false}:{placement:'classic'|'row'|'section';artwork?:boolean}) {
+  const [value,onChange]=useState(() => {
+    const base=defaultAnnouncementMessage('join');
+    base.mode=placement==='classic'?'classic':'components_v2';
+    if(placement==='classic')base.draft.linkButtons=[{id:'btn',label:'',url:''}];
+    if(placement==='row')base.draft.componentsV2=[{id:'row',type:'container',blocks:[{id:'buttons',type:'action_row',buttons:[{id:'btn',label:'Read first',url:''}]}]}];
+    if(placement==='section')base.draft.componentsV2=[{id:'section',type:'section',texts:['Hello'],accessory:{type:'link_button',label:'',url:''}}];
+    return base;
+  });
+  return <><AnnouncementMessageBuilder value={value} onChange={onChange} guildId={server} linkChannels={[{id:channel,name:'start-here'}]}
+    hasArtwork={artwork} variables={{'member.mention':'<@100000000000000099>','server.name':'Fixture'}}/><output data-testid="saved-draft">{JSON.stringify(value)}</output></>;
+}
+
+it.each(['classic','row','section'] as const)('picks a native server link in %s and preserves an authored label',async placement=>{
+  render(<LinkFixture placement={placement}/>);
+  const target=screen.getByRole('combobox',{name:'Link to channel'});
+  target.focus();
+  fireEvent.keyDown(target,{key:'ArrowDown'});
+  const search=await screen.findByRole('combobox',{name:'Search channels'});
+  fireEvent.change(search,{target:{value:'start'}});
+  fireEvent.keyDown(await screen.findByRole('option',{name:/start-here/}),{key:'Enter'});
+  expect(target).toHaveTextContent('start-here');
+  const label=placement==='row'?'Read first':'#start-here';
+  expect(screen.getByRole('textbox',{name:'Button label'})).toHaveValue(label);
+  const draft=JSON.parse(screen.getByTestId('saved-draft').textContent??'null');
+  const output=validateAnnouncementMessage(draft,{'member.mention':'<@100000000000000099>','server.name':'Fixture'},false);
+  expect(output.errors).toEqual([]);
+  expect(JSON.stringify(output.discordPayload)).toContain(JSON.stringify({type:2,style:5,label,url:'https://discord.com/channels/'+server+'/'+channel}));
+});
+
+it('adds one top-level wide gallery for the generated banner',()=>{
+  render(<LinkFixture placement="row" artwork/>);
+  fireEvent.click(screen.getByRole('button',{name:'Add wide banner'}));
+  const draft=JSON.parse(screen.getByTestId('saved-draft').textContent??'null');
+  expect(draft.draft.componentsV2.at(-1)).toMatchObject({type:'media_gallery',items:[{url:'{announcement.image}'}]});
+  expect(screen.queryByRole('button',{name:'Add wide banner'})).not.toBeInTheDocument();
 });
