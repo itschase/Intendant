@@ -302,6 +302,7 @@ export interface PermissionReviewChannel {
   id: string;
   name: string;
   type: 'text' | 'announcement';
+  categoryName?: string;
   canSend: boolean;
   canEmbed: boolean;
   canAttach: boolean;
