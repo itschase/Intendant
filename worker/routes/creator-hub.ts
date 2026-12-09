@@ -68,7 +68,8 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
       if (!connected) {
         if (supportsCreatorPublicAvatar(source.platform)) {
           const avatarUrl = await refreshPublicCreatorAvatar(env, guildId, source, resolveWorkerAppOrigin(request.url, env), fetcher);
-          if (avatarUrl) { section.avatarUrl = avatarUrl; section.refreshPublicAvatar = true; }
+          section.refreshPublicAvatar = true;
+          if (avatarUrl) section.avatarUrl = avatarUrl;
         }
         return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [section] }).sections[0] });
       }

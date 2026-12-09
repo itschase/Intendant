@@ -264,7 +264,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       if (result.section.mode === 'automatic') {
         setStatus(result.section.cards.length ? 'Latest posts loaded. Save to keep this profile up to date.' : 'Automatic feed connected. No recent posts returned.');
       } else if (result.section.refreshPublicAvatar) {
-        setStatus('Profile and automatic photo added.');
+        setStatus(result.section.avatarUrl ? 'Profile and automatic photo added.' : 'Profile added. Intendant will retry the public photo.');
       } else if (parsed.platform === 'Instagram') {
         setStatus('Instagram profile added as a link. ' + creatorFeedProviderHint('Instagram'));
       } else {
@@ -425,13 +425,16 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
         }
         return;
       }
+      const studioCopy = copy ? createCreatorHubDraft(clean) : null;
+      if (studioCopy) studioCopy.componentsV2 = studioCopy.componentsV2.map(block => block.type === 'container'
+        ? { ...block, blocks: block.blocks.filter(child => child.type !== 'action_row' || !child.buttons.some(button => button.action === 'creator_directory')) } : block);
       const response = await fetch(copy ? `${base}/embeds/templates` : `${base}/creator-hub`, {
         method: copy ? 'POST' : 'PUT',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
         body: JSON.stringify(copy ? {
           name: clean.title, category: 'creator_activity', messageMode: 'components_v2',
-          payload: createCreatorHubDraft(clean), publishInitialRevision: false,
+          payload: studioCopy, publishInitialRevision: false,
         } : { hub: clean, version }),
       });
       if (!response.ok) throw await parseError(response);

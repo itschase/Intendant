@@ -4,6 +4,8 @@ import { emptyCreatorSection } from '../shared/creator-hub';
 import { parseCreatorFeedSource } from '../shared/creator-feed-sources';
 import type { Env } from '../worker/types';
 
+type InteractionResponse = { type: number; data: { flags: number; content?: string } };
+
 const guild = '1463387834940657803';
 const channel = '1578855850876080168';
 const message = '1579927500518195254';
@@ -28,7 +30,7 @@ describe('Creator Hub public profile pagination', () => {
   });
   it('scopes the exact linked publication and paginates an ephemeral result', async () => {
     const { env, bind } = makeEnv({ hub_json: JSON.stringify(hub) });
-    const first = await (await handleCreatorDirectory(request, env)).json();
+    const first = await (await handleCreatorDirectory(request, env)).json() as InteractionResponse;
     expect(bind).toHaveBeenCalledExactlyOnceWith(guild, channel, message);
     expect(first.type).toBe(4);
     expect(first.data.flags).toBe(32768 | 64);
@@ -36,7 +38,7 @@ describe('Creator Hub public profile pagination', () => {
     expect(JSON.stringify(first)).toContain('profile0');
     expect(JSON.stringify(first)).not.toContain('profile22');
     const later = await (await handleCreatorDirectory({ ...request, message: { id: '1580006671332286496', flags: 64 },
-      data: { custom_id: 'ich:p:2:' + message + ':' + viewer } }, env)).json();
+      data: { custom_id: 'ich:p:2:' + message + ':' + viewer } }, env)).json() as InteractionResponse;
     expect(later.type).toBe(7);
     expect(JSON.stringify(later)).toContain('profile22');
   });
@@ -48,6 +50,6 @@ describe('Creator Hub public profile pagination', () => {
       expect(await (await handleCreatorDirectory(p, env)).json()).toMatchObject({ type: 4, data: { content: expect.stringContaining('not available') } });
     }
     expect(prepare).not.toHaveBeenCalled();
-    expect((await (await handleCreatorDirectory(request, env)).json()).data.content).toContain('not available');
+    expect((await (await handleCreatorDirectory(request, env)).json() as InteractionResponse).data.content).toContain('not available');
   });
 });
