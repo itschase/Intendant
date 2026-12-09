@@ -44,6 +44,7 @@ function fixtureEntryPlugin(): Plugin {
 }
 
 export default defineConfig({
+  worker: { format: 'es' },
   plugins: [fixtureEntryPlugin(), react(), tailwindcss()],
   resolve: {
     alias: {

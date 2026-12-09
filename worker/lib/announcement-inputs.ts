@@ -106,7 +106,7 @@ export async function loadDiscordBannerAvatar(id:string,profile:BannerProfile,gu
   return {avatar:null,avatarMode:'initials' as const};
 }
 
-const recentBackgrounds = new Map<string,Awaited<ReturnType<typeof decodeBannerPng>>>();
+const recentBackgrounds = new Map<string,BannerRaster>();
 /* A null preview avatar explicitly simulates initials without contacting Discord. */
 export async function loadBannerInputs(db:D1Database,guild:string,card:AnnouncementArtworkSettings,id:string,profile:BannerProfile,fetcher:FetchLike,previewAvatar?:BannerRaster|null) {
   const avatarPromise=bannerNeedsAvatar(card)
@@ -116,19 +116,30 @@ export async function loadBannerInputs(db:D1Database,guild:string,card:Announcem
     : Promise.resolve({avatar:null,avatarMode:'none' as const});
   const assetIds=[...new Set([card.backgroundImage?.assetId,...card.layers?.filter(x=>x.kind==='image').map(x=>x.assetId)??[]]
     .filter((v):v is string=>Boolean(v)))];
-  const fetchIds=assetIds.filter(id=>!recentBackgrounds.has(guild+':'+id));
-  const inspectCached=assetIds.filter(id=>!fetchIds.includes(id));
+  // Hold this request's decoded copies while D1 revalidates access. Another
+  // render can evict these entries from the shared cache before the query returns.
+  const cached=new Map<string,BannerRaster>();
+  for(const id of assetIds){
+    const raster=recentBackgrounds.get(guild+':'+id);
+    if(raster)cached.set(id,raster);
+  }
+  const fetchIds=assetIds.filter(id=>!cached.has(id));
+  const inspectCached=[...cached.keys()];
   const confirmCache=inspectCached.length?db.prepare("SELECT id FROM guild_media_assets WHERE guild_id=? AND id IN ("+inspectCached.map(()=>'?').join(',')+") AND data_base64 IS NOT NULL")
     .bind(guild,...inspectCached).all<{id:string}>().then(x=>new Set(x.results.map(y=>y.id))):Promise.resolve(new Set<string>());
   const assetsPromise=Promise.all([getGuildMediaBinaryRecords(db,guild,fetchIds),confirmCache]).then(async ([assets,confirmed])=>{
-    for(const id of inspectCached)if(!confirmed.has(id))recentBackgrounds.delete(guild+':'+id);
+    const current=new Map<string,BannerRaster>();
+    for(const [id,raster] of cached){
+      if(confirmed.has(id))current.set(id,raster);
+      else recentBackgrounds.delete(guild+':'+id);
+    }
     const entries=await Promise.all(assets.filter(a=>a.contentType==='image/png').map(async a=>[a.id,await decodeBannerPng(a.bytes)] as const));
     for(const [id,value] of entries)if(value){
+      current.set(id,value);
       const key=guild+':'+id;recentBackgrounds.delete(key);recentBackgrounds.set(key,value);
       if(recentBackgrounds.size>6)recentBackgrounds.delete(recentBackgrounds.keys().next().value!);
     }
-    return Object.fromEntries(assetIds.map(id=>[id,recentBackgrounds.get(guild+':'+id)] as const)
-      .filter((e):e is readonly [string,NonNullable<typeof e[1]>]=>Boolean(e[1])));
+    return Object.fromEntries(current);
   });
   const [{avatar,avatarMode},imageLayers]=await Promise.all([avatarPromise,assetsPromise]);
   const background=card.backgroundImage?imageLayers[card.backgroundImage.assetId]??null:null;

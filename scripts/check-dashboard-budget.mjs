@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -52,10 +52,24 @@ export function checkDashboardBudget(actual, budget = dashboardBudget) {
   }
 }
 
+export function checkExactPreviewBootstrap(root, listAssets = readdirSync, readAsset = readFileSync) {
+  const folder = resolve(root, 'assets');
+  const entries = listAssets(folder).filter(name => /^banner-exact\.worker-[\w-]+\.js$/.test(name));
+  if (entries.length !== 1) throw new Error('Expected one compiled exact banner preview worker.');
+  const bytes = readAsset(resolve(folder, entries[0]));
+  const gzipBytes = gzipSync(bytes).length;
+  if (bytes.length > 150_000 || gzipBytes > 45_000) {
+    throw new Error('Exact banner preview startup embedded too much data. Keep font atlases lazy.');
+  }
+  return { bytes: bytes.length, gzipBytes };
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = fileURLToPath(new URL('../dist/client/', import.meta.url));
   const actual = measureDashboardScripts(readFileSync(resolve(root, 'index.html'), 'utf8'),
     (path) => readFileSync(resolve(root, '.' + path)));
   checkDashboardBudget(actual);
+  const exact = checkExactPreviewBootstrap(root);
+  console.log('Exact banner preview startup: '+exact.bytes+' bytes / '+exact.gzipBytes+' gzip bytes (excludes on-demand fonts and codec).');
   console.log(`Dashboard initial JS: ${actual.bytes} bytes / ${actual.gzipBytes} gzip bytes (${actual.files.length} scripts).`);
 }

@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { cleanup,fireEvent,render,screen } from '@testing-library/react';
-import { afterEach,expect,it,vi } from 'vitest';
+import { afterEach,beforeEach,expect,it,vi } from 'vitest';
 import { AnnouncementsView } from '../src/components/AnnouncementsView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 import { bannerBrowserAvatarPng } from '../src/lib/banner-browser-avatar';
+import { renderExactBanner } from '../src/lib/banner-exact-render';
+
+vi.mock('../src/lib/banner-exact-render',()=>({renderExactBanner:vi.fn()}));
+beforeEach(()=>{vi.mocked(renderExactBanner).mockReset().mockReturnValue(undefined);});
 
 vi.mock('../src/lib/banner-browser-avatar',()=>({bannerBrowserAvatarPng:vi.fn()}));
 afterEach(()=>{cleanup();vi.unstubAllGlobals();vi.restoreAllMocks();sessionStorage.clear();});
@@ -62,11 +66,13 @@ it('automatically displays the exact downloadable bytes once the banner is visib
     disconnect(){}
   }
   vi.stubGlobal('IntersectionObserver',VisibleObserver);
+  vi.mocked(renderExactBanner).mockResolvedValue({blob:new Blob([Uint8Array.of(1,2,3)],{type:'image/webp'}),avatar:'initials'});
   const renders=mount(false);
   fireEvent.click(await screen.findByRole('switch',{name:'Attach a generated banner'}));
   const rendered=await screen.findByAltText('Rendered announcement banner',{}, {timeout:2800});
   expect(screen.getByRole('link',{name:'Download preview'})).toHaveAttribute('href',rendered.getAttribute('src'));
-  expect(renders).toHaveLength(1);
+  expect(renderExactBanner).toHaveBeenCalledOnce();
+  expect(renders).toHaveLength(0);
 });
 
 it('inspects the exact raster at its original dimensions without adding a rounded clip',async()=>{
