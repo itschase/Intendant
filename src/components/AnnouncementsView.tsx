@@ -937,7 +937,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             <AnnouncementLayerEditor layers={artworkDraft.layers} foreground={artworkDraft.foreground} accent={artworkDraft.accent}
               onChange={layers=>updateArtwork({layers})} media={resources?.mediaAssets??[]}/>
           </TabsContent>
-          {!artworkSettings&&<p role="alert" className="text-sm text-destructive">{shadowBudgetExceeded?'This design has too much combined shadow coverage. Reduce blur or spread, or turn off a layer shadow.':'Choose valid layers, text and dimensions. The canvas supports 320 x 180 through 1200 x 600, up to 600,000 pixels.'}</p>}
+          {!artworkSettings&&<p role="alert" className="text-sm text-destructive">{shadowBudgetExceeded?'This design has too much combined shadow coverage. Reduce blur or spread, or turn off a layer shadow.':'Check the layers and text. The canvas supports up to 1,400 px wide, within the 600,000-pixel limit.'}</p>}
         </Tabs>
         <div ref={previewPanel} className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
