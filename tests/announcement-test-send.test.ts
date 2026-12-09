@@ -1,0 +1,77 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultAnnouncementMessage } from '../shared/announcement-message';
+import { handleAnnouncements } from '../worker/routes/announcements';
+import type { Env } from '../worker/types';
+
+const guild='100000000000000001', owner='200000000000000001', other='200000000000000002';
+const regular='300000000000000001', privateChannel='300000000000000002', foreign='300000000000000003';
+const messageId='400000000000000001';
+const mocks=vi.hoisted(()=>({session:vi.fn(),authorize:vi.fn(),context:vi.fn(),access:vi.fn(),csrf:vi.fn(),origin:vi.fn()}));
+vi.mock('../worker/routes/auth',()=>({resolveAuthenticatedSession:mocks.session}));
+vi.mock('../worker/routes/guilds',()=>({authorizeGuildLive:mocks.authorize}));
+vi.mock('../worker/lib/http',async original=>({...await original<typeof import('../worker/lib/http')>(),verifySameOrigin:mocks.origin,verifyCsrfHeader:mocks.csrf}));
+vi.mock('../worker/lib/discord-api',async original=>({...await original<typeof import('../worker/lib/discord-api')>(),
+  fetchDiscordGuildLiveContext:mocks.context,computeBotChannelCapabilities:mocks.access}));
+const prepare=vi.fn(), batch=vi.fn();
+const env={DB:{prepare,batch},DISCORD_BOT_TOKEN:'fixture-token-only-not-real'} as unknown as Env;
+const post=vi.fn<typeof fetch>();
+function send(input:Record<string,unknown>={}) {
+  return handleAnnouncements(new Request('https://intendant.test/api/guilds/'+guild+'/announcements',{
+    method:'POST',body:JSON.stringify({testSend:true,kind:'join',testChannelId:regular,
+      nonce:'abcdef123456abcdef123456',message:defaultAnnouncementMessage('join'),...input}),
+  }),env,guild,post);
+}
+beforeEach(()=>{
+  vi.resetAllMocks();
+  mocks.session.mockResolvedValue({session:{user_id:owner,username:'example',global_name:'Example operator'}});
+  mocks.authorize.mockResolvedValue({ok:true,guild:{id:guild,owner:true,name:'Fixture server'}});
+  mocks.origin.mockReturnValue(true);mocks.csrf.mockResolvedValue(true);
+  mocks.context.mockResolvedValue({guild:{id:guild,owner_id:owner,name:'Fixture server'},botMember:{},
+    channels:[{id:regular,type:0,permission_overwrites:[]},{id:privateChannel,type:0,
+      permission_overwrites:[{id:guild,type:0,allow:'0',deny:'1024'}]}]});
+  mocks.access.mockReturnValue({canSend:true,canEmbed:true,canAttach:true});
+  post.mockImplementation(async input=>Response.json({id:messageId,channel_id:new URL(String(input)).pathname.split('/').at(-2)}));
+});
+describe('operator announcement test sends',()=>{
+  it.each(['join','leave','boost','ban'] as const)('sends the unsaved %s draft once to an independent scoped channel without pings or writes',async(kind)=>{
+    const msg=defaultAnnouncementMessage(kind);
+    msg.draft.content='Draft {member.name} @everyone';
+    const response=await send({kind,testChannelId:privateChannel,message:msg});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({messageUrl:'https://discord.com/channels/'+guild+'/'+privateChannel+'/'+messageId});
+    expect(post).toHaveBeenCalledOnce();
+    const [url,init]=post.mock.calls[0];
+    expect(String(url)).toContain('/channels/'+privateChannel+'/messages');
+    expect(JSON.parse(String(init?.body))).toMatchObject({content:expect.stringMatching(/^🧪 Test announcement.*\n\nDraft Example operator/s),
+      allowed_mentions:{parse:[],roles:[]},nonce:'abcdef123456abcdef123456',enforce_nonce:true});
+    expect(prepare).not.toHaveBeenCalled();expect(batch).not.toHaveBeenCalled();
+  });
+  it('renders the same V2 components and prepends a test marker',async()=>{
+    const message={...defaultAnnouncementMessage('boost'),mode:'components_v2'};
+    message.draft.componentsV2=[{id:'row',type:'action_row',buttons:[{id:'btn',url:'https://example.com/',label:'Visit'}]}];
+    expect((await send({kind:'boost',message})).status).toBe(200);
+    expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toMatchObject({flags:32768,components:[
+      {type:10,content:expect.stringContaining('Test announcement')},{type:1,components:[{type:2,style:5,label:'Visit'}]},
+    ]});
+  });
+  it('supports a Classic embed without changing the configured channel',async()=>{
+    const message={...defaultAnnouncementMessage('leave'),mode:'classic'};
+    message.draft.embeds=[{id:'bye',title:'Goodbye {member.name}',fields:[]}];
+    expect((await send({kind:'leave',message})).status).toBe(200);
+    expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toMatchObject({
+      content:expect.stringContaining('Test announcement'),embeds:[{title:'Goodbye Example operator'}],
+    });
+  });
+  it('rejects nonowners, stale ownership, external channels, public Ban targets and failed CSRF',async()=>{
+    expect((await send({testChannelId:foreign})).status).toBe(403);
+    expect((await send({kind:'ban',testChannelId:regular})).status).toBe(403);
+    mocks.authorize.mockResolvedValueOnce({ok:true,guild:{owner:false,name:'Fixture server'}});
+    expect((await send()).status).toBe(403);
+    mocks.context.mockResolvedValueOnce({guild:{owner_id:other},channels:[{id:regular,type:0}]});
+    expect((await send()).status).toBe(403);
+    mocks.csrf.mockResolvedValueOnce(false);
+    expect((await send()).status).toBe(403);
+    expect(post).not.toHaveBeenCalled();
+  });
+});

@@ -1,11 +1,11 @@
 import { readAnnouncementDeliveryStatus } from '../lib/announcement-delivery-status';
 import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent } from '../../shared/announcement-design';
-import { activeAnnouncementDraft, announcementComposerIssue, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
+import { activeAnnouncementDraft, announcementComposerIssue, announcementComposerPayload, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, parseAnnouncementHistoryCursor } from '../../shared/announcement-history';
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
 import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
-import { computeBotChannelCapabilities, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
+import { computeBotChannelCapabilities, createDiscordBotMessage, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import { resolveWorkerAppOrigin } from '../lib/publisher';
@@ -14,7 +14,7 @@ import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild } from '../
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
-import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
+import { DISCORD_LIMITS, validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
 import { limitedBytes } from '../lib/announcement-png-input';
@@ -182,6 +182,88 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       return errorResponse(503, 'Could not generate this card preview.', 'ARTWORK_UNAVAILABLE');
     }
   }
+
+  if (request.method === 'POST' && data.testSend === true) {
+    const kind = data.kind;
+    const destination = data.testChannelId;
+    const nonce = data.nonce;
+    if (!isBannerEvent(kind) || typeof destination !== 'string' || !isValidSnowflake(destination) ||
+        typeof nonce !== 'string' || !/^[a-f0-9]{24}$/.test(nonce)) {
+      return errorResponse(400, 'Choose a test channel and announcement.', 'INVALID_TEST_SEND');
+    }
+    const message = parseAnnouncementMessage(data.message);
+    const artwork = data.artwork == null ? null : parseAnnouncementArtwork(data.artwork);
+    if (!message || (data.artwork != null && !artwork)) {
+      return errorResponse(400, 'Correct the message or banner before testing.', 'INVALID_TEST_MESSAGE');
+    }
+    const live = await fetchDiscordGuildLiveContext(env, guildId, auth.session.user_id, authorization.guild, fetcher);
+    const channel = live.channels?.find(c => c.id === destination && (c.type === 0 || c.type === 5));
+    if (!channel || !live.guild || live.guild.owner_id !== auth.session.user_id ||
+        (kind === 'ban' && !explicitlyHidesChannelFromEveryone(channel, guildId))) {
+      return errorResponse(403, 'Choose an accessible test channel in this server.', 'TEST_DESTINATION_DENIED');
+    }
+    const access = computeBotChannelCapabilities({channel, guild:live.guild, botMember:live.botMember});
+    if (!access.canSend || (artwork && !access.canAttach)) {
+      return errorResponse(403, 'Intendant cannot send this test to that channel.', 'TEST_DESTINATION_DENIED');
+    }
+    const profile = bannerProfile({ displayName: auth.session.global_name ?? auth.session.username,
+      username: auth.session.username, avatarHash: auth.session.avatar_hash });
+    const server = live.guild.name;
+    const rule = bannerEvents[kind].title;
+    const at = Date.now();
+    const values = { ...bannerVariables({ memberId: auth.session.user_id, profile, guildId, guildName: server,
+      kind, title: rule, at, members: 125, boosts: 8 }), 'timestamp.iso': new Date(at).toISOString() };
+    const rendered = validateAnnouncementMessage(message, values, Boolean(artwork));
+    const issue = announcementComposerIssue(rendered, Boolean(artwork));
+    if (issue) return errorResponse(400, issue, 'INVALID_TEST_MESSAGE');
+    if (rendered.rendered.embeds.length && !access.canEmbed) {
+      return errorResponse(403, 'Intendant cannot send embeds in that test channel.', 'TEST_DESTINATION_DENIED');
+    }
+    let payload = rendered.discordPayload;
+    let attachment: Awaited<ReturnType<typeof renderAnnouncementArtwork>> | undefined;
+    if (artwork) {
+      try {
+        const variables = { member: values['member.name'], server, rule, values };
+        const images = await loadBannerInputs(env.DB, guildId, artwork, auth.session.user_id, profile, fetcher);
+        if (images.missing) return errorResponse(400, 'The test banner background is unavailable.', 'INVALID_BACKGROUND');
+        attachment = await renderAnnouncementArtwork(artwork, {
+          ...resolveAnnouncementArtworkText(artwork, variables), variables, ...images, kind,
+          initials: bannerInitials(values['member.name']),
+        });
+        payload = announcementComposerPayload(rendered, attachment.filename, artwork.placement);
+      } catch {
+        return errorResponse(503, 'Could not generate the test banner.', 'ARTWORK_UNAVAILABLE');
+      }
+    }
+    const marker = '🧪 Test announcement · ' + bannerEvents[kind].title + ' (no member event)';
+    if (Array.isArray(payload.components) && (Number(payload.flags) & 32768)) {
+      const size = (value: unknown): number => {
+        if (!value || typeof value !== 'object') return 0;
+        const part = value as { components?: unknown[]; items?: unknown[]; accessory?: unknown };
+        return 1 + (part.components ?? part.items ?? []).reduce<number>((total, item) => total + size(item), 0) + size(part.accessory);
+      };
+      if (payload.components.reduce<number>((total, item) => total + size(item), 0) + 1 > DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX ||
+          rendered.stats.v2TextLength + marker.length > DISCORD_LIMITS.V2_TEXT_TOTAL_MAX) {
+        return errorResponse(400, 'Leave room for the test label by removing a component or shortening the text.', 'TEST_LABEL_TOO_LARGE');
+      }
+      payload = { ...payload, components: [{ type: 10, content: marker }, ...payload.components] };
+    } else {
+      const content = [marker, typeof payload.content === 'string' ? payload.content : ''].filter(Boolean).join('\n\n');
+      if (content.length > 2000) return errorResponse(400, 'Shorten the message to leave room for the test label.', 'TEST_LABEL_TOO_LARGE');
+      payload = { ...payload, content };
+    }
+    const sent = await createDiscordBotMessage(env, {
+      targetChannelOrThreadId: destination, payload: { ...payload, nonce, enforce_nonce: true },
+      allowedRoleIds: [], attachments: attachment ? [attachment] : undefined,
+    }, fetcher);
+    if (!sent.ok) return errorResponse(sent.statusCode, sent.kind === 'ambiguous'
+      ? 'Discord did not confirm the test. Check the channel before retrying.' : sent.error, sent.errorCode);
+    if (!isValidSnowflake(sent.messageId) || sent.channelId !== destination) {
+      return errorResponse(502, 'Discord did not confirm the test destination. Check the channel before retrying.', 'TEST_UNCONFIRMED');
+    }
+    return jsonResponse({ messageUrl: 'https://discord.com/channels/' + guildId + '/' + destination + '/' + sent.messageId });
+  }
+
   if(data.previewAvatarPng!==undefined)return errorResponse(400,'A preview profile image cannot be saved.','INVALID_PREVIEW_AVATAR');
   const editing = request.method === 'PATCH';
   const ruleId = typeof data.id === 'string' && /^[A-Za-z0-9_-]{1,96}$/.test(data.id) ? data.id : null;

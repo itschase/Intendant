@@ -306,6 +306,11 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const [saveError, setSaveError] = useState('');
   const [notice, setNotice] = useState('');
   const [working, setWorking] = useState(false);
+  const [testChannelIds, setTestChannelIds] = useState<Partial<Record<BannerEvent,string>>>({});
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{kind:BannerEvent; error?:string; url?:string; previewOnly?:boolean}>();
+  const testLock = useRef(false);
+  const previousTest = useRef<{key:string;nonce:string}|null>(null);
   const [revision, refresh] = useState(0);
   const [avatarUrl,setAvatarUrl]=useState<string>();
   const [previewMember,setPreviewMember]=useState({name:'Aster Lin',username:'aster',id:'100000000000000001'});
@@ -536,6 +541,33 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     : draftDetails.length?'Message or banner needs attention'
     : dirty?'Draft ready to save':'Saved settings on';
   const draftSteps=disableOnly?[]:draftDetails;
+  const testChannelId = testChannelIds[kind] ?? '';
+  const testDestinations = destinations.filter(option => (!artwork || option.botCanAttach) &&
+    (!preview.rendered.embeds.length || option.botCanEmbed));
+  const testChannel = testDestinations.find(option => option.id === testChannelId);
+  async function sendAnnouncementTest() {
+    if (!testChannel || messageIssue || (artwork && !artworkSettings) || testLock.current || working) return;
+    testLock.current = true;
+    setTesting(true);
+    setTestResult(undefined);
+    try {
+      if (adapter.mode === 'fixture') { setTestResult({kind, previewOnly:true}); return; }
+      const session = await adapter.getSession();
+      const request = { testSend:true, kind, testChannelId, message, artwork: artwork ? artworkSettings : null };
+      const key = JSON.stringify(request);
+      const nonce = previousTest.current?.key === key ? previousTest.current.nonce : crypto.randomUUID().replaceAll('-', '').slice(0,24);
+      previousTest.current = {key,nonce};
+      const response = await fetch(path, { method:'POST', credentials:'same-origin',
+        headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''}, body:JSON.stringify({...request,nonce}) });
+      const result = await response.json().catch(()=>null) as {messageUrl?:string;error?:string;code?:string}|null;
+      if (!response.ok) stopForWriteAccess(response.status,result?.code,onAccessDenied);
+      if (!response.ok || !result?.messageUrl) throw new Error(result?.error ?? 'Discord did not confirm the test. Check the channel before retrying.');
+      previousTest.current = null;
+      setTestResult({kind,url:result.messageUrl});
+    } catch (error) {
+      setTestResult({kind,error:error instanceof Error?error.message:'Could not send the test.'});
+    } finally { testLock.current=false; setTesting(false); }
+  }
   async function uploadBackground(blob: Blob, filename:string) {
     if (adapter.mode === 'fixture') {
       const id=crypto.randomUUID(), local=URL.createObjectURL(blob);
@@ -1059,5 +1091,24 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             </div>
           </section>
       </details>}
+    {workspace && <Card aria-label="Test announcement" className="min-w-0">
+      <CardHeader><CardTitle>Test announcement</CardTitle>
+        <CardDescription>Send the current {eventInfo[kind].label} draft without saving or changing its live destination. No pings or DMs.</CardDescription>
+      </CardHeader>
+      <CardContent className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+        <DiscordChannelPicker label="Test channel" choices={testDestinations} value={testChannelId}
+          onChange={id=>{setTestChannelIds(previous=>({...previous,[kind]:id}));setTestResult(undefined);}}
+          disabled={testing || working || !resources || resources.channelsStatus!=='available'}
+          placeholder={resources?.channelsStatus!=='available'?'Channels unavailable':testDestinations.length?'Choose a test channel':'No usable test channels'}
+          unavailableLabel="Previously chosen test channel (unavailable)" />
+        <Button type="button" variant="outline" disabled={!testChannel || testing || working || Boolean(messageIssue) || (artwork && !artworkSettings)}
+          onClick={()=>void sendAnnouncementTest()}>{testing?'Sending test…':'Send test'}</Button>
+        {testResult?.kind===kind && <div className="text-sm sm:col-span-full">
+          {testResult.error ? <p role="alert" className="text-destructive">{testResult.error}</p> :
+            <p role="status">{testResult.previewOnly?'Test preview only. Nothing was sent to Discord.':'Test sent. '}
+              {testResult.url && <a href={testResult.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">Open test in Discord</a>}</p>}
+        </div>}
+      </CardContent>
+    </Card>}
   </main>;
 }

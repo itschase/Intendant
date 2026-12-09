@@ -243,3 +243,23 @@ it('offers optional DM delivery only for Welcome and Ban, defaults it off, and k
   expect(document.body.textContent ?? '').not.toMatch(/\bdispatcher\b|not confirmed|saving a preview does not send|ask the operator/i);
 });
 
+
+it('puts testing after delivery history and keeps test channels separate and unsaved',async()=>{
+  const {channel,open,id}=await setup(); open(); await tabs();
+  const delivery=screen.getByText('Delivery history',{exact:true});
+  const testing=screen.getByText('Test announcement',{exact:true});
+  expect(delivery.compareDocumentPosition(testing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  await waitFor(()=>expect(screen.getByRole('combobox',{name:'Test channel'})).toBeEnabled());
+  await choose('Test channel','#'+channel.name);
+  expect(destination()).toHaveTextContent('Choose a channel');
+  fireEvent.click(screen.getByRole('button',{name:'Send test'}));
+  expect(await screen.findByText('Test preview only. Nothing was sent to Discord.')).toBeVisible();
+  expect(localStorage.getItem('intendant:fixture:announcements:'+id)).toBeNull();
+  for (const event of ['Goodbye','Boost','Ban']) {
+    show(event);
+    expect(screen.getByText(new RegExp('Send the current '+event+' draft'))).toBeInTheDocument();
+    expect(screen.getByRole('button',{name:'Send test'})).toBeDisabled();
+  }
+  show('Welcome');
+  expect(screen.getByRole('button',{name:'Send test'})).toBeEnabled();
+});
