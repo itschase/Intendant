@@ -5,6 +5,7 @@ import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControl
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
+import { AnnouncementEventRehearsal } from './AnnouncementEventRehearsal';
 import { announcementComposerIssue, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { StudioSelect } from '@/components/ui/studio-select';
 import { BannerTextField } from './BannerTextField';
@@ -1098,6 +1099,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             </div>
           </section>
       </details>}
+    {workspace && <AnnouncementEventRehearsal key={kind} kind={kind} status={workspace} enabled={draft.enabled}
+      waitForScreening={saved?.wait_for_screening===1} channelName={channel?.name} channelIssue={draftDestinationIssue}
+      dmEnabled={draft.dmEnabled} artwork={artwork} format={message.mode}
+      messageIssue={messageIssue || (artwork && !artworkSettings ? 'Correct the invalid banner settings.' : undefined)} />}
     {workspace && <Card aria-label="Test announcement" className="min-w-0">
       <CardHeader><CardTitle>Test announcement</CardTitle>
         <CardDescription>Send the current {eventInfo[kind].label} draft without saving or changing its live destination. No pings or DMs.</CardDescription>
