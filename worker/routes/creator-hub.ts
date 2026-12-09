@@ -25,7 +25,7 @@ async function boundedJson(request: Request): Promise<unknown> {
       const { value, done } = await reader.read();
       if (done) return JSON.parse(input + decoder.decode());
       count += value.length;
-      if (count > 32 * 1024) throw new Error('Body exceeds limit.');
+      if (count > 256 * 1024) throw new Error('Body exceeds limit.');
       input += decoder.decode(value, { stream: true });
     }
   } finally {
@@ -65,7 +65,14 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
       const feedEnv = creatorFeedEnvForGuild(env, guildId);
       const connected = creatorFeedConnectionReady(source.platform, feedEnv, source);
       const section: CreatorSection = { ...emptyCreatorSection(), accent: socialPlatformColor(source.platform), platform: source.platform, handle: source.handle, profileUrl: source.url, mode: connected ? 'automatic' : 'links' };
-      if (!connected) return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [section] }).sections[0] });
+      if (!connected) {
+        if (supportsCreatorPublicAvatar(source.platform)) {
+          const avatarUrl = await refreshPublicCreatorAvatar(env, guildId, source, resolveWorkerAppOrigin(request.url, env), fetcher);
+          section.refreshPublicAvatar = true;
+          if (avatarUrl) section.avatarUrl = avatarUrl;
+        }
+        return jsonResponse({ section: validateCreatorHub({ title: 'Creator Hub', sections: [section] }).sections[0] });
+      }
       const result = await refreshCreatorFeed(source.url, fetcher, undefined, feedEnv);
       if (result.status !== 'ok' && source.platform === 'Instagram') {
         // The public profile link is still useful if Meta access needs reconnecting.

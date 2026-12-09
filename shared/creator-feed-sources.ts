@@ -1,4 +1,4 @@
-export type CreatorFeedPlatform = 'YouTube' | 'TikTok' | 'Instagram' | 'Twitch' | 'Kick' | 'Facebook';
+export type CreatorFeedPlatform = 'YouTube' | 'TikTok' | 'Instagram' | 'Twitch' | 'Kick' | 'Facebook' | 'X' | 'Snapchat';
 
 export interface CreatorFeedSource {
   platform: CreatorFeedPlatform;
@@ -16,7 +16,7 @@ export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null
   if (typeof input !== 'string' || input.length > 500 || /[\p{Cc}\s\\]/u.test(input.trim())) return null;
   try {
     const trimmed = input.trim();
-    const domainOnlyUrl = /^(?:www\.|m\.)?(?:youtube\.com|tiktok\.com|instagram\.com|twitch\.tv|kick\.com|facebook\.com)\//i.test(trimmed);
+    const domainOnlyUrl = /^(?:www\.|m\.)?(?:youtube\.com|tiktok\.com|instagram\.com|twitch\.tv|kick\.com|facebook\.com|x\.com|twitter\.com|snapchat\.com)\//i.test(trimmed);
     const url = new URL(domainOnlyUrl ? 'https://' + trimmed : trimmed);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
     const path = url.pathname.replace(/\/$/, '');
@@ -46,10 +46,21 @@ export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null
     }
     if (/^(?:www\.|m\.)?facebook\.com$/.test(url.hostname)) {
       const match = /^\/people\/([A-Za-z0-9._%-]{1,60})\/([1-9][0-9]{4,24})$/.exec(path);
+      const friendly = /^\/p\/([A-Za-z0-9._%-]{1,60})-([1-9][0-9]{4,24})$/.exec(path);
       const numeric = path === '/profile.php' && url.searchParams.getAll('id').length === 1 ? url.searchParams.get('id') : null;
-      const id = match?.[2] ?? numeric;
+      const id = match?.[2] ?? friendly?.[2] ?? numeric;
       if (!id || !/^[1-9][0-9]{4,24}$/.test(id)) return null;
-      return { platform: 'Facebook', url: 'https://www.facebook.com/profile.php?id=' + id, handle: match?.[1] ?? id, automatic: false };
+      return { platform: 'Facebook', url: 'https://www.facebook.com/profile.php?id=' + id, handle: match?.[1] ?? friendly?.[1] ?? id, automatic: false };
+    }
+    if (/^(?:www\.|m\.|mobile\.)?(?:x|twitter)\.com$/.test(url.hostname)) {
+      const handle = /^\/([A-Za-z0-9_]{1,15})$/.exec(path)?.[1]?.toLowerCase();
+      if (!handle || ['i', 'home', 'search', 'settings', 'explore', 'intent', 'login', 'signup', 'messages', 'notifications', 'compose'].includes(handle)) return null;
+      return { platform: 'X', url: 'https://x.com/' + handle, handle, automatic: false };
+    }
+    if (/^(?:www\.)?snapchat\.com$/.test(url.hostname)) {
+      const handle = /^\/(?:@|add\/)([A-Za-z0-9._-]{3,30})$/.exec(path)?.[1]?.toLowerCase();
+      if (!handle) return null;
+      return { platform: 'Snapchat', url: 'https://www.snapchat.com/@' + handle, handle, automatic: false };
     }
     if (/^(?:www\.)?instagram\.com$/.test(url.hostname)) {
       const handle = /^\/([A-Za-z0-9._]{1,30})$/.exec(path)?.[1];
@@ -74,11 +85,13 @@ export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null
 export function creatorFeedProviderHint(platform: Exclude<CreatorFeedPlatform, 'YouTube'>): string {
   switch (platform) {
     case 'TikTok': return 'TikTok recent videos require an approved TikTok app and permission from the creator. You can still link this profile.';
-    case 'Facebook': return 'Public Facebook photo only. Posts are not imported.';
+    case 'X':
+    case 'Snapchat':
+    case 'Facebook': return 'Public profile photo only. Posts are not imported.';
     case 'Instagram': return 'Instagram recent posts require a supported professional account and authorized Meta access. You can still link this profile.';
     case 'Twitch': return 'Twitch recent broadcasts need Twitch app credentials configured in Intendant. You can still link this profile.';
     case 'Kick': return 'Kick profile links are supported. Recent videos and clips are not connected.';
   }
 }
 
-export const supportsCreatorPublicAvatar = (platform: string) => platform === 'Instagram' || platform === 'Facebook';
+export const supportsCreatorPublicAvatar = (platform: string) => platform === 'Instagram' || platform === 'Facebook' || platform === 'X' || platform === 'Snapchat';

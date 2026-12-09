@@ -2,7 +2,7 @@ import { DISCORD_LIMITS } from './embed-validation';
 import { parseCreatorFeedSource, supportsCreatorPublicAvatar } from './creator-feed-sources';
 import type { ComponentsV2Block, EmbedMessageDraft } from './types';
 
-export const MAX_CREATOR_SECTIONS = 5;
+export const MAX_CREATOR_FEATURED_SECTIONS = 5;
 export const MAX_CREATOR_CARDS = 3;
 export const MAX_CREATOR_PROFILE_LINKS = 8;
 export const MAX_CREATOR_PINS = MAX_CREATOR_CARDS - 1;
@@ -141,9 +141,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
   const normalizedProfile = (url: string) => parseCreatorFeedSource(url)?.url ?? url;
   const extraLinks = profileLinks.map(link => normalizedProfile(link.url));
   if (new Set(extraLinks).size !== extraLinks.length) throw new Error('List each extra social profile only once.');
-  if (!Array.isArray(hub.sections) || hub.sections.length > MAX_CREATOR_SECTIONS) {
-    throw new Error(`Add at most ${MAX_CREATOR_SECTIONS} social accounts.`);
-  }
+  if (!Array.isArray(hub.sections)) throw new Error('Creator profiles must be an array.');
   const sections = hub.sections.map((rawSection, index): CreatorSection => {
     const section = record(rawSection);
     const label = `Account ${index + 1}`;
@@ -303,16 +301,85 @@ function isCreatorYouTubeVideo(url: string): boolean {
   } catch { return false; }
 }
 
-/** Keep all destinations and authored covers; share the remaining Discord
- * component budget fairly among automatic and hand-picked post artwork. */
+function creatorDirectoryEntry(section: CreatorSection) {
+  const name = section.titleOverride || section.displayName || (!section.hideHandle ? section.handle : '') || section.platform;
+  const label = name === section.platform ? name : name + ' on ' + section.platform;
+  const info = section.profileUrl ? '**' + markdownLink(label, section.profileUrl) + '**' : '**' + literal(label) + '**';
+  return { info, avatar: section.avatarOverrideUrl || section.avatarUrl };
+}
+
+function creatorDraft(blocks: ComponentsV2Block[]): EmbedMessageDraft {
+  return { content: '', attachments: [], embeds: [], linkButtons: [], componentsV2: blocks };
+}
+
+function creatorDraftTextLength(blocks: ComponentsV2Block[]): number {
+  return blocks.reduce((total, block) => total + (block.type === 'text_display' ? block.content.length
+    : block.type === 'section' ? block.texts.reduce((length, text) => length + text.length, 0)
+      : block.type === 'container' ? creatorDraftTextLength(block.blocks) : 0), 0);
+}
+
+/** Discord paginates the full profile directory without editing the main card. */
+export function createCreatorDirectoryPage(hub: CreatorHub, requestedPage: number): {
+  draft: EmbedMessageDraft; page: number; pageCount: number;
+} {
+  const pages: CreatorSection[][] = [[]];
+  let pageChars = 0;
+  for (const section of hub.sections) {
+    const chars = creatorDirectoryEntry(section).info.length;
+    if (pages.at(-1)!.length >= 8 || (pages.at(-1)!.length > 0 && pageChars + chars > 3900)) {
+      pages.push([]);
+      pageChars = 0;
+    }
+    pages.at(-1)!.push(section);
+    pageChars += chars;
+  }
+  const page = Number.isSafeInteger(requestedPage) ? Math.min(pages.length - 1, Math.max(0, requestedPage)) : 0;
+  const blocks: ComponentsV2Block[] = [{
+    id: 'hub-directory-title', type: 'text_display', content: '## All profiles\nPage ' + (page + 1) + ' of ' + pages.length,
+  }];
+  pages[page].forEach((section, index) => {
+    const { info, avatar } = creatorDirectoryEntry(section);
+    const id = 'hub-directory-page-' + index;
+    blocks.push(avatar
+      ? { id, type: 'section', texts: [info], accessory: { type: 'thumbnail', url: avatar } }
+      : { id, type: 'text_display', content: info });
+  });
+  return { draft: creatorDraft([{ id: 'hub-directory-page', type: 'container', accentColorHex: '#5865F2', blocks }]), page, pageCount: pages.length };
+}
+
+/** Keep authored covers and featured profiles on the main card, and expose the
+ * entire directory through native pagination if the main Discord card fills. */
 export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
-  const accounts = hub.sections.map(section => {
+  const entries = hub.sections.slice(MAX_CREATOR_FEATURED_SECTIONS);
+  let candidateCount = 0;
+  let candidateChars = 0;
+  while (candidateCount < entries.length) {
+    candidateChars += creatorDirectoryEntry(entries[candidateCount]).info.length + 1;
+    if (candidateChars > DISCORD_LIMITS.V2_TEXT_TOTAL_MAX) break;
+    candidateCount++;
+  }
+  let draft = renderCreatorHubDraft(hub, entries.slice(0, candidateCount), candidateCount < entries.length);
+  for (let excess = creatorDraftTextLength(draft.componentsV2) - DISCORD_LIMITS.V2_TEXT_TOTAL_MAX;
+       candidateCount > 0 && excess > 0;
+       excess = creatorDraftTextLength(draft.componentsV2) - DISCORD_LIMITS.V2_TEXT_TOTAL_MAX) {
+    do {
+      candidateCount--;
+      excess -= creatorDirectoryEntry(entries[candidateCount]).info.length;
+    } while (candidateCount > 0 && excess > 0);
+    draft = renderCreatorHubDraft(hub, entries.slice(0, candidateCount), true);
+  }
+  return draft;
+}
+
+function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSection[], directoryHasNext: boolean): EmbedMessageDraft {
+  const accounts = hub.sections.slice(0, MAX_CREATOR_FEATURED_SECTIONS).map(section => {
     const cards = visibleCreatorCards(section);
     const lead = cards[0], rendered = section.renderedPostArtwork;
     if (lead && rendered?.postUrl === lead.url && rendered.sourceUrl === lead.imageUrl &&
         section.postArtwork?.overlayUrl === rendered.overlayUrl) cards[0] = { ...lead, imageUrl: rendered.imageUrl };
     return { ...section, cards };
   });
+  const isExpanded = hub.sections.length > MAX_CREATOR_FEATURED_SECTIONS;
   const top: ComponentsV2Block[] = hub.coverUrl ? [gallery('hub-cover', [hub.coverUrl])] : [];
   const extraLinks = hub.profileLinks?.map(link => markdownLink(link.label, link.url)).join('  ·  ');
   const visibleTitle = hub.hideTitle ? '' : hub.title;
@@ -324,19 +391,31 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     extraLinks && '### More socials\n' + extraLinks,
   ].filter(Boolean).join('\n');
   if (intro) top.push({ id: 'hub-intro', type: 'text_display', content: intro });
+  const useProfileButton = accounts.map(section => !!section.profileUrl && !isExpanded);
+  const directoryPortraits = new Set<number>();
+  const directoryBlocks = (): ComponentsV2Block[] => {
+    const blocks: ComponentsV2Block[] = [];
+    let lines = ['## More profiles'];
+    const flush = () => {
+      if (!lines.length) return;
+      blocks.push({ id: 'hub-directory-text-' + blocks.length, type: 'text_display', content: lines.join('\n') });
+      lines = [];
+    };
+    directoryAccounts.forEach((section, index) => {
+      const { info, avatar } = creatorDirectoryEntry(section);
+      if (directoryPortraits.has(index) && avatar) {
+        flush();
+        blocks.push({ id: 'hub-directory-profile-' + index, type: 'section', texts: [info], accessory: { type: 'thumbnail', url: avatar } });
+      } else {
+        lines.push(info);
+      }
+    });
+    flush();
+    return blocks;
+  };
   let room = DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX - top.length - Number(Boolean(hub.coverUrl)) -
-    accounts.reduce((total, section) => total + 2 + (section.profileUrl ? 2 : 0) + (section.coverUrl ? 2 : 0), 0);
-  // Identity is more important than secondary post artwork. Reserve avatars
-  // before optional media/controls so a second YouTube account does not lose its photo.
-  const avatars = accounts.map(() => false);
-  const byAvatarPriority = accounts.map((section, index) => ({ section, index })).sort((a, b) =>
-    Number(Boolean(b.section.avatarOverrideUrl)) - Number(Boolean(a.section.avatarOverrideUrl)) ||
-    Number(b.section.platform.toLowerCase() === 'youtube') - Number(a.section.platform.toLowerCase() === 'youtube'));
-  for (const { section, index } of byAvatarPriority) {
-    if (!(section.avatarOverrideUrl || section.avatarUrl) || room < 2) continue;
-    avatars[index] = true;
-    room -= 2;
-  }
+    accounts.reduce((total, section, i) => total + 2 + (useProfileButton[i] ? 2 : 0) + (section.coverUrl ? 2 : 0), 0) -
+    (isExpanded ? 2 : 0) - (directoryHasNext ? 2 : 0); // directory text + optional paging control
   const isYouTube = accounts.map(section => section.platform.toLowerCase() === 'youtube');
   const leadCandidates = accounts.map((section, index) => isYouTube[index] && (section.layout ?? 'showcase') === 'showcase' &&
     section.cards[0] && isCreatorYouTubeVideo(section.cards[0].url) ? section.cards[0] : undefined);
@@ -346,6 +425,21 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     const lead = leadCandidates[index];
     return lead ? (lead.imageUrl ? [lead.imageUrl] : []) : section.cards.flatMap(card => card.imageUrl ? [card.imageUrl] : []);
   });
+  const youtubeMediaReserve = accounts.reduce((total, section, i) =>
+    total + (isYouTube[i] && section.cards.length ? 2 : 0) + (leadCandidates[i] && artwork[i][0] ? 2 : 0), 0);
+  // Identity is more important than secondary post artwork. Reserve avatars
+  // before optional media/controls so a second YouTube account does not lose its photo.
+  const avatars = accounts.map(() => false);
+  const byAvatarPriority = accounts.map((section, index) => ({ section, index })).sort((a, b) =>
+    (isExpanded ? Number(isYouTube[b.index]) - Number(isYouTube[a.index]) : 0) ||
+    Number(Boolean(b.section.avatarOverrideUrl)) - Number(Boolean(a.section.avatarOverrideUrl)) ||
+    Number(isYouTube[b.index]) - Number(isYouTube[a.index]));
+  for (const { section, index } of byAvatarPriority) {
+    if (!(section.avatarOverrideUrl || section.avatarUrl) || room < 2 ||
+        (isExpanded && !isYouTube[index] && room - 2 < youtubeMediaReserve)) continue;
+    avatars[index] = true;
+    room -= 2;
+  }
   const shown = accounts.map((): string[] => []);
   leadCandidates.forEach((lead, index) => {
     if (!lead || !artwork[index][0] || room < 2) return;
@@ -359,6 +453,22 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
   const recentCost = recentCosts.reduce<number>((total, cost) => total + cost, 0);
   const splitRecent = recentCosts.map(cost => cost > 0 && room >= recentCost);
   if (splitRecent.some(Boolean)) room -= recentCost;
+  if (isExpanded) {
+    const directoryCost = () => directoryBlocks().reduce((total, block) => total + (block.type === 'section' ? 3 : 1), 0);
+    let previous = directoryCost();
+    for (const [index, section] of directoryAccounts.entries()) {
+      if (room < 2) break;
+      if (!section.avatarOverrideUrl && !section.avatarUrl) continue;
+      directoryPortraits.add(index);
+      const next = directoryCost();
+      if (next - previous > room) {
+        directoryPortraits.delete(index);
+      } else {
+        room -= next - previous;
+        previous = next;
+      }
+    }
+  }
   const watchCost = leadCandidates.filter((lead, index) => lead && splitRecent[index]).length * 2;
   const hasWatchButtons = watchCost > 0 && room >= watchCost;
   if (hasWatchButtons) room -= watchCost;
@@ -366,6 +476,13 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     lead && splitRecent[index] && accounts[index].cards.length > 1).length;
   const separateOlderLinks = hasWatchButtons && olderLinksCost > 0 && room >= olderLinksCost;
   if (separateOlderLinks) room -= olderLinksCost;
+  if (isExpanded) {
+    accounts.forEach((section, index) => {
+      if (!section.profileUrl || room < 2) return;
+      useProfileButton[index] = true;
+      room -= 2;
+    });
+  }
   for (let order = 0; order < MAX_CREATOR_CARDS; order++) {
     for (const [index, images] of artwork.entries()) {
       const cost = order === 0 ? 2 : 1;
@@ -383,8 +500,10 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
       section.displayName && section.displayName !== section.handle && section.displayName !== name && section.displayName,
       !section.hideHandle && section.handle,
     ].filter((value): value is string => Boolean(value)).map(literal).join(' · ');
+    const profileLabel = section.profileLinkLabel || defaultCreatorProfileLabel(section);
     const heading = '## ' + literal(name) + (identity ? '\n' + identity : '') +
-      (section.subtitle ? '\n' + literal(section.subtitle) : '');
+      (section.subtitle ? '\n' + literal(section.subtitle) : '') +
+      (section.profileUrl && !useProfileButton[i] ? '\n' + markdownLink(profileLabel, section.profileUrl) : '');
     const links = section.cards.map(card => markdownLink(card.title +
       (!['Open post', 'Watch'].includes(card.buttonLabel) ? ' · ' + card.buttonLabel : ''), card.url) +
       (card.description ? '\n  ' + literal(card.description) : ''));
@@ -429,8 +548,8 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
         if (showcase) blocks.push({ id: id + '-recent', type: 'text_display', content: postsHeading + '\n' + list });
       }
     }
-    if (section.profileUrl) blocks.push({ id: id + '-buttons', type: 'action_row', buttons: [
-      { id: id + '-profile', label: section.profileLinkLabel || defaultCreatorProfileLabel(section), url: section.profileUrl },
+    if (useProfileButton[i]) blocks.push({ id: id + '-buttons', type: 'action_row', buttons: [
+      { id: id + '-profile', label: profileLabel, url: section.profileUrl },
     ] });
     const profile: ComponentsV2Block = { id, type: 'container', accentColorHex: section.accent, blocks };
     if (!splitRecent[i]) return [profile];
@@ -462,5 +581,14 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     };
     return [profile, recent];
   });
-  return { content: '', attachments: [], embeds: [], linkButtons: [], componentsV2: [...top, ...sections] };
+  const directory: ComponentsV2Block[] = isExpanded ? [{
+    id: 'hub-directory', type: 'container', accentColorHex: '#5865F2',
+    blocks: [
+      ...directoryBlocks(),
+      ...(directoryHasNext ? [{ id: 'hub-directory-controls', type: 'action_row' as const, buttons: [
+        { id: 'creator-directory-open', label: 'All profiles', url: 'https://discord.com', action: 'creator_directory' as const },
+      ] }] : []),
+    ],
+  }] : [];
+  return creatorDraft([...top, ...sections, ...directory]);
 }

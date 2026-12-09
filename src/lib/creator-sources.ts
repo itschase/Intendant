@@ -1,5 +1,5 @@
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
-import { MAX_CREATOR_SECTIONS, type CreatorHub } from '../../shared/creator-hub';
+import type { CreatorHub } from '../../shared/creator-hub';
 import type { SocialProviderId, SocialWorkspaceResponse } from '../../shared/types';
 
 type Surface = 'creator-hub' | 'social';
@@ -125,7 +125,7 @@ export function reviewCreatorSource(entry: CreatorSourceEntry, hub: CreatorHub |
   const dueAlert = entry.hubMode && !entry.alerts.length && entry.profileUrl;
   const dueHub = (entry.hubMode === 'extra link' || (!entry.hubMode && entry.alerts.length > 0)) && entry.profileUrl;
   const readyAlert = !!(dueAlert && capability?.ready && validChannel);
-  const readyHub = !!(dueHub && hub && hub.sections.length < MAX_CREATOR_SECTIONS);
+  const readyHub = !!(dueHub && hub);
   const overlap = new Map<string, string[]>();
   const enabled = entry.alerts.filter(alert => alert.enabled && alert.channelId);
   // Same source, exact destination, same event, and both enabled; never guess across providers.

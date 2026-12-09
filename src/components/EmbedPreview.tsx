@@ -218,7 +218,9 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enab
   if (block.type === 'action_row') {
     return (
       <div className="flex flex-wrap gap-2 pt-1">
-        {block.buttons.map((btn) => (
+        {block.buttons.map((btn) => btn.action === 'creator_directory' ? (
+          <span key={btn.id} className="rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100">{btn.label}</span>
+        ) : (
           <PreviewV2Link key={btn.id} label={btn.label} url={btn.url} editing={!enableV2PreviewLinks}
             className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100" />
         ))}

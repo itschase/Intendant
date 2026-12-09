@@ -22,6 +22,7 @@ import { announcementMessageFromRevision, parseAnnouncementMessage, validateAnno
 import { bannerVariables } from '../../shared/announcement-profile';
 import type { EmbedMessageMode } from '../../shared/types';
 import { syncGuildIssuesFromCheck } from '../lib/issues';
+import { handleCreatorDirectory } from '../lib/creator-directory-interaction';
 import { handleRolePanelComponent } from '../lib/role-panels';
 import { handleColorRoleComponent } from '../lib/color-roles';
 import type { Env } from '../types';
@@ -34,6 +35,9 @@ interface DiscordInteractionPayload {
   id?: string;
   type?: number;
   guild_id?: string;
+  channel_id?: string;
+  channel?: { id?: string };
+  message?: { id?: string; flags?: number };
   data?: {
     custom_id?: string;
     name?: string;
@@ -119,6 +123,7 @@ export async function handleDiscordInteraction(
   }
 
   if (payload.type === 3 && typeof payload.data?.custom_id === 'string') {
+    if (payload.data.custom_id.startsWith('ich:')) return handleCreatorDirectory(payload, env);
     if (payload.data.custom_id.startsWith('irp:')) {
       return handleRolePanelComponent(payload, env, options.fetcher ?? fetch, options.context);
     }

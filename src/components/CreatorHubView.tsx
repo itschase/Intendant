@@ -10,7 +10,7 @@ import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, defaultCreatorProfileLabel, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
-  MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, MAX_CREATOR_PROFILE_LINKS, moveCreatorItem, validateCreatorHub,
+  MAX_CREATOR_PINS, MAX_CREATOR_PROFILE_LINKS, moveCreatorItem, validateCreatorHub,
   visibleCreatorCards, hasCreatorRefreshSource, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
 import { creatorFeedProviderHint, parseCreatorFeedSource, supportsCreatorPublicAvatar } from '../../shared/creator-feed-sources';
@@ -239,12 +239,12 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     if (!csrfToken) throw new Error('Sign in to check this profile.');
     if (profileCheckActive.current) throw new Error('Wait for the other profile check to finish.');
     profileCheckActive.current = true;
-    try { return (await hubAction<{ section: CreatorSection }>({ action: 'resolve', url: parsed.url })).section; }
+    try { return (await hubAction<{ section: CreatorSection }>({ action: 'resolve', url: url.trim() })).section; }
     finally { profileCheckActive.current = false; }
   }
 
   async function addProfile() {
-    if (!hub || busy || hub.sections.length >= MAX_CREATOR_SECTIONS) return;
+    if (!hub || busy) return;
     const parsed = parseCreatorFeedSource(sourceUrl.trim());
     if (!parsed) { setProfileError('Paste the profile page, not an individual post or share link.'); return; }
     if (hub.sections.some(section => parseCreatorFeedSource(section.profileUrl)?.url === parsed.url)) {
@@ -254,7 +254,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     setProfileError('');
     setError('');
     try {
-      const result = { section: await resolveProfile(parsed.url) };
+      const result = { section: await resolveProfile(parsed.platform === 'Facebook' ? sourceUrl.trim() : parsed.url) };
       draftChange((current) => ({
         ...current,
         sections: [...current.sections, result.section],
@@ -263,6 +263,8 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       setSourceUrl('');
       if (result.section.mode === 'automatic') {
         setStatus(result.section.cards.length ? 'Latest posts loaded. Save to keep this profile up to date.' : 'Automatic feed connected. No recent posts returned.');
+      } else if (result.section.refreshPublicAvatar) {
+        setStatus(result.section.avatarUrl ? 'Profile and automatic photo added.' : 'Profile added. Intendant will retry the public photo.');
       } else if (parsed.platform === 'Instagram') {
         setStatus('Instagram profile added as a link. ' + creatorFeedProviderHint('Instagram'));
       } else {
@@ -423,13 +425,16 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
         }
         return;
       }
+      const studioCopy = copy ? createCreatorHubDraft(clean) : null;
+      if (studioCopy) studioCopy.componentsV2 = studioCopy.componentsV2.map(block => block.type === 'container'
+        ? { ...block, blocks: block.blocks.filter(child => child.type !== 'action_row' || !child.buttons.some(button => button.action === 'creator_directory')) } : block);
       const response = await fetch(copy ? `${base}/embeds/templates` : `${base}/creator-hub`, {
         method: copy ? 'POST' : 'PUT',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
         body: JSON.stringify(copy ? {
           name: clean.title, category: 'creator_activity', messageMode: 'components_v2',
-          payload: createCreatorHubDraft(clean), publishInitialRevision: false,
+          payload: studioCopy, publishInitialRevision: false,
         } : { hub: clean, version }),
       });
       if (!response.ok) throw await parseError(response);
@@ -452,7 +457,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   return <section aria-labelledby="creator-hub-title" className="space-y-5">
     <header className="space-y-1">
       <h1 id="creator-hub-title" className="text-2xl font-semibold tracking-tight">Creator Hub</h1>
-      <p className="text-sm text-muted-foreground">Add profile links to build one Discord message for your social accounts.</p>
+      <p className="text-sm text-muted-foreground">Add all your social profiles. Discord shows the featured cards first, with a directory for the rest.</p>
       {isFixture && <p className="text-sm text-muted-foreground">Fixture preview. Discord and Embed Studio actions are off.</p>}
     </header>
     {loading ? <div aria-label="Loading Creator Hub" aria-busy="true" className="grid gap-4 lg:grid-cols-2">
@@ -509,16 +514,14 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                     event.preventDefault(); void addProfile();
                   }
                 }} />
-              <Button className="shrink-0" disabled={!sourceUrl.trim() || !!duplicateProfile || hub.sections.length >= MAX_CREATOR_SECTIONS || (!csrfToken && !isFixture)}
+              <Button className="shrink-0" disabled={!sourceUrl.trim() || !!duplicateProfile || (!csrfToken && !isFixture)}
                 onClick={() => void addProfile()}>Add profile</Button>
             </div>
             <p id={sourceInputId + '-hint'} role={profileError ? 'alert' : undefined}
               className={'text-sm ' + (profileError || duplicateProfile ? 'text-destructive' : 'text-muted-foreground')}>
-              {profileError || (duplicateProfile ? 'This profile is already in the hub.' : hub.sections.length >= MAX_CREATOR_SECTIONS
-                ? 'All five profile cards are in use. Add more destinations under Extra social links.'
-                : candidateProfile ? candidateProfile.platform + ' · @' + candidateProfile.handle +
+              {profileError || (duplicateProfile ? 'This profile is already in the hub.' : candidateProfile ? candidateProfile.platform + ' · @' + candidateProfile.handle +
                   (candidateProfile.platform === 'Instagram' ? ' · Recent posts require a connected professional account.' : candidateProfile.automatic ? '' : ' · Profile link; add featured posts manually.')
-                : 'YouTube, Twitch, Kick, TikTok, Instagram, or Facebook')}
+                : 'YouTube, Twitch, Kick, TikTok, Instagram, Facebook, X, or Snapchat')}
             </p>
           </div>
         </div>
@@ -795,7 +798,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
           </div>}
         </div>})}
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" disabled={hub.sections.length >= MAX_CREATOR_SECTIONS}
+          <Button variant="outline"
             onClick={() => draftChange((current) => ({ ...current, sections: [...current.sections, emptyCreatorSection()] }))}>Add manual account</Button>
           <Button disabled={!dirty || (!csrfToken && !isFixture)} onClick={() => void mutate(false)}>Save</Button>
           <Button variant="secondary" disabled={isFixture || dirty || !preview?.valid || !!copiedTemplateId || !csrfToken} onClick={() => void mutate(true)}>Copy to Embed Studio</Button>
