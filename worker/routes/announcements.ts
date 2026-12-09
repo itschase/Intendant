@@ -16,7 +16,7 @@ import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
-import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
+import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
 import { announcementTestNonce, readAnnouncementTestReceipt, signAnnouncementTestReceipt } from '../lib/announcement-test-receipt';
 import { listAnnouncementRolePickerTargets } from '../lib/announcement-role-picker';
@@ -48,6 +48,14 @@ async function activateExternalAnnouncementIntake(env: Env, guildId: string) {
   }
   await env.DB.prepare(`INSERT INTO community_event_intake (guild_id, enabled) VALUES (?, 1)
     ON CONFLICT(guild_id) DO UPDATE SET enabled = 1 WHERE enabled = 0`).bind(guildId).run();
+}
+
+async function savedBannerAssetsExist(db:D1Database,guildId:string,artwork:AnnouncementArtworkSettings|null) {
+  const ids=[...new Set([artwork?.backgroundImage?.assetId,...artwork?.layers?.filter(layer=>layer.kind==='image').map(layer=>layer.assetId)??[]].filter(Boolean))];
+  if(!ids.length)return true;
+  const {results}=await db.prepare("SELECT id FROM guild_media_assets WHERE guild_id=? AND id IN ("+ids.map(()=>'?').join(',')+") AND content_type='image/png' AND data_base64 IS NOT NULL")
+    .bind(guildId,...ids).all();
+  return results.length===ids.length;
 }
 
 export async function handleAnnouncements(request: Request, env: Env, guildId: string, fetcher: FetchLike) {
@@ -298,6 +306,7 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     }
     let attachment: Awaited<ReturnType<typeof renderAnnouncementArtwork>> | undefined;
     if (renderedTestArtwork) {
+      if(!await savedBannerAssetsExist(env.DB,guildId,artwork))return errorResponse(400,'The test banner background is unavailable.','INVALID_BACKGROUND');
       attachment={filename:test.filename,contentType:'image/webp',bytes:renderedTestArtwork};
     } else if (artwork) {
       try {
@@ -393,12 +402,7 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     return errorResponse(400, 'Choose a moderation channel that explicitly denies View Channel to @everyone.', 'PRIVATE_CHANNEL_REQUIRED');
   }
 
-  const imageIds=[...new Set([artwork?.backgroundImage?.assetId,...artwork?.layers?.filter(x=>x.kind==='image').map(x=>x.assetId)??[]].filter(Boolean))];
-  if(imageIds.length){
-    const {results}=await env.DB.prepare("SELECT id FROM guild_media_assets WHERE guild_id=? AND id IN ("+imageIds.map(()=>'?').join(',')+") AND content_type='image/png' AND data_base64 IS NOT NULL")
-      .bind(guildId,...imageIds).all();
-    if(results.length!==imageIds.length)return errorResponse(400,'Choose uploaded images from this server.','INVALID_BACKGROUND');
-  }
+  if(!await savedBannerAssetsExist(env.DB,guildId,artwork))return errorResponse(400,'Choose uploaded images from this server.','INVALID_BACKGROUND');
   if(editing && ruleId && (ruleId.startsWith('announcement-') || data.message!==undefined) && ruleId!==defaultBannerRuleId(kind)){
     return errorResponse(400,'Choose the matching announcement type.','INVALID_RULE');
   }
