@@ -477,7 +477,8 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     {status ? <p role="status" className="text-sm text-muted-foreground">{status}</p> : null}
     {!loading && !hub ? <Button variant="outline" onClick={() => { setLoading(true); setError(''); setLoadAttempt((n) => n + 1); }}>Retry</Button> : null}
     {hub && <div className="grid items-start gap-5 xl:grid-cols-2">
-      <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
+      <section aria-label="Live Discord preview" tabIndex={0}
+        className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 focus-visible:outline-2 focus-visible:outline-ring xl:sticky xl:top-16 xl:order-2 xl:max-h-[calc(100dvh-5rem)] xl:overflow-y-auto xl:overscroll-y-contain xl:[scrollbar-gutter:stable]">
         {preview ? <><EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
           onPreviewWidthChange={setPreviewWidth} studioEditor={previewEditor} enableV2PreviewLinks /><DiscordPayloadPreview validation={preview} /></> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
         {companionPreview?.valid && <section aria-label="Additional profile cards preview" className="space-y-2 border-t pt-3">
@@ -507,7 +508,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                 </section>)}
             </div>
           </details>}
-      </div>
+      </section>
       <fieldset disabled={busy} className="order-2 min-w-0 space-y-4 xl:order-1">
         <legend className="sr-only">Creator Hub settings</legend>
         <div className="space-y-3 rounded-lg border bg-card p-4">
