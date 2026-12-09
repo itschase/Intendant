@@ -13,7 +13,7 @@ import {
   MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, MAX_CREATOR_PROFILE_LINKS, moveCreatorItem, validateCreatorHub,
   visibleCreatorCards, hasCreatorRefreshSource, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
-import { creatorFeedProviderHint, parseCreatorFeedSource } from '../../shared/creator-feed-sources';
+import { creatorFeedProviderHint, parseCreatorFeedSource, supportsCreatorPublicAvatar } from '../../shared/creator-feed-sources';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { EmbedMessageDraft, EmbedPublicationRecord } from '../../shared/types';
 import { EmbedPreview } from '@/components/EmbedPreview';
@@ -518,7 +518,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                 ? 'All five profile cards are in use. Add more destinations under Extra social links.'
                 : candidateProfile ? candidateProfile.platform + ' · @' + candidateProfile.handle +
                   (candidateProfile.platform === 'Instagram' ? ' · Recent posts require a connected professional account.' : candidateProfile.automatic ? '' : ' · Profile link; add featured posts manually.')
-                : 'YouTube, Twitch, Kick, TikTok, or Instagram')}
+                : 'YouTube, Twitch, Kick, TikTok, Instagram, or Facebook')}
             </p>
           </div>
         </div>
@@ -641,7 +641,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               </div>
               <div className="flex flex-wrap gap-2">
                 {parseCreatorFeedSource(section.profileUrl) && <Button type="button" variant="outline" size="sm" disabled={busy || !csrfToken || isFixture}
-                  onClick={() => void refreshProfileMedia(index, section)}>{section.platform === 'Instagram' && section.mode === 'links' ? 'Refresh profile photo' : 'Refresh photo and thumbnails'}</Button>}
+                  onClick={() => void refreshProfileMedia(index, section)}>{supportsCreatorPublicAvatar(section.platform) && section.mode === 'links' ? 'Refresh profile photo' : 'Refresh photo and thumbnails'}</Button>}
                 {section.avatarOverrideUrl && <Button type="button" variant="ghost" size="sm" disabled={busy}
                   onClick={() => updateSection(index, current => ({ ...current, avatarOverrideUrl: undefined }))}>Use platform photo</Button>}
               </div>
