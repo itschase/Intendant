@@ -1,29 +1,13 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { IconCheck, IconChevronDown, IconHash, IconServer } from '@tabler/icons-react';
 import { cn } from 'cn';
+import { destinationMatcher } from '@/lib/destination-search';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
 export type DiscordChannelChoice = { id: string; name: string; detail?: string; categoryName?: string; disabled?: boolean; defaultMemberRestricted?: boolean };
-
-function findDestinationChoices(choices: readonly DiscordChannelChoice[], query: string, isServer: boolean) {
-  const trimmed = query.trim();
-  if (!trimmed) return choices;
-  const id = /^\d{17,20}$/.exec(trimmed)?.[0];
-  const channelId = isServer ? undefined
-    : (/^<#(\d{17,20})>$/.exec(trimmed)?.[1]
-      ?? /^https:\/\/(?:canary\.|ptb\.)?discord\.com\/channels\/\d{17,20}\/(\d{17,20})(?:\/\d{17,20})?\/?$/i.exec(trimmed)?.[1]);
-  if (id || channelId) return choices.filter(choice => choice.id === (channelId ?? id));
-
-  const terms = trimmed.normalize('NFKC').toLowerCase().split(/\s+/)
-    .map(term => isServer ? term : term.replace(/^#/, '')).filter(Boolean);
-  return choices.filter(choice => {
-    const text = ([choice.name, choice.categoryName, choice.detail].filter(Boolean).join(' ')).normalize('NFKC').toLowerCase();
-    return terms.every(term => text.includes(term));
-  });
-}
 
 type Props = {
   kind?: 'channel' | 'server';
@@ -59,7 +43,7 @@ export function DiscordChannelPicker({ kind = 'channel', id, label, hideLabel, c
     setOpen(next);
   }
   const current = choices.find(choice => choice.id === value);
-  const visible = findDestinationChoices(choices, query, isServer);
+  const visible = query.trim() ? choices.filter(destinationMatcher(query,{server:isServer})) : choices;
   const activeIndex = visible.length ? Math.min(cursor, visible.length - 1) : -1;
 
   function choose(choice: DiscordChannelChoice | undefined) {

@@ -414,8 +414,8 @@ export const FIXTURE_GUILD_ROLES: Record<string, GuildRolesResponse> = {
       botRoleIds: ['100000000000000104'],
     },
     deliveryChannels: [
-      { id: '100000000000000901', name: 'announcements', type: 'announcement', canSend: true, canEmbed: true, canAttach: true, canManageWebhooks: true },
-      { id: '100000000000000902', name: 'event-stage-prep', type: 'text', canSend: true, canEmbed: true, canAttach: true, canManageWebhooks: true },
+      { id: '100000000000000901', name: 'announcements', type: 'announcement', categoryName: 'Community', canSend: true, canEmbed: true, canAttach: true, canManageWebhooks: true },
+      { id: '100000000000000902', name: 'event-stage-prep', type: 'text', categoryName: 'Creator operations', canSend: true, canEmbed: true, canAttach: true, canManageWebhooks: true },
     ],
     channelCoverage: {
       status: 'partial_verified',

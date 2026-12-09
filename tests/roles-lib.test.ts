@@ -238,3 +238,22 @@ describe('worker/lib/roles pure hierarchy, permissions, and anti-leak logic', ()
     expect(serialized).not.toContain('executive-only');
   });
 });
+
+it('never returns a hidden category name for an otherwise visible delivery channel', () => {
+  const guild=makeGuild();
+  const rows=buildGuildRolesInspection({
+    guild,botMember:{roles:['100000000000000104']},channelsErrorReason:null,viewerUserId:VIEWER_ID,
+    viewerAuthorityReason:'manage_guild',viewerMember:{roles:[]},viewerIsOwnerFromOAuth:false,
+    viewerGuildPermsFromOAuth:FULL_DISCORD_PERMISSIONS.MANAGE_GUILD,checkedAt:'2026-12-09T18:00:00Z',lastSuccessfulCheckAt:null,
+    channels:[
+      {id:'1',type:0,name:'updates',parent_id:'2'},
+      {id:'3',type:0,name:'updates',parent_id:'4'},
+      {id:'2',type:4,name:'Creator operations'},
+      {id:'4',type:4,name:'Private staff',permission_overwrites:[{id:GUILD_ID,type:0,allow:'0',deny:'1024'}]},
+    ],
+    inspectDeliveryChannel:()=>({canSend:true,canEmbed:true,canAttach:true,canManageWebhooks:false}),
+  }).deliveryChannels!;
+  expect(rows.map(({id,categoryName})=>({id,categoryName}))).toEqual([
+    {id:'1',categoryName:'Creator operations'},{id:'3',categoryName:undefined},
+  ]);
+});
