@@ -21,13 +21,13 @@ export function validateRegistry(routeRules, loadSkills) {
   const installed = loadSkills();
   for (const [slug, source] of installed) {
     const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source)?.[1] ?? '';
-    const name = /^name:\s*([^\r\n]+)$/m.exec(header)?.[1]?.trim();
-    const description = /^description:\s*([^\r\n]+)$/m.exec(header)?.[1]?.trim();
+    const name = /^name:[ \t]*([^\r\n]+)$/m.exec(header)?.[1]?.trim();
+    const description = /^description:[ \t]*([^\r\n]+)$/m.exec(header)?.[1]?.trim();
     if (!slugPattern.test(slug) || name !== slug || !description || description.length > 1024) throw new Error('Invalid skill metadata: ' + slug);
   }
   const referenced = new Set([base]);
   for (const { id, match, skills } of routeRules) {
-    if (!slugPattern.test(id) || seen.has(id) || !Array.isArray(match) || !match.length ||
+    if (typeof id !== 'string' || !slugPattern.test(id) || seen.has(id) || !Array.isArray(match) || !match.length ||
         !Array.isArray(skills) || !skills.length || new Set(match).size !== match.length || new Set(skills).size !== skills.length ||
         match.some(term => typeof term !== 'string' || !term || phrase(term) !== term)) throw new Error('Invalid route: ' + id);
     seen.add(id);

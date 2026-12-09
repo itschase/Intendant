@@ -24,9 +24,11 @@ test('rejects malformed canonical skill metadata and unmatchable or stale routes
   const installed=()=>new Map([[base,file(base)]]);
   const good={id:'sample',match:['sample'],skills:[base]};
   assert.equal(validateRegistry([good],installed).installed,1);
+  assert.throws(()=>validateRegistry([{...good,id:undefined}],installed),/Invalid route/);
   assert.throws(()=>validateRegistry([{...good,match:['No-match']}],installed),/Invalid route/);
   assert.throws(()=>validateRegistry([{...good,skills:['missing']}],installed),/Missing skill/);
   assert.throws(()=>validateRegistry([good],()=>new Map([[base,file('mismatched')]])),/Invalid skill metadata/);
+  assert.throws(()=>validateRegistry([good],()=>new Map([[base,file(base).replace('description: Guide','description:\nauthor: Fixture')]])),/Invalid skill metadata/);
 });
 test('routes channel-picking browser work to dashboard and rendered verification', () => {
   const result=routeAssignment('category context for a Discord channel picker and responsive browser QA',6);
