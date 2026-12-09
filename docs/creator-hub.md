@@ -26,7 +26,7 @@ Connected profiles without automatic imports can still show hand-picked posts an
 
 ## Design a profile cover
 
-Under **Customize** on a profile, open **Design cover**. Choose a background. The matching platform mark is selected by default; switch marks or add your own files if you want. Drag a logo or set exact positions, change its size or transparency, and use its original colors, a white treatment, or a custom tint and glow. Transparent logo images give the cleanest edges.
+Under **Customize** on a profile, open **Design cover**. Choose a background. The matching platform mark is selected by default; switch marks or add your own files if you want. Drag a logo or set exact positions, change its size or transparency, and add glow. Use the original colors for official stock marks, or tint a logo you upload. Transparent logo images give the cleanest edges.
 
 **Use as cover** stores one flattened WebP through existing Guild Media and adds it to the current draft. Save the Hub to keep that cover. Only the composite is uploaded. The editable recipe stays on this browser, scoped to your account and server; covers made elsewhere remain flattened here. The cover is served by a public asset link for Discord. Uploading or saving artwork does not send a message, and automatic feed updates do not rebuild it.
 
@@ -39,12 +39,14 @@ For a different server or browser, use **Transfer logo style** in **Design cover
 
 **Refresh photo and thumbnails** repairs available provider artwork for the selected account in the draft without changing the chosen posts or replacing custom artwork. **Refresh now** checks saved automatic feeds, even when scheduled updates are paused. For draft changes, save and use **Update Discord message** to apply them to the original post.
 
-Use **Design post preview** beside the featured post. Load its current supported thumbnail or choose a local image. Adjust the 16:9 crop, then drag a built-in platform logo, choose a logo badge or label, or upload your own. The editor saves a lossless WebP for that post only; a new upload keeps its own thumbnail. A fixed custom post strip still takes priority until cleared. Use an uploaded square photo or a public avatar URL for platforms that don't provide a verified avatar.
+Use **Design post preview** beside the featured post. Load its current supported thumbnail or choose a local image. Adjust the 16:9 crop, then drag a platform mark or upload your own logo. By default the editor saves one lossless WebP for that post only. A fixed custom post strip still takes priority until cleared. Use an uploaded square photo or a public avatar URL for platforms that don't provide a verified avatar.
 
 Instagram can use manual post links and images without a connection. Automatic Instagram photos and recent previews require a connected professional account. See [creator feed setup](creator-hub-refresh.md).
 
-### Branding that follows the feed
+### Logo artwork that follows the feed
 
-Use **Branding for future posts** on a profile to save a stock logo variant and place it above or below the featured thumbnail. The next feed refresh changes the video and its image while keeping the selected logo in place. The badge does not alter the provider thumbnail. For YouTube, the featured image prefers the creator's HD thumbnail, then a verified widescreen still from the same video, then its smaller original when no HD image is available.
+Open **Design post preview** for an automatic profile. Position the logo, set its size and opacity, and adjust the glow and its color. Use an official variant as-is or upload your own mark to use a custom tint. Select **Apply this logo style to future uploads**, then **Use this logo style** and save the Hub. Use only with artwork you have permission to customize.
+
+The selected layers and effects are rendered into the featured image, not into a separate Discord block. The renderer only makes a new lossless WebP when the featured thumbnail or style changes. If it cannot make the image, the original is shown. When a new post becomes the featured one, the feed keeps its original title and link while applying the saved artwork. A hand-designed individual thumbnail or fixed post strip takes priority. Use **Stop reusing logo** to remove the reusable artwork; use **Update Discord message** to apply saved changes to an existing post.
 
 Stock artwork comes from the [YouTube Brand Center](https://brand.youtube/youtube-logo), [Twitch Brand](https://brand.twitch.com/), [Kick Brand Toolkit](https://about.kick.com/brand), and [Meta Instagram Brand Center](https://www.meta.com/brand/resources/instagram/instagram-brand/). Bundled copies are resized without crop or recolor. TikTok is text-only until its [required written permission](https://developers.tiktok.com/doc/getting-started-design-guidelines/) is in place.

@@ -149,8 +149,8 @@ export function drawArtwork(canvas: HTMLCanvasElement, image: ImageBitmap | null
     const x = Math.min(width - w, Math.max(0, width * logo.x / 100 - w / 2));
     const y = Math.min(height - h, Math.max(0, height * logo.y / 100 - h / 2));
     ctx.save();
-    ctx.globalAlpha = logo.mark ? 1 : logo.opacity / 100;
-    if (!logo.mark && logo.glow) {
+    ctx.globalAlpha = logo.opacity / 100;
+    if (logo.glow) {
       ctx.shadowColor = logo.glowColor;
       ctx.shadowBlur = logo.glow * width / ARTWORK_WIDTH;
     }
@@ -187,6 +187,21 @@ export async function exportCreatorPreview(image: ImageBitmap, logos: ArtworkLog
     if (bytes.byteLength <= ARTWORK_MAX_BYTES) return new Blob([bytes], { type: 'image/webp' });
   }
   throw new Error('This image is too detailed for a lossless WebP. Try a tighter crop.');
+}
+
+/** Store only the transparent decoration, never the video's pixels, for reuse. */
+export async function exportCreatorLogoOverlay(logos: ArtworkLogo[]): Promise<Blob> {
+  if (!logos.some(logo => logo.image && logo.opacity > 0)) throw new Error('Add a visible logo to reuse.');
+  const canvas = document.createElement('canvas');
+  canvas.width = ARTWORK_WIDTH;
+  canvas.height = ARTWORK_HEIGHT;
+  drawArtwork(canvas, null, logos);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('This browser could not render the logo layer.');
+  const { encodeCreatorPreview } = await import('./creator-preview-encode');
+  const bytes = await encodeCreatorPreview(ctx.getImageData(0, 0, canvas.width, canvas.height));
+  if (bytes.byteLength > ARTWORK_MAX_BYTES) throw new Error('The reusable logo is too large. Try a smaller logo or less glow.');
+  return new Blob([bytes], { type: 'image/webp' });
 }
 
 export function artworkDataUri(blob: Blob): Promise<string> {

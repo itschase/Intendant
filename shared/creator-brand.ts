@@ -34,23 +34,4 @@ export const creatorBrandAssets = {
 } as const;
 
 export type CreatorBrandFamily = keyof typeof creatorBrandAssets;
-export type CreatorBrandPlacement = 'above' | 'below';
-export type CreatorPostBrand = { variant: string; placement: CreatorBrandPlacement };
 export const creatorBrandAssetPath = (file: string) => '/creator-brand/' + file;
-
-// A published Discord message needs absolute public URLs, including when built by a cron tick.
-const publicAssetOrigin = 'https://intendant.itschase.workers.dev';
-export const creatorBrandAssetUrl = (file: string) => publicAssetOrigin + creatorBrandAssetPath(file);
-
-export function findCreatorBrand(platform: string) {
-  const family = platform.trim().toLowerCase();
-  return Object.hasOwn(creatorBrandAssets, family) ? creatorBrandAssets[family as CreatorBrandFamily] : undefined;
-}
-
-export function parseCreatorPostBrand(platform: string, input: unknown): CreatorPostBrand | undefined {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined;
-  const { placement, variant } = input as Record<string, unknown>;
-  if ((placement !== 'above' && placement !== 'below') || typeof variant !== 'string' ||
-      !findCreatorBrand(platform)?.variants.some(option => option.id === variant)) return undefined;
-  return { placement, variant };
-}

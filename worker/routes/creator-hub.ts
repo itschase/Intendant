@@ -5,6 +5,8 @@ import { readCreatorArtworkSource } from '../lib/creator-artwork-source';
 import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../lib/creator-hub-refresh';
 import { emptyCreatorHub, emptyCreatorSection, MAX_CREATOR_CARDS, validateCreatorHub, type CreatorSection } from '../../shared/creator-hub';
 import type { FetchLike } from '../lib/discord-api';
+import { applyCreatorPostArtwork, creatorOverlayRef } from '../lib/creator-post-artwork';
+import { resolveWorkerAppOrigin } from '../lib/publisher';
 import { ensureGuildParentRow } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import type { Env } from '../types';
@@ -131,6 +133,7 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
     return errorResponse(400, 'This Creator Hub action is not available.', 'INVALID_CREATOR_ACTION');
   }
 
+  const appOrigin = resolveWorkerAppOrigin(request.url, env);
   let hub;
   let version;
   try {
@@ -142,6 +145,9 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
     hub = validateCreatorHub(input.hub);
     const feedEnv = creatorFeedEnvForGuild(env, guildId);
     for (const section of hub.sections) {
+      if (section.postArtwork && !creatorOverlayRef(section.postArtwork.overlayUrl, appOrigin)) {
+        throw new Error('Choose a logo layer uploaded through this Creator Hub.');
+      }
       if (section.mode !== 'automatic') continue;
       const source = parseCreatorFeedSource(section.profileUrl);
       if (source?.platform === 'Instagram' && !creatorFeedConnectionReady('Instagram', feedEnv, source)) {
@@ -155,11 +161,33 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
 
   const now = new Date().toISOString();
   const actor = auth.session.user_id;
-  const serialized = JSON.stringify(hub);
   // Initial insert is separately guarded; a stale write can never replace an existing hub.
   if (version === 0) {
     await ensureGuildParentRow(env.DB, guildId, authz.guild.name, authz.guild.icon, now);
   }
+  let previous: ReturnType<typeof validateCreatorHub> | undefined;
+  if (version > 0 && hub.sections.some(section => section.postArtwork)) {
+    const row = await env.DB.prepare('SELECT version, hub_json FROM creator_hubs WHERE guild_id = ?').bind(guildId)
+      .first<{ version: number; hub_json: string }>();
+    if (!row || row.version !== version) return errorResponse(409, 'This hub changed or is refreshing. Reload before saving.', 'CREATOR_HUB_CONFLICT');
+    previous = validateCreatorHub(JSON.parse(row.hub_json));
+  }
+  let artworkPending = false;
+  const sections: CreatorSection[] = [];
+  for (const section of hub.sections) {
+    if (section.postArtwork) {
+      const result = await applyCreatorPostArtwork(env, guildId, appOrigin, section, fetcher, actor,
+        previous?.sections.find(old => old.profileUrl === section.profileUrl));
+      sections.push(result.section);
+      artworkPending ||= result.status === 'unavailable';
+    } else {
+      const clean = { ...section };
+      delete clean.renderedPostArtwork;
+      sections.push(clean);
+    }
+  }
+  hub = { ...hub, sections };
+  const serialized = JSON.stringify(hub);
   const result = version === 0
     ? await env.DB.prepare('INSERT INTO creator_hubs (guild_id, version, hub_json, updated_by_user_id, updated_at) VALUES (?, 1, ?, ?, ?) ON CONFLICT(guild_id) DO NOTHING')
         .bind(guildId, serialized, actor, now).run()
@@ -168,5 +196,5 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
   if (result.meta.changes !== 1) return errorResponse(409, 'This hub changed or is refreshing. Reload before saving.', 'CREATOR_HUB_CONFLICT');
   let refresh = await readCreatorHubRefresh(env.DB, guildId);
   if (!refresh && hub.sections.some(section => section.mode === 'automatic')) refresh = await setCreatorHubRefresh(env.DB, guildId, true);
-  return jsonResponse({ hub, version: version + 1, refresh });
+  return jsonResponse({ hub, version: version + 1, refresh, ...(artworkPending && { artworkPending }) });
 }

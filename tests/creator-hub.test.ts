@@ -282,7 +282,7 @@ it('keeps evergreen YouTube art separate and gives the newest video one widescre
   expect(JSON.stringify(logoCard)).not.toContain(lead.imageUrl);
   expect(uploads).toMatchObject({
     blocks: [
-      { type: 'text_display', content: expect.stringContaining('Latest upload') },
+      { type: 'text_display', content: 'Recent YouTube uploads\n**Latest upload**' },
       { type: 'media_gallery', items: [{ url: lead.imageUrl }] },
       { type: 'action_row', buttons: [{ url: lead.url, label: 'Watch video' }] },
       { type: 'text_display', content: expect.stringContaining(older.url) },
@@ -295,6 +295,30 @@ it('keeps evergreen YouTube art separate and gives the newest video one widescre
   const refreshed = createCreatorHubDraft({ ...clean, sections: [{ ...clean.sections[0], cards: [older] }, ...clean.sections.slice(1)] });
   expect(refreshed.componentsV2.find(block => block.id === 'hub-0')).toEqual(logoCard);
   expect(JSON.stringify(refreshed.componentsV2.find(block => block.id === 'hub-0-uploads'))).toContain(older.imageUrl);
+});
+
+it('keeps the same featured layout for both YouTube channels as the Discord component budget runs low', () => {
+  const template = hubFixture().sections[0];
+  const profiles = ['YouTube', 'YouTube', 'Twitch', 'Kick', 'Instagram'];
+  const hub = validateCreatorHub({ title: 'Socials', sections: profiles.map((platform, i) => ({
+    ...template, platform, handle: 'creator' + i,
+    profileUrl: 'https://example.com/creator-' + i,
+    avatarUrl: 'https://example.com/photo-' + i + '.webp',
+    cards: i < 2 ? [{
+      title: 'Featured video ' + i, description: '', buttonLabel: 'Watch',
+      url: 'https://youtu.be/' + ['cg8F68vxWjk', 'uzhHbl1dnJc'][i],
+      imageUrl: 'https://example.com/featured-' + i + '.webp',
+    }] : [],
+  })) });
+  const draft = createCreatorHubDraft(hub);
+  expect(validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft }).errors).toEqual([]);
+  for (const [i, video] of ['cg8F68vxWjk', 'uzhHbl1dnJc'].entries()) {
+    const uploads = draft.componentsV2.find(block => block.id === 'hub-' + i + '-uploads');
+    expect(uploads).toMatchObject({ blocks: [
+      { type: 'text_display', content: 'Recent YouTube uploads\n**[Featured video ' + i + '](<https://youtu.be/' + video + '>)**' },
+      { type: 'media_gallery', items: [{ url: 'https://example.com/featured-' + i + '.webp' }] },
+    ] });
+  }
 });
 
 it('retains both YouTube avatars alongside approved lead artwork in a five-account hub', () => {
@@ -316,25 +340,37 @@ it('retains both YouTube avatars alongside approved lead artwork in a five-accou
   expect(json).toContain('lead-1.webp');
 });
 
-it('keeps the official badge and chosen placement when the featured upload refreshes', () => {
+it('ignores the discontinued separate logo badge on older saved hubs', () => {
   const hub = hubFixture();
   const section = hub.sections[0];
-  hub.sections = [{ ...section, platform: 'YouTube', profileUrl: 'https://www.youtube.com/@creator',
+  const source = 'https://i.ytimg.com/vi/cg8F68vxWjk/maxresdefault.jpg';
+  const clean = validateCreatorHub({ ...hub, sections: [{
+    ...section,
     postBrand: { placement: 'below', variant: 'white' },
-    cards: [{ ...section.cards[0], url: 'https://youtu.be/cg8F68vxWjk', imageUrl: 'https://i.ytimg.com/vi/cg8F68vxWjk/maxresdefault.jpg' }],
-  }];
-  const first = validateCreatorHub(hub);
-  const before = JSON.stringify(createCreatorHubDraft(first));
-  const media = 'https://i.ytimg.com/vi/ByhQjJ_f8xo/hq720_2.jpg';
-  const after = JSON.stringify(createCreatorHubDraft(validateCreatorHub({ ...first, sections: [{
-    ...first.sections[0], cards: [{ ...first.sections[0].cards[0], url: 'https://youtu.be/ByhQjJ_f8xo', imageUrl: media }],
-  }] })));
-  expect(before).toContain('/creator-brand/youtube-white.png');
-  expect(after).toContain('/creator-brand/youtube-white.png');
-  expect(after).not.toContain('maxresdefault.jpg');
-  expect(after.indexOf(media)).toBeGreaterThan(0);
-  expect(after.indexOf(media)).toBeLessThan(after.indexOf('/creator-brand/youtube-white.png'));
-  expect(validateCreatorHub({ ...first, sections: [{ ...first.sections[0],
-    postBrand: { variant: 'https://random.test/logo.png', placement: 'above' },
-  }] }).sections[0].postBrand).toBeUndefined();
+    cards: [{ ...section.cards[0], url: 'https://youtu.be/cg8F68vxWjk', imageUrl: source }],
+  }] });
+  expect(clean.sections[0]).not.toHaveProperty('postBrand');
+  const draft = createCreatorHubDraft(clean);
+  const serialized = JSON.stringify(draft);
+  expect(serialized).toContain(source);
+  expect(serialized).not.toContain('/creator-brand/');
+  expect(serialized).not.toContain('post-brand');
+});
+
+it('renders one baked image for the exact featured post and never reuses artwork from a previous upload', () => {
+  const sample = hubFixture().sections[0];
+  const overlayUrl = 'https://intendant.test/api/media/public/media_12345678/token_12345678';
+  const imageUrl = 'https://intendant.test/api/media/public/media_87654321/token_87654321';
+  const card = { title: 'Now playing', description: '', buttonLabel: 'Watch',
+    url: 'https://youtu.be/cg8F68vxWjk', imageUrl: 'https://i.ytimg.com/vi/cg8F68vxWjk/maxresdefault.jpg' };
+  const section = { ...sample, mode: 'automatic', platform: 'YouTube', profileUrl: 'https://www.youtube.com/@creator',
+    cards: [card], postArtwork: { overlayUrl }, renderedPostArtwork: { imageUrl, overlayUrl, sourceUrl: card.imageUrl, postUrl: card.url } };
+  const render = (selected: typeof section) => JSON.stringify(createCreatorHubDraft(validateCreatorHub({ title: 'Hub', sections: [selected] })));
+  expect(render(section)).toContain(imageUrl);
+  expect(render(section)).not.toContain(overlayUrl);
+  expect(render(section)).not.toContain(card.imageUrl);
+  const next = { ...card, url: 'https://youtu.be/uzhHbl1dnJc', imageUrl: 'https://i.ytimg.com/vi/uzhHbl1dnJc/maxresdefault.jpg' };
+  expect(render({ ...section, cards: [next] })).toContain(next.imageUrl);
+  expect(render({ ...section, cards: [next] })).not.toContain(imageUrl);
+  expect(render({ ...section, cards: [next], renderedPostArtwork: { ...section.renderedPostArtwork, sourceUrl: next.imageUrl, postUrl: next.url } })).toContain(imageUrl);
 });

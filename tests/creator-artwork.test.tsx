@@ -10,7 +10,7 @@ import { ARTWORK_MAX_BYTES, artworkPercent, coverCrop, decodeArtworkStyleCode, e
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-it('offers official stock variants, without a TikTok substitute or effects on the marks', async () => {
+it('offers official stock variants, without a TikTok substitute, and lets me add glow without recoloring stock marks', async () => {
   expect(Object.keys(platformArtworkMarks)).toEqual(['youtube', 'twitch', 'kick', 'instagram']);
   expect(detectArtworkMark(' TikTok ')).toBeUndefined();
   expect(detectArtworkMark('Unlisted platform')).toBeUndefined();
@@ -19,7 +19,10 @@ it('offers official stock variants, without a TikTok substitute or effects on th
   fireEvent.click(screen.getByRole('button', { name: 'Design cover' }));
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByRole('combobox', { name: 'Platform mark' })).toHaveTextContent('Twitch');
-  expect(dialog.queryByRole('spinbutton', { name: 'Glow (px)' })).toBeNull();
+  expect(dialog.getByRole('spinbutton', { name: 'Glow (px)' })).toHaveValue(0);
+  fireEvent.click(dialog.getByRole('button', { name: 'Soft glow' }));
+  expect(dialog.getByRole('spinbutton', { name: 'Glow (px)' })).toHaveValue(24);
+  expect(dialog.queryByLabelText('Logo tint')).toBeNull();
   expect(dialog.getByRole('combobox', { name: 'Official logo variant' })).toHaveTextContent('Purple Glitch');
   expect(dialog.getByRole('spinbutton', { name: 'Horizontal position (%)' })).toHaveValue(85);
   expect(dialog.getByLabelText(/Upload a custom logo/)).toBeEnabled();
@@ -171,4 +174,40 @@ it('loads a current post thumbnail into the designer and offers the official log
   fireEvent.click(dialog.getByText('Frame the thumbnail'));
   expect(dialog.getByRole('spinbutton', { name: 'Zoom (%)' })).toHaveValue(100);
   expect(loadSource).toHaveBeenCalledTimes(1);
+});
+
+it('saves only the edited transparent logo layers for future posts and restores their effects', async () => {
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const bitmap = { width: 512, height: 512, close: vi.fn() } as unknown as ImageBitmap;
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => bitmap));
+  vi.spyOn(artwork, 'loadOfficialMark').mockResolvedValue(bitmap);
+  const layer = new Blob(['transparent logo layer'], { type: 'image/webp' });
+  const encode = vi.spyOn(artwork, 'exportCreatorLogoOverlay').mockResolvedValue(layer);
+  const save = vi.spyOn(recipes, 'saveArtworkRecipe').mockResolvedValue(undefined);
+  const restore = vi.spyOn(recipes, 'readArtworkRecipe');
+  const url = 'https://intendant.test/api/media/public/media_12345678/token_12345678';
+  const apply = vi.fn(async () => url);
+  const oneOff = vi.fn();
+  const loadSource = vi.fn(async () => new File(['thumb'], 'thumbnail.jpg', { type: 'image/jpeg' }));
+  const props = { platform: 'YouTube', target: 'post' as const, recipeScope: 'test:scope',
+    loadSource, onApply: oneOff, onApplyReusableLogo: apply };
+  const view = render(<CreatorArtworkDialog {...props} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design post preview' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Load current thumbnail' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Use as post preview' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Soft glow' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Centered' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /Apply this logo style to future uploads/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Use this logo style' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(encode).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ x: 50, y: 50, glow: 24, image: bitmap })]);
+  expect(apply).toHaveBeenCalledExactlyOnceWith(layer);
+  expect(oneOff).not.toHaveBeenCalled();
+  const [scope, key, recipe] = save.mock.calls[0];
+  expect([scope,key]).toEqual(['test:scope',url]);
+  restore.mockResolvedValueOnce(recipe);
+  view.rerender(<CreatorArtworkDialog {...props} reusableLogoUrl={url} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Design post preview' }));
+  await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Glow (px)' })).toHaveValue(24));
+  expect(screen.getByRole('checkbox', { name: /Apply this logo style/ })).toBeChecked();
 });
