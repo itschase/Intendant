@@ -19,6 +19,7 @@ import {
   type EmbedValidationResult,
 } from '../../shared/embed-validation';
 import type { StudioPreviewControls } from '@/components/StudioPreviewEditor';
+import type { WrapAnnouncementBlock } from './AnnouncementPreviewReorder';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 
@@ -110,6 +111,7 @@ interface EmbedPreviewProps {
   studioEditor?: StudioPreviewControls;
   enableV2PreviewLinks?: boolean;
   onEditField?: OpenPreviewField;
+  wrapAnnouncementBlock?: WrapAnnouncementBlock;
   timestampLocale?: string;
   previewSocialRoles?: Array<{ id: string; name: string }>;
 }
@@ -149,11 +151,13 @@ type V2BlockPreviewProps = {
   enableV2PreviewLinks?: boolean;
   socialComposer?: boolean;
   onEditField?: OpenPreviewField;
+  wrapAnnouncementBlock?: WrapAnnouncementBlock;
   parentPath?: readonly string[];
 };
 
 function V2BlockPreview(props: V2BlockPreviewProps) {
   const content = <V2BlockContent {...props} />;
+  if(props.wrapAnnouncementBlock)return props.wrapAnnouncementBlock([...(props.parentPath??[]),props.block.id],props.block,content);
   return props.studioEditor ? props.studioEditor.wrap(props.block, content) : content;
 }
 
@@ -165,7 +169,7 @@ function PreviewV2Link({ label, url, className, editing }: { label: string; url:
     : <span className={className}>{content}</span>;
 }
 
-function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enableV2PreviewLinks, onEditField, parentPath = [] }: V2BlockPreviewProps) {
+function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enableV2PreviewLinks, onEditField, wrapAnnouncementBlock, parentPath = [] }: V2BlockPreviewProps) {
   const path = [...parentPath,block.id];
   if (block.type === 'text_display') {
     return (
@@ -269,7 +273,7 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enab
       >
         {onEditField&&<Button type="button" variant="ghost" size="sm" className="h-6 px-1 text-xs text-zinc-200 hover:bg-white/10 hover:text-white" onClick={()=>onEditField({path,field:'Container accent (hex)'})}><Pencil aria-hidden="true" className="size-3.5"/>Edit container</Button>}
         {block.blocks.map((child) => (
-          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} studioEditor={studioEditor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} onEditField={onEditField} parentPath={path} />
+          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} studioEditor={studioEditor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} onEditField={onEditField} wrapAnnouncementBlock={wrapAnnouncementBlock} parentPath={path} />
         ))}
       </div>
     );
@@ -289,6 +293,7 @@ export function EmbedPreview({
   studioEditor,
   enableV2PreviewLinks,
   onEditField,
+  wrapAnnouncementBlock,
   timestampLocale,
   previewSocialRoles = [],
 }: EmbedPreviewProps) {
@@ -562,7 +567,7 @@ export function EmbedPreview({
                 {!includesIntro ? rolePreview : null}
                 {rendered.componentsV2.map((blk) => (
                   <Fragment key={blk.id}>
-                    <V2BlockPreview block={blk} mediaAssets={mediaAssets} studioEditor={editor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} onEditField={onEditField} />
+                    <V2BlockPreview block={blk} mediaAssets={mediaAssets} studioEditor={editor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} onEditField={onEditField} wrapAnnouncementBlock={wrapAnnouncementBlock} />
                     {blk.id === 'social-intro' ? rolePreview : null}
                   </Fragment>
                 ))}

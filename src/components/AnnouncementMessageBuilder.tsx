@@ -5,6 +5,9 @@ import { announcementImageToken, previewAnnouncementMessage, validateAnnouncemen
 import { DISCORD_LIMITS } from '../../shared/embed-validation';
 import type { ClassicEmbedSpec, ComponentsV2Block, EmbedLinkButtonSpec, GuildMediaAsset } from '../../shared/types';
 import { EmbedPreview, type EmbedPreviewEditTarget } from './EmbedPreview';
+import { AnnouncementRolePickerLink,type AnnouncementRolePickerLinks } from './AnnouncementRolePickerLink';
+import { announcementDiscordMessageTarget,announcementDiscordMessageUrl,type AnnouncementRolePickerTarget } from '../../shared/announcement-role-picker';
+import { AnnouncementPreviewReorder, type WrapAnnouncementBlock } from './AnnouncementPreviewReorder';
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -26,8 +29,9 @@ type Props = {
   bannerPreviewUrl?: string;
   guildId?: string;
   linkChannels?: readonly DiscordChannelChoice[];
+  rolePickerLinks?: AnnouncementRolePickerLinks;
 };
-const ServerChannelLinks = createContext<{guildId?:string; choices:readonly DiscordChannelChoice[]}>({choices:[]});
+const ServerChannelLinks = createContext<{guildId?:string; choices:readonly DiscordChannelChoice[]; rolePickerLinks?:AnnouncementRolePickerLinks}>({choices:[]});
 const modes: Record<AnnouncementMessage['mode'],string> = { plain:'Plain text', classic:'Classic embed', components_v2:'Components V2' };
 const blocks: Record<ComponentsV2Block['type'],string> = {
   text_display:'Text display', section:'Section', separator:'Separator', media_gallery:'Media gallery', action_row:'Button row', container:'Container',
@@ -142,11 +146,22 @@ function sameGuildChannelId(raw:string,guildId:string|undefined) {
   return guildId && match?.[1]===guildId ? match[2] : '';
 }
 function LinkFields({item,change}:{item:EmbedLinkButtonSpec;change:(next:EmbedLinkButtonSpec)=>void}) {
-  const {guildId,choices}=useContext(ServerChannelLinks);
+  const {guildId,choices,rolePickerLinks}=useContext(ServerChannelLinks);
   const known=sameGuildChannelId(item.url,guildId);
-  const selected=known ? choices.find(choice=>choice.id===known) : undefined;
-  const [preferred,setPreferred]=useState<'channel'|'url'>();
-  const mode=preferred??(guildId&&(!item.url||known)?'channel':'url');
+  const knownMessage=announcementDiscordMessageTarget(item.url,guildId);
+  const selected=choices.find(choice=>choice.id===(known||knownMessage?.channelId));
+  const managed=knownMessage&&rolePickerLinks?.targets.find(target=>target.channelId===knownMessage.channelId&&target.messageId===knownMessage.messageId);
+  const [preferred,setPreferred]=useState<'channel'|'url'|'roles'>();
+  const mode=preferred??(managed?'roles':guildId&&(!item.url||known)?'channel':'url');
+  const switchTarget=(target:typeof mode)=>{
+    setPreferred(target);
+    if(target==='roles'&&rolePickerLinks?.status==='idle')rolePickerLinks.load();
+  };
+  const selectRolePicker=(target:AnnouncementRolePickerTarget)=>{
+    if(!guildId)return;
+    const label=item.label.trim()?item.label:(target.kind==='colors'?'Choose a color':'Choose roles');
+    change({...item,label,url:announcementDiscordMessageUrl(guildId,target.channelId,target.messageId)});
+  };
   const selectChannel=(id:string)=>{
     const channel=choices.find(choice=>choice.id===id);
     if(!guildId||!channel)return;
@@ -155,13 +170,17 @@ function LinkFields({item,change}:{item:EmbedLinkButtonSpec;change:(next:EmbedLi
   };
   return <div className="grid min-w-0 gap-3 sm:grid-cols-2">
     <TextField name="Button label" value={item.label} max={80} change={label=>change({...item,label})}/>
-    {guildId&&<Choice name="Button destination" value={mode} options={{channel:'Server channel',url:'Custom URL'}} change={setPreferred}/>}
+    {guildId&&(rolePickerLinks?<Choice name="Button destination" value={mode}
+      options={{channel:'Server channel',roles:'Role picker',url:'Custom URL'}} change={switchTarget}/>:
+      <Choice name="Button destination" value={mode==='roles'?'url':mode} options={{channel:'Server channel',url:'Custom URL'}} change={switchTarget}/>)}
     {guildId&&mode==='channel'?<div className="min-w-0 space-y-1.5 sm:col-span-2">
       <DiscordChannelPicker label="Link to channel" value={known} choices={choices} onChange={selectChannel}
         placeholder={choices.length?'Choose a server channel':'Server channels unavailable'} unavailableLabel="Linked channel unavailable"/>
       {known&&choices.length>0&&!selected&&<p role="status" className="text-xs text-muted-foreground">This channel is no longer listed. Choose another channel to replace the link.</p>}
       {!known&&item.url&&<p className="text-xs text-muted-foreground">The current link stays until you choose a channel.</p>}
-    </div>:<TextField name="Button link" value={item.url} placeholder="https://" change={url=>change({...item,url})}/>}
+    </div>:guildId&&mode==='roles'&&rolePickerLinks?<AnnouncementRolePickerLink links={rolePickerLinks} channels={choices}
+      selectedId={managed?.messageId??''} select={selectRolePicker} hasPriorLink={Boolean(item.url)}/>:
+      <TextField name="Button link" value={item.url} placeholder="https://" change={url=>change({...item,url})}/>}
     {selected?.defaultMemberRestricted&&<p role="status" className="text-xs text-muted-foreground sm:col-span-2">Members with only @everyone can’t open #{selected.name}. Use a public channel if new members need this link.</p>}
   </div>;
 }
@@ -256,7 +275,7 @@ function hasGeneratedBanner(items: ComponentsV2Block[]): boolean {
     block.type==='container' && hasGeneratedBanner(block.blocks));
 }
 
-export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,mediaAssets,bannerPreviewUrl,guildId,linkChannels}:Props) {
+export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,mediaAssets,bannerPreviewUrl,guildId,linkChannels,rolePickerLinks}:Props) {
   const focused=useRef<TokenTarget|null>(null);
   const [focusedName,setFocusedName]=useState('');
   const [previewWidth,setPreviewWidth]=useState<'desktop'|'mobile'>('desktop');
@@ -318,6 +337,11 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
     target.focus({preventScroll:true});
     target.scrollIntoView?.({block:'nearest',inline:'nearest'});
   }
+  function renderPreview(wrapAnnouncementBlock?:WrapAnnouncementBlock) {
+    return <EmbedPreview messageMode={value.mode==='components_v2'?'components_v2':'classic'} validation={previewAnnouncementMessage(validation,bannerPreviewUrl)} senderName="Intendant"
+      previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} timestampLocale="en-US" socialComposer enableV2PreviewLinks={!editPreview}
+      onEditField={editPreview?editFromPreview:undefined} wrapAnnouncementBlock={wrapAnnouncementBlock}/>;
+  }
   function insert() {
     if(!token)return;
     if(focused.current&&!isUsableTarget(focused.current)){
@@ -347,7 +371,7 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
     });
     setInsertNotice('Inserted '+marker+' in '+title.toLowerCase()+'.');
   }
-  return <ServerChannelLinks.Provider value={{guildId,choices:linkChannels??[]}}><TokenFocus.Provider value={target=>{
+  return <ServerChannelLinks.Provider value={{guildId,choices:linkChannels??[],rolePickerLinks}}><TokenFocus.Provider value={target=>{
       if(focused.current?.element!==target.element){setFocusedName(target.title);setInsertNotice('');}
       focused.current=target;
     }}>
@@ -401,8 +425,8 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
             </div>
           </div>
           {editPreview&&<p className="mb-2 text-xs text-muted-foreground">Select text, an image, or a button to jump to its settings. Turn off editing to try links.</p>}
-          <EmbedPreview messageMode={value.mode==='components_v2'?'components_v2':'classic'} validation={previewAnnouncementMessage(validation,bannerPreviewUrl)} senderName="Intendant"
-            previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} timestampLocale="en-US" socialComposer enableV2PreviewLinks={!editPreview} onEditField={editPreview?editFromPreview:undefined}/>
+          <AnnouncementPreviewReorder enabled={editPreview&&value.mode==='components_v2'&&draft.componentsV2.length>0} blocks={draft.componentsV2}
+            onChange={componentsV2=>commit({...value,draft:{...draft,componentsV2}})}>{renderPreview}</AnnouncementPreviewReorder>
           {hasArtwork&&<p className="mt-2 text-xs text-muted-foreground">Use the banner editor to render the exact artwork. Custom image positions appear here after rendering.</p>}
           <p className="mt-1 text-xs text-muted-foreground">Preview uses sample values. Member, role and everyone mentions never notify.</p>
         </div>
