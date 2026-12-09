@@ -16,7 +16,7 @@ vi.mock('../worker/lib/http',async original=>({...await original<typeof import('
 vi.mock('../worker/lib/discord-api',async original=>({...await original<typeof import('../worker/lib/discord-api')>(),
   fetchDiscordGuildLiveContext:mocks.context,computeBotChannelCapabilities:mocks.access}));
 const prepare=vi.fn(), batch=vi.fn();
-const env={DB:{prepare,batch},DISCORD_BOT_TOKEN:'fixture-token-only-not-real'} as unknown as Env;
+const env={DB:{prepare,batch},DISCORD_BOT_TOKEN:'fixture-token-only-not-real',SESSION_SECRET:'unit-test-announcement-signer-secret'} as unknown as Env;
 const post=vi.fn<typeof fetch>();
 function send(input:Record<string,unknown>={}) {
   return handleAnnouncements(new Request('https://intendant.test/api/guilds/'+guild+'/announcements',{
@@ -33,7 +33,11 @@ beforeEach(()=>{
     channels:[{id:regular,type:0,permission_overwrites:[]},{id:privateChannel,type:0,
       permission_overwrites:[{id:guild,type:0,allow:'0',deny:'1024'}]}]});
   mocks.access.mockReturnValue({canSend:true,canEmbed:true,canAttach:true});
-  post.mockImplementation(async input=>Response.json({id:messageId,channel_id:new URL(String(input)).pathname.split('/').at(-2)}));
+  post.mockImplementation(async (input,init)=>{
+    if(init?.method==='DELETE')return new Response(null,{status:204});
+    const parts=new URL(String(input)).pathname.split('/');
+    return Response.json({id:messageId,channel_id:parts.at(init?.method==='PATCH'?-3:-2)});
+  });
 });
 describe('operator announcement test sends',()=>{
   it.each(['join','leave','boost','ban'] as const)('sends the unsaved %s draft once to an independent scoped channel without pings or writes',async(kind)=>{
@@ -41,12 +45,13 @@ describe('operator announcement test sends',()=>{
     msg.draft.content='Draft {member.name} @everyone';
     const response=await send({kind,testChannelId:privateChannel,message:msg});
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({messageUrl:'https://discord.com/channels/'+guild+'/'+privateChannel+'/'+messageId});
+    expect(await response.json()).toMatchObject({messageUrl:'https://discord.com/channels/'+guild+'/'+privateChannel+'/'+messageId,
+      testReceipt:{token:expect.any(String),expiresAt:expect.any(Number)}});
     expect(post).toHaveBeenCalledOnce();
     const [url,init]=post.mock.calls[0];
     expect(String(url)).toContain('/channels/'+privateChannel+'/messages');
     expect(JSON.parse(String(init?.body))).toMatchObject({content:expect.stringMatching(/^🧪 Test announcement.*\n\nDraft Example operator/s),
-      allowed_mentions:{parse:[],roles:[]},nonce:'abcdef123456abcdef123456',enforce_nonce:true});
+      allowed_mentions:{parse:[],roles:[]},nonce:expect.stringMatching(/^t[a-f0-9]{24}$/),enforce_nonce:true});
     expect(prepare).not.toHaveBeenCalled();expect(batch).not.toHaveBeenCalled();
   });
   it('lists voice and forum links separately from announcement posting destinations',async()=>{
@@ -84,6 +89,36 @@ describe('operator announcement test sends',()=>{
     expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toMatchObject({
       content:expect.stringContaining('Test announcement'),embeds:[{title:'Goodbye Example operator'}],
     });
+  });
+  it('edits and deletes only the test post recorded by the server',async()=>{
+    const result=await (await send()).json() as {testReceipt:{token:string}};
+    const testReceipt=result.testReceipt.token;
+    const updated=defaultAnnouncementMessage('join');
+    updated.draft.content='New draft';
+    expect((await send({testAction:'replace',testReceipt,message:updated})).status).toBe(200);
+    const [editUrl,editInit]=post.mock.calls.at(-1)!;
+    expect(String(editUrl)).toContain('/channels/'+regular+'/messages/'+messageId);
+    expect(editInit?.method).toBe('PATCH');
+    expect(JSON.parse(String(editInit?.body))).toMatchObject({content:expect.stringContaining('New draft'),embeds:[],components:[],attachments:[],allowed_mentions:{parse:[],roles:[]}});
+    expect((await send({testAction:'delete',testReceipt,testChannelId:foreign,messageId:other})).status).toBe(200);
+    const [deleteUrl,deleteInit]=post.mock.calls.at(-1)!;
+    expect(String(deleteUrl)).toContain('/channels/'+regular+'/messages/'+messageId);
+    expect(deleteInit?.method).toBe('DELETE');
+    expect(prepare).not.toHaveBeenCalled();expect(batch).not.toHaveBeenCalled();
+  });
+  it('refuses forged, cross-owner, cross-event, expired, cross-channel and format-changing mutations',async()=>{
+    const result=await (await send()).json() as {testReceipt:{token:string;expiresAt:number}};
+    const testReceipt=result.testReceipt.token;
+    expect((await send({testAction:'delete',testReceipt:testReceipt+'0'})).status).toBe(400);
+    mocks.session.mockResolvedValueOnce({session:{user_id:other}});
+    expect((await send({testAction:'delete',testReceipt})).status).toBe(400);
+    expect((await send({testAction:'delete',testReceipt,kind:'leave'})).status).toBe(400);
+    expect((await send({testAction:'replace',testReceipt,testChannelId:privateChannel})).status).toBe(400);
+    const components={...defaultAnnouncementMessage('join'),mode:'components_v2'};
+    expect(await (await send({testAction:'replace',testReceipt,message:components})).json()).toMatchObject({code:'TEST_FORMAT_CHANGED'});
+    const at=vi.spyOn(Date,'now').mockReturnValue(result.testReceipt.expiresAt+1);
+    try {expect((await send({testAction:'delete',testReceipt})).status).toBe(400);}finally{at.mockRestore();}
+    expect(post).toHaveBeenCalledOnce();
   });
   it('rejects nonowners, stale ownership, external channels, public Ban targets and failed CSRF',async()=>{
     expect((await send({testChannelId:foreign})).status).toBe(403);
