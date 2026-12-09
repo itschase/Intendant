@@ -8,7 +8,7 @@ import { fetchFacebookPublicAvatar } from './creator-facebook-public-avatar';
 export async function refreshPublicCreatorAvatar(env: Env, guildId: string, source: CreatorFeedSource,
   origin: string, fetcher: FetchLike): Promise<string | null> {
   if (source.platform === 'Instagram') return refreshInstagramPublicAvatar(env, guildId, source.handle, origin, fetcher);
-  if (source.platform === 'YouTube' || source.platform === 'TikTok') return null;
+  if (source.platform !== 'Facebook' && source.platform !== 'X' && source.platform !== 'Snapchat') return null;
   const signal = AbortSignal.timeout(6500);
   try {
     const profile = new URL(source.url);

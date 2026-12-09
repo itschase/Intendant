@@ -1,6 +1,6 @@
 import type { FetchLike } from './discord-api';
 
-type Platform = 'X' | 'Snapchat' | 'Twitch' | 'Kick';
+type Platform = 'X' | 'Snapchat';
 const MAX_PROFILE_BYTES = 384 * 1024;
 const PARSE_INTERVAL = 16 * 1024;
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
@@ -20,21 +20,14 @@ function publicHandle(platform: Platform, url: URL): string | null {
     if (!['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com'].includes(url.hostname)) return null;
     return url.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/?$/)?.[1]?.toLowerCase() ?? null;
   }
-  if (platform === 'Twitch' || platform === 'Kick') {
-    const hosts = platform === 'Twitch' ? ['www.twitch.tv', 'twitch.tv'] : ['kick.com', 'www.kick.com'];
-    if (!hosts.includes(url.hostname)) return null;
-    return url.pathname.match(/^\/([A-Za-z0-9_]{1,32})\/?$/)?.[1]?.toLowerCase() ?? null;
-  }
   if (!['snapchat.com', 'www.snapchat.com'].includes(url.hostname)) return null;
   return url.pathname.match(/^\/(?:@|add\/)([A-Za-z][A-Za-z0-9_.-]{2,14})\/?$/)?.[1]?.toLowerCase() ?? null;
 }
 
 function publicProfile(platform: Platform, handle: string): URL {
-  const base = {
-    X: 'https://x.com/', Snapchat: 'https://www.snapchat.com/@',
-    Twitch: 'https://www.twitch.tv/', Kick: 'https://kick.com/',
-  }[platform];
-  return new URL(base + handle);
+  return platform === 'X'
+    ? new URL('https://x.com/' + handle)
+    : new URL('https://www.snapchat.com/@' + handle);
 }
 
 function attributes(tag: string): Map<string, string> {
@@ -49,15 +42,6 @@ function attributes(tag: string): Map<string, string> {
 function isPublicImage(url: URL | null, hostname: string): url is URL {
   return Boolean(url && url.protocol === 'https:' && url.hostname === hostname &&
     !url.port && !url.username && !url.password && !url.hash && !url.search);
-}
-
-function isNativeAvatar(platform: Exclude<Platform, 'Snapchat'>, url: URL | null): url is URL {
-  if (platform === 'X') return isPublicImage(url, 'pbs.twimg.com') &&
-    /^\/profile_images\/\d+\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(url.pathname);
-  if (platform === 'Twitch') return isPublicImage(url, 'static-cdn.jtvnw.net') &&
-    /^\/jtv_user_pictures\/[a-z0-9-]{20,100}-profile_image-[1-9]\d{1,3}x[1-9]\d{1,3}\.(?:jpe?g|png|webp)$/i.test(url.pathname);
-  return isPublicImage(url, 'files.kick.com') &&
-    /^\/images\/user\/[1-9]\d{0,19}\/profile_image\/conversion\/[a-f0-9-]{36}-fullsize\.webp$/i.test(url.pathname);
 }
 
 function readMetadata(head: string, platform: Platform, expectedHandle: string): { image: URL | null } | null {
@@ -76,9 +60,11 @@ function readMetadata(head: string, platform: Platform, expectedHandle: string):
       if (!identity || publicHandle(platform, identity) !== expectedHandle) return null;
       verified = true;
       if (property === 'og:url') verifiedOg = true;
-    } else if (platform !== 'Snapchat' && name === 'meta' && property === 'og:image') {
+    } else if (platform === 'X' && name === 'meta' && property === 'og:image') {
       const candidate = parseUrl(attrs.get('content'));
-      if (!isNativeAvatar(platform, candidate) || (image && image.href !== candidate.href)) return null;
+      if (!isPublicImage(candidate, 'pbs.twimg.com') ||
+          !/^\/profile_images\/\d+\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/i.test(candidate.pathname) ||
+          (image && image.href !== candidate.href)) return null;
       image = candidate;
     }
   }
@@ -131,7 +117,7 @@ async function readPublicAvatar(
           if (headClose) {
             const headOpen = /<head(?:\s[^>]*?)?>/i.exec(html);
             if (!headOpen || headOpen.index >= headClose.index) return null;
-            if (platform !== 'Snapchat') {
+            if (platform === 'X') {
               return readMetadata(html.slice(headOpen.index + headOpen[0].length, headClose.index),
                 platform, expectedHandle)?.image ?? null;
             }

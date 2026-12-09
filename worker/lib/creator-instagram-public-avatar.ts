@@ -6,7 +6,6 @@ import { inspectUploadedImageData } from './media-safety';
 const namePattern = /^[a-z0-9_.]{1,30}$/;
 const photoHost = /^(?:scontent(?:-[a-z0-9-]+)?\.(?:cdninstagram\.com|fbcdn\.net))$/;
 const maxPhoto = 192 * 1024;
-const supportedPhotoTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const maxEmbed = 384 * 1024;
 
 // The public profile embed carries its own context. Do not use an owner's
@@ -71,21 +70,20 @@ export async function storeCreatorPublicAvatar(env: Env, guildId: string, handle
     const cached = await env.DB.prepare(query).bind(id, guildId, name).first<{ public_token: string }>();
     const asset = (token: string) => origin + '/api/media/public/' + id + '/' + token;
     if (cached?.public_token) return asset(cached.public_token);
-    const image = await fetcher(photo.href, { redirect: 'manual', signal, headers: { Accept: 'image/jpeg,image/png,image/webp' } });
-    const contentType = (image.headers.get('content-type') ?? '').split(';', 1)[0].trim().toLowerCase();
-    if (image.redirected || !supportedPhotoTypes.has(contentType)) { void image.body?.cancel(); return null; }
+    const image = await fetcher(photo.href, { redirect: 'manual', signal, headers: { Accept: 'image/jpeg' } });
+    if (!/^image\/jpeg(?:;|$)/i.test(image.headers.get('content-type') ?? '')) { void image.body?.cancel(); return null; }
     const bytes = await readBytes(image, maxPhoto);
     if (!bytes) return null;
     let binary = '';
     for (let i = 0; i < bytes.length; i += 8192) binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
     const validated = inspectUploadedImageData(btoa(binary), maxPhoto);
-    if (!validated.ok || validated.image.contentType !== contentType || !validated.image.width || !validated.image.height ||
+    if (!validated.ok || validated.image.contentType !== 'image/jpeg' || !validated.image.width || !validated.image.height ||
         validated.image.width < 32 || validated.image.height < 32 || validated.image.width > 1024 || validated.image.height > 1024) return null;
     const token = crypto.randomUUID().replaceAll('-', '');
     const stored = await env.DB.prepare(
       "INSERT INTO guild_media_assets (id, guild_id, name, kind, source_type, content_type, byte_size, width, height, data_base64, public_token, created_by_user_id, created_at) " +
-      "VALUES (?, ?, ?, 'thumbnail', 'generated_card', ?, ?, ?, ?, ?, ?, 'system_creator_hub', ?) ON CONFLICT(id) DO NOTHING",
-    ).bind(id, guildId, name, validated.image.contentType, validated.image.byteSize, validated.image.width, validated.image.height, validated.image.base64, token, new Date().toISOString()).run();
+      "VALUES (?, ?, ?, 'thumbnail', 'generated_card', 'image/jpeg', ?, ?, ?, ?, ?, 'system_creator_hub', ?) ON CONFLICT(id) DO NOTHING",
+    ).bind(id, guildId, name, validated.image.byteSize, validated.image.width, validated.image.height, validated.image.base64, token, new Date().toISOString()).run();
     if (stored.meta.changes === 1) return asset(token);
     const winner = await env.DB.prepare(query).bind(id, guildId, name).first<{ public_token: string }>();
     return winner?.public_token ? asset(winner.public_token) : null;
