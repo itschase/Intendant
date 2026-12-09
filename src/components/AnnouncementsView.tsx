@@ -7,6 +7,7 @@ import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEve
 import { AnnouncementDraftCompare } from './AnnouncementDraftCompare';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
 import { AnnouncementEventRehearsal } from './AnnouncementEventRehearsal';
+import { AnnouncementLayoutTransfer } from './AnnouncementLayoutTransfer';
 import { announcementComposerIssue, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { StudioSelect } from '@/components/ui/studio-select';
 import { BannerTextField } from './BannerTextField';
@@ -777,6 +778,9 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
                 }}>Copy to message draft</Button>
             </div>
           </details>}
+          <AnnouncementLayoutTransfer key={guildId+':'+kind} guildId={guildId} value={message} variables={sampleVariables.values}
+            hasArtwork={artwork} channels={resources?.linkChannels??resources?.availableChannels??[]} assets={resources?.mediaAssets??[]}
+            disabled={working} onApply={next=>update({message:next})}/>
           <AlertDialog open={confirmMessageCopy} onOpenChange={setConfirmMessageCopy}>
             <AlertDialogContent onCloseAutoFocus={event => {
               event.preventDefault();
