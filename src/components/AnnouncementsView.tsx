@@ -1,5 +1,6 @@
 import { sentWithoutAnnouncementArtworkCode, validateAnnouncementWithoutArtwork } from '../../shared/announcement-artwork-fallback';
 import { EmbedPreview } from './EmbedPreview';
+import { reuseAnnouncementAppearance } from '../../shared/announcement-appearance';
 import { AnnouncementSharedAppearance } from './AnnouncementSharedAppearance';
 import type { AnnouncementRolePickerTarget } from '../../shared/announcement-role-picker';
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
@@ -306,6 +307,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const historyDetails = useRef<HTMLDetailsElement>(null);
   const historySummary = useRef<HTMLElement>(null);
   const [reuseSource, setReuseSource] = useState<BannerEvent | ''>('');
+  const [importBannerMode, setImportBannerMode] = useState<'design'|'full'>('design');
   const [messageSource, setMessageSource] = useState<BannerEvent | ''>('');
   const [confirmMessageCopy, setConfirmMessageCopy] = useState(false);
   const copyMessageButton = useRef<HTMLButtonElement>(null);
@@ -368,6 +370,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const baseline = useMemo(() => fromSaved(kind, saved), [kind, saved]);
   const draft = drafts[kind] ?? baseline;
   const { artwork, design: artworkDraft, channelId, message } = draft;
+  const sourceBanner=savedBanners.find(candidate=>candidate.event===reuseSource);
+  const importedBanner=sourceBanner?(importBannerMode==='design'?reuseAnnouncementAppearance(sourceBanner.design,artworkDraft):{
+    design:{...sourceBanner.design,placement:artworkDraft.placement,sendWithoutArtworkOnFailure:artworkDraft.sendWithoutArtworkOnFailure},
+  }):undefined;
   const name = bannerEvents[kind].title;
   const dirty = Boolean(drafts[kind] && JSON.stringify(drafts[kind]) !== JSON.stringify(baseline));
   const anyDirty = (Object.keys(drafts) as BannerEvent[]).some(key => JSON.stringify(drafts[key]) !== JSON.stringify(fromSaved(key,workspace?.eventRules?.find(row=>row.kind===key))));
@@ -441,16 +447,16 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     setNotice('');setSaveError('');
   }
   function reuseBanner() {
-    const source = savedBanners.find(candidate => candidate.event === reuseSource);
-    if (!source || !artwork || working) return;
+    if (!sourceBanner || !importedBanner || 'error' in importedBanner || working) return;
     artGesture.current = null;
     setArtHistory(current => {
       const history = current[kind] ?? { undo: [], redo: [] };
       return { ...current, [kind]: { undo: [...history.undo.slice(-39), artworkDraft], redo: [] } };
     });
-    update({ design: { ...source.design, sendWithoutArtworkOnFailure: artworkDraft.sendWithoutArtworkOnFailure } });
+    update({design:importedBanner.design});
     setReuseSource('');
-    setNotice(eventInfo[source.event].label + ' banner copied to this draft.');
+    setImportBannerMode('design');
+    setNotice(eventInfo[sourceBanner.event].label+' banner imported into this draft. Nothing was sent.');
   }
   function applyLook(look:'clean'|'studio'|'glow') {
     const style=artworkDraft.avatar;
@@ -477,7 +483,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   function selectEvent(event: string) {
     if (!isBannerEvent(event) || event === kind || working) return;
     setConfirmTestDelete(false);
-    setKind(event); setShowArtworkFallback(false); setReuseSource(''); setMessageSource(''); setConfirmMessageCopy(false); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
+    setKind(event); setShowArtworkFallback(false); setReuseSource(''); setImportBannerMode('design'); setMessageSource(''); setConfirmMessageCopy(false); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
     try { sessionStorage.setItem(tabKey,event); } catch { /* Selection still works. */ }
   }
   useEffect(() => {
@@ -890,7 +896,27 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           <div className="space-y-1.5"><CardTitle>Banner</CardTitle><CardDescription>Add a generated image with the member’s Discord profile photo.</CardDescription></div>
           <label className="flex items-center gap-2 text-sm"><Switch className="rounded-full [&_[data-slot=switch-thumb]]:rounded-full [&_[data-slot=switch-thumb]]:data-[state=checked]:translate-x-3" aria-label="Attach a generated banner" checked={artwork} disabled={working} onCheckedChange={checked=>update({artwork:checked})}/>{artwork?'On':'Off'}</label>
         </CardHeader>
-        <CardContent className={artwork?'min-w-0':'hidden'}>
+        <CardContent className="grid min-w-0 gap-4">
+          <section aria-label="Import banner design" className="grid min-w-0 gap-2 rounded-md border border-border p-3">
+            <h3 className="text-sm font-medium">Import design from another event</h3>
+            {savedBanners.length>0 ? <>
+              <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                <StudioSelect label="Saved banner" value={sourceBanner?.event??''} disabled={working}
+                  onChange={value=>setReuseSource(isBannerEvent(value)?value:'')}
+                  options={savedBanners.map(({event})=>({value:event,label:eventInfo[event].label}))} placeholder="Choose an event"/>
+                <StudioSelect label="Import option" value={importBannerMode} disabled={working}
+                  onChange={value=>setImportBannerMode(value==='full'?'full':'design')}
+                  options={{design:'Design only (keep wording)',full:'Design and source wording'}}/>
+              </div>
+              <p className="text-xs text-muted-foreground">Only changes this banner draft. The message, channel, and delivery settings stay unchanged.{!artwork?' Turn on the banner to preview or attach it.':''}</p>
+              {importedBanner&&'error' in importedBanner&&<p role="status" className="text-xs text-muted-foreground">{importedBanner.error} Choose Design and source wording to import the complete layout.</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm"
+                  disabled={working||!importedBanner||'error' in importedBanner} onClick={reuseBanner}>Import into banner draft</Button>
+                {!artwork&&undo.length>0&&<Button type="button" variant="ghost" size="sm" disabled={working} onClick={()=>changeHistory(true)}>Undo banner change</Button>}
+              </div>
+            </>:<p className="text-xs text-muted-foreground">Save a banner in another event to use it here.</p>}
+          </section>
 
       {artwork && <fieldset disabled={working} className="grid min-w-0 gap-5 lg:grid-cols-[minmax(330px,.85fr)_minmax(0,1.25fr)] 2xl:grid-cols-[minmax(370px,.8fr)_minmax(0,1.3fr)]">
         <legend className="sr-only">Banner editor</legend>
@@ -925,17 +951,6 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
                   return next;
                 });
               }}/>}
-            {savedBanners.length > 0 && <details key={kind} className="rounded-md border border-border p-3">
-              <summary className="cursor-pointer select-none text-sm font-medium">Reuse a saved banner</summary>
-              <div className="mt-3 grid gap-2">
-                <StudioSelect label="Copy banner from" value={savedBanners.some(item => item.event === reuseSource) ? reuseSource : ''}
-                  onChange={value => setReuseSource(isBannerEvent(value) ? value : '')}
-                  options={savedBanners.map(({event}) => ({value: event, label: eventInfo[event].label}))} placeholder="Choose an announcement"/>
-                <p className="text-xs text-muted-foreground">Copies the banner, including its text. Message, destination and delivery settings stay unchanged.</p>
-                <Button type="button" variant="outline" size="sm" className="justify-self-start"
-                  disabled={working || !savedBanners.some(item => item.event === reuseSource)} onClick={reuseBanner}>Copy to banner draft</Button>
-              </div>
-            </details>}
             <section aria-label="Canvas size and shape" className="grid min-w-0 gap-3 rounded-md border border-border p-3">
               <div><h3 className="text-balance text-sm font-medium">Canvas size and shape</h3>
                 <p className="text-pretty text-xs text-muted-foreground">Changes the whole banner. A corner radius above zero leaves transparent space outside the card.</p></div>

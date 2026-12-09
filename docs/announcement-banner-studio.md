@@ -11,6 +11,8 @@ The signed-in Koya guild dashboard was used to inspect and capture all event cho
 
 ## Editing a message
 
+For artwork reuse, open the destination event, then **Banner → Import design from another event**. Select a saved source such as Welcome. **Design only (keep wording)** preserves compatible text, while **Design and source wording** imports the complete canvas. This only changes the banner draft: it neither attaches the banner nor changes the posting destination or message. Turn on attachment separately if desired.
+
 Use **Import or export layout** under Message to move a draft between event tabs or servers. Review pasted JSON, choose replacements for server channels and uploaded images, then apply to the draft. Exported layouts omit private image-access tokens. Banner design, destination, and delivery settings stay in the current tab. Applying a layout does not save or send it.
 
 For a Classic draft, open **Import or export layout → Review Classic to V2**. Check the Discord preview and accept any layout changes before applying. Some Classic settings have no V2 equivalent and must be adjusted first. You can undo the conversion before making further message edits.
