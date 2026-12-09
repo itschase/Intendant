@@ -155,6 +155,27 @@ export function previewAnnouncementMessage(result:EmbedValidationResult,bannerPr
     componentsV2:mappedBlocks(result.rendered.componentsV2,url=>url===imagePlaceholder?replacement:url),
   }};
 }
+export function announcementTestPayload(kind:BannerEvent,result:EmbedValidationResult,artwork?:AnnouncementArtworkSettings|null) {
+  const marker = '🧪 Test announcement · ' + bannerEvents[kind].title + ' (no member event)';
+  const filename = (kind === 'leave' ? 'goodbye-card' : kind === 'boost' ? 'boost-card' : kind === 'ban' ? 'ban-card' : 'welcome-card') + '.webp';
+  const payload = artwork ? announcementComposerPayload(result,filename,artwork.placement) : result.discordPayload;
+  if (Array.isArray(payload.components) && (Number(payload.flags) & 32768)) {
+    const size = (value:unknown):number => {
+      if (!value || typeof value !== 'object') return 0;
+      const part = value as {components?:unknown[];items?:unknown[];accessory?:unknown};
+      return 1 + (part.components ?? part.items ?? []).reduce<number>((total,item)=>total+size(item),0) + size(part.accessory);
+    };
+    if (payload.components.reduce<number>((total,item)=>total+size(item),0)+1 > DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX ||
+        result.stats.v2TextLength+marker.length > DISCORD_LIMITS.V2_TEXT_TOTAL_MAX) {
+      return {issue:'Leave room for the test label by removing a component or shortening the text.'} as const;
+    }
+    return {payload:{...payload,components:[{type:10,content:marker},...payload.components]},filename} as const;
+  }
+  const content = [marker,typeof payload.content==='string' ? payload.content : ''].filter(Boolean).join('\n\n');
+  if (content.length>DISCORD_LIMITS.CONTENT_MAX) return {issue:'Shorten the message to leave room for the test label.'} as const;
+  return {payload:{...payload,content},filename} as const;
+}
+
 export function announcementComposerPayload(result:EmbedValidationResult,filename:string,placement?:AnnouncementArtworkSettings['placement']):Record<string,unknown> {
   const issue=announcementComposerIssue(result,true);
   if(issue)throw new Error(issue);

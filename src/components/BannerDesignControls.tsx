@@ -7,7 +7,7 @@ import type { GuildMediaAsset } from '../../shared/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { bannerFontFamily } from '@/lib/banner-preview';
+import { backgroundEnlargement, bannerFontFamily } from '@/lib/banner-preview';
 import { StudioSelect } from '@/components/ui/studio-select';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
@@ -246,7 +246,7 @@ async function normalizeBackground(file:File){
       const ctx=canvas.getContext('2d');if(!ctx)throw new Error('Could not prepare this image.');
       ctx.drawImage(photo,0,0,canvas.width,canvas.height);
       const blob=await new Promise<Blob|null>(resolve=>canvas.toBlob(resolve,'image/png'));
-      if(blob&&blob.size<=740000)return blob;
+      if(blob&&blob.size<=740000)return {blob,width:canvas.width,height:canvas.height};
       scale*=.8;
     }
     throw new Error('This image could not be reduced to a supported size.');
@@ -258,12 +258,15 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
   const file=useRef<HTMLInputElement>(null);
   const [waiting,setWaiting]=useState(false),[error,setError]=useState('');
   const [url,setUrl]=useState('');
-  const [added,setAdded]=useState<{id:string;name:string}[]>([]);
+  const [added,setAdded]=useState<{id:string;name:string;width:number;height:number}[]>([]);
   const bg=value.backgroundImage;
+  const source=bg&&(added.find(a=>a.id===bg.assetId)??assets.find(a=>a.id===bg.assetId));
+  const sourceWidth=source&&source.width,sourceHeight=source&&source.height;
+  const enlargement=bg&&sourceWidth&&sourceHeight&&backgroundEnlargement(value.width,value.height,sourceWidth,sourceHeight,bg);
   const setSource=(id:string)=>patch({backgroundImage:id?{...photoDefaults,overlayColor:'#000000',overlayOpacity:0,...bg,assetId:id}:undefined});
   async function setFile(input:File){
     setError('');setWaiting(true);
-    try {const id=await upload(await normalizeBackground(input),input.name);setAdded(prev=>[...prev,{id,name:input.name}]);setSource(id);}
+    try {const {blob,width,height}=await normalizeBackground(input);const id=await upload(blob,input.name);setAdded(prev=>[...prev,{id,name:input.name,width,height}]);setSource(id);}
     catch(e){setError(e instanceof Error?e.message:'Could not upload this image.');}finally{setWaiting(false);}
   }
   async function importLink(){
@@ -309,6 +312,8 @@ export function BannerDesignControls({value,patch,assets,upload}:{value:Announce
           <Button type="button" variant="outline" size="sm" disabled={waiting||!url.trim()} onClick={()=>void importLink()}>Import image</Button>
         </div>
         {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
+        {typeof enlargement==='number'&&enlargement>1.01&&
+          <p role="status" className="text-xs text-muted-foreground">This {sourceWidth} × {sourceHeight} px source is enlarged in your banner. Lower the zoom or choose Fit entire image to reduce softness.</p>}
         {bg&&<>
           <BannerPhotoEffects prefix="Background" value={bg} patch={next=>patch({backgroundImage:{...bg,...next}})}/>
           <details className="rounded-md border border-border/70 p-3">

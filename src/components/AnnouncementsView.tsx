@@ -5,7 +5,7 @@ import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControl
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
-import { announcementComposerIssue, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
+import { announcementComposerIssue, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { StudioSelect } from '@/components/ui/studio-select';
 import { BannerTextField } from './BannerTextField';
 import { BannerPhotoCanvas } from './BannerPhotoCanvas';
@@ -331,6 +331,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const activePreview=useRef<AbortController|null>(null);
   const [zoom,setZoom]=useState(100);
   const [actualPixels,setActualPixels]=useState(false);
+  const [phonePreview,setPhonePreview]=useState(false);
   const [artPreviewError, setArtPreviewError] = useState('');
   const storageKey = 'intendant:fixture:announcements:' + guildId;
   const path = '/api/guilds/' + encodeURIComponent(guildId) + '/announcements';
@@ -546,8 +547,9 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const testDestinations = destinations.filter(option => (!artwork || option.botCanAttach) &&
     (!preview.rendered.embeds.length || option.botCanEmbed));
   const testChannel = testDestinations.find(option => option.id === testChannelId);
+  const testIssue=messageIssue || (!artwork||artworkSettings ? announcementTestPayload(kind,preview,artwork?artworkSettings:null).issue : 'Fix the banner settings before sending a test.');
   async function sendAnnouncementTest() {
-    if (!testChannel || messageIssue || (artwork && !artworkSettings) || testLock.current || working) return;
+    if (!testChannel || testIssue || testLock.current || working) return;
     testLock.current = true;
     setTesting(true);
     setTestResult(undefined);
@@ -959,6 +961,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               <Button type="button" variant="ghost" size="sm" disabled={!nativeView&&zoom>=225} onClick={()=>{setActualPixels(false);setZoom(v=>v<225?v+25:v);}} aria-label="Zoom in">+</Button>
               {exact&&<Button type="button" size="sm" variant="outline" aria-label="Actual pixels (1:1)" aria-pressed={nativeView} onClick={()=>setActualPixels(v=>!v)}>1:1</Button>}
             </div>
+            <Button type="button" variant="outline" size="sm" aria-pressed={phonePreview}
+              onClick={()=>{setPhonePreview(v=>!v);setActualPixels(false);setZoom(100);}}>Phone width</Button>
             <div className="flex flex-wrap items-center gap-1" aria-label="Design history">
               <Button type="button" variant="ghost" size="sm" disabled={!undo.length} onClick={()=>changeHistory(true)}>Undo</Button>
               <Button type="button" variant="ghost" size="sm" disabled={!redo.length} onClick={()=>changeHistory(false)}>Redo</Button>
@@ -968,7 +972,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             onCheckedChange={enabled=>{setAutoRender(enabled);if(enabled)setShowExport(true);}}/>Keep preview matched to export</label>}
           {artPreviewError && <p className="mb-2 text-xs text-destructive" role="alert">{artPreviewError} Your draft is still available.</p>}
           {Boolean(artworkDraft.canvasRadius) && <p className="mb-2 text-pretty text-xs text-muted-foreground">The checkerboard shows transparent corners. It won’t be part of the download.</p>}
-          <div className="min-w-0"><div role="region" aria-label="Banner image viewport" tabIndex={nativeView||zoom>100?0:undefined} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring"><div className={"[container-type:inline-size]"+(artworkDraft.canvasRadius?" banner-transparency-grid":"")} style={{width:nativeView?previewWidth:`min(${zoom}%, ${previewWidth*zoom/100}px)`}}>
+          {phonePreview&&<p className="mb-2 text-xs text-muted-foreground">320 px preview to check small text. Discord display sizes vary.</p>}
+          <div className="min-w-0"><div style={phonePreview?{maxWidth:320}:undefined} role="region" aria-label="Banner image viewport" tabIndex={nativeView||zoom>100?0:undefined} className="overflow-x-auto focus-visible:outline-2 focus-visible:outline-ring"><div className={"[container-type:inline-size]"+(artworkDraft.canvasRadius?" banner-transparency-grid":"")} style={{width:nativeView?previewWidth:`min(${zoom}%, ${previewWidth*zoom/100}px)`}}>
           {exact ? <img src={exact.url} alt="Rendered announcement banner" width={exact.width} height={exact.height} className="block h-auto w-full" /> : <div className="relative flex w-full items-center justify-center overflow-hidden"
             style={{ ...announcementBackgroundPreview(artworkSettings ?? defaultAnnouncementArtwork),
               borderRadius:artworkDraft.canvasRadius?(artworkDraft.canvasRadius/artworkDraft.width*100)+'cqw':undefined,
@@ -1103,8 +1108,9 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           disabled={testing || working || !resources || resources.channelsStatus!=='available'}
           placeholder={resources?.channelsStatus!=='available'?'Channels unavailable':testDestinations.length?'Choose a test channel':'No usable test channels'}
           unavailableLabel="Previously chosen test channel (unavailable)" />
-        <Button type="button" variant="outline" disabled={!testChannel || testing || working || Boolean(messageIssue) || (artwork && !artworkSettings)}
+        <Button type="button" variant="outline" disabled={!testChannel || testing || working || Boolean(testIssue)}
           onClick={()=>void sendAnnouncementTest()}>{testing?'Sending test…':'Send test'}</Button>
+        {testIssue&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testIssue}</p>}
         {testResult?.kind===kind && <div className="text-sm sm:col-span-full">
           {testResult.error ? <p role="alert" className="text-destructive">{testResult.error}</p> :
             <p role="status">{testResult.previewOnly?'Test preview only. Nothing was sent to Discord.':'Test sent. '}

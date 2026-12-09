@@ -1,6 +1,6 @@
 import { readAnnouncementDeliveryStatus } from '../lib/announcement-delivery-status';
 import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent } from '../../shared/announcement-design';
-import { activeAnnouncementDraft, announcementComposerIssue, announcementComposerPayload, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
+import { activeAnnouncementDraft, announcementComposerIssue, announcementTestPayload, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, parseAnnouncementHistoryCursor } from '../../shared/announcement-history';
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
@@ -14,7 +14,7 @@ import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild } from '../
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
-import { DISCORD_LIMITS, validateAndRenderEmbedDraft } from '../../shared/embed-validation';
+import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
 import { limitedBytes } from '../lib/announcement-png-input';
@@ -226,7 +226,8 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     if (rendered.rendered.embeds.length && !access.canEmbed) {
       return errorResponse(403, 'Intendant cannot send embeds in that test channel.', 'TEST_DESTINATION_DENIED');
     }
-    let payload = rendered.discordPayload;
+    const test=announcementTestPayload(kind,rendered,artwork);
+    if (test.issue) return errorResponse(400,test.issue,'TEST_LABEL_TOO_LARGE');
     let attachment: Awaited<ReturnType<typeof renderAnnouncementArtwork>> | undefined;
     if (artwork) {
       try {
@@ -237,30 +238,13 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
           ...resolveAnnouncementArtworkText(artwork, variables), variables, ...images, kind,
           initials: bannerInitials(values['member.name']),
         });
-        payload = announcementComposerPayload(rendered, attachment.filename, artwork.placement);
+        attachment={...attachment,filename:test.filename};
       } catch {
         return errorResponse(503, 'Could not generate the test banner.', 'ARTWORK_UNAVAILABLE');
       }
     }
-    const marker = '🧪 Test announcement · ' + bannerEvents[kind].title + ' (no member event)';
-    if (Array.isArray(payload.components) && (Number(payload.flags) & 32768)) {
-      const size = (value: unknown): number => {
-        if (!value || typeof value !== 'object') return 0;
-        const part = value as { components?: unknown[]; items?: unknown[]; accessory?: unknown };
-        return 1 + (part.components ?? part.items ?? []).reduce<number>((total, item) => total + size(item), 0) + size(part.accessory);
-      };
-      if (payload.components.reduce<number>((total, item) => total + size(item), 0) + 1 > DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX ||
-          rendered.stats.v2TextLength + marker.length > DISCORD_LIMITS.V2_TEXT_TOTAL_MAX) {
-        return errorResponse(400, 'Leave room for the test label by removing a component or shortening the text.', 'TEST_LABEL_TOO_LARGE');
-      }
-      payload = { ...payload, components: [{ type: 10, content: marker }, ...payload.components] };
-    } else {
-      const content = [marker, typeof payload.content === 'string' ? payload.content : ''].filter(Boolean).join('\n\n');
-      if (content.length > 2000) return errorResponse(400, 'Shorten the message to leave room for the test label.', 'TEST_LABEL_TOO_LARGE');
-      payload = { ...payload, content };
-    }
     const sent = await createDiscordBotMessage(env, {
-      targetChannelOrThreadId: destination, payload: { ...payload, nonce, enforce_nonce: true },
+      targetChannelOrThreadId: destination, payload: { ...test.payload, nonce, enforce_nonce: true },
       allowedRoleIds: [], attachments: attachment ? [attachment] : undefined,
     }, fetcher);
     if (!sent.ok) return errorResponse(sent.statusCode, sent.kind === 'ambiguous'

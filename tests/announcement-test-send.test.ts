@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultAnnouncementArtwork } from '../shared/announcement-artwork';
 import { defaultAnnouncementMessage } from '../shared/announcement-message';
 import { handleAnnouncements } from '../worker/routes/announcements';
 import type { Env } from '../worker/types';
@@ -65,6 +66,16 @@ describe('operator announcement test sends',()=>{
     expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toMatchObject({flags:32768,components:[
       {type:10,content:expect.stringContaining('Test announcement')},{type:1,components:[{type:2,style:5,label:'Visit'}]},
     ]});
+  });
+  it('rejects a test label overflow before loading or rendering artwork',async()=>{
+    const message=defaultAnnouncementMessage('join');
+    message.draft.content='x'.repeat(2000);
+    const artwork={...defaultAnnouncementArtwork,backgroundImage:{assetId:'missing-asset'}};
+    const response=await send({message,artwork});
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({code:'TEST_LABEL_TOO_LARGE'});
+    expect(prepare).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
   });
   it('supports a Classic embed without changing the configured channel',async()=>{
     const message={...defaultAnnouncementMessage('leave'),mode:'classic'};

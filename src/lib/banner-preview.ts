@@ -2,6 +2,11 @@ import type { CSSProperties } from 'react';
 import { photoBrightness, type BannerFont, type BannerTypography, type PhotoStyle } from '../../shared/announcement-design';
 import '@/assets/banner-fonts/faces.css';
 
+export function backgroundEnlargement(width:number,height:number,sourceWidth:number,sourceHeight:number,photo:Pick<PhotoStyle,'fit'|'zoom'>) {
+  const x=width/sourceWidth,y=height/sourceHeight;
+  return (photo.fit==='contain'?Math.min(x,y):Math.max(x,y))*Math.max(1,photo.zoom/100);
+}
+
 export function bannerFontFamily(font: BannerFont) {
   return font === 'pixel' ? 'monospace' : `"Intendant Banner ${font}", "Intendant Banner sans", sans-serif`;
 }
