@@ -22,6 +22,7 @@ import { BannerPhotoCanvas } from './BannerPhotoCanvas';
 import { BannerTextColors } from './BannerTextColors';
 import { bannerInitials, bannerProfile, bannerVariables } from '../../shared/announcement-profile';
 import { bannerBrowserAvatarPng } from '@/lib/banner-browser-avatar';
+import { renderExactBanner } from '@/lib/banner-exact-render';
 import { AnnouncementLayerEditor, AnnouncementLayerPreview } from './AnnouncementLayerEditor';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -683,7 +684,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     return id;
   }
   const previewCard=useCallback(async (effectSignal?:AbortSignal)=>{
-    const [,raw]=JSON.parse(artworkPreviewKey) as [BannerEvent,unknown];
+    const [,raw,previewGuild,server,member,avatar,at,scenario]=JSON.parse(artworkPreviewKey) as [BannerEvent,unknown,string,string,typeof previewMember,string|null,number,AnnouncementPreviewCase];
     const design=parseAnnouncementArtwork(raw);
     if(!design||adapter.mode==='fixture'||effectSignal?.aborted)return;
     activePreview.current?.abort();
@@ -692,8 +693,21 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     const signal=effectSignal?AbortSignal.any([effectSignal,controller.signal]):controller.signal;
     setPreviewing(true);setArtPreviewError('');
     try{
+      const sample=announcementPreviewSample(scenario,{displayName:member.name,username:member.username});
+      const values=bannerVariables({memberId:member.id,profile:sample.profile,guildId:previewGuild,guildName:server,kind,title:name,at,
+        members:sample.members,boosts:sample.boosts,fallbackName:'Aster Lin'});
+      const local=await renderExactBanner({ guildId:previewGuild,kind,design,avatarUrl:avatar??undefined,localAssets:assetUrls,
+        variables:{member:values['member.name'],server,rule:name,values} }, signal);
+      if(signal.aborted)return;
+      if(local && 'blob' in local){
+        setImagePreview({url:URL.createObjectURL(local.blob),key:artworkPreviewKey,kind,width:design.width,height:design.height,avatar:local.avatar});
+        return;
+      }
+      // Never turn an unavailable browser renderer into background production CPU load.
+      if(effectSignal)throw new Error('Automatic exact preview is unavailable. Try Render exact once.');
+      // Manual compatibility fallback for browsers unable to run the local WebP encoder.
       const session=await adapter.getSession();
-      if(signal?.aborted)return;
+      if(signal.aborted)return;
       const cached=previewAvatarCache.current;
       const ask=(previewAvatarPng?:string)=>fetch(path,{method:'POST',signal,credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''},
@@ -725,7 +739,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,kind,width:design.width,height:design.height,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
     }catch(err){if(!signal?.aborted)setArtPreviewError(err instanceof Error?err.message:'Could not generate this preview.');}
     finally{if(activePreview.current===controller){activePreview.current=null;setPreviewing(false);}}
-  },[adapter,artworkPreviewKey,visualAvatarUrl,kind,name,onAccessDenied,path,previewAt,previewCase]);
+  },[adapter,artworkPreviewKey,assetUrls,visualAvatarUrl,kind,name,onAccessDenied,path,previewAt,previewCase]);
   useEffect(()=>{
     const panel=previewPanel.current;
     if(!artwork||!panel||typeof IntersectionObserver==='undefined')return;

@@ -130,3 +130,23 @@ it('cannot make an out-of-order render downloadable after the draft changes or t
   expect(screen.queryByAltText('Rendered announcement banner')).not.toBeInTheDocument();
   expect(download()).not.toBeInTheDocument();
 });
+
+it('downloads the full-width browser render without calling the unavailable preview API',async()=>{
+  const posted: Array<{ design: {width:number;height:number}; variables:{member:string} }>=[];
+  const image=new Blob([Uint8Array.of(82,73,70,70,0,0,0,0,87,69,66,80,86,80,56,76)],{type:'image/webp'});
+  class LocalRenderer extends EventTarget {
+    postMessage(request: (typeof posted)[number]){
+      posted.push(request);
+      queueMicrotask(()=>this.dispatchEvent(new MessageEvent('message',{data:{blob:image,avatar:'none'}})));
+    }
+    terminate(){}
+  }
+  vi.stubGlobal('Worker',LocalRenderer);
+  const fixture=mount();
+  fireEvent.click(await screen.findByRole('button',{name:'Render exact'}));
+  expect(await screen.findByRole('link',{name:'Download preview'})).toHaveAttribute('href','blob:exact-artwork-1');
+  expect(posted).toHaveLength(1);
+  expect(posted[0]).toMatchObject({design:{width:560,height:560},variables:{member:sampleMember}});
+  expect(fixture.renders).toHaveLength(0);
+  expect(fixture.blobs.get('blob:exact-artwork-1')).toBe(image);
+});
