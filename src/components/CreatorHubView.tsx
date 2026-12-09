@@ -11,7 +11,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, defaultCreatorProfileLabel, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
   MAX_CREATOR_SECTIONS, MAX_CREATOR_PINS, MAX_CREATOR_PROFILE_LINKS, moveCreatorItem, validateCreatorHub,
-  visibleCreatorCards, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
+  visibleCreatorCards, hasCreatorRefreshSource, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
 import { creatorFeedProviderHint, parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
@@ -277,19 +277,20 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     setBusy(true);
     setError('');
     try {
-      const result = await hubAction<{ avatarUrl?: string; cards: Array<{ url: string; imageUrl: string }> }>({
+      const result = await hubAction<{ avatarUrl?: string; refreshPublicAvatar?: boolean; cards: Array<{ url: string; imageUrl: string }> }>({
         action: 'repair-media',
         section: { profileUrl: section.profileUrl, cards: section.cards.filter(card => providerThumbnail(card.imageUrl)).map(({ url, imageUrl }) => ({ url, imageUrl })) },
       });
       const images = new Map(result.cards.map(card => [card.url, card.imageUrl]));
       updateSection(index, current => current !== section ? current : {
         ...current, ...(result.avatarUrl ? { avatarUrl: result.avatarUrl } : {}),
+        ...(result.refreshPublicAvatar && current.mode === 'links' ? { refreshPublicAvatar: true } : {}),
         cards: current.cards.map(card => {
           const imageUrl = images.get(card.url);
           return imageUrl ? { ...card, imageUrl } : card;
         }),
       });
-      setStatus('Refreshed the available profile photo and thumbnails. Save to keep them.');
+      setStatus(result.refreshPublicAvatar ? 'Profile photo found. Save to keep it updated.' : 'Refreshed the available profile photo and thumbnails. Save to keep them.');
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
@@ -321,7 +322,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   }
 
   async function setRefreshSettings(enabled: boolean, cadenceDays?: 1 | 3 | 7) {
-    if (busy || !saved?.sections.some(section => section.mode === 'automatic')) return;
+    if (busy || !saved?.sections.some(hasCreatorRefreshSource)) return;
     setBusy(true);
     setError('');
     try {
@@ -333,7 +334,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   }
 
   async function refreshNow() {
-    if (busy || dirty || !saved?.sections.some(section => section.mode === 'automatic') || !csrfToken || isFixture) return;
+    if (busy || dirty || !saved?.sections.some(hasCreatorRefreshSource) || !csrfToken || isFixture) return;
     setBusy(true);
     setError('');
     setStatus('');
@@ -411,7 +412,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       if (copy && (!preview?.valid || dirty)) throw new Error('Save a hub with a valid Discord preview first.');
       if (isFixture) {
         if (!copy) {
-          const nextRefresh = refresh ?? (clean.sections.some(section => section.mode === 'automatic')
+          const nextRefresh = refresh ?? (clean.sections.some(hasCreatorRefreshSource)
             ? { enabled: true, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null } : null);
           fixtureHubs.set(guildId, { hub: clean, version: version + 1, refresh: nextRefresh });
           setHub(clean);
@@ -562,7 +563,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               onClick={() => draftChange(current => ({ ...current, profileLinks: [...(current.profileLinks ?? []), { label: '', url: '' }] }))}>Add social link</Button>
           </div>
         </details>
-        {saved?.sections.some(section => section.mode === 'automatic') && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
+        {saved?.sections.some(hasCreatorRefreshSource) && <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
           <div className="space-y-1">
             <h2 className="text-base font-semibold">{refresh?.cadenceDays && refresh.cadenceDays !== 1 ? 'Automatic updates' : 'Daily updates'} {refresh?.enabled ? 'on' : 'paused'}</h2>
             <p className="text-sm text-muted-foreground">{refresh?.lastSuccessAt ? 'All feeds last synced ' + new Date(refresh.lastSuccessAt).toLocaleString() : refresh?.lastCheckedAt ? 'No full sync has succeeded yet.' : 'No automatic check has run yet.'}</p>
@@ -640,7 +641,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
               </div>
               <div className="flex flex-wrap gap-2">
                 {parseCreatorFeedSource(section.profileUrl) && <Button type="button" variant="outline" size="sm" disabled={busy || !csrfToken || isFixture}
-                  onClick={() => void refreshProfileMedia(index, section)}>Refresh photo and thumbnails</Button>}
+                  onClick={() => void refreshProfileMedia(index, section)}>{section.platform === 'Instagram' && section.mode === 'links' ? 'Refresh profile photo' : 'Refresh photo and thumbnails'}</Button>}
                 {section.avatarOverrideUrl && <Button type="button" variant="ghost" size="sm" disabled={busy}
                   onClick={() => updateSection(index, current => ({ ...current, avatarOverrideUrl: undefined }))}>Use platform photo</Button>}
               </div>
@@ -651,6 +652,11 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                   onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadProfilePhoto(index, section, file); }} />
               </label>
             </div>
+            {section.refreshPublicAvatar && <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">Public profile photo refresh is on.</span>
+              <Button type="button" variant="ghost" size="sm" disabled={busy}
+                onClick={() => updateSection(index, current => ({ ...current, refreshPublicAvatar: undefined }))}>Stop refreshing photo</Button>
+            </div>}
             {latest && <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium">Featured post preview</p>
@@ -802,7 +808,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
           {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>{refresh?.messageUrl ? 'Publish a new copy' : 'Publish to Discord'}</Button>}
         </div>
         {showPublish && <div className="space-y-3 rounded-lg border bg-card p-4">
-          <p className="text-sm text-muted-foreground">{canPublish ? hub.sections.some(section => section.mode === 'automatic') ? 'The linked Discord message updates in place on future checks.' : 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>
+          <p className="text-sm text-muted-foreground">{canPublish ? hub.sections.some(hasCreatorRefreshSource) ? 'The linked Discord message updates in place on future checks.' : 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>
           <DiscordChannelPicker label="Discord channel" choices={destinations} value={channelId}
             placeholder={destinationState === 'loading' ? 'Loading channels' : destinationState === 'failed' ? 'Channels unavailable' : destinations.length ? 'Choose a channel' : 'No writable channels'}
             unavailableLabel="Previously selected channel (unavailable)"

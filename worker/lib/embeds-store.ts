@@ -428,7 +428,7 @@ export async function listGuildMediaAssets(
               byte_size, width, height, NULL AS data_base64, public_token,
               card_config_json, created_by_user_id, created_at
        FROM guild_media_assets
-       WHERE guild_id = ? AND id NOT GLOB 'creatormedia_*'
+       WHERE guild_id = ? AND id NOT GLOB 'creatormedia_*' AND id NOT GLOB 'creatoravatar_*'
        ORDER BY created_at DESC`,
     )
     .bind(guildId)
