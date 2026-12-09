@@ -14,6 +14,7 @@ import { getGuildTemplateAndRevision } from './embeds-store';
 import { explicitlyHidesChannelFromEveryone } from './roles';
 import { announcementArtworkPayload, announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
 import { renderAnnouncementArtwork } from './announcement-artwork';
+import { sentWithoutAnnouncementArtworkCode, validateAnnouncementWithoutArtwork } from '../../shared/announcement-artwork-fallback';
 import { safeAnnouncementMemberName } from '../../shared/community-events';
 
 export const announcementDeliveryBatchSize = 10;
@@ -136,9 +137,12 @@ export async function dispatchGuildAnnouncements(
     }
     let attachment: Awaited<ReturnType<typeof renderAnnouncementArtwork>> | undefined;
     let payload = rendered.discordPayload;
+    let deliveryNote: string | null = null;
     if (row.artwork_json) {
+      let allowArtworkFallback = false;
       try {
         const card = parseAnnouncementArtwork(JSON.parse(row.artwork_json));
+        allowArtworkFallback = card?.sendWithoutArtworkOnFailure === true;
         if (!card) throw new Error('Invalid artwork');
         const variables = { member: memberName, server: context.guild.name, rule: row.name, values };
         const images = await loadBannerInputs(db,guildId,card,row.subject_id,profile,fetcher);
@@ -149,8 +153,14 @@ export async function dispatchGuildAnnouncements(
         });
         payload = message ? announcementComposerPayload(rendered,attachment.filename,card.placement) : announcementArtworkPayload(rendered, attachment.filename, card.placement);
       } catch {
-        await finish('failed', null, 'ARTWORK_RENDER_FAILED');
-        continue;
+        const fallback = allowArtworkFallback && message && validateAnnouncementWithoutArtwork(message, values);
+        if (!fallback) {
+          await finish('failed', null, 'ARTWORK_RENDER_FAILED');
+          continue;
+        }
+        attachment = undefined;
+        payload = fallback.discordPayload;
+        deliveryNote = sentWithoutAnnouncementArtworkCode;
       }
     }
     const current = await db.prepare(`SELECT 1 FROM announcement_deliveries d
@@ -200,7 +210,7 @@ export async function dispatchGuildAnnouncements(
       ]);
       break;
     }
-    const errorCode = sent.ok ? null : isDm && sent.errorCode === 'DISCORD_FORBIDDEN' ? 'ANNOUNCEMENT_DM_CLOSED' : sent.errorCode;
+    const errorCode = sent.ok ? deliveryNote : isDm && sent.errorCode === 'DISCORD_FORBIDDEN' ? 'ANNOUNCEMENT_DM_CLOSED' : sent.errorCode;
     await finish(sent.ok ? 'sent' : sent.kind === 'ambiguous' ? 'ambiguous' : 'failed',
       sent.ok ? sent.messageId : null, errorCode);
 

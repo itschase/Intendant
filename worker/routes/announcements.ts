@@ -5,7 +5,7 @@ import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, annou
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
 import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
-import { computeBotChannelCapabilities, createDiscordBotMessage, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
+import { computeBotChannelCapabilities, createDiscordBotMessage, defaultMemberCanViewChannel, deleteDiscordBotMessage, editDiscordBotMessage, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import { resolveWorkerAppOrigin } from '../lib/publisher';
@@ -17,6 +17,7 @@ import { authorizeGuildLive } from './guilds';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
+import { announcementTestNonce, readAnnouncementTestReceipt, signAnnouncementTestReceipt } from '../lib/announcement-test-receipt';
 import { limitedBytes } from '../lib/announcement-png-input';
 
 // The index matches each part of the inner ordering. Materialization caps rows
@@ -81,10 +82,11 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       // Links are navigation targets, not delivery destinations. Reuse the server’s channel read.
       const linkTypes = new Set([0,2,5,13,15,16]);
       const linkChannels = (guild && channels ? channels.filter(channel => linkTypes.has(channel.type) &&
-        isValidSnowflake(channel.id)).map(channel=>({
-        id:channel.id,name:channel.name??channel.id,
-        ...(explicitlyHidesChannelFromEveryone(channel,guildId)?{detail:'Private'}:{}),
-      })) : []).sort((a,b)=>a.name.localeCompare(b.name));
+        isValidSnowflake(channel.id)).map(channel=>{
+        const canView=defaultMemberCanViewChannel(guild,channel);
+        const restricted=canView===false || (canView===undefined && explicitlyHidesChannelFromEveryone(channel,guildId));
+        return {id:channel.id,name:channel.name??channel.id,...(restricted?{detail:'Needs a role',defaultMemberRestricted:true}:{})};
+      }) : []).sort((a,b)=>a.name.localeCompare(b.name));
       return jsonResponse({guild:{id:guildId,name:guild?.name??authorization.guild.name},mediaAssets,availableChannels,linkChannels,
         channelsStatus:guild&&channels&&botMember?'available':context.status==='not_installed'?'not_installed':'unavailable',
         channelsNote:guild&&channels&&!botMember?'Could not verify the bot’s channel permissions.':context.statusMessage});
@@ -191,17 +193,40 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
   }
 
   if (request.method === 'POST' && data.testSend === true) {
+    const userId=auth.session.user_id;
+    const action=data.testAction??'send';
+    if(action!=='send'&&action!=='replace'&&action!=='delete') return errorResponse(400,'Unrecognized test action.','INVALID_TEST_SEND');
+    const receipt=action==='send'?null:await readAnnouncementTestReceipt(env.SESSION_SECRET,data.testReceipt,guildId,userId);
+    if(action!=='send'&&(!receipt||receipt.kind!==data.kind)) {
+      return errorResponse(400,'This test receipt is invalid or expired. Use the Discord link to manage the message.','INVALID_TEST_RECEIPT');
+    }
+    if(action==='delete'&&receipt) {
+      const live=await fetchDiscordGuildLiveContext(env,guildId,userId,authorization.guild,fetcher);
+      if(live.guild?.owner_id!==userId||!live.channels?.some(c=>c.id===receipt.channelId&&(c.type===0||c.type===5))) {
+        return errorResponse(403,'The test channel is no longer accessible in this server.','TEST_DESTINATION_DENIED');
+      }
+      const removed=await deleteDiscordBotMessage(env,{targetChannelOrThreadId:receipt.channelId,messageId:receipt.messageId},fetcher);
+      return removed.ok ? jsonResponse({deleted:true}) : errorResponse(removed.status,removed.error,'TEST_DELETE_FAILED');
+    }
     const kind = data.kind;
-    const destination = data.testChannelId;
-    const nonce = data.nonce;
+    const destination = receipt?.channelId??data.testChannelId;
+    const rawNonce = data.nonce;
     if (!isBannerEvent(kind) || typeof destination !== 'string' || !isValidSnowflake(destination) ||
-        typeof nonce !== 'string' || !/^[a-f0-9]{24}$/.test(nonce)) {
+        (receipt && data.testChannelId!==destination) ||
+        (action==='send' && (typeof rawNonce!=='string'||!/^[a-f0-9]{24}$/.test(rawNonce)))) {
       return errorResponse(400, 'Choose a test channel and announcement.', 'INVALID_TEST_SEND');
     }
+    const scope={guildId,userId,channelId:destination,kind};
+    const nonce=action==='send'&&typeof rawNonce==='string'?await announcementTestNonce(env.SESSION_SECRET,scope,rawNonce):null;
+    if(action==='send'&&!nonce) return errorResponse(503,'Test message signing is unavailable.','TEST_SIGNING_UNAVAILABLE');
     const message = parseAnnouncementMessage(data.message);
     const artwork = data.artwork == null ? null : parseAnnouncementArtwork(data.artwork);
     if (!message || (data.artwork != null && !artwork)) {
       return errorResponse(400, 'Correct the message or banner before testing.', 'INVALID_TEST_MESSAGE');
+    }
+    const format=message.mode==='components_v2'?'v2':'classic';
+    if(receipt&&receipt.format!==format) {
+      return errorResponse(400,'Discord cannot switch this test between Classic and Components V2 in place. Delete the existing test, then send a new one.','TEST_FORMAT_CHANGED');
     }
     const live = await fetchDiscordGuildLiveContext(env, guildId, auth.session.user_id, authorization.guild, fetcher);
     const channel = live.channels?.find(c => c.id === destination && (c.type === 0 || c.type === 5));
@@ -243,16 +268,18 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
         return errorResponse(503, 'Could not generate the test banner.', 'ARTWORK_UNAVAILABLE');
       }
     }
-    const sent = await createDiscordBotMessage(env, {
-      targetChannelOrThreadId: destination, payload: { ...test.payload, nonce, enforce_nonce: true },
-      allowedRoleIds: [], attachments: attachment ? [attachment] : undefined,
-    }, fetcher);
+    const options={targetChannelOrThreadId:destination,allowedRoleIds:[],attachments:attachment?[attachment]:undefined};
+    const sent=receipt?
+      await editDiscordBotMessage(env,{...options,messageId:receipt.messageId,
+        payload:{...(format==='classic'?{embeds:[],components:[]}:{}),attachments:[],...test.payload}},fetcher):
+      await createDiscordBotMessage(env,{...options,payload:{...test.payload,nonce,enforce_nonce:true}},fetcher);
     if (!sent.ok) return errorResponse(sent.statusCode, sent.kind === 'ambiguous'
       ? 'Discord did not confirm the test. Check the channel before retrying.' : sent.error, sent.errorCode);
-    if (!isValidSnowflake(sent.messageId) || sent.channelId !== destination) {
+    if (!isValidSnowflake(sent.messageId) || sent.channelId !== destination || (receipt && sent.messageId!==receipt.messageId)) {
       return errorResponse(502, 'Discord did not confirm the test destination. Check the channel before retrying.', 'TEST_UNCONFIRMED');
     }
-    return jsonResponse({ messageUrl: 'https://discord.com/channels/' + guildId + '/' + destination + '/' + sent.messageId });
+    const lease=await signAnnouncementTestReceipt(env.SESSION_SECRET,{...scope,messageId:sent.messageId,format});
+    return jsonResponse({ messageUrl:'https://discord.com/channels/'+guildId+'/'+destination+'/'+sent.messageId, testReceipt:lease });
   }
 
   if(data.previewAvatarPng!==undefined)return errorResponse(400,'A preview profile image cannot be saved.','INVALID_PREVIEW_AVATAR');

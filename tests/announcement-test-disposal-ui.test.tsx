@@ -1,0 +1,45 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
+import {afterEach,expect,it,vi} from 'vitest';
+import {AnnouncementsView} from '../src/components/AnnouncementsView';
+import {FixturePreviewAdapter} from '../src/fixture/fixture-adapter';
+
+afterEach(()=>{cleanup();vi.unstubAllGlobals();sessionStorage.clear();localStorage.clear();});
+it('manages the test independently without changing the live announcement destination',async()=>{
+  const guildId='100000000000000001',channelId='100000000000000002',messageId='100000000000000003';
+  const adapter=new FixturePreviewAdapter('dual_operator','normal');
+  Object.defineProperty(adapter,'mode',{value:'live'});
+  const url='https://discord.com/channels/'+guildId+'/'+channelId+'/'+messageId;
+  const testReceipt={token:'receipt-from-server',expiresAt:Date.now()+60_000};
+  const actions:Record<string,unknown>[]=[];
+  vi.stubGlobal('fetch',vi.fn(async (endpoint:string,request?:RequestInit)=>{
+    if(request?.method==='POST'){
+      const input=JSON.parse(String(request.body)) as Record<string,unknown>;
+      actions.push(input);
+      return Response.json(input.testAction==='delete'?{deleted:true}:{testReceipt,messageUrl:url});
+    }
+    if(endpoint.endsWith('resources=1'))return Response.json({
+      guild:{id:guildId,name:'Test guild'},channelsStatus:'available',mediaAssets:[],
+      availableChannels:[{id:channelId,name:'test-only',botCanSend:true,botCanEmbed:true,botCanAttach:true,type:0}],
+    });
+    return Response.json({eventRules:[],recentDeliveries:[],intakeEnabled:false,dispatchEnabled:false});
+  }));
+  render(<AnnouncementsView guildId={guildId} adapter={adapter} owner/>);
+  const picker=await screen.findByRole('combobox',{name:'Test channel'});
+  await waitFor(()=>expect(picker).toBeEnabled());
+  fireEvent.keyDown(picker,{key:'ArrowDown'});
+  fireEvent.keyDown(await screen.findByRole('option',{name:'#test-only'}),{key:'Enter'});
+  fireEvent.click(screen.getByRole('button',{name:'Send test'}));
+  expect(await screen.findByRole('link',{name:'Open test in Discord'})).toHaveAttribute('href',url);
+  expect(screen.getByRole('button',{name:'Send test'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Replace with latest draft'}));
+  expect(await screen.findByText('Test replaced.')).toBeVisible();
+  expect(screen.getByRole('combobox',{name:'Destination'})).toHaveTextContent('Choose a channel');
+  fireEvent.click(screen.getByRole('button',{name:'Delete test'}));
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button',{name:'Delete test'}));
+  expect(await screen.findByText('Test deleted.')).toBeVisible();
+  expect(actions.map(action=>[action.testAction,action.testReceipt])).toEqual([
+    ['send',undefined],['replace','receipt-from-server'],['delete','receipt-from-server'],
+  ]);
+});

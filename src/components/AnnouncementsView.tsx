@@ -1,10 +1,15 @@
+import { sentWithoutAnnouncementArtworkCode, validateAnnouncementWithoutArtwork } from '../../shared/announcement-artwork-fallback';
+import { EmbedPreview } from './EmbedPreview';
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import type { AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, encodeAnnouncementHistoryCursor, type AnnouncementReceipt } from '../../shared/announcement-history';
 import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
+import { AnnouncementDraftCompare } from './AnnouncementDraftCompare';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
+import { AnnouncementEventRehearsal } from './AnnouncementEventRehearsal';
+import { AnnouncementLayoutTransfer } from './AnnouncementLayoutTransfer';
 import { announcementComposerIssue, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { StudioSelect } from '@/components/ui/studio-select';
 import { BannerTextField } from './BannerTextField';
@@ -91,6 +96,10 @@ function describeDelivery(delivery: Delivery, fixture:boolean): DeliveryOutcome 
       return { filter:'attention', label:'Receipt not verified', detail:'This entry is marked sent but has no valid Discord message ID.' };
     }
     if (fixture) return { filter:'sent', label:'Sample sent', detail:'This fixture entry does not represent a live Discord post.' };
+    if (delivery.error_code === sentWithoutAnnouncementArtworkCode) return {
+      filter:'sent', label:'Sent without banner', detail:'Discord accepted the message, but the banner could not be generated.',
+      messageId:delivery.discord_message_id,
+    };
     return { ...deliveryOutcomes.sent, messageId:delivery.discord_message_id };
   }
   return Object.hasOwn(deliveryOutcomes,delivery.status) ? deliveryOutcomes[delivery.status]
@@ -309,7 +318,11 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const [working, setWorking] = useState(false);
   const [testChannelIds, setTestChannelIds] = useState<Partial<Record<BannerEvent,string>>>({});
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{kind:BannerEvent; error?:string; url?:string; previewOnly?:boolean}>();
+  const [testResult, setTestResult] = useState<{kind:BannerEvent; error?:string; notice?:string; previewOnly?:boolean}>();
+  const [testPosts,setTestPosts]=useState<Partial<Record<BannerEvent,{
+    url:string;channelId:string;format:'classic'|'v2';receipt:{token:string;expiresAt:number};
+  }>>>({});
+  const [confirmTestDelete,setConfirmTestDelete]=useState(false);
   const testLock = useRef(false);
   const previousTest = useRef<{key:string;nonce:string}|null>(null);
   const [revision, refresh] = useState(0);
@@ -332,6 +345,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const [zoom,setZoom]=useState(100);
   const [actualPixels,setActualPixels]=useState(false);
   const [phonePreview,setPhonePreview]=useState(false);
+  const [showArtworkFallback,setShowArtworkFallback]=useState(false);
+  const [fallbackPreviewWidth,setFallbackPreviewWidth]=useState<'desktop'|'mobile'>('desktop');
   const [artPreviewError, setArtPreviewError] = useState('');
   const storageKey = 'intendant:fixture:announcements:' + guildId;
   const path = '/api/guilds/' + encodeURIComponent(guildId) + '/announcements';
@@ -353,7 +368,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const anyDirty = (Object.keys(drafts) as BannerEvent[]).some(key => JSON.stringify(drafts[key]) !== JSON.stringify(fromSaved(key,workspace?.eventRules?.find(row=>row.kind===key))));
   const undo = artHistory[kind]?.undo ?? [], redo = artHistory[kind]?.redo ?? [];
   const sampleServer=resources?.guild.id===guildId?resources.guild.name:'Example server';
-  const artworkPreviewKey = JSON.stringify([kind, artworkDraft, guildId, sampleServer, previewMember, avatarUrl, previewAt]);
+  const artworkPreviewKey = JSON.stringify([kind, {...artworkDraft,sendWithoutArtworkOnFailure:undefined}, guildId, sampleServer, previewMember, avatarUrl, previewAt]);
   const previewInputsReady=profileReady&&(resources?.guild.id===guildId||Boolean(channelError));
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview.url); }, [imagePreview]);
   const artworkSettings = parseAnnouncementArtwork(artworkDraft);
@@ -422,7 +437,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       const history = current[kind] ?? { undo: [], redo: [] };
       return { ...current, [kind]: { undo: [...history.undo.slice(-39), artworkDraft], redo: [] } };
     });
-    update({ design: source.design });
+    update({ design: { ...source.design, sendWithoutArtworkOnFailure: artworkDraft.sendWithoutArtworkOnFailure } });
     setReuseSource('');
     setNotice(eventInfo[source.event].label + ' banner copied to this draft.');
   }
@@ -450,7 +465,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   }
   function selectEvent(event: string) {
     if (!isBannerEvent(event) || event === kind || working) return;
-    setKind(event); setReuseSource(''); setMessageSource(''); setConfirmMessageCopy(false); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
+    setConfirmTestDelete(false);
+    setKind(event); setShowArtworkFallback(false); setReuseSource(''); setMessageSource(''); setConfirmMessageCopy(false); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
     try { sessionStorage.setItem(tabKey,event); } catch { /* Selection still works. */ }
   }
   useEffect(() => {
@@ -522,6 +538,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const destinations=kind==='ban'?channels.filter(c=>c.privateForEveryone!==false):channels;
   const channel = destinations.find(c => c.id === channelId);
   const preview = validateAnnouncementMessage(message,sampleVariables.values,artwork);
+  const artworkFallback = artwork && artworkDraft.sendWithoutArtworkOnFailure && showArtworkFallback
+    ? validateAnnouncementWithoutArtwork(message,sampleVariables.values) : null;
   const messageIssue = announcementComposerIssue(preview,artwork);
   const channelIssue = !channel ? 'Choose a Discord channel.' : artwork && !channel.botCanAttach ? 'Intendant cannot attach images in this channel.' :
     preview.rendered.embeds.length && !channel.botCanEmbed ? 'Intendant cannot send embeds in this channel.' : '';
@@ -548,25 +566,52 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     (!preview.rendered.embeds.length || option.botCanEmbed));
   const testChannel = testDestinations.find(option => option.id === testChannelId);
   const testIssue=messageIssue || (!artwork||artworkSettings ? announcementTestPayload(kind,preview,artwork?artworkSettings:null).issue : 'Fix the banner settings before sending a test.');
-  async function sendAnnouncementTest() {
-    if (!testChannel || testIssue || testLock.current || working) return;
+  const currentTest=testPosts[kind];
+  const [expiredToken,setExpiredToken]=useState<string>();
+  useEffect(()=>{
+    if(!currentTest) return;
+    const {token,expiresAt}=currentTest.receipt;
+    const timeout=window.setTimeout(()=>setExpiredToken(token),Math.max(0,expiresAt-Date.now()));
+    return ()=>window.clearTimeout(timeout);
+  },[currentTest]);
+  const expiredTest=Boolean(currentTest&&expiredToken===currentTest.receipt.token);
+  const testFormat=message.mode==='components_v2'?'v2':'classic';
+  const canReplaceTest=Boolean(currentTest&&!expiredTest&&currentTest.channelId===testChannelId&&currentTest.format===testFormat);
+  async function sendAnnouncementTest(action:'send'|'replace'|'delete'='send') {
+    if (testLock.current || working || (action!=='send'&&(!currentTest||expiredTest)) ||
+        (action==='replace'&&!canReplaceTest) || (action==='send'&&currentTest&&!expiredTest) ||
+        (action!=='delete'&&(!testChannel||testIssue))) return;
     testLock.current = true;
     setTesting(true);
     setTestResult(undefined);
     try {
       if (adapter.mode === 'fixture') { setTestResult({kind, previewOnly:true}); return; }
       const session = await adapter.getSession();
-      const request = { testSend:true, kind, testChannelId, message, artwork: artwork ? artworkSettings : null };
+      const request = { testSend:true, kind, testChannelId, testAction:action,
+        ...(action==='send'?{}:{testReceipt:currentTest?.receipt.token}),
+        ...(action==='delete'?{}:{message,artwork:artwork?artworkSettings:null}),
+      };
       const key = JSON.stringify(request);
-      const nonce = previousTest.current?.key === key ? previousTest.current.nonce : crypto.randomUUID().replaceAll('-', '').slice(0,24);
-      previousTest.current = {key,nonce};
+      const nonce = action==='send'?(previousTest.current?.key === key ? previousTest.current.nonce : crypto.randomUUID().replaceAll('-', '').slice(0,24)):undefined;
+      if(nonce) previousTest.current = {key,nonce};
       const response = await fetch(path, { method:'POST', credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''}, body:JSON.stringify({...request,nonce}) });
-      const result = await response.json().catch(()=>null) as {messageUrl?:string;error?:string;code?:string}|null;
+      const result=await response.json().catch(()=>null) as {
+        messageUrl?:string;error?:string;code?:string;deleted?:boolean;testReceipt?:{token:string;expiresAt:number};
+      }|null;
       if (!response.ok) stopForWriteAccess(response.status,result?.code,onAccessDenied);
-      if (!response.ok || !result?.messageUrl) throw new Error(result?.error ?? 'Discord did not confirm the test. Check the channel before retrying.');
-      previousTest.current = null;
-      setTestResult({kind,url:result.messageUrl});
+      if (!response.ok) throw new Error(result?.error ?? 'Discord did not confirm the test. Check the channel before retrying.');
+      if(action==='delete'){
+        if(!result?.deleted) throw new Error('Discord did not confirm deletion. Check the channel before retrying.');
+        setTestPosts(posts=>({...posts,[kind]:undefined}));
+        setTestResult({kind,notice:'Test deleted.'});
+      } else {
+        const url=result?.messageUrl, receipt=result?.testReceipt;
+        if(!url||!receipt) throw new Error('Discord did not confirm a manageable test. Check the channel before retrying.');
+        setTestPosts(posts=>({...posts,[kind]:{url,channelId:testChannelId,format:testFormat,receipt}}));
+        previousTest.current=null;
+        setTestResult({kind,notice:action==='replace'?'Test replaced.':'Test sent.'});
+      }
     } catch (error) {
       setTestResult({kind,error:error instanceof Error?error.message:'Could not send the test.'});
     } finally { testLock.current=false; setTesting(false); }
@@ -775,6 +820,9 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
                 }}>Copy to message draft</Button>
             </div>
           </details>}
+          <AnnouncementLayoutTransfer key={guildId+':'+kind} guildId={guildId} value={message} variables={sampleVariables.values}
+            hasArtwork={artwork} channels={resources?.linkChannels??resources?.availableChannels??[]} assets={resources?.mediaAssets??[]}
+            disabled={working} onApply={next=>update({message:next})}/>
           <AlertDialog open={confirmMessageCopy} onOpenChange={setConfirmMessageCopy}>
             <AlertDialogContent onCloseAutoFocus={event => {
               event.preventDefault();
@@ -895,6 +943,23 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               <StudioSelect label="Banner position in Discord" value={artworkDraft.placement??'below'} options={{auto:'Automatic',above:'Above message',below:'Attachment below message',...(message.mode!=='components_v2'?{embed:'Inside an embed'}:{})}}
                 onChange={placement=>updateArtwork({placement:placement as AnnouncementArtworkSettings['placement']})}/>
               </div>
+              <label className="flex min-h-9 items-center gap-2 text-sm">
+                <Switch checked={artworkDraft.sendWithoutArtworkOnFailure===true}
+                  onCheckedChange={enabled=>{updateArtwork({sendWithoutArtworkOnFailure:enabled||undefined});setShowArtworkFallback(false);}}/>
+                Send the message if the banner fails
+              </label>
+              {artworkDraft.sendWithoutArtworkOnFailure&&<div className="grid min-w-0 gap-2">
+                <Button type="button" variant="outline" size="sm" className="justify-self-start"
+                  aria-expanded={showArtworkFallback} onClick={()=>setShowArtworkFallback(v=>!v)}>
+                  {showArtworkFallback?'Hide fallback preview':'Preview without banner'}
+                </Button>
+                {showArtworkFallback&&<div className="grid min-w-0 gap-2">
+                  <p className="text-xs text-muted-foreground">Preview only. Test sends still require the banner.</p>
+                  {artworkFallback?<EmbedPreview messageMode={message.mode==='components_v2'?'components_v2':'classic'}
+                    validation={artworkFallback} senderName="Intendant" previewWidth={fallbackPreviewWidth} onPreviewWidthChange={setFallbackPreviewWidth} timestampLocale="en-US"/>:
+                    <p role="status" className="text-xs text-muted-foreground">Nothing can be sent without the banner. Add message content to use the fallback.</p>}
+                </div>}
+              </div>}
             </section>
           </TabsContent>
           <TabsContent value="text" className="grid min-w-0 content-start gap-4 py-2">
@@ -1023,8 +1088,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           {dirty && !disableOnly && messageIssue && <p role="alert" className="text-xs text-destructive">{messageIssue}</p>}
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground" role="status">{notice || (dirty ? 'Unsaved changes' : saved ? 'All changes saved' : 'Not configured')}{dirty&&!channel&&!disableOnly?' · Choose a channel to save.':''}</p>
-            <div className="flex gap-1.5">
-              {dirty && <Button size="sm" variant="ghost" type="button" disabled={working} onClick={reset}>Discard changes</Button>}
+            <div className="flex flex-wrap gap-1.5">
+              {saved && <AnnouncementDraftCompare key={kind} event={eventInfo[kind].label} saved={baseline} draft={draft} channels={resources?.availableChannels}
+                disabled={working} canRestore={dirty} onRestore={()=>{reset();setNotice('Last saved settings restored to this draft.');}}/>}
+              {dirty && !saved && <Button size="sm" variant="ghost" type="button" disabled={working} onClick={reset}>Discard changes</Button>}
               <Button size="sm" type="button" disabled={!canSave} onClick={()=>void save()}>{working?'Saving…':'Save announcement'}</Button>
             </div>
           </div>
@@ -1098,6 +1165,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             </div>
           </section>
       </details>}
+    {workspace && <AnnouncementEventRehearsal key={kind} kind={kind} status={workspace} enabled={draft.enabled}
+      waitForScreening={saved?.wait_for_screening===1} channelName={channel?.name} channelIssue={draftDestinationIssue}
+      dmEnabled={draft.dmEnabled} artwork={artwork} format={message.mode}
+      messageIssue={messageIssue || (artwork && !artworkSettings ? 'Correct the invalid banner settings.' : undefined)} />}
     {workspace && <Card aria-label="Test announcement" className="min-w-0">
       <CardHeader><CardTitle>Test announcement</CardTitle>
         <CardDescription>Send the current {eventInfo[kind].label} draft without saving or changing its live destination. No pings or DMs.</CardDescription>
@@ -1108,13 +1179,29 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           disabled={testing || working || !resources || resources.channelsStatus!=='available'}
           placeholder={resources?.channelsStatus!=='available'?'Channels unavailable':testDestinations.length?'Choose a test channel':'No usable test channels'}
           unavailableLabel="Previously chosen test channel (unavailable)" />
-        <Button type="button" variant="outline" disabled={!testChannel || testing || working || Boolean(testIssue)}
-          onClick={()=>void sendAnnouncementTest()}>{testing?'Sending test…':'Send test'}</Button>
+        <Button type="button" variant="outline" disabled={!testChannel || testing || working || Boolean(testIssue) || Boolean(currentTest&&!expiredTest)}
+          onClick={()=>void sendAnnouncementTest()}>{testing?'Working…':'Send test'}</Button>
+        {currentTest&&<div className="flex flex-wrap items-center gap-2 text-sm sm:col-span-full" aria-label="Current test message">
+          <Button variant="link" size="sm" asChild><a href={currentTest.url} target="_blank" rel="noreferrer">Open test in Discord</a></Button>
+          <Button type="button" variant="outline" size="sm" disabled={!canReplaceTest||!testChannel||testing||working||Boolean(testIssue)}
+            onClick={()=>void sendAnnouncementTest('replace')}>Replace with latest draft</Button>
+          <Button type="button" variant="outline" size="sm" disabled={expiredTest||testing||working}
+            onClick={()=>setConfirmTestDelete(true)}>Delete test</Button>
+          {expiredTest?<span className="text-xs text-muted-foreground">The one-hour test receipt expired. Manage this post in Discord.</span>:
+            currentTest.format!==testFormat?<span className="text-xs text-muted-foreground">This test uses {currentTest.format==='v2'?'Components V2':'Classic'}. Delete it and send a new test to change formats.</span>:
+            currentTest.channelId!==testChannelId&&<span className="text-xs text-muted-foreground">Select the original test channel to replace this post.</span>}
+        </div>}
+        <AlertDialog open={confirmTestDelete} onOpenChange={setConfirmTestDelete}>
+          <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Delete this test?</AlertDialogTitle>
+            <AlertDialogDescription>Only this test post is deleted. Your announcement settings stay unchanged.</AlertDialogDescription>
+          </AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={()=>{setConfirmTestDelete(false);void sendAnnouncementTest('delete');}}>Delete test</AlertDialogAction>
+          </AlertDialogFooter></AlertDialogContent>
+        </AlertDialog>
         {testIssue&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testIssue}</p>}
         {testResult?.kind===kind && <div className="text-sm sm:col-span-full">
           {testResult.error ? <p role="alert" className="text-destructive">{testResult.error}</p> :
-            <p role="status">{testResult.previewOnly?'Test preview only. Nothing was sent to Discord.':'Test sent. '}
-              {testResult.url && <a href={testResult.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">Open test in Discord</a>}</p>}
+            <p role="status">{testResult.previewOnly?'Test preview only. Nothing was sent to Discord.':testResult.notice}</p>}
         </div>}
       </CardContent>
     </Card>}

@@ -11,14 +11,18 @@ The signed-in Koya guild dashboard was used to inspect and capture all event cho
 
 ## Editing a message
 
+Use **Import or export layout** under Message to move a draft between event tabs or servers. Review pasted JSON, choose replacements for server channels and uploaded images, then apply to the draft. Exported layouts omit private image-access tokens. Banner design, destination, and delivery settings stay in the current tab. Applying a layout does not save or send it.
+
 - Compare Plain, Classic embed and Components V2 formats with a Discord-style preview. Classic supports message text, embeds, author/title/description, fields, thumbnail and image, footer, timestamp, and link buttons. Components V2 supports text, separators, sections, galleries, link buttons and containers. Variables are filled with member, server and event values on delivery, and available fields enforce Discord’s limits.
 - Use the banner’s automatic placement, attach it after a message, embed it inside a Classic message, or place it directly in a Classic image or V2 gallery with the generated-banner option. Where the banner is referenced explicitly, there is no duplicate generated attachment display.
 - Ban announcements require a private Discord destination explicitly hidden from @everyone. Mention notifications remain off. Sending requires the destination and the bot's permissions to still be valid when the event is processed.
 
-- For a native Discord link button, choose **Server channel** to search this server or **Custom URL** for another destination. Private targets still require the viewer's Discord permissions.
+- For a native Discord link button, choose **Server channel** to search this server or **Custom URL** for another destination. The editor flags targets a member with only @everyone cannot open; members with assigned roles may have access.
 - To use the widest supported banner placement, select **Wide HD (1400 × 400)** in Canvas and **Add wide banner** in Components V2. That adds a top-level gallery rather than an image inside a Classic embed. Discord controls the final display width. The lossless WebP is generated at the selected dimensions and attached to the Discord message, not retained as a separate Intendant file.
 
 At the bottom of the page, **Test announcement** sends the current unsaved draft to a separately selected channel. The test uses your own profile and sample counts, includes a test label, and never pings or sends DMs. It does not prove automatic delivery from a Discord event.
+
+To manage the current test, use **Open test in Discord**, **Replace with latest draft**, or **Delete test** on the current test. The receipt lasts one hour in the open editor. Test replacements stay in the original channel and format; to switch between Classic and Components V2, delete the test and send a new one.
 
 Check the destination and preview before saving an enabled announcement. Use the [announcement delivery runbook](announcement-delivery.md) for receiver, intake, and delivery status.
 
