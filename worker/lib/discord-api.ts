@@ -513,6 +513,19 @@ export interface BotInspectionResult {
   guildSplashFromBot: string | null;
 }
 
+/** Reuse the live guild and member responses; absence never becomes a granted permission. */
+export function discordGuildMemberPermissionBits(guild: DiscordGuild, member: DiscordMember | null): bigint | null {
+  if(!Array.isArray(guild.roles)||!Array.isArray(member?.roles))return null;
+  const roles=new Map(guild.roles.map(role=>[role.id,role]));
+  let bits=parsePermissionBits(roles.get(guild.id)?.permissions ?? '0');
+  for(const id of member.roles){
+    const role=roles.get(id);
+    if(role)bits|=parsePermissionBits(role.permissions);
+  }
+  if(member.permissions)bits|=parsePermissionBits(member.permissions);
+  return bits;
+}
+
 export async function inspectBotInstallation(
   env: Env,
   guildId: string,
@@ -607,22 +620,10 @@ export async function inspectBotInstallation(
     }
 
     const member = (await memberResp.json()) as DiscordMember;
-    let effectiveBits = 0n;
+    const effectiveBits = discordGuildMemberPermissionBits(guild, member);
+    if(effectiveBits===null)throw new Error('Discord response lacked the required role data.');
     const roleMap = new Map(guild.roles.map((r) => [r.id, r]));
     const everyoneRole = roleMap.get(guild.id);
-    if (everyoneRole) {
-      effectiveBits |= parsePermissionBits(everyoneRole.permissions);
-    }
-    for (const roleId of member.roles) {
-      const role = roleMap.get(roleId);
-      if (role) {
-        effectiveBits |= parsePermissionBits(role.permissions);
-      }
-    }
-    if (member.permissions) {
-      effectiveBits |= parsePermissionBits(member.permissions);
-    }
-
     const evaluated = evaluatePermissionBitsForPhase0(effectiveBits);
     const rankedRoles = guild.roles
       .filter((role) => role.id !== guild.id)

@@ -9,7 +9,7 @@ import { bannerInitials } from '../../shared/announcement-profile';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import type { Env } from '../types';
 import { computeBotChannelCapabilities, createDiscordBotMessage, createDiscordDmChannel, fetchDiscordGuildLiveContext,
-  inspectBotInstallation, type FetchLike } from './discord-api';
+  discordGuildMemberPermissionBits, DISCORD_PERMISSIONS, type FetchLike } from './discord-api';
 import { getGuildTemplateAndRevision } from './embeds-store';
 import { explicitlyHidesChannelFromEveryone } from './roles';
 import { announcementArtworkPayload, announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
@@ -46,16 +46,12 @@ export async function dispatchGuildAnnouncements(
     }
     return 0;
   }
-  const installation = await inspectBotInstallation(env, guildId, fetcher);
-  if (installation.installationStatus === 'not_installed') {
-    await failPendingDeliveries(db, guildId, pending.results, now, 'ANNOUNCEMENT_BOT_NOT_INSTALLED');
-    return pending.results.length;
-  }
-  if (installation.hasAdministratorGrant === false) {
+  const botPermissions = discordGuildMemberPermissionBits(context.guild, context.botMember);
+  if (botPermissions === null) return 0;
+  if ((botPermissions & DISCORD_PERMISSIONS.ADMINISTRATOR) === 0n) {
     await failPendingDeliveries(db, guildId, pending.results, now, 'ANNOUNCEMENT_ADMIN_REQUIRED');
     return pending.results.length;
   }
-  if (installation.hasAdministratorGrant !== true) return 0;
 
   type GuildCounts = { approximate_member_count?: number; premium_subscription_count?: number } | null;
   let countsPromise: Promise<GuildCounts> | undefined;
