@@ -91,3 +91,21 @@ it('labels the fixture canvas as simulated and exposes no exact render or downlo
   expect(screen.queryByRole('button',{name:'Render exact'})).not.toBeInTheDocument();
   expect(screen.queryByRole('link',{name:'Download preview'})).not.toBeInTheDocument();
 });
+
+it('moves Welcome independently from the primary name in the editable preview',async()=>{
+  const row=workspace.eventRules[0];
+  localStorage.setItem(storageKey,JSON.stringify({...workspace,eventRules:[{...row,artwork_json:JSON.stringify({
+    ...JSON.parse(row.artwork_json), title:'Sample Member',subtitle:'WELCOME',
+  })}]}));
+  render(<AnnouncementsView guildId={guildId} adapter={new FixturePreviewAdapter('dual_operator','normal')} owner />);
+  const viewport=await screen.findByRole('region',{name:'Banner image viewport'});
+  fireEvent.mouseDown(screen.getByRole('tab',{name:'Text'}),{button:0,ctrlKey:false});
+  const positioning=screen.getByText('Fine positioning');
+  (positioning.parentElement as HTMLDetailsElement).open=true;
+  const input=screen.getByRole('spinbutton',{name:'Subtitle horizontal offset (px)'});
+  fireEvent.change(input,{target:{value:'24'}});
+  expect((within(viewport).getByText('WELCOME') as HTMLElement).style.translate).toBe('6cqw 0cqw');
+  expect((within(viewport).getByText('Sample Member') as HTMLElement).style.translate).toBe('0cqw 0cqw');
+  fireEvent.click(screen.getByRole('button',{name:'Reset text position'}));
+  expect((within(viewport).getByText('WELCOME') as HTMLElement).style.translate).toBe('0cqw 0cqw');
+});

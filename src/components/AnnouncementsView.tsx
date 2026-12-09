@@ -25,7 +25,7 @@ import { AnnouncementLayerEditor, AnnouncementLayerPreview } from './Announcemen
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EmbedsWorkspaceResponse, DestinationChannelOption } from '../../shared/types';
-import { allowanceForPhotoShadows, announcementCanvasMaxPixels, announcementCanvasMaxWidth, announcementBackgroundPreview, announcementPresetAvatarGeometry, announcementPresetTextColor, estimatedPhotoShadowPixels, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
+import { allowanceForPhotoShadows, announcementCanvasMaxPixels, announcementCanvasMaxWidth, announcementTextOffsetMax, announcementBackgroundPreview, announcementPresetAvatarGeometry, announcementPresetTextColor, estimatedPhotoShadowPixels, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -943,7 +943,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               <StudioSelect label="Canvas preset" value={artworkDraft.width+'x'+artworkDraft.height} onChange={value=>{const [width,height]=value.split('x').map(Number);if(width&&height)updateArtwork({width,height});}}
                 options={[{value:artworkDraft.width+'x'+artworkDraft.height,label:artworkDraft.width+' x '+artworkDraft.height+' px (current)'}, ...[[1400,400,'Wide HD'],[960,320,'Wide'],[900,450,'Standard'],[1024,500,'Wide landscape'],[800,450,'Landscape'],[560,560,'Square']]
                   .filter(([w,h])=>w!==artworkDraft.width||h!==artworkDraft.height).map(([w,h,label])=>({value:w+'x'+h,label:label+' ('+w+' x '+h+')'}))]}/>
-                <BannerNumber name="Width (px)" min={320} max={Math.min(announcementCanvasMaxWidth,Math.floor(announcementCanvasMaxPixels/artworkDraft.height))} value={artworkDraft.width} onChange={width=>updateArtwork({width})}/>
+                <BannerNumber name="Width (px)" min={320} max={Math.min(announcementCanvasMaxWidth, announcementTextOffsetMax,Math.floor(announcementCanvasMaxPixels/artworkDraft.height))} value={artworkDraft.width} onChange={width=>updateArtwork({width})}/>
                 <BannerNumber name="Height (px)" min={180} max={Math.min(600,Math.floor(announcementCanvasMaxPixels/artworkDraft.width))} value={artworkDraft.height} onChange={height=>updateArtwork({height})}/>
                 <BannerAdjustment name="Banner corner radius (px)" min={0} max={300} value={artworkDraft.canvasRadius??0} onChange={canvasRadius=>updateArtwork({canvasRadius})}/>
               </div>
@@ -1055,6 +1055,21 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
                 <StudioSelect label="Vertical alignment" value={artworkDraft.verticalAlign??'center'} options={{top:'Top',center:'Middle',bottom:'Bottom'}} onChange={v=>updateArtwork({verticalAlign:v as AnnouncementArtworkSettings['verticalAlign']})}/>
                 <BannerAdjustment name="Space between lines (px)" min={0} max={48} value={artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={textGap=>updateArtwork({textGap})}/>
               </div>
+              <details className="rounded-md border p-3">
+                <summary className="cursor-pointer select-none text-sm font-medium">Fine positioning</summary>
+                <div className="mt-3 grid gap-3">
+                  <p className="text-xs text-muted-foreground">Move either line without shifting the avatar or the other line. Positive values move right or down.</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <BannerAdjustment name="Title horizontal offset (px)" min={-announcementTextOffsetMax} max={announcementTextOffsetMax} value={artworkDraft.titleOffsetX??0} onChange={titleOffsetX=>updateArtwork({titleOffsetX})}/>
+                    <BannerAdjustment name="Title vertical offset (px)" min={-announcementTextOffsetMax} max={announcementTextOffsetMax} value={artworkDraft.titleOffsetY??0} onChange={titleOffsetY=>updateArtwork({titleOffsetY})}/>
+                    <BannerAdjustment name="Subtitle horizontal offset (px)" min={-announcementTextOffsetMax} max={announcementTextOffsetMax} value={artworkDraft.subtitleOffsetX??0} onChange={subtitleOffsetX=>updateArtwork({subtitleOffsetX})}/>
+                    <BannerAdjustment name="Subtitle vertical offset (px)" min={-announcementTextOffsetMax} max={announcementTextOffsetMax} value={artworkDraft.subtitleOffsetY??0} onChange={subtitleOffsetY=>updateArtwork({subtitleOffsetY})}/>
+                  </div>
+                  <Button type="button" size="sm" variant="ghost" className="justify-self-start"
+                    disabled={!artworkDraft.titleOffsetX&&!artworkDraft.titleOffsetY&&!artworkDraft.subtitleOffsetX&&!artworkDraft.subtitleOffsetY}
+                    onClick={()=>updateArtwork({titleOffsetX:undefined,titleOffsetY:undefined,subtitleOffsetX:undefined,subtitleOffsetY:undefined})}>Reset text position</Button>
+                </div>
+              </details>
               <details className="rounded-md border p-3"><summary className="cursor-pointer select-none text-sm font-medium">Title font and effects</summary><div className="mt-3">
                 <BannerTypeControls prefix="Title" value={artworkDraft.titleStyle??bannerTextDefaults} patch={next=>updateArtwork({titleStyle:{...bannerTextDefaults,...artworkDraft.titleStyle,...next}})}/>
               </div></details>
@@ -1132,8 +1147,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             <div className="relative z-[1] flex min-w-0 w-full flex-col break-words" style={{textAlign:announcementTextAlignment(artworkDraft),
                 flex:centered?'0 1 auto':'1 1 auto',alignSelf:centered?undefined:vertical,
                 gap:sample.title&&sample.subtitle?canvasPx(artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))):0}}>
-              {sample.title&&<p className="relative z-[1] font-semibold" style={{...bannerTypePreviewStyle(artworkDraft.titleStyle??bannerTextDefaults,artworkDraft.width),order:titleBelow?2:1,color:announcementPresetTextColor(artworkDraft,'title')}}>{sample.title}</p>}
-              {sample.subtitle&&<p className="relative z-0 text-[0.875em]" style={{...bannerTypePreviewStyle(artworkDraft.subtitleStyle??{...bannerTextDefaults,fontSize:21,fontWeight:400},artworkDraft.width),order:titleBelow?1:2,color:announcementPresetTextColor(artworkDraft,'subtitle')}}>{sample.subtitle}</p>}
+              {sample.title&&<p className="relative z-[1] font-semibold" style={{...bannerTypePreviewStyle(artworkDraft.titleStyle??bannerTextDefaults,artworkDraft.width),order:titleBelow?2:1,translate:canvasPx(artworkDraft.titleOffsetX??0)+' '+canvasPx(artworkDraft.titleOffsetY??0),color:announcementPresetTextColor(artworkDraft,'title')}}>{sample.title}</p>}
+              {sample.subtitle&&<p className="relative z-0 text-[0.875em]" style={{...bannerTypePreviewStyle(artworkDraft.subtitleStyle??{...bannerTextDefaults,fontSize:21,fontWeight:400},artworkDraft.width),order:titleBelow?1:2,translate:canvasPx(artworkDraft.subtitleOffsetX??0)+' '+canvasPx(artworkDraft.subtitleOffsetY??0),color:announcementPresetTextColor(artworkDraft,'subtitle')}}>{sample.subtitle}</p>}
             </div>
             </>}
             {(visibleFrame||(edge!=='none'&&(artworkDraft.accentOpacity??100)>0))&&<span aria-hidden="true" className="pointer-events-none absolute inset-0 z-[2] border-solid" style={{

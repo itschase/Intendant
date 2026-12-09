@@ -16,9 +16,9 @@ export const bannerVariableChoices = [
 ] as const;
 export const bannerMessageVariables = [...bannerVariableChoices, ['member.mention', 'Member mention (no ping)']] as const;
 export const bannerFontGroups = {
-  'Sans and geometric': { sans: 'Noto Sans', manrope: 'Manrope', space: 'Space Grotesk', oxanium: 'Oxanium Bold' },
-  'Serif and editorial': { serif: 'Noto Serif', baskerville: 'Libre Baskerville', playfair: 'Playfair Display', fraunces: 'Fraunces', cormorant: 'Cormorant Garamond Semibold' },
-  'Bold display': { spartan: 'League Spartan Black', anton: 'Anton', archivo: 'Archivo Black', barlow: 'Barlow Condensed Black', bungee: 'Bungee', saira: 'Saira Condensed Bold', oswald: 'Oswald' },
+  'Sans and geometric': { sans: 'Noto Sans', manrope: 'Manrope', space: 'Space Grotesk', oxanium: 'Oxanium Bold', unbounded: 'Unbounded Semibold' },
+  'Serif and editorial': { serif: 'Noto Serif', baskerville: 'Libre Baskerville', playfair: 'Playfair Display', fraunces: 'Fraunces', cormorant: 'Cormorant Garamond Semibold', dmserif: 'DM Serif Display' },
+  'Bold display': { spartan: 'League Spartan Black', anton: 'Anton', archivo: 'Archivo Black', barlow: 'Barlow Condensed Black', bungee: 'Bungee', saira: 'Saira Condensed Bold', oswald: 'Oswald', lilita: 'Lilita One' },
   'Script and handwriting': { greatvibes: 'Great Vibes', mrdafoe: 'Mr Dafoe', pacifico: 'Pacifico', caveat: 'Caveat Bold', kalam: 'Kalam Bold' },
   'Monospace': { mono: 'Noto Sans Mono' },
 } as const;
@@ -27,7 +27,7 @@ export type BannerFont = { [K in FontGroup]: keyof (typeof bannerFontGroups)[K] 
 export const bannerFontLabels = { ...Object.assign({}, ...Object.values(bannerFontGroups)), pixel: 'Pixel (legacy)' } as Record<BannerFont,string>;
 const bannerFontValues = Object.keys(bannerFontLabels);
 const weightedFonts:Partial<Record<BannerFont,number>>={
-  spartan:900, oxanium:700, cormorant:600, archivo:900, barlow:900, saira:700, caveat:700, kalam:700,
+  spartan:900, oxanium:700, cormorant:600, archivo:900, barlow:900, saira:700, caveat:700, kalam:700, unbounded:600,
 };
 export function bannerFontNativeWeight(font:BannerFont) { return weightedFonts[font]??400; }
 export const bannerTextSizeMax=220;

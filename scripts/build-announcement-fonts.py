@@ -38,6 +38,9 @@ extra = [
     ('greatvibes', 'GreatVibes-Regular.ttf'),
     ('mrdafoe', 'MrDafoe-Regular.ttf'),
     ('kalam', 'Kalam-Bold.ttf'),
+    ('unbounded', 'Unbounded[wght].ttf'),
+    ('dmserif', 'DMSerifDisplay-Regular.ttf'),
+    ('lilita', 'LilitaOne-Regular.ttf'),
     ('sans-bold', 'NotoSans-Regular.ttf'),
     ('sans-heavy', 'NotoSans-Regular.ttf'),
     ('sans-display', 'NotoSans-Regular.ttf'),
@@ -55,12 +58,12 @@ extra = [
 # checked-in outline masters. They already carry the intended static weight.
 preview_faces = ('serif', 'mono', 'manrope', 'space', 'oswald', 'baskerville',
                  'playfair', 'pacifico', 'saira', 'fraunces', 'oxanium',
-                 'cormorant', 'mrdafoe', 'kalam')
+                 'cormorant', 'mrdafoe', 'kalam', 'unbounded', 'dmserif', 'lilita')
 from_preview = {face + '-display': face + '.woff2' for face in preview_faces}
 extra.extend(from_preview.items())
 
 font_weights = {'sans-bold': 700, 'sans-heavy': 900, 'sans-bold-display': 700, 'sans-heavy-display': 900,
-                'caveat': 700, 'caveat-display': 700, 'spartan': 900, 'spartan-display': 900, 'oxanium': 700, 'cormorant': 600}
+                'caveat': 700, 'caveat-display': 700, 'spartan': 900, 'spartan-display': 900, 'oxanium': 700, 'cormorant': 600, 'unbounded': 600}
 only = set(next((option.split('=', 1)[1].split(',') for option in argv[2:] if option.startswith('--faces=')), []))
 for name, filename in noto + extra:
     if only and name not in only:

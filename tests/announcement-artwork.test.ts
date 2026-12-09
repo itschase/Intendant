@@ -205,3 +205,45 @@ it.each(['portrait', 'subtitle'] as const)('keeps the main name above the %s sha
   expect(affected).toBeGreaterThan(100);
   expect(overpainted).toBe(0);
 });
+
+it('validates optional signed preset text offsets and preserves the default layout',()=>{
+  expect(parseAnnouncementArtwork(defaultAnnouncementArtwork)?.titleOffsetX).toBeUndefined();
+  const fields={titleOffsetX:120,titleOffsetY:-120,subtitleOffsetX:-3,subtitleOffsetY:4};
+  expect(parseAnnouncementArtwork({...defaultAnnouncementArtwork,...fields})).toMatchObject(fields);
+  for(const patch of [{titleOffsetX:-121},{titleOffsetY:121},{subtitleOffsetX:0.5},{subtitleOffsetY:'6'}]){
+    expect(parseAnnouncementArtwork({...defaultAnnouncementArtwork,...patch})).toBeNull();
+  }
+  expect(parseAnnouncementArtwork({...defaultAnnouncementArtwork,titleOffsetX:0})).toEqual(parseAnnouncementArtwork(defaultAnnouncementArtwork));
+});
+
+it.each(['sans','pixel'] as const)('shifts each %s preset text line independently without moving the avatar',async(font)=>{
+  const base={
+    ...defaultAnnouncementArtwork,width:540,height:260,edge:'none' as const,
+    titleColor:'#fefacc',subtitleColor:'#739cff',textAlign:'center' as const,
+    titleStyle:{...bannerTextDefaults,font,fontSize:48},
+    subtitleStyle:{...bannerTextDefaults,font,fontSize:32},
+  };
+  const input={title:'CHAD SHAWN',subtitle:'WELCOME',initials:''};
+  const reference=await decodeBannerWebp((await renderAnnouncementArtwork(base,input)).bytes);
+  const shifted=await decodeBannerWebp((await renderAnnouncementArtwork({
+    ...base,titleOffsetX:4,titleOffsetY:-7,subtitleOffsetX:-13,subtitleOffsetY:9,
+  },input)).bytes);
+  function bounds(image:typeof reference,color:readonly[number,number,number]){
+    const {rgba,width,height}=image;
+    const [r,g,b]=color;
+    let left=width,top=height,right=-1,bottom=-1,count=0;
+    for(let i=0;i<rgba.length;i+=4){
+      if(rgba[i]!==r||rgba[i+1]!==g||rgba[i+2]!==b)continue;
+      const pixel=i/4,x=pixel%width,y=Math.floor(pixel/width);
+      left=Math.min(left,x);top=Math.min(top,y);right=Math.max(right,x);bottom=Math.max(bottom,y);count++;
+    }
+    expect(count).toBeGreaterThan(20);
+    return {left,top,right,bottom,count};
+  }
+  for(const [color,dx,dy] of [[[254,250,204],4,-7],[[115,156,255],-13,9],[[63,86,120],0,0]] as const){
+    const original=bounds(reference,color);
+    expect(bounds(shifted,color)).toEqual({
+      left:original.left+dx,top:original.top+dy,right:original.right+dx,bottom:original.bottom+dy,count:original.count,
+    });
+  }
+});

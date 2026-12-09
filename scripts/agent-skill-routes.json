@@ -58,8 +58,8 @@
       "banner",
       "webp",
       "thumbnail",
-      "image",
-      "typography"
+      "raster",
+      "image"
     ],
     "skills": [
       "intendant-banner-quality"

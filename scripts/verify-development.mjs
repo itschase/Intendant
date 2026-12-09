@@ -64,8 +64,9 @@ function verify(mode) {
     // Serial fixture startup avoids Windows Miniflare port and cold-start contention.
     const workers = process.platform === 'win32' ? 1 : 3;
     npm('test', '--', '--maxWorkers=' + workers, '--hookTimeout=45000', '--exclude', '**/.intendant-cache/**', '--reporter=dot');
-    npm('run', 'build');
-    npm('run', 'build:community-gateway');
+    const buildEnv = { ...env, NODE_ENV: 'production' };
+    run('npm', ['run', 'build'], buildEnv);
+    run('npm', ['run', 'build:community-gateway'], buildEnv);
   } finally {
     const changed = lockPair.filter((name, i) => !baseline[i].equals(readFileSync(join(root, name))));
     if (changed.length) throw new Error('Verification changed protected dependency files: ' + changed.join(', ') + '. Review the diff; nothing was restored automatically.');
