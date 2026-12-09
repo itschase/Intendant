@@ -1,3 +1,4 @@
+import { publishCreatorHubMessage, retryCreatorHubRetirement } from '../lib/creator-hub-publication';
 import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { parseCreatorFeedSource, supportsCreatorPublicAvatar } from '../../shared/creator-feed-sources';
 import { creatorFeedConnectionReady, creatorFeedEnvForGuild, refreshCreatorFeed, repairCreatorMedia } from '../lib/creator-feed-provider';
@@ -57,7 +58,7 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
   }
 
   if (request.method === 'POST') {
-    let input: { action?: unknown; url?: unknown; enabled?: unknown; publicationId?: unknown; version?: unknown; cadenceDays?: unknown; section?: unknown } | null;
+    let input: { action?: unknown; url?: unknown; enabled?: unknown; publicationId?: unknown; version?: unknown; cadenceDays?: unknown; section?: unknown; channelId?: unknown; expectedPublicationId?: unknown } | null;
     try { input = await boundedJson(request) as typeof input; } catch { input = null; }
     if (input?.action === 'resolve' && typeof input.url === 'string') {
       const source = parseCreatorFeedSource(input.url);
@@ -139,6 +140,23 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
       if (cadence !== undefined && cadence !== 1 && cadence !== 3 && cadence !== 7) return errorResponse(400, 'Choose daily, every three days, or weekly.', 'CREATOR_CADENCE_INVALID');
       const refresh = await setCreatorHubRefresh(env.DB, guildId, input.enabled, Date.now(), cadence);
       return refresh ? jsonResponse({ refresh }) : errorResponse(409, 'A refresh is already running. Try again shortly.', 'CREATOR_REFRESH_BUSY');
+    }
+    if (input?.action === 'publish' || input?.action === 'retry-retirement') {
+      const actor = { viewerGuild: authz.guild, actorUserId: auth.session.user_id, actorLabel: auth.session.global_name ?? auth.session.username };
+      if (input.action === 'publish' && (typeof input.channelId !== 'string' || !isValidSnowflake(input.channelId) ||
+          typeof input.version !== 'number' || !Number.isSafeInteger(input.version) || input.version < 1 ||
+          !(input.expectedPublicationId === null || (typeof input.expectedPublicationId === 'string' &&
+            /^[A-Za-z0-9_-]{1,120}$/.test(input.expectedPublicationId))))) {
+        return errorResponse(400, 'Choose a Discord channel and reload the saved Hub before publishing.', 'CREATOR_PUBLISH_INVALID');
+      }
+      const result = input.action === 'retry-retirement'
+        ? await retryCreatorHubRetirement(env, guildId, actor, fetcher)
+        : await publishCreatorHubMessage(env, {
+          ...actor, guildId, fetcher, appOrigin: resolveWorkerAppOrigin(request.url, env),
+          channelId: input.channelId as string, version: input.version as number, expectedPublicationId: input.expectedPublicationId as string | null,
+        });
+      if (!result.ok) return errorResponse(result.status, result.error, result.code);
+      return jsonResponse({ retired: result.retired, cleanupPending: result.cleanupPending, ...(result.restored && { restored: true }), refresh: await readCreatorHubRefresh(env.DB, guildId) });
     }
     if (input?.action === 'bind-publication' && typeof input.publicationId === 'string' && input.publicationId.length <= 120) {
       const bound = await bindCreatorHubPublication(env.DB, guildId, input.publicationId, auth.session.user_id);

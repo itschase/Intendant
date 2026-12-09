@@ -67,7 +67,7 @@ it('sends only an explicitly published saved Discord preview and shows its recei
   const fetcher = vi.fn()
     .mockResolvedValueOnce(Response.json({ hub, version: 1 }))
     .mockResolvedValueOnce(Response.json({ destinations: [{ id: channelId, name: "creator-updates", botCanEmbed: true }, { id: "223456789012345689", name: "unusable", botCanEmbed: false }] }))
-    .mockResolvedValueOnce(Response.json({ publication: { discordMessageId: messageId }, deduplicated: false }));
+    .mockResolvedValueOnce(Response.json({ refresh: { publicationId: 'new-post', messageUrl: 'https://discord.com/channels/' + guildId + '/' + channelId + '/' + messageId } }));
   vi.stubGlobal('fetch', fetcher);
   render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
   const title = await screen.findByRole('textbox', { name: 'Hub title' });
@@ -87,14 +87,13 @@ it('sends only an explicitly published saved Discord preview and shows its recei
   fireEvent.change(title, { target: { value: hub.title } });
   expect(fetcher).toHaveBeenCalledTimes(2);
   fireEvent.click(send);
-  expect(await screen.findByRole('link', { name: 'Open Discord message' })).toHaveAttribute('href', `https://discord.com/channels/${guildId}/${channelId}/${messageId}`);
+  expect(await screen.findByRole('link', { name: 'Open linked message' })).toHaveAttribute('href', `https://discord.com/channels/${guildId}/${channelId}/${messageId}`);
   expect(fetcher.mock.calls[1][0]).toBe(`/api/guilds/${guildId}/discord-destinations`);
   const [path, request] = fetcher.mock.calls[2];
-  expect(path).toBe(`/api/guilds/${guildId}/embeds/publish`);
+  expect(path).toBe(`/api/guilds/${guildId}/creator-hub`);
   expect(request).toMatchObject({ method: 'POST', headers: { 'X-CSRF-Token': 'fixture-csrf' } });
   expect(JSON.parse(request.body)).toMatchObject({
-    messageMode: 'components_v2', channelId, senderMode: 'bot', idempotencyKey: `creator_hub_v1_${channelId}`,
-    draft: { componentsV2: [{ type: 'text_display', content: '# Creator links' }, { type: 'container' }, { type: 'container', id: 'hub-0-uploads' }] },
+    action: 'publish', version: 1, expectedPublicationId: null, channelId,
   });
 });
 
@@ -489,4 +488,36 @@ it('previews a single lead YouTube thumbnail and opens that exact video from Wat
   const displayedArtwork = preview.queryAllByAltText('').map(node => node.getAttribute('src'));
   expect(displayedArtwork).toEqual([evergreen, lead.imageUrl]);
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
+it('shows an explicit replace action and lets the operator retry removal without another publish', async () => {
+  const hub = { title: 'Creator links', sections: [{ platform: 'X', handle: '@creator',
+    profileUrl: 'https://x.com/creator', accent: '#101010', subtitle: '', cards: [] }] };
+  const old = { publicationId: 'previous', messageUrl: 'https://discord.com/channels/' + guildId + '/' + channelId + '/' + messageId };
+  const replacement = { ...old, publicationId: 'replacement', retirementPending: true };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ hub, version: 2, refresh: old }))
+    .mockResolvedValueOnce(Response.json({ destinations: [{ id: channelId, name: 'creator-updates', botCanEmbed: true }] }))
+    .mockResolvedValueOnce(Response.json({ refresh: replacement, retired: false, cleanupPending: true }))
+    .mockResolvedValueOnce(Response.json({ refresh: { ...replacement, retirementPending: false }, retired: true, cleanupPending: false }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  expect(await screen.findByRole('button', { name: 'Update Discord message' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Replace Discord message' }));
+  expect(screen.getByText('The previous message is removed after Discord confirms the replacement.')).toBeVisible();
+  const picker = screen.getByRole('combobox', { name: 'Discord channel' });
+  await waitFor(() => expect(picker).not.toBeDisabled());
+  fireEvent.click(picker);
+  const search = await screen.findByRole('combobox', { name: 'Search channels' });
+  fireEvent.change(search, { target: { value: '#creator' } });
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole('button', { name: 'Post replacement' }));
+  const retry = await screen.findByRole('button', { name: 'Retry previous message removal' });
+  expect(screen.getByRole('button', { name: 'Replace Discord message' })).toBeDisabled();
+  expect(JSON.parse(fetcher.mock.calls[2][1].body)).toMatchObject({ action: 'publish', expectedPublicationId: old.publicationId, version: 2, channelId });
+  fireEvent.click(retry);
+  expect(await screen.findByText('Previous Discord message removed.')).toBeVisible();
+  expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ action: 'retry-retirement' });
+  expect(fetcher).toHaveBeenCalledTimes(4);
 });

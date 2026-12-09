@@ -27,6 +27,7 @@ export interface CreatorHubRefreshState {
   messageUrl: string | null;
   cadenceDays: CreatorHubCadence;
   sources?: CreatorHubSourceHealth[];
+  retirementPending?: boolean;
 }
 interface RefreshRow {
   guild_id: string;
@@ -41,6 +42,7 @@ interface RefreshRow {
   publication_id: string | null;
   publication_version: number | null;
   publication_snapshot: string | null;
+  retiring_publication_id?: string | null;
   cache_json: string;
   lease_id: string | null;
   lease_until_ms: number;
@@ -64,6 +66,7 @@ export async function readCreatorHubRefresh(db: D1Database, guildId: string): Pr
     publicationId: row.publication_id,
     cadenceDays: row.cadence_days,
     sources: readSourceHealth(row.cache_json),
+    ...(row.retiring_publication_id && { retirementPending: true }),
     messageUrl: row.channel_id && row.discord_message_id && isValidSnowflake(row.channel_id) && isValidSnowflake(row.discord_message_id)
       ? 'https://discord.com/channels/' + guildId + '/' + row.channel_id + '/' + row.discord_message_id : null,
   } : null;
@@ -118,7 +121,7 @@ export async function bindCreatorHubPublication(db: D1Database, guildId: string,
     'WHERE guild_id = ? AND version = ? ' +
     "AND EXISTS (SELECT 1 FROM embed_publications WHERE guild_id = ? AND id = ? AND status = 'sent' AND payload_snapshot_json = ?) " +
     'ON CONFLICT(guild_id) DO UPDATE SET publication_id = excluded.publication_id, publication_version = excluded.publication_version, publication_snapshot = excluded.publication_snapshot ' +
-    'WHERE lease_until_ms <= ?',
+    'WHERE lease_until_ms <= ? AND retiring_publication_id IS NULL AND (publication_id IS NULL OR publication_id = excluded.publication_id)',
   ).bind(nextDailyRun(now), publicationId, receipt.payload_snapshot_json, guildId, hub.version, guildId, publicationId, receipt.payload_snapshot_json, now).run();
   return result.meta.changes === 1;
 }
