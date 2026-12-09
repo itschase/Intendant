@@ -69,7 +69,7 @@ function LinkFixture({placement,artwork=false}:{placement:'classic'|'row'|'secti
     if(placement==='section')base.draft.componentsV2=[{id:'section',type:'section',texts:['Hello'],accessory:{type:'link_button',label:'',url:''}}];
     return base;
   });
-  return <><AnnouncementMessageBuilder value={value} onChange={onChange} guildId={server} linkChannels={[{id:channel,name:'start-here'}]}
+  return <><AnnouncementMessageBuilder value={value} onChange={onChange} guildId={server} linkChannels={[{id:channel,name:'start-here',defaultMemberRestricted:true}]}
     hasArtwork={artwork} variables={{'member.mention':'<@100000000000000099>','server.name':'Fixture'}}/><output data-testid="saved-draft">{JSON.stringify(value)}</output></>;
 }
 
@@ -82,6 +82,7 @@ it.each(['classic','row','section'] as const)('picks a native server link in %s 
   fireEvent.change(search,{target:{value:'start'}});
   fireEvent.keyDown(await screen.findByRole('option',{name:/start-here/}),{key:'Enter'});
   expect(target).toHaveTextContent('start-here');
+  expect(screen.getByText(/Members with only @everyone can’t open #start-here/)).toBeVisible();
   const label=placement==='row'?'Read first':'#start-here';
   expect(screen.getByRole('textbox',{name:'Button label'})).toHaveValue(label);
   const draft=JSON.parse(screen.getByTestId('saved-draft').textContent??'null');

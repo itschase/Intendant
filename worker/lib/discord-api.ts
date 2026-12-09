@@ -215,6 +215,17 @@ function parsePermissionBits(raw: string | undefined): bigint {
   return BigInt(raw);
 }
 
+/** Predict a new member's visibility before any extra roles or member overrides apply. */
+export function defaultMemberCanViewChannel(guild:DiscordGuild,channel:DiscordChannel):boolean|undefined {
+  const raw=guild.roles?.find(role=>role.id===guild.id)?.permissions;
+  if (!raw || !/^\d+$/.test(raw) || !Array.isArray(channel.permission_overwrites)) return;
+  let permissions=parsePermissionBits(raw);
+  if (permissions & DISCORD_PERMISSIONS.ADMINISTRATOR) return true;
+  const everyone=channel.permission_overwrites.find(overwrite=>overwrite.type===0&&overwrite.id===guild.id);
+  if(everyone) permissions=(permissions & ~parsePermissionBits(everyone.deny)) | parsePermissionBits(everyone.allow);
+  return Boolean(permissions & DISCORD_PERMISSIONS.VIEW_CHANNEL);
+}
+
 export function evaluateUserGuildAuthority(guild: DiscordPartialGuild): {
   authorized: boolean;
   reason: UserAuthorityReason;

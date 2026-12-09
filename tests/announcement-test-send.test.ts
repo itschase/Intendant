@@ -51,12 +51,12 @@ describe('operator announcement test sends',()=>{
   });
   it('lists voice and forum links separately from announcement posting destinations',async()=>{
     const forum='300000000000000004', voice='300000000000000005', category='300000000000000006';
-    mocks.context.mockResolvedValueOnce({guild:{id:guild,owner_id:owner,name:'Fixture server'},botMember:{},
-      channels:[{id:regular,type:0,name:'welcome'},{id:forum,type:15,name:'questions'},{id:voice,type:2,name:'lounge'},{id:category,type:4,name:'section'}]});
+    mocks.context.mockResolvedValueOnce({guild:{id:guild,owner_id:owner,name:'Fixture server',roles:[{id:guild,permissions:'0'}]},botMember:{},
+      channels:[{id:regular,type:0,name:'welcome',permission_overwrites:[{id:guild,type:0,allow:'1024',deny:'0'}]},{id:forum,type:15,name:'questions',permission_overwrites:[]},{id:voice,type:2,name:'lounge'},{id:category,type:4,name:'section'}]});
     const reply=await handleAnnouncements(new Request('https://intendant.test/api/guilds/'+guild+'/announcements?resources=1'),env,guild,post);
     const body=await reply.json() as {availableChannels:{id:string}[];linkChannels:{id:string}[]};
     expect(body.availableChannels.map(row=>row.id)).toEqual([regular]);
-    expect(body.linkChannels.map(row=>row.id)).toEqual([voice,forum,regular]);
+    expect(body.linkChannels).toEqual([{id:voice,name:'lounge'},{id:forum,name:'questions',detail:'Needs a role',defaultMemberRestricted:true},{id:regular,name:'welcome'}]);
     expect(post).not.toHaveBeenCalled();
   });
   it('renders the same V2 components and prepends a test marker',async()=>{

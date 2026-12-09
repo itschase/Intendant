@@ -15,7 +15,7 @@ The signed-in Koya guild dashboard was used to inspect and capture all event cho
 - Use the banner’s automatic placement, attach it after a message, embed it inside a Classic message, or place it directly in a Classic image or V2 gallery with the generated-banner option. Where the banner is referenced explicitly, there is no duplicate generated attachment display.
 - Ban announcements require a private Discord destination explicitly hidden from @everyone. Mention notifications remain off. Sending requires the destination and the bot's permissions to still be valid when the event is processed.
 
-- For a native Discord link button, choose **Server channel** to search this server or **Custom URL** for another destination. Private targets still require the viewer's Discord permissions.
+- For a native Discord link button, choose **Server channel** to search this server or **Custom URL** for another destination. The editor flags targets a member with only @everyone cannot open; members with assigned roles may have access.
 - To use the widest supported banner placement, select **Wide HD (1400 × 400)** in Canvas and **Add wide banner** in Components V2. That adds a top-level gallery rather than an image inside a Classic embed. Discord controls the final display width. The lossless WebP is generated at the selected dimensions and attached to the Discord message, not retained as a separate Intendant file.
 
 At the bottom of the page, **Test announcement** sends the current unsaved draft to a separately selected channel. The test uses your own profile and sample counts, includes a test label, and never pings or sends DMs. It does not prove automatic delivery from a Discord event.

@@ -140,6 +140,7 @@ function sameGuildChannelId(raw:string,guildId:string|undefined) {
 function LinkFields({item,change}:{item:EmbedLinkButtonSpec;change:(next:EmbedLinkButtonSpec)=>void}) {
   const {guildId,choices}=useContext(ServerChannelLinks);
   const known=sameGuildChannelId(item.url,guildId);
+  const selected=known ? choices.find(choice=>choice.id===known) : undefined;
   const [preferred,setPreferred]=useState<'channel'|'url'>();
   const mode=preferred??(guildId&&(!item.url||known)?'channel':'url');
   const selectChannel=(id:string)=>{
@@ -154,9 +155,10 @@ function LinkFields({item,change}:{item:EmbedLinkButtonSpec;change:(next:EmbedLi
     {guildId&&mode==='channel'?<div className="min-w-0 space-y-1.5 sm:col-span-2">
       <DiscordChannelPicker label="Link to channel" value={known} choices={choices} onChange={selectChannel}
         placeholder={choices.length?'Choose a server channel':'Server channels unavailable'} unavailableLabel="Linked channel unavailable"/>
-      {known&&choices.length>0&&!choices.some(choice=>choice.id===known)&&<p role="status" className="text-xs text-muted-foreground">This channel is no longer listed. Choose another channel to replace the link.</p>}
+      {known&&choices.length>0&&!selected&&<p role="status" className="text-xs text-muted-foreground">This channel is no longer listed. Choose another channel to replace the link.</p>}
       {!known&&item.url&&<p className="text-xs text-muted-foreground">The current link stays until you choose a channel.</p>}
     </div>:<TextField name="Button link" value={item.url} placeholder="https://" change={url=>change({...item,url})}/>}
+    {selected?.defaultMemberRestricted&&<p role="status" className="text-xs text-muted-foreground sm:col-span-2">Members with only @everyone can’t open #{selected.name}. Use a public channel if new members need this link.</p>}
   </div>;
 }
 function ClassicFields({item,change,hasArtwork}:{item:ClassicEmbedSpec;change:(next:ClassicEmbedSpec)=>void;hasArtwork:boolean}) {

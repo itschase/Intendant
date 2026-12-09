@@ -5,7 +5,7 @@ import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, annou
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
 import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
-import { computeBotChannelCapabilities, createDiscordBotMessage, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
+import { computeBotChannelCapabilities, createDiscordBotMessage, defaultMemberCanViewChannel, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import { resolveWorkerAppOrigin } from '../lib/publisher';
@@ -81,10 +81,11 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       // Links are navigation targets, not delivery destinations. Reuse the server’s channel read.
       const linkTypes = new Set([0,2,5,13,15,16]);
       const linkChannels = (guild && channels ? channels.filter(channel => linkTypes.has(channel.type) &&
-        isValidSnowflake(channel.id)).map(channel=>({
-        id:channel.id,name:channel.name??channel.id,
-        ...(explicitlyHidesChannelFromEveryone(channel,guildId)?{detail:'Private'}:{}),
-      })) : []).sort((a,b)=>a.name.localeCompare(b.name));
+        isValidSnowflake(channel.id)).map(channel=>{
+        const canView=defaultMemberCanViewChannel(guild,channel);
+        const restricted=canView===false || (canView===undefined && explicitlyHidesChannelFromEveryone(channel,guildId));
+        return {id:channel.id,name:channel.name??channel.id,...(restricted?{detail:'Needs a role',defaultMemberRestricted:true}:{})};
+      }) : []).sort((a,b)=>a.name.localeCompare(b.name));
       return jsonResponse({guild:{id:guildId,name:guild?.name??authorization.guild.name},mediaAssets,availableChannels,linkChannels,
         channelsStatus:guild&&channels&&botMember?'available':context.status==='not_installed'?'not_installed':'unavailable',
         channelsNote:guild&&channels&&!botMember?'Could not verify the bot’s channel permissions.':context.statusMessage});

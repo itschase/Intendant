@@ -6,7 +6,7 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
-export type DiscordChannelChoice = { id: string; name: string; detail?: string; disabled?: boolean };
+export type DiscordChannelChoice = { id: string; name: string; detail?: string; disabled?: boolean; defaultMemberRestricted?: boolean };
 
 function findDestinationChoices(choices: readonly DiscordChannelChoice[], query: string, isServer: boolean) {
   const trimmed = query.trim();
