@@ -1,10 +1,10 @@
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { IconArrowDown, IconArrowUp, IconCopy, IconPlus, IconTrash } from '@tabler/icons-react';
+import { IconArrowDown, IconArrowUp, IconCopy, IconPlus, IconTrash, IconArrowBackUp, IconArrowForwardUp } from '@tabler/icons-react';
 import { bannerMessageVariables } from '../../shared/announcement-design';
 import { announcementImageToken, previewAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { DISCORD_LIMITS } from '../../shared/embed-validation';
 import type { ClassicEmbedSpec, ComponentsV2Block, EmbedLinkButtonSpec, GuildMediaAsset } from '../../shared/types';
-import { EmbedPreview } from './EmbedPreview';
+import { EmbedPreview, type EmbedPreviewEditTarget } from './EmbedPreview';
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,6 +13,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
+
+type MessageHistory = { current:AnnouncementMessage; past:AnnouncementMessage[]; future:AnnouncementMessage[] };
+const messageHistoryLimit=40;
 
 type Props = {
   value: AnnouncementMessage;
@@ -88,6 +91,7 @@ function TextField({name,value,change,max,multiline,placeholder,token=true}:{
     onChange:(e:React.ChangeEvent<TextControl>)=>{capture(e);change(e.currentTarget.value);},
     onFocus:capture,onBlur:capture,onSelect:capture,onPointerUp:capture,onKeyUp:capture,
     'data-announcement-variable-field':token?'':undefined,
+    'data-announcement-editor-field':name,
   };
   return <div className="grid min-w-0 gap-1.5 text-sm font-medium"><label htmlFor={id}>{name}</label>
     {multiline?<Textarea {...properties} rows={3} className="min-h-20 resize-y font-normal"/>:<Input {...properties} className="font-normal"/>}
@@ -101,7 +105,7 @@ function Toggle({name,checked,change}:{name:string;checked:boolean;change:(value
 function Choice<T extends string>({name,value,change,options}:{name:string;value:T;change:(value:T)=>void;options:Record<T,string>}) {
   const id=useId();
   return <div className="grid min-w-0 gap-1.5 text-sm"><label htmlFor={id} className="font-medium">{name}</label>
-    <Select value={value} onValueChange={v=>change(v as T)}><SelectTrigger id={id} className="w-full"><SelectValue/></SelectTrigger>
+    <Select value={value} onValueChange={v=>change(v as T)}><SelectTrigger id={id} data-announcement-editor-field={name} className="w-full"><SelectValue/></SelectTrigger>
       <SelectContent>{Object.entries(options).map(([k,label])=><SelectItem key={k} value={k}>{String(label)}</SelectItem>)}</SelectContent>
     </Select></div>;
 }
@@ -119,7 +123,7 @@ function EditorList<T extends {id:string}>({title,itemLabel,items,change,childre
     <div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-semibold">{title} <span className="ml-1 font-normal tabular-nums text-muted-foreground">{items.length} / {max}</span></h4>
       {add&&<Button type="button" variant="outline" size="sm" disabled={items.length>=max} onClick={()=>change([...items,add()])}><IconPlus/>Add {itemLabel.toLowerCase()}</Button>}
     </div>
-    {items.map((item,index)=><fieldset key={item.id} className="grid min-w-0 gap-3 rounded-lg border bg-background/40 p-3">
+    {items.map((item,index)=><fieldset key={item.id} data-announcement-editor-item={item.id} className="grid min-w-0 gap-3 rounded-lg border bg-background/40 p-3">
       <legend className="max-w-full px-1 text-sm font-medium">{itemLabel} {index+1}</legend>
       <div className="flex flex-wrap justify-end gap-1">
         <Button size="icon-sm" type="button" variant="ghost" disabled={!index} aria-label={`Move ${itemLabel.toLowerCase()} ${index+1} up`} onClick={()=>move(index,-1)}><IconArrowUp/></Button>
@@ -256,17 +260,63 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
   const focused=useRef<TokenTarget|null>(null);
   const [focusedName,setFocusedName]=useState('');
   const [previewWidth,setPreviewWidth]=useState<'desktop'|'mobile'>('desktop');
+  const [editPreview,setEditPreview]=useState(false);
   const [token,setToken]=useState('');
   const [insertNotice,setInsertNotice]=useState('');
   const mainInput=useRef<HTMLDivElement>(null);
   const draft=value.draft;
-  const update=(patch:Partial<AnnouncementMessage['draft']>)=>onChange({...value,draft:{...draft,...patch}});
+  const [messageHistory,setMessageHistory]=useState<MessageHistory>();
+  const currentHistory=messageHistory?.current===value?messageHistory:undefined;
+  const lastTyping=useRef<{field:HTMLElement;time:number}|undefined>(undefined);
+  function commit(next:AnnouncementMessage,allowTypingGroup=false) {
+    const active=document.activeElement;
+    const field=allowTypingGroup && (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) &&
+      active.hasAttribute('data-announcement-editor-field') && mainInput.current?.contains(active) ? active : null;
+    const time=performance.now(),previous=lastTyping.current;
+    const coalesce=field && previous?.field===field && time-previous.time<700 && Boolean(currentHistory?.past.length);
+    lastTyping.current=field?{field,time}:undefined;
+    const past=currentHistory?.past??[];
+    setMessageHistory({current:next,past:coalesce?past:[...past,value].slice(-messageHistoryLimit),future:[]});
+    onChange(next);
+  }
+  function moveHistory(direction:'undo'|'redo') {
+    if(!currentHistory)return;
+    const {past,future}=currentHistory;
+    const next=direction==='undo'?past.at(-1):future.at(-1);
+    if(!next)return;
+    lastTyping.current=undefined;
+    focused.current=null;setFocusedName('');setInsertNotice('');
+    setMessageHistory({current:next,
+      past:direction==='undo'?past.slice(0,-1):[...past,value],
+      future:direction==='undo'?[...future,value]:future.slice(0,-1)});
+    onChange(next);
+  }
+  const update=(patch:Partial<AnnouncementMessage['draft']>)=>commit({...value,draft:{...draft,...patch}},true);
   const validation=validateAnnouncementMessage(value,variables,hasArtwork);
   function changeMode(mode:AnnouncementMessage['mode']) {
     focused.current=null; setFocusedName(''); setInsertNotice('');
     if(mode==='components_v2'&&!draft.componentsV2.length&&draft.content.trim()){
-      onChange({mode,draft:{...draft,componentsV2:[{id:copyId(),type:'text_display',content:draft.content}]}});
-    }else onChange({mode,draft});
+      commit({mode,draft:{...draft,componentsV2:[{id:copyId(),type:'text_display',content:draft.content}]}});
+    }else commit({mode,draft});
+  }
+  function editFromPreview({path,field}:EmbedPreviewEditTarget) {
+    const root=mainInput.current;
+    if(!root)return;
+    const target=Array.from(root.querySelectorAll<HTMLElement>('[data-announcement-editor-field]')).find(element=>{
+      if(element.dataset.announcementEditorField!==field||element.matches(':disabled'))return false;
+      const actual:string[]=[];
+      for(let cursor=element.parentElement;cursor&&cursor!==root;cursor=cursor.parentElement) {
+        if(cursor.dataset.announcementEditorItem!==undefined)actual.unshift(cursor.dataset.announcementEditorItem);
+      }
+      return actual.length===path.length&&actual.every((id,index)=>id===path[index]);
+    });
+    if(!target)return;
+    for(let cursor=target.parentElement;cursor&&cursor!==root;cursor=cursor.parentElement) {
+      if(cursor instanceof HTMLDetailsElement)cursor.open=true;
+    }
+    lastTyping.current=undefined;
+    target.focus({preventScroll:true});
+    target.scrollIntoView?.({block:'nearest',inline:'nearest'});
   }
   function insert() {
     if(!token)return;
@@ -307,6 +357,10 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
           <TabsList className="w-full max-w-full sm:w-fit" aria-label="Message format">
             {(Object.entries(modes) as [AnnouncementMessage['mode'],string][]).map(([id,label])=><TabsTrigger className="px-1 text-xs sm:px-2 sm:text-sm" key={id} value={id}>{label}</TabsTrigger>)}
           </TabsList>
+          <div className="flex gap-1" aria-label="Message edit history">
+            <Button type="button" variant="ghost" size="icon-sm" title="Undo message edit" aria-label="Undo message edit" disabled={!currentHistory?.past.length} onClick={()=>moveHistory('undo')}><IconArrowBackUp/></Button>
+            <Button type="button" variant="ghost" size="icon-sm" title="Redo message edit" aria-label="Redo message edit" disabled={!currentHistory?.future.length} onClick={()=>moveHistory('redo')}><IconArrowForwardUp/></Button>
+          </div>
       </div>
       <TabsContent value={value.mode} className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.14fr)_minmax(0,1fr)]">
         <div className="grid min-w-0 content-start gap-4" ref={mainInput}>
@@ -338,8 +392,17 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
           </div>}
         </div>
         <div className="min-w-0 xl:sticky xl:top-4 xl:self-start">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">Discord preview</p>
+            <div className="flex flex-wrap gap-1" aria-label="Preview controls">
+              <Button type="button" size="sm" variant="ghost" aria-pressed={previewWidth==='desktop'} onClick={()=>setPreviewWidth('desktop')}>Desktop</Button>
+              <Button type="button" size="sm" variant="ghost" aria-pressed={previewWidth==='mobile'} onClick={()=>setPreviewWidth('mobile')}>Mobile</Button>
+              <Button type="button" size="sm" variant={editPreview?'secondary':'outline'} aria-pressed={editPreview} onClick={()=>setEditPreview(v=>!v)}>Edit from preview</Button>
+            </div>
+          </div>
+          {editPreview&&<p className="mb-2 text-xs text-muted-foreground">Select text, an image, or a button to jump to its settings. Turn off editing to try links.</p>}
           <EmbedPreview messageMode={value.mode==='components_v2'?'components_v2':'classic'} validation={previewAnnouncementMessage(validation,bannerPreviewUrl)} senderName="Intendant"
-            previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} timestampLocale="en-US" socialComposer enableV2PreviewLinks/>
+            previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} timestampLocale="en-US" socialComposer enableV2PreviewLinks={!editPreview} onEditField={editPreview?editFromPreview:undefined}/>
           {hasArtwork&&<p className="mt-2 text-xs text-muted-foreground">Use the banner editor to render the exact artwork. Custom image positions appear here after rendering.</p>}
           <p className="mt-1 text-xs text-muted-foreground">Preview uses sample values. Member, role and everyone mentions never notify.</p>
         </div>

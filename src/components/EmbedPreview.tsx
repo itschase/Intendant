@@ -6,6 +6,7 @@ import {
   IconFile as FileIcon,
   IconDeviceDesktop as Monitor,
   IconDeviceMobile as Smartphone,
+  IconPencil as Pencil,
 } from '@tabler/icons-react';
 import type {
   ComponentsV2Block,
@@ -42,7 +43,7 @@ function previewUrl(raw: string): string | undefined {
 const inlineLink = /\[((?:\\.|[^\]\\\n])+)\]\((?:<([^<>\s]+)>|([^()\s]+))\)/g;
 const unescapeLinkTitle = (title: string) => title.replace(/\\([\\[\]*_~`|<>])/g, '$1');
 
-function previewInline(text: string) {
+function previewInline(text: string, linksInteractive=true) {
   const output: ReactNode[] = [];
   let cursor = 0;
   for (const match of text.matchAll(inlineLink)) {
@@ -53,7 +54,10 @@ function previewInline(text: string) {
     const end = index + match[0].length;
     const bold = index >= cursor + 2 && text.slice(index - 2, index) === '**' && text.slice(end, end + 2) === '**';
     output.push(<Fragment key={'text-' + cursor}>{previewInlineFormatting(text.slice(cursor, bold ? index - 2 : index))}</Fragment>);
-    output.push(<a key={'link-' + index} href={href} target="_blank" rel="noreferrer" className={'break-words text-sky-300 underline underline-offset-2' + (bold ? ' font-semibold' : '')}>{label}</a>);
+    const className='break-words text-sky-300 underline underline-offset-2'+(bold?' font-semibold':'');
+    output.push(linksInteractive
+      ? <a key={'link-'+index} href={href} target="_blank" rel="noreferrer" className={className}>{label}</a>
+      : <span key={'link-'+index} className={className}>{label}</span>);
     cursor = bold ? end + 2 : end;
   }
   output.push(<Fragment key={'text-' + cursor}>{previewInlineFormatting(text.slice(cursor))}</Fragment>);
@@ -65,18 +69,32 @@ function PreviewImage({ className, ...props }: ComponentProps<'img'>) {
   return failed ? null : <img {...props} className={className + ' text-transparent'} onError={() => setFailed(true)} />;
 }
 
-function DiscordPreviewText({ text }: { text: string }) {
+function DiscordPreviewText({ text, editing=false }: { text: string; editing?:boolean }) {
   return <div className="min-w-0 whitespace-pre-wrap break-words text-sm leading-relaxed">
     {text.split('\n').map((line, i) => {
       const subtext = /^-#\s+(.+)$/.exec(line);
-      if (subtext) return <div key={i} className="text-xs leading-snug text-zinc-400">{previewInline(subtext[1])}</div>;
+      if (subtext) return <div key={i} className="text-xs leading-snug text-zinc-400">{previewInline(subtext[1],!editing)}</div>;
       const heading = /^(#{1,3})\s+(.+)$/.exec(line);
       return heading ? (
         <div key={i} role="heading" aria-level={heading[1].length + 2} className="text-base leading-snug font-semibold">
-          {previewInline(heading[2])}
+          {previewInline(heading[2],!editing)}
         </div>
-      ) : <div key={i}>{line ? previewInline(line) : <br />}</div>;
+      ) : <div key={i}>{line ? previewInline(line,!editing) : <br />}</div>;
     })}
+  </div>;
+}
+
+export type EmbedPreviewEditTarget = { path: readonly string[]; field: string };
+type OpenPreviewField = (target:EmbedPreviewEditTarget)=>void;
+
+function PreviewEdit({open,path,field,label,className='',children}:{open?:OpenPreviewField;path:readonly string[];field:string;label?:string;className?:string;children?:ReactNode}) {
+  if(!open)return children;
+  return <div className={'group/preview-edit relative min-w-0 rounded-sm '+className}>
+    {children}
+    <Button type="button" variant="ghost" aria-label={'Edit '+(label??field.toLowerCase())} onClick={()=>open({path,field})}
+      className="absolute inset-0 z-[1] h-full min-h-0 w-full cursor-pointer justify-end rounded-sm bg-transparent px-1 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white">
+      <Pencil aria-hidden="true" className="size-3.5 shrink-0 rounded bg-zinc-900 text-zinc-100 opacity-0 group-hover/preview-edit:opacity-100 group-focus-within/preview-edit:opacity-100" />
+    </Button>
   </div>;
 }
 
@@ -91,6 +109,7 @@ interface EmbedPreviewProps {
   socialComposer?: boolean;
   studioEditor?: StudioPreviewControls;
   enableV2PreviewLinks?: boolean;
+  onEditField?: OpenPreviewField;
   timestampLocale?: string;
   previewSocialRoles?: Array<{ id: string; name: string }>;
 }
@@ -129,6 +148,8 @@ type V2BlockPreviewProps = {
   studioEditor?: StudioPreviewControls;
   enableV2PreviewLinks?: boolean;
   socialComposer?: boolean;
+  onEditField?: OpenPreviewField;
+  parentPath?: readonly string[];
 };
 
 function V2BlockPreview(props: V2BlockPreviewProps) {
@@ -144,21 +165,22 @@ function PreviewV2Link({ label, url, className, editing }: { label: string; url:
     : <span className={className}>{content}</span>;
 }
 
-function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enableV2PreviewLinks }: V2BlockPreviewProps) {
+function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enableV2PreviewLinks, onEditField, parentPath = [] }: V2BlockPreviewProps) {
+  const path = [...parentPath,block.id];
   if (block.type === 'text_display') {
     return (
       <div className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
-        <DiscordPreviewText text={block.content} />
+        <PreviewEdit open={onEditField} path={path} field="Text display"><DiscordPreviewText text={block.content} editing={Boolean(onEditField)} /></PreviewEdit>
       </div>
     );
   }
   if (block.type === 'separator') {
     return (
-      <div
-        className={`${block.spacing === 2 ? 'my-3' : 'my-1.5'} ${
+      <PreviewEdit open={onEditField} path={path} field="Spacing" label="separator spacing"><div
+        className={`${onEditField ? 'min-h-5 content-center' : ''} ${block.spacing === 2 ? 'my-3' : 'my-1.5'} ${
           block.divider ? 'border-t border-zinc-700/80' : 'h-1'
         }`}
-      />
+      /></PreviewEdit>
     );
   }
   if (block.type === 'media_gallery') {
@@ -172,7 +194,7 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enab
               key={item.id}
               className="overflow-hidden rounded border border-zinc-700 bg-zinc-950"
             >
-              {src ? (
+              <PreviewEdit open={onEditField} path={[...path,item.id]} field="Image URL" label="gallery image">{src ? (
                 <PreviewImage
                   key={src}
                   src={src}
@@ -183,7 +205,7 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enab
                   draggable={false}
                   referrerPolicy="no-referrer"
                 />
-              ) : null}
+              ) : onEditField ? <p className="px-2 py-3 text-xs text-zinc-400">Image not rendered</p> : null}</PreviewEdit>
             </div>
           );
         })}
@@ -205,16 +227,18 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enab
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1 space-y-1">
           {block.texts.map((t, i) => (
-            <DiscordPreviewText key={i} text={t} />
+            <PreviewEdit key={i} open={onEditField} path={path} field={'Section text '+(i+1)}><DiscordPreviewText text={t} editing={Boolean(onEditField)} /></PreviewEdit>
           ))}
         </div>
-        {thumbnailHref && thumbnail ? (
+        <PreviewEdit open={thumbnail?onEditField:undefined} path={path} field="Thumbnail URL" label="section thumbnail">{thumbnailHref && thumbnail && !onEditField ? (
           <a href={thumbnailHref} aria-label={unescapeLinkTitle(links[0][1])} tabIndex={-1}
             target="_blank" rel="noreferrer" className="shrink-0">{thumbnail}</a>
-        ) : thumbnail}
+        ) : thumbnail}</PreviewEdit>
         {block.accessory?.type === 'link_button' ? (
+          <PreviewEdit open={onEditField} path={path} field="Button label" label="section button" className="max-w-[55%]">
           <PreviewV2Link label={block.accessory.label} url={block.accessory.url} editing={!enableV2PreviewLinks}
-            className="inline-flex max-w-[55%] min-w-0 items-center gap-1 rounded border border-zinc-600 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100" />
+            className={`inline-flex ${onEditField?'max-w-full':'max-w-[55%]'} min-w-0 items-center gap-1 rounded border border-zinc-600 bg-zinc-800 px-2.5 py-1 text-xs font-medium text-zinc-100`} />
+          </PreviewEdit>
         ) : null}
       </div>
     );
@@ -225,8 +249,10 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enab
         {block.buttons.map((btn) => btn.action === 'creator_directory' ? (
           <span key={btn.id} className="rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100">{btn.label}</span>
         ) : (
-          <PreviewV2Link key={btn.id} label={btn.label} url={btn.url} editing={!enableV2PreviewLinks}
+          <PreviewEdit key={btn.id} open={onEditField} path={[...path,btn.id]} field="Button label" label={'button '+btn.label}>
+          <PreviewV2Link label={btn.label} url={btn.url} editing={!enableV2PreviewLinks}
             className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100" />
+          </PreviewEdit>
         ))}
       </div>
     );
@@ -241,8 +267,9 @@ function V2BlockContent({ block, mediaAssets, studioEditor, socialComposer, enab
         className="space-y-2.5 rounded border border-zinc-700 bg-zinc-900/90 p-3"
         style={{ borderLeftWidth: '4px', borderLeftColor: validHex }}
       >
+        {onEditField&&<Button type="button" variant="ghost" size="sm" className="h-6 px-1 text-xs text-zinc-200 hover:bg-white/10 hover:text-white" onClick={()=>onEditField({path,field:'Container accent (hex)'})}><Pencil aria-hidden="true" className="size-3.5"/>Edit container</Button>}
         {block.blocks.map((child) => (
-          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} studioEditor={studioEditor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} />
+          <V2BlockPreview key={child.id} block={child} mediaAssets={mediaAssets} studioEditor={studioEditor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} onEditField={onEditField} parentPath={path} />
         ))}
       </div>
     );
@@ -261,6 +288,7 @@ export function EmbedPreview({
   socialComposer,
   studioEditor,
   enableV2PreviewLinks,
+  onEditField,
   timestampLocale,
   previewSocialRoles = [],
 }: EmbedPreviewProps) {
@@ -416,9 +444,9 @@ export function EmbedPreview({
             </div>
 
             {messageMode === 'classic' && rendered.content ? (
-              <p className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
+              <PreviewEdit open={onEditField} path={[]} field="Message text"><p className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-100">
                 {rendered.content}
-              </p>
+              </p></PreviewEdit>
             ) : null}
 
             {messageMode === 'classic'
@@ -452,20 +480,20 @@ export function EmbedPreview({
                                   referrerPolicy="no-referrer"
                                 />
                               ) : null}
-                              <span>{embed.authorName}</span>
+                              <PreviewEdit open={onEditField} path={[embed.id]} field="Author"><span>{embed.authorName}</span></PreviewEdit>
                             </div>
                           ) : null}
 
                           {embed.title ? (
-                            <p className="text-sm font-semibold text-zinc-50">
+                            <PreviewEdit open={onEditField} path={[embed.id]} field="Embed title"><p className="text-sm font-semibold text-zinc-50">
                               {embed.title}
-                            </p>
+                            </p></PreviewEdit>
                           ) : null}
 
                           {embed.description ? (
-                            <p className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-300">
+                            <PreviewEdit open={onEditField} path={[embed.id]} field="Embed description"><p className="break-words whitespace-pre-wrap text-sm leading-relaxed text-zinc-300">
                               {embed.description}
-                            </p>
+                            </p></PreviewEdit>
                           ) : null}
 
                           {embed.fields.length > 0 ? (
@@ -475,12 +503,12 @@ export function EmbedPreview({
                                   key={field.id}
                                   className={field.inline ? 'col-span-1' : 'sm:col-span-3'}
                                 >
-                                  <p className="text-xs font-semibold text-zinc-200">
+                                  <PreviewEdit open={onEditField} path={[embed.id,field.id]} field="Field name"><p className="text-xs font-semibold text-zinc-200">
                                     {field.name}
-                                  </p>
-                                  <p className="break-words whitespace-pre-wrap text-xs text-zinc-300">
+                                  </p></PreviewEdit>
+                                  <PreviewEdit open={onEditField} path={[embed.id,field.id]} field="Field value"><p className="break-words whitespace-pre-wrap text-xs text-zinc-300">
                                     {field.value}
-                                  </p>
+                                  </p></PreviewEdit>
                                 </div>
                               ))}
                             </div>
@@ -488,24 +516,24 @@ export function EmbedPreview({
                         </div>
 
                         {thumb ? (
-                          <PreviewImage
+                          <PreviewEdit open={onEditField} path={[embed.id]} field="Thumbnail URL" label="embed thumbnail"><PreviewImage
                             key={thumb}
                             src={thumb}
                             alt=""
                             className="size-16 shrink-0 rounded border border-zinc-700 object-cover"
                             referrerPolicy="no-referrer"
-                          />
+                          /></PreviewEdit>
                         ) : null}
                       </div>
 
                       {img ? (
-                        <PreviewImage
+                        <PreviewEdit open={onEditField} path={[embed.id]} field="Image URL" label="embed image"><PreviewImage
                           key={img}
                           src={img}
                           alt=""
                           className="max-h-64 w-full rounded border border-zinc-700 object-cover"
                           referrerPolicy="no-referrer"
-                        />
+                        /></PreviewEdit>
                       ) : null}
 
                       {embed.footerText || ts ? (
@@ -519,7 +547,7 @@ export function EmbedPreview({
                               referrerPolicy="no-referrer"
                             />
                           ) : null}
-                          {embed.footerText ? <span>{embed.footerText}</span> : null}
+                          {embed.footerText ? <PreviewEdit open={onEditField} path={[embed.id]} field="Footer"><span>{embed.footerText}</span></PreviewEdit> : null}
                           {embed.footerText && ts ? <span aria-hidden="true">·</span> : null}
                           {ts ? <span className="tabular-nums">{ts}</span> : null}
                         </div>
@@ -534,7 +562,7 @@ export function EmbedPreview({
                 {!includesIntro ? rolePreview : null}
                 {rendered.componentsV2.map((blk) => (
                   <Fragment key={blk.id}>
-                    <V2BlockPreview block={blk} mediaAssets={mediaAssets} studioEditor={editor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} />
+                    <V2BlockPreview block={blk} mediaAssets={mediaAssets} studioEditor={editor} socialComposer={socialComposer} enableV2PreviewLinks={enableV2PreviewLinks} onEditField={onEditField} />
                     {blk.id === 'social-intro' ? rolePreview : null}
                   </Fragment>
                 ))}
@@ -558,13 +586,12 @@ export function EmbedPreview({
             {messageMode === 'classic' && rendered.linkButtons.length > 0 ? (
               <div className="flex flex-wrap gap-2 pt-1">
                 {rendered.linkButtons.map((btn) => (
-                  <span
-                    key={btn.id}
+                  <PreviewEdit key={btn.id} open={onEditField} path={[btn.id]} field="Button label" label={'button '+btn.label}><span
                     className="inline-flex items-center gap-1.5 rounded border border-zinc-600 bg-zinc-800 px-3 py-1.5 text-xs font-medium text-zinc-100"
                   >
                     <span>{btn.label}</span>
                     <ExternalLink className="size-3" aria-hidden="true" />
-                  </span>
+                  </span></PreviewEdit>
                 ))}
               </div>
             ) : null}
