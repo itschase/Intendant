@@ -224,6 +224,10 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     if (!message || (data.artwork != null && !artwork)) {
       return errorResponse(400, 'Correct the message or banner before testing.', 'INVALID_TEST_MESSAGE');
     }
+    const format=message.mode==='components_v2'?'v2':'classic';
+    if(receipt&&receipt.format!==format) {
+      return errorResponse(400,'Discord cannot switch this test between Classic and Components V2 in place. Delete the existing test, then send a new one.','TEST_FORMAT_CHANGED');
+    }
     const live = await fetchDiscordGuildLiveContext(env, guildId, auth.session.user_id, authorization.guild, fetcher);
     const channel = live.channels?.find(c => c.id === destination && (c.type === 0 || c.type === 5));
     if (!channel || !live.guild || live.guild.owner_id !== auth.session.user_id ||
@@ -244,10 +248,6 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const rendered = validateAnnouncementMessage(message, values, Boolean(artwork));
     const issue = announcementComposerIssue(rendered, Boolean(artwork));
     if (issue) return errorResponse(400, issue, 'INVALID_TEST_MESSAGE');
-    const format=message.mode==='components_v2'?'v2':'classic';
-    if(receipt&&receipt.format!==format) {
-      return errorResponse(400,'Discord cannot switch this test between Classic and Components V2 in place. Delete the existing test, then send a new one.','TEST_FORMAT_CHANGED');
-    }
     if (rendered.rendered.embeds.length && !access.canEmbed) {
       return errorResponse(403, 'Intendant cannot send embeds in that test channel.', 'TEST_DESTINATION_DENIED');
     }

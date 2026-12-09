@@ -115,6 +115,7 @@ describe('operator announcement test sends',()=>{
     expect((await send({testAction:'delete',testReceipt,kind:'leave'})).status).toBe(400);
     expect((await send({testAction:'replace',testReceipt,testChannelId:privateChannel})).status).toBe(400);
     const components={...defaultAnnouncementMessage('join'),mode:'components_v2'};
+    components.draft.componentsV2=[{id:'text',type:'text_display',content:'New draft'}];
     expect(await (await send({testAction:'replace',testReceipt,message:components})).json()).toMatchObject({code:'TEST_FORMAT_CHANGED'});
     const at=vi.spyOn(Date,'now').mockReturnValue(result.testReceipt.expiresAt+1);
     try {expect((await send({testAction:'delete',testReceipt})).status).toBe(400);}finally{at.mockRestore();}
