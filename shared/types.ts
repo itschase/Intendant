@@ -812,6 +812,7 @@ export interface DestinationChannelOption {
   name: string;
   type: number;
   parentId?: string | null;
+  categoryName?: string;
   isThread: boolean;
   botCanSend: boolean;
   botCanEmbed: boolean;

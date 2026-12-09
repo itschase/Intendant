@@ -521,3 +521,25 @@ it('shows an explicit replace action and lets the operator retry removal without
   expect(JSON.parse(fetcher.mock.calls[3][1].body)).toEqual({ action: 'retry-retirement' });
   expect(fetcher).toHaveBeenCalledTimes(4);
 });
+
+it('retries a failed Discord channel lookup in place without posting or losing the editor', async () => {
+  const hub = { title: 'Creator links', sections: [{ platform: 'YouTube', handle: '@creator', profileUrl: '', accent: '#5865F2', subtitle: '',
+    cards: [{ title: 'Video', description: '', url: 'https://example.com/video', buttonLabel: 'Watch' }] }] };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({hub,version:1}))
+    .mockResolvedValueOnce(new Response(null,{status:503}))
+    .mockResolvedValueOnce(Response.json({destinations:[{id:channelId,name:'updates',categoryName:'Creators',botCanEmbed:true}]}));
+  vi.stubGlobal('fetch',fetcher);
+  render(<CreatorHubView guildId={guildId} csrfToken="fixture-csrf" />);
+  await screen.findByRole('textbox',{name:'Hub title'});
+  fireEvent.click(screen.getByRole('button',{name:'Publish to Discord'}));
+  const retry=await screen.findByRole('button',{name:'Retry channels'});
+  expect(screen.getByRole('button',{name:'Send new message'})).toBeDisabled();
+  fireEvent.click(retry);
+  const picker=screen.getByRole('combobox',{name:'Discord channel'});
+  await waitFor(()=>expect(picker).toBeEnabled());
+  fireEvent.click(picker);
+  expect(await screen.findByRole('option',{name:/updates.*Creators/i})).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher.mock.calls.every(([,init])=>!init?.method)).toBe(true);
+});

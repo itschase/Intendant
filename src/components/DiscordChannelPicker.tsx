@@ -6,7 +6,7 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { Popover, PopoverContent, PopoverTrigger } from './ui/popover';
 
-export type DiscordChannelChoice = { id: string; name: string; detail?: string; disabled?: boolean; defaultMemberRestricted?: boolean };
+export type DiscordChannelChoice = { id: string; name: string; detail?: string; categoryName?: string; disabled?: boolean; defaultMemberRestricted?: boolean };
 
 function findDestinationChoices(choices: readonly DiscordChannelChoice[], query: string, isServer: boolean) {
   const trimmed = query.trim();
@@ -20,7 +20,7 @@ function findDestinationChoices(choices: readonly DiscordChannelChoice[], query:
   const terms = trimmed.normalize('NFKC').toLowerCase().split(/\s+/)
     .map(term => isServer ? term : term.replace(/^#/, '')).filter(Boolean);
   return choices.filter(choice => {
-    const text = (choice.name + ' ' + (choice.detail ?? '')).normalize('NFKC').toLowerCase();
+    const text = ([choice.name, choice.categoryName, choice.detail].filter(Boolean).join(' ')).normalize('NFKC').toLowerCase();
     return terms.every(term => text.includes(term));
   });
 }
@@ -69,10 +69,12 @@ export function DiscordChannelPicker({ kind = 'channel', id, label, hideLabel, c
   }
 
   function move(event: KeyboardEvent) {
-    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    const edge = !query && (event.key === 'Home' || event.key === 'End');
+    if (!edge && event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     event.preventDefault();
     if (!visible.length) return;
-    const index = (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length;
+    const index = edge ? (event.key === 'Home' ? 0 : visible.length - 1)
+      : (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length;
     setCursor(index);
     document.getElementById(listId + '-' + index)?.scrollIntoView?.({ block: 'nearest' });
   }
@@ -86,7 +88,7 @@ export function DiscordChannelPicker({ kind = 'channel', id, label, hideLabel, c
           onKeyDown={(event) => { if (['ArrowDown', 'Enter', ' '].includes(event.key)) { event.preventDefault(); changeOpen(true); } }}>
           <span className="flex min-w-0 items-center gap-1.5 truncate">
             {current && <ChoiceIcon size={14} aria-hidden="true" />}
-            <span className="truncate">{current ? current.name + (current.detail ? ' (' + current.detail + ')' : '') : (value ? unavailableLabel : undefined) ?? placeholder ?? ('Choose a ' + kind)}</span>
+            <span className="truncate">{current ? current.name + (current.categoryName ? ' · ' + current.categoryName : '') + (current.detail ? ' (' + current.detail + ')' : '') : (value ? unavailableLabel : undefined) ?? placeholder ?? ('Choose a ' + kind)}</span>
           </span>
           <IconChevronDown size={14} aria-hidden="true" className="shrink-0 opacity-60" />
         </Button>
@@ -99,11 +101,14 @@ export function DiscordChannelPicker({ kind = 'channel', id, label, hideLabel, c
           onChange={event => { setQuery(event.target.value); setCursor(0); }}
           onKeyDown={event => { move(event); if (event.key === 'Enter') { event.preventDefault(); choose(visible[activeIndex]); } }} />
         <ul id={listId} role="listbox" aria-label={isServer ? 'Servers' : 'Channels'} className="max-h-56 overflow-y-auto">
-          {visible.map((choice, index) => <li key={choice.id} id={listId + '-' + index} role="option" aria-selected={choice.id === value} aria-disabled={choice.disabled || undefined}
+          {visible.map((choice, index) => <li key={choice.id} id={listId + '-' + index} role="option" aria-label={[(!isServer ? '#' : '') + choice.name, choice.detail, choice.categoryName].filter(Boolean).join(' ')} aria-selected={choice.id === value} aria-disabled={choice.disabled || undefined}
             className={cn('flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm', index === activeIndex && 'bg-accent text-accent-foreground', choice.disabled && 'cursor-default opacity-55')}
             onPointerMove={() => setCursor(index)} onMouseDown={event => event.preventDefault()} onClick={() => choose(choice)}
             onKeyDown={event => { move(event); if (event.key === 'Enter') { event.preventDefault(); choose(choice); } }}>
-            <ChoiceIcon size={14} aria-hidden="true" className="shrink-0" /><span className="truncate">{!isServer && '#'}{choice.name}{choice.detail ? ' (' + choice.detail + ')' : ''}</span>
+            <ChoiceIcon size={14} aria-hidden="true" className="shrink-0" /><span className="min-w-0 flex-1" title={[choice.name,choice.categoryName,choice.detail].filter(Boolean).join(' · ')}>
+              <span className="block truncate">{choice.name}{choice.detail ? ' (' + choice.detail + ')' : ''}</span>
+              {choice.categoryName && <span className="block truncate text-xs opacity-75">{choice.categoryName}</span>}
+            </span>
             {choice.id === value && <IconCheck size={14} aria-hidden="true" className="ml-auto shrink-0" />}
           </li>)}
         </ul>

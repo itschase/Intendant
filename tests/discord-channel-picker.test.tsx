@@ -53,3 +53,22 @@ it('finds a channel by its pasted message link or by name and category', async (
   fireEvent.keyDown(search, { key: 'Enter' });
   expect(change).toHaveBeenCalledExactlyOnceWith('100000000000000002');
 });
+
+it('uses category context to distinguish duplicate names without treating the category as a choice', async () => {
+  const change = vi.fn();
+  const options = [
+    { id: '1', name: 'updates', categoryName: 'Community' },
+    { id: '2', name: 'updates', categoryName: 'Creator operations' },
+  ];
+  const view = render(<DiscordChannelPicker label="Destination" value="" choices={options} onChange={change} />);
+  fireEvent.click(screen.getByRole('combobox', { name: 'Destination' }));
+  const search = await screen.findByRole('combobox', { name: 'Search channels' });
+  expect(screen.getByRole('option', { name: /updates.*Community/i })).toBeVisible();
+  fireEvent.change(search, { target: { value: '#updates operations' } });
+  expect(screen.getAllByRole('option')).toHaveLength(1);
+  expect(screen.getByRole('option', { name: /updates.*Creator operations/i })).toBeVisible();
+  fireEvent.keyDown(search, { key: 'Enter' });
+  expect(change).toHaveBeenCalledExactlyOnceWith('2');
+  view.rerender(<DiscordChannelPicker label="Destination" value="2" choices={options} onChange={change} />);
+  expect(screen.getByRole('combobox', { name: 'Destination' })).toHaveTextContent('updates · Creator operations');
+});

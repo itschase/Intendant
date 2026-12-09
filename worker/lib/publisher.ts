@@ -66,28 +66,27 @@ export function buildDestinationChannelsForViewer(params: {
   const viewerBits = parseRawBits(params.viewerGuild.permissions);
   const channelsById = new Map(params.channels.map((ch) => [ch.id, ch]));
   const out: DestinationChannelOption[] = [];
+  const canSee = (channel: DiscordChannel) => canViewerSeeChannel({channel,guild:params.guild,viewerUserId:params.viewerUserId,
+    viewerMember:params.viewerMember,viewerIsOwnerFromOAuth:params.viewerGuild.owner,viewerGuildPermsFromOAuth:viewerBits});
+  // A visible child can override a hidden category. Do not expose that category name.
+  const categories = new Map(params.channels.filter(ch=>ch.type===4 && ch.name && canSee(ch)).map(ch=>[ch.id,ch.name]));
+  const categoryFor = (channel: DiscordChannel) => categories.get(channel.parent_id ?? '');
 
   for (const ch of params.channels) {
     if (ch.type !== 0 && ch.type !== 5) continue;
-    const visible = canViewerSeeChannel({
-      channel: ch,
-      guild: params.guild,
-      viewerUserId: params.viewerUserId,
-      viewerMember: params.viewerMember,
-      viewerIsOwnerFromOAuth: params.viewerGuild.owner,
-      viewerGuildPermsFromOAuth: viewerBits,
-    });
-    if (!visible) continue;
+    if (!canSee(ch)) continue;
     const caps = computeBotChannelCapabilities({
       guild: params.guild,
       botMember: params.botMember,
       channel: ch,
     });
+    const categoryName=categoryFor(ch);
     out.push({
       id: ch.id,
       name: ch.name ?? `channel-${ch.id}`,
       type: ch.type,
       parentId: ch.parent_id ?? null,
+      ...(categoryName?{categoryName}:{}),
       isThread: false,
       botCanSend: caps.canSend,
       botCanEmbed: caps.canEmbed,
@@ -100,26 +99,20 @@ export function buildDestinationChannelsForViewer(params: {
     if (th.type !== 10 && th.type !== 11 && th.type !== 12) continue;
     const parent = th.parent_id ? channelsById.get(th.parent_id) : undefined;
     if (!parent) continue;
-    const parentVisible = canViewerSeeChannel({
-      channel: parent,
-      guild: params.guild,
-      viewerUserId: params.viewerUserId,
-      viewerMember: params.viewerMember,
-      viewerIsOwnerFromOAuth: params.viewerGuild.owner,
-      viewerGuildPermsFromOAuth: viewerBits,
-    });
-    if (!parentVisible) continue;
+    if (!canSee(parent)) continue;
     const caps = computeBotChannelCapabilities({
       guild: params.guild,
       botMember: params.botMember,
       channel: th,
       parentChannel: parent,
     });
+    const categoryName=categoryFor(parent);
     out.push({
       id: th.id,
       name: `${parent.name ?? 'channel'} / ${th.name ?? 'thread'}`,
       type: th.type,
       parentId: parent.id,
+      ...(categoryName?{categoryName}:{}),
       isThread: true,
       botCanSend: caps.canSend,
       botCanEmbed: caps.canEmbed,

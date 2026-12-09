@@ -216,3 +216,37 @@ it('uses extra profiles as shared sources and promotes one without duplicating i
   expect(fixtureHubs.get(guildId)?.hub.profileLinks?.map(link => link.label)).toEqual(['Main Twitch']);
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('prevents an alert from being saved with a bot that cannot write to the selected destination', async () => {
+  const workspace = await adapter.getSocialWorkspace(guildId);
+  const channel = {...workspace.availableChannels.find(row=>!row.isThread)!,botCanSend:false,categoryName:'Creator operations'};
+  const onCreateRule=vi.fn();
+  render(<SocialAlertsView workspace={{...workspace,availableChannels:[channel]}} loading={false} error={null} isFixture mutating={false}
+    selectedRuleId={null} onRefresh={()=>{}} onProviderFilterChange={()=>{}} onSelectRule={()=>{}}
+    onCreateRule={onCreateRule} onUpdateRule={vi.fn()} onDeleteRule={vi.fn()} onTestRule={vi.fn()} onCheckRuleNow={async()=>null} />);
+  fireEvent.click(screen.getByRole('button',{name:'Create alert'}));
+  const dialog=await screen.findByRole('dialog',{name:'Create social alert'});
+  fireEvent.click(within(dialog).getByRole('combobox',{name:'Discord destination channel'}));
+  fireEvent.click(await screen.findByRole('option',{name:/Bot cannot send/i}));
+  expect(within(dialog).getByText(/Intendant cannot post here directly/)).toBeVisible();
+  expect(within(dialog).getByRole('button',{name:'Save alert'})).toBeDisabled();
+  expect(onCreateRule).not.toHaveBeenCalled();
+});
+
+it('does not move an existing bot alert to a channel where the bot cannot post', async () => {
+  const workspace = await adapter.getSocialWorkspace(guildId);
+  const rule = {...workspace.rules[0],senderMode:'bot' as const,webhookId:null};
+  const channel = {...workspace.availableChannels.find(row=>!row.isThread&&row.id!==rule.channelId)!,botCanSend:false,categoryName:'Creator operations'};
+  const onUpdateRule=vi.fn();
+  render(<SocialAlertsView workspace={{...workspace,rules:[rule],availableChannels:[...workspace.availableChannels.filter(x=>x.id!==channel.id),channel]}} loading={false} error={null} isFixture mutating={false}
+    selectedRuleId={null} onRefresh={()=>{}} onProviderFilterChange={()=>{}} onSelectRule={()=>{}}
+    onCreateRule={vi.fn()} onUpdateRule={onUpdateRule} onDeleteRule={vi.fn()} onTestRule={vi.fn()} onCheckRuleNow={async()=>null} />);
+  fireEvent.click(screen.getByRole('button',{name:'Edit delivery'}));
+  const dialog=await screen.findByRole('dialog',{name:'Edit alert delivery'});
+  expect(within(dialog).getByRole('button',{name:'Save delivery'})).toBeEnabled();
+  fireEvent.click(within(dialog).getByRole('combobox',{name:'Discord destination channel'}));
+  fireEvent.click(await screen.findByRole('option',{name:/Bot cannot send/i}));
+  expect(within(dialog).getByText(/Intendant cannot post here directly/)).toBeVisible();
+  expect(within(dialog).getByRole('button',{name:'Save delivery'})).toBeDisabled();
+  expect(onUpdateRule).not.toHaveBeenCalled();
+});

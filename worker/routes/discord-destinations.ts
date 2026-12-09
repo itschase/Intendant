@@ -9,7 +9,7 @@ export async function listDiscordDestinations(
   env: Env, guildId: string, userId: string, guild: NonNullable<Parameters<typeof fetchDiscordGuildLiveContext>[3]>, fetcher: FetchLike,
 ): Promise<Response> {
   const context = await fetchDiscordGuildLiveContext(env, guildId, userId, guild, fetcher);
-  if (context.status !== 'ok' || !context.guild || !context.channels) {
+  if (context.status !== 'ok' || !context.guild || !context.channels || !context.botMember) {
     return errorResponse(503, 'Could not verify Discord channels.', 'DISCORD_API_UNAVAILABLE');
   }
   const destinations = buildDestinationChannelsForViewer({
