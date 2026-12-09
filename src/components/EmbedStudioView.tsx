@@ -1182,6 +1182,12 @@ function EmbedStudioBody({
     (c) => c.id === selectedChannelId,
   );
   const selectedThread = threads.find(thread => thread.id === selectedThreadId);
+  const channelThreads = selectedChannelObj && !selectedChannelObj.isThread ? threads.filter(thread=>thread.parentId===selectedChannelObj.id) : [];
+  const unavailableThread = selectedThreadId!=='none' && !channelThreads.some(thread=>thread.id===selectedThreadId);
+  const threadLabel = (label:string) => {
+    const prefix=selectedChannelObj?.name ? selectedChannelObj.name + ' / ' : '';
+    return prefix && label.startsWith(prefix) ? label.slice(prefix.length) : label;
+  };
   const scheduleThreadId = selectedThreadId === 'none' ? null : selectedThreadId;
   const scheduleDestinationIssue = workspace.channelsStatus !== 'available' || !selectedChannelObj || selectedChannelObj.isThread
     ? 'Choose a loaded channel under Destination or refresh Studio.'
@@ -2731,7 +2737,7 @@ function EmbedStudioBody({
                   choices={primaryChannels.map(ch => ({ ...ch, detail: senderMode === 'bot' && !ch.botCanSend ? 'bot cannot send' : undefined }))}
                   unavailableLabel="Previously selected channel (unavailable)" />
 
-                {threads.length > 0 ? (
+                {channelThreads.length > 0 || unavailableThread ? (
                   <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="pub-thread-select">Optional active thread</Label>
                     <Select value={selectedThreadId} onValueChange={setSelectedThreadId}>
@@ -2740,10 +2746,11 @@ function EmbedStudioBody({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="none">Post directly to channel</SelectItem>
-                        {threads.map((th) => (
-                          <SelectItem key={th.id} value={th.id}>
-                            Thread: {th.name}
-                          </SelectItem>
+                        {unavailableThread && <SelectItem value={selectedThreadId} disabled>
+                          {selectedThread ? 'Previous thread (different channel)' : 'Previous thread (unavailable)'}
+                        </SelectItem>}
+                        {channelThreads.map((th) => (
+                          <SelectItem key={th.id} value={th.id}>{threadLabel(th.name)}</SelectItem>
                         ))}
                       </SelectContent>
                     </Select>
