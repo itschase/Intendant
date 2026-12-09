@@ -107,9 +107,11 @@ export async function loadDiscordBannerAvatar(id:string,profile:BannerProfile,gu
 }
 
 const recentBackgrounds = new Map<string,Awaited<ReturnType<typeof decodeBannerPng>>>();
-export async function loadBannerInputs(db:D1Database,guild:string,card:AnnouncementArtworkSettings,id:string,profile:BannerProfile,fetcher:FetchLike,previewAvatar?:BannerRaster) {
+/* A null preview avatar explicitly simulates initials without contacting Discord. */
+export async function loadBannerInputs(db:D1Database,guild:string,card:AnnouncementArtworkSettings,id:string,profile:BannerProfile,fetcher:FetchLike,previewAvatar?:BannerRaster|null) {
   const avatarPromise=bannerNeedsAvatar(card)
-    ? previewAvatar?Promise.resolve({avatar:previewAvatar,avatarMode:'browser' as const})
+    ? previewAvatar===null?Promise.resolve({avatar:null,avatarMode:'initials' as const})
+      : previewAvatar?Promise.resolve({avatar:previewAvatar,avatarMode:'browser' as const})
       : loadDiscordBannerAvatar(id,profile,guild,bannerAvatarSize(card),fetcher)
     : Promise.resolve({avatar:null,avatarMode:'none' as const});
   const assetIds=[...new Set([card.backgroundImage?.assetId,...card.layers?.filter(x=>x.kind==='image').map(x=>x.assetId)??[]]

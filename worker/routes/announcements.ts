@@ -4,6 +4,7 @@ import { activeAnnouncementDraft, announcementComposerIssue, announcementTestPay
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, parseAnnouncementHistoryCursor } from '../../shared/announcement-history';
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
+import { announcementPreviewSample, isAnnouncementPreviewCase } from '../../shared/announcement-preview-cases';
 import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
 import { computeBotChannelCapabilities, createDiscordBotMessage, defaultMemberCanViewChannel, deleteDiscordBotMessage, editDiscordBotMessage, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets } from '../lib/embeds-store';
@@ -156,7 +157,14 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
   if (!input || typeof input !== 'object' || Array.isArray(input)) return errorResponse(400, 'Invalid announcement settings.', 'INVALID_RULE');
   const data = input as Record<string, unknown>;
 
+  if ((request.method!=='POST'||data.preview!==true) && data.previewCase!==undefined) {
+    return errorResponse(400,'A preview sample is only available for artwork previews.','INVALID_PREVIEW_CASE');
+  }
   if (request.method === 'POST' && data.preview === true) {
+    const scenario=data.previewCase===undefined?'standard':data.previewCase;
+    if(!isAnnouncementPreviewCase(scenario))return errorResponse(400,'Invalid artwork preview sample.','INVALID_PREVIEW_CASE');
+    const missingAvatar=scenario==='missing-avatar';
+    if(missingAvatar&&data.previewAvatarPng!==undefined)return errorResponse(400,'This sample does not use a profile image.','INVALID_PREVIEW_AVATAR');
     const artwork = parseAnnouncementArtwork(data.artwork);
     const title = typeof data.name === 'string' ? data.name.trim().slice(0, 100) : '';
     if (!artwork) return errorResponse(400, 'Invalid announcement artwork.', 'INVALID_ARTWORK');
@@ -171,16 +179,18 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     try {
       const kind=isBannerEvent(data.kind)?data.kind:'join';
       // Match the browser session avatar, which can be newer than the OAuth login row.
-      const appearance=bannerNeedsAvatar(artwork)&&!provided
+      const appearance=!missingAvatar&&bannerNeedsAvatar(artwork)&&!provided
         ? await fetchDiscordCurrentUser(auth.accessToken,fetcher,1300).catch(()=>null) : null;
       const live=appearance?.id===auth.session.user_id?appearance:null;
       const profile=bannerProfile({displayName:auth.session.global_name??auth.session.username,username:auth.session.username,
         avatarHash:live?live.avatar:auth.session.avatar_hash,discriminator:live&&'discriminator' in live?live.discriminator:undefined});
       const server=authorization.guild.name, rule=title||bannerEvents[kind].title;
-      const values=bannerVariables({memberId:auth.session.user_id,profile,guildId,guildName:server,kind,title:rule,at:previewAt,members:125,boosts:8,fallbackName:'Aster Lin'});
+      const sample=announcementPreviewSample(scenario,profile);
+      const values=bannerVariables({memberId:auth.session.user_id,profile:sample.profile,guildId,guildName:server,kind,title:rule,at:previewAt,
+        members:sample.members,boosts:sample.boosts,fallbackName:'Aster Lin'});
       const member=values['member.name'];
       const variables = {member,server,rule,values};
-      const images=await loadBannerInputs(env.DB,guildId,artwork,auth.session.user_id,profile,fetcher,provided);
+      const images=await loadBannerInputs(env.DB,guildId,artwork,auth.session.user_id,profile,fetcher,missingAvatar?null:provided);
       if(images.missing)return errorResponse(400,'The selected background is unavailable. Choose another image.','INVALID_BACKGROUND');
       const image = await renderAnnouncementArtwork(artwork, {
         ...resolveAnnouncementArtworkText(artwork, variables), variables, ...images, kind, initials:bannerInitials(member),

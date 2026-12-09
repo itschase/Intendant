@@ -12,6 +12,7 @@ import { AnnouncementEventRehearsal } from './AnnouncementEventRehearsal';
 import { AnnouncementLayoutTransfer } from './AnnouncementLayoutTransfer';
 import { announcementComposerIssue, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { StudioSelect } from '@/components/ui/studio-select';
+import { announcementPreviewCases, announcementPreviewSample, isAnnouncementPreviewCase, type AnnouncementPreviewCase } from '../../shared/announcement-preview-cases';
 import { BannerTextField } from './BannerTextField';
 import { BannerPhotoCanvas } from './BannerPhotoCanvas';
 import { BannerTextColors } from './BannerTextColors';
@@ -345,6 +346,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const [zoom,setZoom]=useState(100);
   const [actualPixels,setActualPixels]=useState(false);
   const [phonePreview,setPhonePreview]=useState(false);
+  const [previewCase,setPreviewCase]=useState<AnnouncementPreviewCase>('standard');
   const [showArtworkFallback,setShowArtworkFallback]=useState(false);
   const [fallbackPreviewWidth,setFallbackPreviewWidth]=useState<'desktop'|'mobile'>('desktop');
   const [artPreviewError, setArtPreviewError] = useState('');
@@ -368,7 +370,9 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const anyDirty = (Object.keys(drafts) as BannerEvent[]).some(key => JSON.stringify(drafts[key]) !== JSON.stringify(fromSaved(key,workspace?.eventRules?.find(row=>row.kind===key))));
   const undo = artHistory[kind]?.undo ?? [], redo = artHistory[kind]?.redo ?? [];
   const sampleServer=resources?.guild.id===guildId?resources.guild.name:'Example server';
-  const artworkPreviewKey = JSON.stringify([kind, {...artworkDraft,sendWithoutArtworkOnFailure:undefined}, guildId, sampleServer, previewMember, avatarUrl, previewAt]);
+  const visualProfile=announcementPreviewSample(previewCase,{displayName:previewMember.name,username:previewMember.username});
+  const visualAvatarUrl=visualProfile.missingAvatar?undefined:avatarUrl;
+  const artworkPreviewKey = JSON.stringify([kind, {...artworkDraft,sendWithoutArtworkOnFailure:undefined}, guildId, sampleServer, previewMember, visualAvatarUrl, previewAt, previewCase]);
   const previewInputsReady=profileReady&&(resources?.guild.id===guildId||Boolean(channelError));
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview.url); }, [imagePreview]);
   const artworkSettings = parseAnnouncementArtwork(artworkDraft);
@@ -377,11 +381,15 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     guildId,guildName:sampleServer,kind,title:name,at:previewAt,members:125,boosts:8});
   const sampleVariables={rule:name,member:values['member.name'],server:sampleServer,
     values:{...values,'member.mention':'@'+values['member.name'],'timestamp.iso':new Date(previewAt).toISOString()}};
-  const sample = resolveAnnouncementArtworkText(artworkDraft, sampleVariables);
+  const visualValues=bannerVariables({memberId:previewMember.id,profile:visualProfile.profile,
+    guildId,guildName:sampleServer,kind,title:name,at:previewAt,members:visualProfile.members,boosts:visualProfile.boosts});
+  const visualVariables={...sampleVariables,member:visualValues['member.name'],
+    values:{...visualValues,'member.mention':'@'+visualValues['member.name'],'timestamp.iso':sampleVariables.values['timestamp.iso']}};
+  const sample = resolveAnnouncementArtworkText(artworkDraft, visualVariables);
   const edge=artworkDraft.edge??'bottom';
   const frame=artworkDraft.frame;
   const visibleFrame=Boolean(frame?.width&&frame.opacity);
-  const hasAvatar=Boolean(avatarUrl&&artworkDraft.avatar);
+  const hasAvatar=Boolean(visualAvatarUrl&&artworkDraft.avatar);
   const {padding:inset,radius}=announcementPresetAvatarGeometry(artworkDraft);
   const avatarDiameter=2*radius;
   const canvasPx=(n:number)=>(n/Math.max(1,artworkDraft.width)*100)+'cqw';
@@ -647,11 +655,11 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       const cached=previewAvatarCache.current;
       const ask=(previewAvatarPng?:string)=>fetch(path,{method:'POST',signal,credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''},
-        body:JSON.stringify({preview:true,previewAt,name,kind,artwork:design,...(previewAvatarPng?{previewAvatarPng}:{})})});
-      const known=cached&&cached.url===avatarUrl?cached.base64:undefined;
+        body:JSON.stringify({preview:true,previewAt,name,kind,artwork:design,...(previewCase==='standard'?{}:{previewCase}),...(previewAvatarPng?{previewAvatarPng}:{})})});
+      const known=cached&&cached.url===visualAvatarUrl?cached.base64:undefined;
       let reply=await ask(known);
-      if(!known&&avatarUrl&&reply.headers.get('X-Intendant-Preview-Avatar')==='initials'&&!signal?.aborted){
-        const base64=await bannerBrowserAvatarPng(avatarUrl,signal);
+      if(!known&&visualAvatarUrl&&reply.headers.get('X-Intendant-Preview-Avatar')==='initials'&&!signal?.aborted){
+        const base64=await bannerBrowserAvatarPng(visualAvatarUrl,signal);
         if(base64&&!signal?.aborted){
           const fallback=await ask(base64).catch(()=>null);
           if(fallback && !fallback.ok && !signal.aborted) {
@@ -659,7 +667,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             if (!signal.aborted) stopForWriteAccess(fallback.status,error.code,onAccessDenied);
           }
           if(fallback?.ok&&fallback.headers.get('X-Intendant-Preview-Avatar')==='browser'){
-            previewAvatarCache.current={url:avatarUrl,base64};
+            previewAvatarCache.current={url:visualAvatarUrl,base64};
             void reply.body?.cancel().catch(()=>{});
             reply=fallback;
           }
@@ -675,7 +683,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       if(!signal?.aborted)setImagePreview({url:URL.createObjectURL(blob),key:artworkPreviewKey,kind,width:design.width,height:design.height,avatar:reply.headers.get('X-Intendant-Preview-Avatar')});
     }catch(err){if(!signal?.aborted)setArtPreviewError(err instanceof Error?err.message:'Could not generate this preview.');}
     finally{if(activePreview.current===controller){activePreview.current=null;setPreviewing(false);}}
-  },[adapter,artworkPreviewKey,avatarUrl,kind,name,onAccessDenied,path,previewAt]);
+  },[adapter,artworkPreviewKey,visualAvatarUrl,kind,name,onAccessDenied,path,previewAt,previewCase]);
   useEffect(()=>{
     const panel=previewPanel.current;
     if(!artwork||!panel||typeof IntersectionObserver==='undefined')return;
@@ -1033,6 +1041,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               <Button type="button" variant="ghost" size="sm" disabled={!redo.length} onClick={()=>changeHistory(false)}>Redo</Button>
             </div>
           </div>
+          <div className="mb-3 max-w-xs">
+            <StudioSelect label="Banner preview sample" value={previewCase} options={announcementPreviewCases}
+              onChange={next=>{if(isAnnouncementPreviewCase(next)){setPreviewCase(next);setActualPixels(false);}}}/>
+          </div>
           {adapter.mode!=='fixture'&&<label className="mb-3 flex items-center gap-2 text-xs text-muted-foreground"><Switch size="sm" checked={autoRender}
             onCheckedChange={enabled=>{setAutoRender(enabled);if(enabled)setShowExport(true);}}/>Keep preview matched to export</label>}
           {artPreviewError && <p className="mb-2 text-xs text-destructive" role="alert">{artPreviewError} Your draft is still available.</p>}
@@ -1049,14 +1061,14 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               flexDirection: centered ? 'column' : artworkDraft.layout === 'right' ? 'row-reverse' : 'row' }}>
             {bgImageUrl&&bgAsset&&<><BannerPhotoCanvas src={bgImageUrl} photo={bgAsset} canvasWidth={artworkDraft.width} className="absolute inset-0 size-full"/>
               <span className="pointer-events-none absolute inset-0" style={{background:bgAsset.overlayColor,opacity:bgAsset.overlayOpacity/100}}/></>}
-            {artworkDraft.layers ? <AnnouncementLayerPreview layers={artworkDraft.layers} variables={sampleVariables} avatarUrl={avatarUrl} canvasWidth={artworkDraft.width}
+            {artworkDraft.layers ? <AnnouncementLayerPreview layers={artworkDraft.layers} variables={visualVariables} avatarUrl={visualAvatarUrl} canvasWidth={artworkDraft.width}
               imageFor={id=>assetUrls[id]?? '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(id)+'/content'}
               onMove={(index,x,y)=>updateArtwork({layers:artworkDraft.layers!.map((item,i)=>i===index?{...item,x,y}:item)})}/> : <>
             {artworkDraft.layout!=='text-only'&&artworkDraft.badge!=='hidden'&&
               <div className="relative grid shrink-0 place-items-center text-[5cqw] font-semibold" style={{
                 width:avatarSize,height:avatarSize,background:hasAvatar?'transparent':artworkDraft.accent,
                 borderRadius:artworkDraft.avatar?bannerPhotoCorner(artworkDraft.avatar,artworkDraft.width):artworkDraft.badge==='square'?0:'50%'}}>
-                {hasAvatar&&artworkDraft.avatar&&avatarUrl?<BannerPhotoCanvas src={avatarUrl} photo={artworkDraft.avatar} canvasWidth={artworkDraft.width} className="absolute inset-0 size-full"/>:bannerInitials(sampleVariables.member)}
+                {hasAvatar&&artworkDraft.avatar&&visualAvatarUrl?<BannerPhotoCanvas src={visualAvatarUrl} photo={artworkDraft.avatar} canvasWidth={artworkDraft.width} className="absolute inset-0 size-full"/>:bannerInitials(visualVariables.member)}
               </div>}
             <div className="relative flex min-w-0 w-full flex-col break-words" style={{textAlign:announcementTextAlignment(artworkDraft),
                 flex:centered?'0 1 auto':'1 1 auto',alignSelf:centered?undefined:vertical,
@@ -1073,7 +1085,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           </div>}
           </div></div>
           {exact&&<>
-            {isCurrent&&exact.avatar==='initials'&&<p role="status" className="mt-2 rounded border border-border p-2 text-xs text-muted-foreground">Discord did not return a usable profile image. This render uses initials instead. Choose Render exact to retry the photo.</p>}
+            {isCurrent&&previewCase!=='missing-avatar'&&exact.avatar==='initials'&&<p role="status" className="mt-2 rounded border border-border p-2 text-xs text-muted-foreground">Discord did not return a usable profile image. This render uses initials instead. Choose Render exact to retry the photo.</p>}
             <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span>{exact.width} × {exact.height} · Lossless WebP</span>
               {isCurrent&&<a className="underline underline-offset-4" href={exact.url} download={kind+'-banner.webp'}>Download preview</a>}
