@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCreatorDirectoryPage, createCreatorHubDraft, moveCreatorItem, validateCreatorHub, visibleCreatorCards, type CreatorHub } from '../shared/creator-hub';
+import { createCreatorDirectoryPage, createCreatorHubCompanionDraft, createCreatorHubDraft, preserveExistingCreatorHubCards, moveCreatorItem, validateCreatorHub, visibleCreatorCards, type CreatorHub } from '../shared/creator-hub';
 import { makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub } from '../shared/portable-blueprints';
 import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 
@@ -448,4 +448,31 @@ it('paginates long and large profile directories without capping the stored prof
   const lastPage = createCreatorDirectoryPage(hub, 999);
   expect(lastPage.page).toBe(firstPage.pageCount - 1);
   expect(JSON.stringify(lastPage.draft)).toContain(sections.at(-1)!.profileUrl);
+});
+
+it('places only Facebook, X and Snapchat in separate native V2 cards in a second message', () => {
+  const base = hubFixture().sections[0];
+  const platforms = ['YouTube', 'YouTube', 'Twitch', 'Kick', 'Instagram', 'Facebook', 'X', 'Snapchat'];
+  const hub = validateCreatorHub({ title: 'Socials', sections: platforms.map((platform, i) => ({
+    ...base, platform, handle: '@profile' + i, profileUrl: 'https://example.com/profiles/' + i,
+    avatarUrl: i === 5 ? '' : 'https://example.com/photos/' + i + '.webp', cards: [],
+  })) });
+  const legacy = createCreatorHubDraft(hub);
+  const primary = createCreatorHubDraft(hub, true);
+  const companion = createCreatorHubCompanionDraft(hub);
+  expect(primary.componentsV2).toEqual(legacy.componentsV2.filter(block => block.id !== 'hub-directory'));
+  expect(companion).not.toBeNull();
+  const output = (draft: NonNullable<typeof companion>) => validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+  expect(output(primary).errors).toEqual([]);
+  const paired = output(companion!);
+  expect(paired.errors).toEqual([]);
+  expect(paired.discordPayload.components).toEqual(platforms.slice(5).map((platform, i) => expect.objectContaining({
+    type: 17,
+    components: [
+      expect.objectContaining({ type: i ? 9 : 10 }),
+      { type: 1, components: [{ type: 2, style: 5, label: '@profile' + (i + 5) + ' on ' + platform, url: 'https://example.com/profiles/' + (i + 5) }] },
+    ],
+  })));
+  expect(preserveExistingCreatorHubCards(output(legacy).discordPayload, output(primary).discordPayload)).toEqual(output(primary).discordPayload);
+  expect(preserveExistingCreatorHubCards(output(primary).discordPayload, output(legacy).discordPayload)).toBeNull();
 });

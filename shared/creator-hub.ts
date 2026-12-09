@@ -68,6 +68,7 @@ export interface CreatorHubRefreshState {
   publicationId: string | null;
   messageUrl?: string | null;
   retirementPending?: boolean;
+  companionMessageUrl?: string | null;
   cadenceDays?: 1 | 3 | 7;
 }
 export interface CreatorHubResponse {
@@ -302,6 +303,84 @@ function isCreatorYouTubeVideo(url: string): boolean {
   } catch { return false; }
 }
 
+/** A compact but independent Discord card with a real link button, never a Markdown-only profile link. */
+export function createCreatorProfileCard(section: CreatorSection, id: string): ComponentsV2Block {
+  const heading = section.titleOverride || section.platform;
+  const identity = [
+    section.titleOverride && section.titleOverride !== section.platform && section.platform,
+    section.displayName && section.displayName !== section.handle && section.displayName !== heading && section.displayName,
+    !section.hideHandle && section.handle,
+  ].filter((value): value is string => Boolean(value)).map(literal).join(' · ');
+  const content = '## ' + literal(heading) + (identity ? '\n' + identity : '') +
+    (section.subtitle ? '\n' + literal(section.subtitle) : '');
+  const avatar = section.avatarOverrideUrl || section.avatarUrl;
+  const blocks: ComponentsV2Block[] = [avatar
+    ? { id: id + '-header', type: 'section', texts: [content], accessory: { type: 'thumbnail', url: avatar } }
+    : { id: id + '-header', type: 'text_display', content }];
+  if (section.profileUrl) blocks.push({ id: id + '-controls', type: 'action_row', buttons: [{
+    id: id + '-profile', label: section.profileLinkLabel || defaultCreatorProfileLabel(section), url: section.profileUrl,
+  }] });
+  return { id, type: 'container', accentColorHex: section.accent, blocks };
+}
+
+const companionPlatforms = new Set(['facebook', 'x', 'snapchat']);
+const companionCardLimit = 6; // Discord allows six full cards with their own photo and button here.
+
+function creatorHubCompanionSections(hub: CreatorHub): CreatorSection[] {
+  return hub.sections.slice(MAX_CREATOR_FEATURED_SECTIONS).filter(section =>
+    !!section.profileUrl && companionPlatforms.has(section.platform.toLowerCase())).slice(0, companionCardLimit);
+}
+
+export function createCreatorHubCompanionDraft(hub: CreatorHub): EmbedMessageDraft | null {
+  const sections = creatorHubCompanionSections(hub);
+  return sections.length ? creatorDraft(sections.map((section, i) => createCreatorProfileCard(section, 'hub-companion-' + i))) : null;
+}
+
+function discordObject(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' ? value as Record<string, unknown> : null;
+}
+
+function isRenderedCreatorDirectory(value: unknown): boolean {
+  const row = discordObject(value);
+  if (row?.type !== 17 || !Array.isArray(row.components)) return false;
+  const start = discordObject(row.components[0]);
+  return start?.type === 10 && typeof start.content === 'string' && /^## More profiles(?:\n|$)/.test(start.content);
+}
+
+/** When moving the generated tail of an unchanged saved version, keep all its live profile cards. */
+export function preserveExistingCreatorHubCards(previous: Record<string, unknown>, next: Record<string, unknown>): Record<string, unknown> | null {
+  if (!Array.isArray(previous.components) || !Array.isArray(next.components) ||
+      !isRenderedCreatorDirectory(previous.components.at(-1))) return null;
+  const oldCards = previous.components.slice(0, -1);
+  const tail = isRenderedCreatorDirectory(next.components.at(-1)) ? next.components.slice(-1) : [];
+  const nextCards = next.components.slice(0, next.components.length - tail.length);
+  if (oldCards.length !== nextCards.length || oldCards.some((card, i) => discordObject(card)?.type !== discordObject(nextCards[i])?.type)) return null;
+  const components = [...oldCards, ...tail];
+  function size(value: unknown): number {
+    const block = discordObject(value);
+    if (!block) return 0;
+    const children = Array.isArray(block.components) ? block.components : Array.isArray(block.items) ? block.items : [];
+    return 1 + children.reduce<number>((total, item) => total + size(item), 0) + size(block.accessory);
+  }
+  if (components.reduce<number>((total, card) => total + size(card), 0) > DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX) return null;
+  return { ...next, components };
+}
+
+function removeCompanionDirectoryEntries(draft: EmbedMessageDraft, hub: CreatorHub): EmbedMessageDraft {
+  const companion = new Set(creatorHubCompanionSections(hub).map(section => creatorDirectoryEntry(section).info));
+  if (!companion.size) return draft;
+  return { ...draft, componentsV2: draft.componentsV2.flatMap((block): ComponentsV2Block[] => {
+    if (block.id !== 'hub-directory' || block.type !== 'container') return [block];
+    const blocks = block.blocks.flatMap((entry): ComponentsV2Block[] => {
+      if (entry.type === 'section' && companion.has(entry.texts[0])) return [];
+      if (entry.type !== 'text_display') return [entry];
+      const lines = entry.content.split('\n').filter(line => !companion.has(line));
+      return lines.length ? [{ ...entry, content: lines.join('\n') }] : [];
+    });
+    return blocks.some(entry => entry.type !== 'text_display' || entry.content !== '## More profiles') ? [{ ...block, blocks }] : [];
+  }) };
+}
+
 function creatorDirectoryEntry(section: CreatorSection) {
   const name = section.titleOverride || section.displayName || (!section.hideHandle ? section.handle : '') || section.platform;
   const label = name === section.platform ? name : name + ' on ' + section.platform;
@@ -350,7 +429,7 @@ export function createCreatorDirectoryPage(hub: CreatorHub, requestedPage: numbe
 
 /** Keep authored covers and featured profiles on the main card, and expose the
  * entire directory through native pagination if the main Discord card fills. */
-export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
+export function createCreatorHubDraft(hub: CreatorHub, separateCompanion = false): EmbedMessageDraft {
   const entries = hub.sections.slice(MAX_CREATOR_FEATURED_SECTIONS);
   let candidateCount = 0;
   let candidateChars = 0;
@@ -369,7 +448,7 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     } while (candidateCount > 0 && excess > 0);
     draft = renderCreatorHubDraft(hub, entries.slice(0, candidateCount), true);
   }
-  return draft;
+  return separateCompanion ? removeCompanionDirectoryEntries(draft, hub) : draft;
 }
 
 function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSection[], directoryHasNext: boolean): EmbedMessageDraft {

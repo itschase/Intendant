@@ -9,7 +9,7 @@ import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
-  createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, defaultCreatorProfileLabel, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
+  createCreatorHubCompanionDraft, createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, defaultCreatorProfileLabel, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
   MAX_CREATOR_PINS, MAX_CREATOR_PROFILE_LINKS, moveCreatorItem, validateCreatorHub,
   visibleCreatorCards, hasCreatorRefreshSource, MAX_CREATOR_OVERRIDES, type CreatorCardOverride, type CreatorCard, type CreatorHub, type CreatorHubResponse, type CreatorHubRefreshState, type CreatorSection,
 } from '../../shared/creator-hub';
@@ -152,8 +152,13 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   const preview = useMemo(() => {
     if (!cleanHub || (!cleanHub.sections.length && !cleanHub.profileLinks?.length)) return null;
     return validateAndRenderEmbedDraft({
-      messageMode: 'components_v2', draft: createCreatorHubDraft(cleanHub), variables: {}, mediaAssets: [],
+      messageMode: 'components_v2', draft: createCreatorHubDraft(cleanHub, true), variables: {}, mediaAssets: [],
     });
+  }, [cleanHub]);
+
+  const companionPreview = useMemo(() => {
+    const draft = cleanHub && createCreatorHubCompanionDraft(cleanHub);
+    return draft ? validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft, variables: {}, mediaAssets: [] }) : null;
   }, [cleanHub]);
 
   const previewEditor = useStudioPreviewEditor(
@@ -381,6 +386,19 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     finally { setBusy(false); }
   }
 
+  async function publishCompanion() {
+    if (!canPublish || busy || !companionPreview?.valid || !refresh?.messageUrl || refresh.companionMessageUrl) return;
+    setBusy(true);
+    setError('');
+    setStatus('');
+    try {
+      const result = await hubAction<{ refresh: CreatorHubRefreshState; mainUpdated?: boolean }>({ action: 'publish-companion', version, expectedPublicationId: refresh.publicationId });
+      setRefresh(result.refresh);
+      setStatus(result.mainUpdated === false ? 'Profile cards posted. Use Update Discord message to finish the original post.' : 'Profile cards posted after the original Hub.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
   async function retryRetirement() {
     if (busy || !csrfToken || !refresh?.retirementPending) return;
     setBusy(true);
@@ -449,7 +467,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   return <section aria-labelledby="creator-hub-title" className="space-y-5">
     <header className="space-y-1">
       <h1 id="creator-hub-title" className="text-2xl font-semibold tracking-tight">Creator Hub</h1>
-      <p className="text-sm text-muted-foreground">Add all your social profiles. Discord shows the featured cards first, with a directory for the rest.</p>
+      <p className="text-sm text-muted-foreground">Add and organize your creator’s social profiles.</p>
       {isFixture && <p className="text-sm text-muted-foreground">Fixture preview. Discord and Embed Studio actions are off.</p>}
     </header>
     {loading ? <div aria-label="Loading Creator Hub" aria-busy="true" className="grid gap-4 lg:grid-cols-2">
@@ -462,6 +480,11 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       <div className="order-1 min-w-0 space-y-3 rounded-lg border bg-card p-4 xl:order-2">
         {preview ? <><EmbedPreview messageMode="components_v2" validation={preview} senderName="Intendant" previewWidth={previewWidth}
           onPreviewWidthChange={setPreviewWidth} studioEditor={previewEditor} enableV2PreviewLinks /><DiscordPayloadPreview validation={preview} /></> : <p className="text-sm text-muted-foreground">Complete an account to preview your message.</p>}
+        {companionPreview?.valid && <section aria-label="Additional profile cards preview" className="space-y-2 border-t pt-3">
+          <h2 className="text-sm font-semibold">Second Discord message</h2>
+          <EmbedPreview messageMode="components_v2" validation={companionPreview} senderName="Intendant" previewWidth={previewWidth}
+            onPreviewWidthChange={setPreviewWidth} enableV2PreviewLinks />
+        </section>}
         <CreatorHubReview hub={cleanHub} saved={cleanSaved} validationError={reviewError} onEdit={focusReviewEdit} />
         {cleanSaved && accountId && onOpenBundles && <CreatorHubBundlePicker
           hub={cleanSaved} guildId={guildId} accountId={accountId} isFixture={isFixture} dirty={dirty} onOpenBundles={onOpenBundles} />}
@@ -800,6 +823,9 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
           {copiedTemplateId && <Button variant="link" asChild><a href={buildDashboardPath({ guildId, tab: 'embeds', templateId: copiedTemplateId })}>Open Embed Studio</a></Button>}
           {refresh?.messageUrl && <><Button variant="outline" disabled={!canPublish || busy} onClick={() => void updateExisting()}>Update Discord message</Button>
             <Button variant="link" asChild><a href={refresh.messageUrl} target="_blank" rel="noreferrer">Open linked message</a></Button></>}
+          {!isFixture && refresh?.messageUrl && !refresh.companionMessageUrl && companionPreview?.valid &&
+            <Button variant="outline" disabled={!canPublish || busy || refresh.retirementPending} onClick={() => void publishCompanion()}>Publish additional profile cards</Button>}
+          {refresh?.companionMessageUrl && <Button variant="link" asChild><a href={refresh.companionMessageUrl} target="_blank" rel="noreferrer">Open additional profile cards</a></Button>}
           {!isFixture && <Button variant="outline" disabled={!!refresh?.retirementPending} aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>{refresh?.publicationId ? 'Replace Discord message' : 'Publish to Discord'}</Button>}
         </div>
         {refresh?.retirementPending && !isFixture && <div className="flex flex-wrap items-center gap-2">
@@ -807,7 +833,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
           <Button variant="outline" disabled={busy || !csrfToken} onClick={() => void retryRetirement()}>Retry previous message removal</Button>
         </div>}
         {showPublish && <div className="space-y-3 rounded-lg border bg-card p-4">
-          <p className="text-sm text-muted-foreground">{canPublish ? refresh?.publicationId ? 'The previous message is removed after Discord confirms the replacement.' : 'Posts one message and links it to this Hub.' : 'Save a hub with a valid Discord preview first.'}</p>
+          <p className="text-sm text-muted-foreground">{canPublish ? refresh?.publicationId ? 'The previous message is removed after Discord confirms the replacement.' : companionPreview?.valid ? 'Posts the featured Hub first, then the additional profile cards.' : 'Posts one message and links it to this Hub.' : 'Save a hub with a valid Discord preview first.'}</p>
           <DiscordChannelPicker label="Discord channel" choices={destinations} value={channelId}
             placeholder={destinationState === 'loading' ? 'Loading channels' : destinationState === 'failed' ? 'Channels unavailable' : destinations.length ? 'Choose a channel' : 'No writable channels'}
             unavailableLabel="Previously selected channel (unavailable)"
