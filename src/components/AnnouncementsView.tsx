@@ -1,6 +1,7 @@
 import { sentWithoutAnnouncementArtworkCode, validateAnnouncementWithoutArtwork } from '../../shared/announcement-artwork-fallback';
 import { EmbedPreview } from './EmbedPreview';
 import { AnnouncementSharedAppearance } from './AnnouncementSharedAppearance';
+import type { AnnouncementRolePickerTarget } from '../../shared/announcement-role-picker';
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import type { AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, encodeAnnouncementHistoryCursor, type AnnouncementReceipt } from '../../shared/announcement-history';
@@ -521,6 +522,23 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     void Promise.resolve().then(() => load(historyPage, historyCursor, () => current));
     return () => { current=false; };
   }, [load,revision,historyPage,historyCursor]);
+  const [managedTargets,setManagedTargets]=useState<AnnouncementRolePickerTarget[]>();
+  const [managedTargetStatus,setManagedTargetStatus]=useState<'idle'|'loading'|'ready'|'error'>('idle');
+  const managedTargetsInFlight=useRef(false);
+  async function loadManagedTargets(){
+    if(managedTargetsInFlight.current) return;
+    managedTargetsInFlight.current=true;
+    setManagedTargetStatus('loading');
+    try {
+      const reply=await fetch(path+'?rolePickerTargets=1',{credentials:'same-origin'});
+      if(!reply.ok){stopForReadAccess(reply,onAccessDenied);throw new Error();}
+      const body=await reply.json() as {targets:AnnouncementRolePickerTarget[]};
+      if(!Array.isArray(body.targets))throw new Error();
+      setManagedTargets(body.targets);
+      setManagedTargetStatus('ready');
+    } catch {setManagedTargetStatus('error');}
+    finally {managedTargetsInFlight.current=false;}
+  }
   const loadResources=useCallback(async (current: () => boolean):Promise<AnnouncementResources>=>{
     if(adapter.mode==='fixture') return adapter.getEmbedsWorkspace(guildId);
     const result=await fetch(path+'?resources=1',{credentials:'same-origin'});
@@ -849,7 +867,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           </AlertDialog>
         </CardHeader>
           <CardContent className="min-w-0"><fieldset disabled={working} className="min-w-0"><AnnouncementMessageBuilder key={kind} value={message} onChange={next=>update({message:next})} variables={sampleVariables.values} hasArtwork={artwork} mediaAssets={resources?.mediaAssets} guildId={guildId}
-            linkChannels={resources?.linkChannels ?? resources?.availableChannels} bannerPreviewUrl={artwork && imagePreview?.key===artworkPreviewKey ? imagePreview.url : undefined}/></fieldset></CardContent>
+            linkChannels={resources?.linkChannels ?? resources?.availableChannels}
+            rolePickerLinks={adapter.mode==='fixture'?undefined:{status:managedTargetStatus,targets:managedTargets??[],load:()=>void loadManagedTargets()}} bannerPreviewUrl={artwork && imagePreview?.key===artworkPreviewKey ? imagePreview.url : undefined}/></fieldset></CardContent>
         </Card>
         <Card className="overflow-visible"><CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
           <div className="space-y-1.5"><CardTitle>Banner</CardTitle><CardDescription>Add a generated image with the member’s Discord profile photo.</CardDescription></div>

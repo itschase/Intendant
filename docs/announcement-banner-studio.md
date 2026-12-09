@@ -20,6 +20,7 @@ For a Classic draft, open **Import or export layout → Review Classic to V2**. 
 - Ban announcements require a private Discord destination explicitly hidden from @everyone. Mention notifications remain off. Sending requires the destination and the bot's permissions to still be valid when the event is processed.
 
 - For a native Discord link button, choose **Server channel** to search this server or **Custom URL** for another destination. The editor flags targets a member with only @everyone cannot open; members with assigned roles may have access.
+- Choose **Role picker** to link a native Discord button to an existing published Role Panel or Color Roles message in this server. It opens the message; it does not grant a role. The destination must be visible to the member. For an existing support message that Intendant does not manage, paste its Discord message link under **Custom URL**.
 - To use the widest supported banner placement, select **Wide HD (1400 × 400)** in Canvas and **Add wide banner** in Components V2. That adds a top-level gallery rather than an image inside a Classic embed. Discord controls the final display width. The lossless WebP is generated at the selected dimensions and attached to the Discord message, not retained as a separate Intendant file.
 
 At the bottom of the page, **Test announcement** sends the current unsaved draft to a separately selected channel. The test uses your own profile and sample counts, includes a test label, and never pings or sends DMs. It does not prove automatic delivery from a Discord event.

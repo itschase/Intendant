@@ -19,6 +19,7 @@ import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
 import { announcementTestNonce, readAnnouncementTestReceipt, signAnnouncementTestReceipt } from '../lib/announcement-test-receipt';
+import { listAnnouncementRolePickerTargets } from '../lib/announcement-role-picker';
 import { limitedBytes } from '../lib/announcement-png-input';
 
 // The index matches each part of the inner ordering. Materialization caps rows
@@ -63,6 +64,10 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       return jsonResponse({ receipt });
     }
     const query = new URL(request.url).searchParams;
+    if(query.get('rolePickerTargets')==='1') {
+      try {return jsonResponse({targets:await listAnnouncementRolePickerTargets(env.DB,guildId)});}
+      catch {return errorResponse(503,'Could not load published role pickers.','ROLE_PICKER_TARGETS_UNAVAILABLE');}
+    }
     if (query.get('readiness') === '1') {
       const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(guildId).first<{enabled: number}>();
       return jsonResponse(readAnnouncementDeliveryStatus(env, guildId, intake?.enabled === 1));
