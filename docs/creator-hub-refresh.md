@@ -39,7 +39,7 @@ YouTube uses signed push subscriptions. The Worker registers and renews leases f
 
 ### Public profile photo without connecting an account
 
-Instagram, Facebook, X, Snapchat, Twitch, and Kick can import a verified public avatar without a connection. For an existing link-only Twitch or Kick profile, use **Refresh profile photo** and save once to opt in. Add the profile URL or use **Refresh profile photo**, then save. Intendant reads the requested profile’s native public avatar metadata without signing in; site logos and share-card images are not used. It checks the photo on the Hub’s existing refresh schedule, stores a new image only when it changes, and keeps the last successful image if the platform becomes unavailable. This does not read posts or start another scheduler. Use **Stop refreshing photo** if you no longer want automatic photo checks.
+Instagram, Facebook, X, and Snapchat can import a verified public avatar without a connection. Add the profile URL or use **Refresh profile photo**, then save. Intendant reads the requested profile’s native public avatar metadata without signing in; site logos and share-card images are not used. It checks the photo on the Hub’s existing refresh schedule, stores a new image only when it changes, and keeps the last successful image if the platform becomes unavailable. This does not read posts or start another scheduler. Use **Stop refreshing photo** if you no longer want automatic photo checks.
 
 For Facebook, paste the full profile URL with its numeric ID (a `/people/Name/ID/` link, a `/p/Name-ID/` link, or `/profile.php?id=ID`). Share links and individual posts are not photo sources.
 
