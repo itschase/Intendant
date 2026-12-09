@@ -1,4 +1,4 @@
-import { createCreatorHubDraft, hasCreatorRefreshSource, MAX_CREATOR_CARDS, MAX_CREATOR_SECTIONS, validateCreatorHub, type CreatorHub, type CreatorHubSourceHealth, type CreatorSection } from '../../shared/creator-hub';
+import { createCreatorHubDraft, hasCreatorRefreshSource, MAX_CREATOR_CARDS, validateCreatorHub, type CreatorHub, type CreatorHubSourceHealth, type CreatorSection } from '../../shared/creator-hub';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { editDiscordBotMessage, type FetchLike } from './discord-api';
 import { isValidSnowflake } from './http';
@@ -180,7 +180,7 @@ function readFeedCache(serialized: string): FeedCacheEntry[] {
   try {
     const rows = JSON.parse(serialized) as unknown;
     if (!Array.isArray(rows)) return [];
-    return rows.slice(0, MAX_CREATOR_SECTIONS).filter((row): row is FeedCacheEntry => {
+    return rows.filter((row): row is FeedCacheEntry => {
       return !!row && typeof row === 'object' && typeof row.sourceUrl === 'string' &&
         parseCreatorFeedSource(row.sourceUrl)?.url === row.sourceUrl && typeof row.resolvedAt === 'number';
     });
@@ -303,14 +303,28 @@ export async function runCreatorHubRefresh(
       else {
         let failures = 0;
         const sections: CreatorSection[] = [];
+        const previous = new Map(cache.map(entry => [entry.sourceUrl, entry]));
+        const photoQueue = new Set(hub.sections.filter(section => section.refreshPublicAvatar)
+          .map(section => section.profileUrl)
+          .sort((a, b) => (previous.get(a)?.checkedAt ?? 0) - (previous.get(b)?.checkedAt ?? 0))
+          .slice(0, 8));
         for (const section of hub.sections) {
           if (section.mode !== 'automatic') {
             if (!section.refreshPublicAvatar) { sections.push(section); continue; }
+            const old = previous.get(section.profileUrl);
+            if (!photoQueue.has(section.profileUrl) || outbound >= outboundLimit) {
+              nextCache.set(section.profileUrl, { sourceUrl: section.profileUrl, resolvedAt: 0, status: 'deferred',
+                checkedAt: old?.checkedAt ?? null, successAt: old?.successAt ?? null });
+              sections.push(section);
+              continue;
+            }
             const source = parseCreatorFeedSource(section.profileUrl);
-            const avatarUrl = source && outbound < outboundLimit
+            const avatarUrl = source
               ? await refreshPublicCreatorAvatar(env, row.guild_id, source, resolveWorkerAppOrigin('https://intendant.itschase.workers.dev', env), boundedFetch)
               : null;
             if (!avatarUrl) failures++;
+            nextCache.set(section.profileUrl, { sourceUrl: section.profileUrl, resolvedAt: 0, status: avatarUrl ? 'current' : 'unavailable',
+              checkedAt: now, successAt: avatarUrl ? now : old?.successAt ?? null });
             sections.push(avatarUrl ? { ...section, avatarUrl } : section);
             continue;
           }

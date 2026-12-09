@@ -39,6 +39,8 @@ YouTube uses signed push subscriptions. The Worker registers and renews leases f
 
 ### Public profile photo without connecting an account
 
-For a link-only Instagram or Facebook card, use **Refresh profile photo** and save. Intendant reads the same profile's public embed only if it is available without signing in. It checks the photo on the Hub’s existing refresh schedule, stores a new image only when it changes, and keeps the last successful image if the platform becomes unavailable. This does not read posts or start another scheduler. Use **Stop refreshing photo** if you no longer want automatic photo checks.
+Instagram, Facebook, X, and Snapchat can import a verified public avatar without a connection. Add the profile URL or use **Refresh profile photo**, then save. Intendant reads the requested profile’s native public avatar metadata without signing in; site logos and share-card images are not used. It checks the photo on the Hub’s existing refresh schedule, stores a new image only when it changes, and keeps the last successful image if the platform becomes unavailable. This does not read posts or start another scheduler. Use **Stop refreshing photo** if you no longer want automatic photo checks.
 
 For Facebook, paste the full profile URL with its numeric ID (either a `/people/Name/ID/` link or `/profile.php?id=ID`). Share links and individual posts are not photo sources.
+
+There is no fixed profile count. The main message keeps the first five featured layouts and fits more profile rows within Discord's component and text limits. **All profiles** opens a private, paginated directory in Discord when the main message fills. Photo checks share the existing scheduled request budget and rotate through older checks when a directory is large.

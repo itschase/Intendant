@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createCreatorHubDraft, moveCreatorItem, validateCreatorHub, visibleCreatorCards, type CreatorHub } from '../shared/creator-hub';
+import { createCreatorDirectoryPage, createCreatorHubDraft, moveCreatorItem, validateCreatorHub, visibleCreatorCards, type CreatorHub } from '../shared/creator-hub';
 import { makeCreatorBlueprint, parsePortableBlueprint, prepareBlueprintHub } from '../shared/portable-blueprints';
 import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
 
@@ -102,7 +102,7 @@ describe('creator hub Discord presentation', () => {
 
   it('rejects impossible counts, unsafe links, and empty handles before storage', () => {
     const fixture = hubFixture();
-    expect(() => validateCreatorHub({ ...fixture, sections: [...fixture.sections, fixture.sections[0], fixture.sections[1]] })).toThrow(/at most 5/);
+    expect(() => validateCreatorHub({ ...fixture, sections: null })).toThrow(/profiles must be an array/);
     for (const url of ['javascript:alert(1)', 'https://credential:pass@example.com', 'https://discord.com/api/v10/webhooks/123/token']) {
       fixture.sections[0].cards[0].url = url;
       expect(() => validateCreatorHub(fixture)).toThrow(/HTTPS/);
@@ -373,4 +373,79 @@ it('renders one baked image for the exact featured post and never reuses artwork
   expect(render({ ...section, cards: [next] })).toContain(next.imageUrl);
   expect(render({ ...section, cards: [next] })).not.toContain(imageUrl);
   expect(render({ ...section, cards: [next], renderedPostArtwork: { ...section.renderedPostArtwork, sourceUrl: next.imageUrl, postUrl: next.url } })).toContain(imageUrl);
+});
+
+it('fits eight profiles with photos in one card, preserving both lead videos and all profile destinations', () => {
+  const base = hubFixture().sections[0];
+  const platforms = ['YouTube', 'YouTube', 'Twitch', 'Kick', 'Instagram', 'Facebook', 'X', 'Snapchat'];
+  const hub = validateCreatorHub({ title: 'Socials', sections: platforms.map((platform, i) => ({
+    ...base, platform, handle: 'profile' + i, profileUrl: 'https://example.com/accounts/' + i,
+    displayName: 'Account ' + i, avatarUrl: 'https://example.com/photos/' + i + '.webp',
+    cards: i < 2 ? [{
+      title: 'Featured video ' + i, description: '', buttonLabel: 'Watch',
+      url: 'https://youtu.be/' + ['cg8F68vxWjk', 'uzhHbl1dnJc'][i],
+      imageUrl: 'https://example.com/featured-' + i + '.webp',
+    }] : [],
+  })) });
+  const draft = createCreatorHubDraft(hub);
+  expect(validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft }).errors).toEqual([]);
+  for (const i of [0, 1]) {
+    const uploads = draft.componentsV2.find(block => block.id === 'hub-' + i + '-uploads');
+    expect(JSON.stringify(uploads)).toContain('featured-' + i + '.webp');
+    expect(JSON.stringify(uploads)).toContain('Featured video ' + i);
+  }
+  const directory = draft.componentsV2.find(block => block.id === 'hub-directory');
+  expect(directory).toMatchObject({ blocks: [
+    { type: 'text_display', content: '## More profiles' },
+    ...platforms.slice(5).map((platform, index) => ({
+      type: 'section',
+      texts: [expect.stringContaining('on ' + platform)],
+      accessory: { type: 'thumbnail', url: 'https://example.com/photos/' + (index + 5) + '.webp' },
+    })),
+  ] });
+  const payload = JSON.stringify(draft);
+  for (let i = 0; i < platforms.length; i++) {
+    expect(payload).toContain('https://example.com/accounts/' + i);
+    expect(payload).toContain('https://example.com/photos/' + i + '.webp');
+  }
+});
+
+it('keeps every profile link when featured covers leave no room for every extra portrait', () => {
+  const base = hubFixture().sections[0];
+  const input = { title: 'Socials', coverUrl: 'https://example.com/hub-cover.webp', sections: Array.from({ length: 12 }, (_, i) => ({
+    ...base, platform: i < 2 ? 'YouTube' : 'Profile', handle: 'profile' + i,
+    profileUrl: 'https://example.com/profile/' + i, avatarUrl: 'https://example.com/avatar/' + i + '.webp',
+    coverUrl: 'https://example.com/cover/' + i + '.webp', cards: [],
+  })) };
+  const draft = createCreatorHubDraft(validateCreatorHub(input));
+  expect(validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft }).errors).toEqual([]);
+  const payload = JSON.stringify(draft);
+  expect(payload).toContain('https://example.com/hub-cover.webp');
+  for (let i = 0; i < input.sections.length; i++) {
+    expect(payload).toContain('https://example.com/profile/' + i + '>');
+    if (i < 5) expect(payload).toContain('https://example.com/cover/' + i + '.webp');
+  }
+});
+
+it('paginates long and large profile directories without capping the stored profile count', () => {
+  const base = hubFixture().sections[0];
+  const sections = Array.from({ length: 27 }, (_, i) => ({
+    ...base, platform: 'Profile', handle: 'account' + i, profileUrl: 'https://example.com/' + i + '/' + 'x'.repeat(460),
+    avatarUrl: 'https://example.com/avatar/' + i + '.webp', cards: [],
+  }));
+  const hub = validateCreatorHub({ title: 'Socials', sections });
+  expect(hub.sections).toHaveLength(27);
+  const draft = createCreatorHubDraft(hub);
+  expect(validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft }).errors).toEqual([]);
+  expect(JSON.stringify(draft)).toContain('All profiles');
+  expect(JSON.stringify(draft)).not.toContain(sections.at(-1)!.profileUrl);
+  const firstPage = createCreatorDirectoryPage(hub, 0);
+  expect(firstPage.pageCount).toBeGreaterThan(3);
+  for (let i = 0; i < firstPage.pageCount; i++) {
+    const page = createCreatorDirectoryPage(hub, i);
+    expect(validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: page.draft }).errors).toEqual([]);
+  }
+  const lastPage = createCreatorDirectoryPage(hub, 999);
+  expect(lastPage.page).toBe(firstPage.pageCount - 1);
+  expect(JSON.stringify(lastPage.draft)).toContain(sections.at(-1)!.profileUrl);
 });

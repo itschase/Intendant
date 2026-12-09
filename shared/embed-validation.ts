@@ -485,7 +485,7 @@ function countV2BlockStats(
             severity: 'error',
           });
         }
-        if (!isValidSafeExternalUrl(btn.url, false)) {
+        if (btn.action !== 'creator_directory' && !isValidSafeExternalUrl(btn.url, false)) {
           errors.push({
             path: `${path}.buttons`,
             message: `Link button "${btn.label || 'Untitled'}" requires a valid public HTTPS URL.`,
@@ -579,7 +579,7 @@ function renderV2Blocks(
         const url = interpolateTemplateString(btn.url, variables, { expectUrl: true });
         lbl.unknownTokens.forEach((k) => unknownTokens.add(k));
         url.unknownTokens.forEach((k) => unknownTokens.add(k));
-        buttons.push({ id: btn.id, label: lbl.text.trim(), url: url.text.trim() });
+        buttons.push({ id: btn.id, label: lbl.text.trim(), url: url.text.trim(), ...(btn.action === 'creator_directory' && { action: btn.action }) });
       }
       out.push({ ...b, buttons });
     } else if (b.type === 'container') {
@@ -632,7 +632,7 @@ function toDiscordV2Components(blocks: ComponentsV2Block[]): Array<Record<string
       case 'action_row':
         return {
           type: 1,
-          components: b.buttons.map((btn) => ({
+          components: b.buttons.map((btn) => btn.action === 'creator_directory' ? { type: 2, style: 2, label: btn.label, custom_id: 'ich:0' } : ({
             type: 2,
             style: 5,
             label: btn.label,

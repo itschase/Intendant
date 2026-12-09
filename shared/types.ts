@@ -615,6 +615,7 @@ export interface EmbedLinkButtonSpec {
   id: string;
   label: string;
   url: string;
+  action?: 'creator_directory';
 }
 
 export interface EmbedAttachmentSpec {

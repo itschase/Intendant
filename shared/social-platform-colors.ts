@@ -4,6 +4,8 @@ const platformColors: Record<string, string> = {
   kick: '#53FC18',
   instagram: '#E1306C',
   facebook: '#1877F2',
+  x: '#52525B',
+  snapchat: '#FFFC00',
   tiktok: '#25F4EE',
   bluesky: '#1185FE',
   rss: '#F59E0B',
