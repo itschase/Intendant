@@ -48,7 +48,7 @@ describe('creator hub Discord presentation', () => {
     expect(preview.errors).toEqual([]);
     expect(draft.componentsV2).toHaveLength(6);
     expect(draft.componentsV2[1]).toMatchObject({ id: 'hub-0', blocks: [
-      { content: expect.stringMatching(/YouTube\n@my/) },
+      { content: expect.stringMatching(/-# YouTube\n## @my/) },
       { type: 'action_row', buttons: [{ label: '@my_handle on YouTube', url: 'https://example.com/creator' }] },
     ] });
     expect(draft.componentsV2[2]).toMatchObject({ id: 'hub-0-uploads', blocks: [
