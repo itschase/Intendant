@@ -5,8 +5,8 @@ import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createCreatorHubDraft, validateCreatorHub } from '../shared/creator-hub';
 import { validateAndRenderEmbedDraft } from '../shared/embed-validation';
-import { publishCreatorHubMessage, retryCreatorHubRetirement } from '../worker/lib/creator-hub-publication';
-import { bindCreatorHubPublication, readCreatorHubRefresh } from '../worker/lib/creator-hub-refresh';
+import { publishCreatorHubCompanion, publishCreatorHubMessage, retryCreatorHubRetirement } from '../worker/lib/creator-hub-publication';
+import { bindCreatorHubPublication, readCreatorHubRefresh, updateBoundCreatorHub } from '../worker/lib/creator-hub-refresh';
 import type { FetchLike } from '../worker/lib/discord-api';
 import type { PublishRevisionParams } from '../worker/lib/publisher';
 import type { Env } from '../worker/types';
@@ -36,7 +36,7 @@ const now = '2026-12-08';
 beforeAll(async () => {
   runtime = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'creator-hub-publication' } });
   env = { DB: await runtime.getD1Database('DB') as unknown as D1Database, DISCORD_BOT_TOKEN: 'fixture-bot-token', DISCORD_CLIENT_ID: bot };
-  for (const file of ['0001_initial.sql', '0004_embed_studio_social_alerts.sql', '0023_creator_hubs.sql', '0031_creator_hub_refresh.sql', '0033_creator_hub_cadence.sql', '0035_creator_hub_replacement.sql']) {
+  for (const file of ['0001_initial.sql', '0004_embed_studio_social_alerts.sql', '0023_creator_hubs.sql', '0031_creator_hub_refresh.sql', '0033_creator_hub_cadence.sql', '0035_creator_hub_replacement.sql', '0036_creator_hub_companion.sql']) {
     const fileContents = await readFile(resolve(dirname(fileURLToPath(import.meta.url)), '../migrations', file), 'utf8');
     for (const sql of fileContents.replace(/^--.*$/gm, '').split(';').filter(stmt => stmt.trim())) await env.DB.prepare(sql).run();
   }
@@ -56,6 +56,7 @@ async function receipt(id: string, guild: string, channelId: string, msg: string
 
 beforeEach(async () => {
   await env.DB.prepare('DELETE FROM creator_hub_refresh').run();
+  await env.DB.prepare('UPDATE creator_hubs SET hub_json = ? WHERE guild_id = ?').bind(JSON.stringify(hub), guildId).run();
   await env.DB.prepare('DELETE FROM embed_publications').run();
   await receipt('old-post', guildId, oldChannel, oldMessage);
   await receipt('other-post', otherGuild, channel, '150000000000000003');
@@ -178,4 +179,85 @@ it('relinks a confirmed original if a failed replacement was later removed exter
   expect(missing.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET']);
   expect(await oldStatus()).toBe('sent');
   expect(await readCreatorHubRefresh(env.DB, guildId)).toMatchObject({ publicationId: 'old-post', status: 'republish_required' });
+});
+
+const attachedId = '150000000000000004', nextCompanionId = '150000000000000005';
+async function addCompanionProfiles() {
+  const featured = Array.from({ length: 4 }, (_, i) => ({
+    platform: 'YouTube', handle: '@creator' + i, profileUrl: 'https://www.youtube.com/@creator' + i, accent: '#000000', subtitle: '', cards: [],
+  }));
+  const next = validateCreatorHub({ ...hub, sections: [...hub.sections, ...featured,
+    { platform: 'Snapchat', handle: '@creator', profileUrl: 'https://www.snapchat.com/@creator', accent: '#FFFC00', subtitle: '', cards: [] },
+    { platform: 'X', handle: '@creator', profileUrl: 'https://x.com/creator', accent: '#101010', subtitle: '', cards: [] }] });
+  await env.DB.prepare('UPDATE creator_hubs SET hub_json = ? WHERE guild_id = ?').bind(JSON.stringify(next), guildId).run();
+  const grouped = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: createCreatorHubDraft(next), variables: {}, senderMode: 'bot' });
+  const serialized = JSON.stringify({ discordPayload: grouped.discordPayload, senderMode: 'bot', messageMode: 'components_v2' });
+  await env.DB.prepare("UPDATE embed_publications SET payload_snapshot_json = ? WHERE id = 'old-post'").bind(serialized).run();
+  await env.DB.prepare('UPDATE creator_hub_refresh SET publication_snapshot = ? WHERE guild_id = ?').bind(serialized, guildId).run();
+}
+async function storePairSend(params: PublishRevisionParams, id: string, messageId: string) {
+  expect(params.compose).toBeDefined();
+  const rendered = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: params.compose!.payload, variables: {}, senderMode: 'bot' });
+  expect(rendered.valid).toBe(true);
+  await receipt(id, guildId, params.channelId, messageId, JSON.stringify({ discordPayload: rendered.discordPayload, senderMode: 'bot', messageMode: 'components_v2' }));
+  return { ok: true, publication: { id, discordMessageId: messageId, channelId: params.channelId } };
+}
+function publishCompanion(fetcher: FetchLike) {
+  return publishCreatorHubCompanion(env, { ...actor, guildId, version: 1, expectedPublicationId: 'old-post',
+    appOrigin: 'https://intendant.example', fetcher });
+}
+function pairedFetch() {
+  return vi.fn<FetchLike>(async (raw, init) => {
+    const url = String(raw);
+    const target = url.split('/').at(-1), dest = url.split('/').at(-3);
+    if (init?.method === 'GET') return Response.json({ id: target, channel_id: dest, author: { id: bot }, pinned: false });
+    if (init?.method === 'PATCH') return Response.json({ id: target, channel_id: dest });
+    if (init?.method === 'DELETE') return new Response(null, { status: 204 });
+    throw Error('Unexpected request ' + url);
+  });
+}
+it('posts the companion once in the original channel and patches the primary only after linking', async () => {
+  await addCompanionProfiles();
+  const fetcher = pairedFetch();
+  publish.mockImplementationOnce((params: PublishRevisionParams) => {
+    expect(params.channelId).toBe(oldChannel);
+    return storePairSend(params, 'companion-post', attachedId);
+  });
+  expect(await publishCompanion(fetcher)).toEqual({ ok: true });
+  expect(await publishCompanion(fetcher)).toEqual({ ok: true });
+  expect(await readCreatorHubRefresh(env.DB, guildId)).toMatchObject({
+    publicationId: 'old-post', companionMessageUrl: 'https://discord.com/channels/' + guildId + '/' + oldChannel + '/' + attachedId, companionActivationPending: true,
+  });
+  expect(await updateBoundCreatorHub(env, guildId, 1, fetcher)).toBe('updated');
+  const state = await readCreatorHubRefresh(env.DB, guildId);
+  expect(state).not.toHaveProperty('companionActivationPending');
+  expect(state?.publicationId).toBe('old-post');
+  expect(publish).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET', 'PATCH']);
+});
+it('posts both replacement messages before deleting either previous message', async () => {
+  await addCompanionProfiles();
+  const fetcher = pairedFetch();
+  publish.mockImplementationOnce((params: PublishRevisionParams) => storePairSend(params, 'companion-post', attachedId));
+  expect(await publishCompanion(fetcher)).toEqual({ ok: true });
+  publish.mockClear().mockImplementation((params: PublishRevisionParams) => params.compose!.key.endsWith('_companion')
+    ? storePairSend(params, 'replacement-extra', nextCompanionId) : storePairSend(params, 'replacement-main', newMessage));
+  fetcher.mockClear();
+  expect(await replace(fetcher)).toEqual({ ok: true, retired: true, cleanupPending: false });
+  expect(fetcher.mock.calls.map(([url, init]) => init?.method + ':' + String(url).split('/').at(-1))).toEqual([
+    'GET:' + newMessage, 'GET:' + nextCompanionId, 'GET:' + attachedId, 'DELETE:' + attachedId, 'GET:' + oldMessage, 'DELETE:' + oldMessage,
+  ]);
+  expect(await readCreatorHubRefresh(env.DB, guildId)).toMatchObject({ publicationId: 'replacement-main',
+    companionMessageUrl: 'https://discord.com/channels/' + guildId + '/' + channel + '/' + nextCompanionId });
+  expect(await oldStatus()).toBe('deleted');
+});
+it('never deletes the previous Hub when the second replacement post fails', async () => {
+  await addCompanionProfiles();
+  const fetcher = pairedFetch();
+  publish.mockImplementationOnce((params: PublishRevisionParams) => storePairSend(params, 'replacement-main', newMessage))
+    .mockResolvedValueOnce({ ok: false, status: 502, code: 'SEND_FAILED', error: 'No confirmation' });
+  expect(await replace(fetcher)).toMatchObject({ ok: false, status: 502 });
+  expect(await readCreatorHubRefresh(env.DB, guildId)).toMatchObject({ publicationId: 'old-post' });
+  expect(await oldStatus()).toBe('sent');
+  expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(['GET']);
 });
