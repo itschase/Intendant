@@ -1,6 +1,8 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { defaultAnnouncementArtwork } from '../shared/announcement-artwork';
+import { announcementTestArtworkMime, packAnnouncementTestArtwork } from '../shared/announcement-test-artwork';
+import { renderAnnouncementArtwork } from '../worker/lib/announcement-artwork';
 import { defaultAnnouncementMessage } from '../shared/announcement-message';
 import { handleAnnouncements } from '../worker/routes/announcements';
 import type { Env } from '../worker/types';
@@ -162,6 +164,29 @@ describe('operator announcement test sends',()=>{
     expect(file.type).toBe('image/webp');
     expect(Buffer.from(await file.arrayBuffer()).subarray(8,16).toString('ascii')).toContain('WEBP');
     expect(await response.json()).toMatchObject({testReceipt:{token:expect.any(String)}});
+  });
+  it('passes through a browser lossless banner unchanged after normal authorization and never saves it',async()=>{
+    const artwork={...defaultAnnouncementArtwork,width:1400,height:400,canvasRadius:40};
+    const generated=await renderAnnouncementArtwork(artwork,{title:'Browser sample'});
+    const image=new Blob([Uint8Array.from(generated.bytes)],{type:'image/webp'});
+    const upload=(overrides:Record<string,unknown>={})=>handleAnnouncements(new Request('https://intendant.test/api/guilds/'+guild+'/announcements',{
+      method:'POST',headers:{'Content-Type':announcementTestArtworkMime},body:packAnnouncementTestArtwork({testSend:true,kind:'join',testChannelId:regular,
+        nonce:'abcdef123456abcdef123456',message:defaultAnnouncementMessage('join'),artwork,...overrides},image),
+    }),env,guild,post);
+    expect((await upload({artwork:defaultAnnouncementArtwork})).status).toBe(400);
+    expect((await upload({testSend:false})).status).toBe(400);
+    mocks.csrf.mockResolvedValueOnce(false);
+    expect((await upload()).status).toBe(403);
+    mocks.access.mockReturnValueOnce({canSend:true,canEmbed:true,canAttach:false});
+    expect((await upload()).status).toBe(403);
+    expect(post).not.toHaveBeenCalled();
+    const response=await upload();
+    expect(response.status).toBe(200);
+    const form=post.mock.calls[0][1]?.body as FormData;
+    const file=form.get('files[0]') as File;
+    expect(Buffer.from(await file.arrayBuffer()).equals(Buffer.from(generated.bytes))).toBe(true);
+    expect(await response.json()).toMatchObject({testReceipt:{token:expect.any(String)}});
+    expect(prepare).not.toHaveBeenCalled();expect(batch).not.toHaveBeenCalled();
   });
   it('never treats a bannerless delivery as a successful visual test',async()=>{
     prepare.mockReturnValue({bind:()=>({all:async()=>({results:[]})})});

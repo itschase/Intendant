@@ -23,6 +23,7 @@ import { BannerTextColors } from './BannerTextColors';
 import { bannerInitials, bannerProfile, bannerVariables } from '../../shared/announcement-profile';
 import { bannerBrowserAvatarPng } from '@/lib/banner-browser-avatar';
 import { renderExactBanner } from '@/lib/banner-exact-render';
+import { announcementTestArtworkMime, packAnnouncementTestArtwork } from '../../shared/announcement-test-artwork';
 import { AnnouncementLayerEditor, AnnouncementLayerPreview } from './AnnouncementLayerEditor';
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -628,6 +629,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const expiredTest=Boolean(currentTest&&expiredToken===currentTest.receipt.token);
   const testFormat=message.mode==='components_v2'?'v2':'classic';
   const canReplaceTest=Boolean(currentTest&&!expiredTest&&currentTest.channelId===testChannelId);
+  const testArtPreparation=useRef<AbortController|null>(null);
+  useEffect(()=>()=>testArtPreparation.current?.abort(),[guildId,kind]);
   async function sendAnnouncementTest(action:'send'|'replace'|'delete'='send') {
     if (testLock.current || working || (action!=='send'&&(!currentTest||expiredTest)) ||
         (action==='replace'&&!canReplaceTest) || (action==='send'&&currentTest&&!expiredTest) ||
@@ -645,8 +648,23 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       const key = JSON.stringify(request);
       const nonce = action!=='delete'?(previousTest.current?.key === key ? previousTest.current.nonce : crypto.randomUUID().replaceAll('-', '').slice(0,24)):undefined;
       if(nonce) previousTest.current = {key,nonce};
+      const metadata={...request,nonce};
+      let testArtwork: Blob|undefined;
+      if(action!=='delete'&&artwork&&artworkSettings&&session.user&&resources?.guild.id===guildId){
+        const memberProfile=bannerProfile({displayName:session.user.globalName??session.user.username,username:session.user.username});
+        const at=previewAt, server=resources.guild.name;
+        const values={...bannerVariables({memberId:session.user.id,profile:memberProfile,guildId,guildName:server,kind,title:name,at,members:125,boosts:8}),
+          'timestamp.iso':new Date(at).toISOString()};
+        const preparation=new AbortController();
+        testArtPreparation.current=preparation;
+        const local=await renderExactBanner({guildId,kind,design:artworkSettings,avatarUrl,localAssets:assetUrls,
+          variables:{member:values['member.name'],server,rule:name,values}},preparation.signal);
+        testArtPreparation.current=null;
+        if(preparation.signal.aborted)return;
+        if(local&&'blob' in local)testArtwork=packAnnouncementTestArtwork(metadata,local.blob);
+      }
       const response = await fetch(path, { method:'POST', credentials:'same-origin',
-        headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''}, body:JSON.stringify({...request,nonce}) });
+        headers:{'Content-Type':testArtwork?announcementTestArtworkMime:'application/json','X-CSRF-Token':session.csrfToken??''}, body:testArtwork??JSON.stringify(metadata) });
       const result=await response.json().catch(()=>null) as {
         messageUrl?:string;error?:string;code?:string;deleted?:boolean;previousMessageUrl?:string;testReceipt?:{token:string;expiresAt:number};
       }|null;
