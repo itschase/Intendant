@@ -1,5 +1,5 @@
 import { DISCORD_LIMITS } from './embed-validation';
-import { parseCreatorFeedSource } from './creator-feed-sources';
+import { parseCreatorFeedSource, supportsCreatorPublicAvatar } from './creator-feed-sources';
 import type { ComponentsV2Block, EmbedMessageDraft } from './types';
 
 export const MAX_CREATOR_SECTIONS = 5;
@@ -222,7 +222,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
       ...(mode && { mode }),
       ...(displayName && { displayName }),
       ...(avatarUrl && { avatarUrl }),
-      ...(mode === 'links' && source && source.platform === 'Instagram' && section.refreshPublicAvatar === true && { refreshPublicAvatar: true }),
+      ...(mode === 'links' && source && supportsCreatorPublicAvatar(source.platform) && section.refreshPublicAvatar === true && { refreshPublicAvatar: true }),
       ...(avatarOverrideUrl && { avatarOverrideUrl }),
       platform,
       handle: '@' + handle,

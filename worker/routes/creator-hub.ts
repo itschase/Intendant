@@ -1,7 +1,7 @@
 import { socialPlatformColor } from '../../shared/social-platform-colors';
-import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
+import { parseCreatorFeedSource, supportsCreatorPublicAvatar } from '../../shared/creator-feed-sources';
 import { creatorFeedConnectionReady, creatorFeedEnvForGuild, refreshCreatorFeed, repairCreatorMedia } from '../lib/creator-feed-provider';
-import { refreshInstagramPublicAvatar } from '../lib/creator-instagram-public-avatar';
+import { refreshPublicCreatorAvatar } from '../lib/creator-public-avatar';
 import { readCreatorArtworkSource } from '../lib/creator-artwork-source';
 import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../lib/creator-hub-refresh';
 import { emptyCreatorHub, emptyCreatorSection, MAX_CREATOR_CARDS, hasCreatorRefreshSource, validateCreatorHub, type CreatorSection } from '../../shared/creator-hub';
@@ -61,7 +61,7 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
     try { input = await boundedJson(request) as typeof input; } catch { input = null; }
     if (input?.action === 'resolve' && typeof input.url === 'string') {
       const source = parseCreatorFeedSource(input.url);
-      if (!source) return errorResponse(400, 'Enter a YouTube, Twitch, Kick, TikTok, or Instagram profile URL (not a post URL).', 'CREATOR_SOURCE_INVALID');
+      if (!source) return errorResponse(400, 'Enter a supported profile URL, not a post URL.', 'CREATOR_SOURCE_INVALID');
       const feedEnv = creatorFeedEnvForGuild(env, guildId);
       const connected = creatorFeedConnectionReady(source.platform, feedEnv, source);
       const section: CreatorSection = { ...emptyCreatorSection(), accent: socialPlatformColor(source.platform), platform: source.platform, handle: source.handle, profileUrl: source.url, mode: connected ? 'automatic' : 'links' };
@@ -93,10 +93,10 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
       });
       const parsed = parseCreatorFeedSource(section.profileUrl);
       const feedEnv = creatorFeedEnvForGuild(env, guildId);
-      if (parsed?.platform === 'Instagram' && !creatorFeedConnectionReady('Instagram', feedEnv, parsed)) {
-        const avatarUrl = await refreshInstagramPublicAvatar(env, guildId, parsed.handle, resolveWorkerAppOrigin(request.url, env), fetcher);
+      if (parsed && supportsCreatorPublicAvatar(parsed.platform) && !creatorFeedConnectionReady(parsed.platform, feedEnv, parsed)) {
+        const avatarUrl = await refreshPublicCreatorAvatar(env, guildId, parsed, resolveWorkerAppOrigin(request.url, env), fetcher);
         return avatarUrl ? jsonResponse({ avatarUrl, cards: [], refreshPublicAvatar: true })
-          : errorResponse(422, 'Instagram did not return a public profile photo. The existing image was kept.', 'CREATOR_MEDIA_UNAVAILABLE');
+          : errorResponse(422, parsed.platform + ' did not return a public profile photo. The existing image was kept.', 'CREATOR_MEDIA_UNAVAILABLE');
       }
       const result = await repairCreatorMedia(section.profileUrl, cards, fetcher, feedEnv);
       if (!result?.avatarUrl && !result?.cards.length) {

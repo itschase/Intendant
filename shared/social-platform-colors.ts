@@ -3,6 +3,7 @@ const platformColors: Record<string, string> = {
   twitch: '#9146FF',
   kick: '#53FC18',
   instagram: '#E1306C',
+  facebook: '#1877F2',
   tiktok: '#25F4EE',
   bluesky: '#1185FE',
   rss: '#F59E0B',

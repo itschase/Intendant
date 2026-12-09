@@ -58,9 +58,16 @@ export async function refreshInstagramPublicAvatar(env: Env, guildId: string, ha
     if (!markup) return null;
     const photo = instagramEmbedPhoto(new TextDecoder().decode(markup), handle);
     if (!photo) return null;
+    return storeCreatorPublicAvatar(env, guildId, handle, origin, fetcher, photo, signal, 'Instagram public profile photo');
+  } catch { return null; }
+}
+
+export async function storeCreatorPublicAvatar(env: Env, guildId: string, handle: string, origin: string,
+  fetcher: FetchLike, photo: URL, signal: AbortSignal, name: string): Promise<string | null> {
+  try {
     const id = 'creatoravatar_' + await sha256Hex(guildId + ':' + handle + ':' + photo.pathname);
-    const query = "SELECT public_token FROM guild_media_assets WHERE id = ? AND guild_id = ? AND name = 'Instagram public profile photo'";
-    const cached = await env.DB.prepare(query).bind(id, guildId).first<{ public_token: string }>();
+    const query = "SELECT public_token FROM guild_media_assets WHERE id = ? AND guild_id = ? AND name = ?";
+    const cached = await env.DB.prepare(query).bind(id, guildId, name).first<{ public_token: string }>();
     const asset = (token: string) => origin + '/api/media/public/' + id + '/' + token;
     if (cached?.public_token) return asset(cached.public_token);
     const image = await fetcher(photo.href, { redirect: 'manual', signal, headers: { Accept: 'image/jpeg' } });
@@ -75,10 +82,10 @@ export async function refreshInstagramPublicAvatar(env: Env, guildId: string, ha
     const token = crypto.randomUUID().replaceAll('-', '');
     const stored = await env.DB.prepare(
       "INSERT INTO guild_media_assets (id, guild_id, name, kind, source_type, content_type, byte_size, width, height, data_base64, public_token, created_by_user_id, created_at) " +
-      "VALUES (?, ?, 'Instagram public profile photo', 'thumbnail', 'generated_card', 'image/jpeg', ?, ?, ?, ?, ?, 'system_creator_hub', ?) ON CONFLICT(id) DO NOTHING",
-    ).bind(id, guildId, validated.image.byteSize, validated.image.width, validated.image.height, validated.image.base64, token, new Date().toISOString()).run();
+      "VALUES (?, ?, ?, 'thumbnail', 'generated_card', 'image/jpeg', ?, ?, ?, ?, ?, 'system_creator_hub', ?) ON CONFLICT(id) DO NOTHING",
+    ).bind(id, guildId, name, validated.image.byteSize, validated.image.width, validated.image.height, validated.image.base64, token, new Date().toISOString()).run();
     if (stored.meta.changes === 1) return asset(token);
-    const winner = await env.DB.prepare(query).bind(id, guildId).first<{ public_token: string }>();
+    const winner = await env.DB.prepare(query).bind(id, guildId, name).first<{ public_token: string }>();
     return winner?.public_token ? asset(winner.public_token) : null;
   } catch { return null; }
 }

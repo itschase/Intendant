@@ -5,7 +5,7 @@ import { isValidSnowflake } from './http';
 import { creatorFeedEnvForGuild, refreshCreatorFeed, type VerifiedCreatorFeedProfile } from './creator-feed-provider';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import type { Env } from '../types';
-import { refreshInstagramPublicAvatar } from './creator-instagram-public-avatar';
+import { refreshPublicCreatorAvatar } from './creator-public-avatar';
 import { applyCreatorPostArtwork } from './creator-post-artwork';
 import { resolveWorkerAppOrigin } from './publisher';
 
@@ -307,8 +307,8 @@ export async function runCreatorHubRefresh(
           if (section.mode !== 'automatic') {
             if (!section.refreshPublicAvatar) { sections.push(section); continue; }
             const source = parseCreatorFeedSource(section.profileUrl);
-            const avatarUrl = source?.platform === 'Instagram' && outbound < outboundLimit
-              ? await refreshInstagramPublicAvatar(env, row.guild_id, source.handle, resolveWorkerAppOrigin('https://intendant.itschase.workers.dev', env), boundedFetch)
+            const avatarUrl = source && outbound < outboundLimit
+              ? await refreshPublicCreatorAvatar(env, row.guild_id, source, resolveWorkerAppOrigin('https://intendant.itschase.workers.dev', env), boundedFetch)
               : null;
             if (!avatarUrl) failures++;
             sections.push(avatarUrl ? { ...section, avatarUrl } : section);

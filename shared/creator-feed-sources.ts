@@ -1,4 +1,4 @@
-export type CreatorFeedPlatform = 'YouTube' | 'TikTok' | 'Instagram' | 'Twitch' | 'Kick';
+export type CreatorFeedPlatform = 'YouTube' | 'TikTok' | 'Instagram' | 'Twitch' | 'Kick' | 'Facebook';
 
 export interface CreatorFeedSource {
   platform: CreatorFeedPlatform;
@@ -16,7 +16,7 @@ export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null
   if (typeof input !== 'string' || input.length > 500 || /[\p{Cc}\s\\]/u.test(input.trim())) return null;
   try {
     const trimmed = input.trim();
-    const domainOnlyUrl = /^(?:www\.|m\.)?(?:youtube\.com|tiktok\.com|instagram\.com|twitch\.tv|kick\.com)\//i.test(trimmed);
+    const domainOnlyUrl = /^(?:www\.|m\.)?(?:youtube\.com|tiktok\.com|instagram\.com|twitch\.tv|kick\.com|facebook\.com)\//i.test(trimmed);
     const url = new URL(domainOnlyUrl ? 'https://' + trimmed : trimmed);
     if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
     const path = url.pathname.replace(/\/$/, '');
@@ -44,6 +44,13 @@ export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null
       if (!handle || handle.endsWith('.')) return null;
       return { platform: 'TikTok', url: 'https://www.tiktok.com/@' + handle.toLowerCase(), handle, automatic: false };
     }
+    if (/^(?:www\.|m\.)?facebook\.com$/.test(url.hostname)) {
+      const match = /^\/people\/([A-Za-z0-9._%-]{1,60})\/([1-9][0-9]{4,24})$/.exec(path);
+      const numeric = path === '/profile.php' && url.searchParams.getAll('id').length === 1 ? url.searchParams.get('id') : null;
+      const id = match?.[2] ?? numeric;
+      if (!id || !/^[1-9][0-9]{4,24}$/.test(id)) return null;
+      return { platform: 'Facebook', url: 'https://www.facebook.com/profile.php?id=' + id, handle: match?.[1] ?? id, automatic: false };
+    }
     if (/^(?:www\.)?instagram\.com$/.test(url.hostname)) {
       const handle = /^\/([A-Za-z0-9._]{1,30})$/.exec(path)?.[1];
       if (!handle || InstagramReserved.has(handle.toLowerCase()) || !/[A-Za-z0-9_]/.test(handle)) return null;
@@ -67,8 +74,11 @@ export function parseCreatorFeedSource(input: unknown): CreatorFeedSource | null
 export function creatorFeedProviderHint(platform: Exclude<CreatorFeedPlatform, 'YouTube'>): string {
   switch (platform) {
     case 'TikTok': return 'TikTok recent videos require an approved TikTok app and permission from the creator. You can still link this profile.';
+    case 'Facebook': return 'Public Facebook photo only. Posts are not imported.';
     case 'Instagram': return 'Instagram recent posts require a supported professional account and authorized Meta access. You can still link this profile.';
     case 'Twitch': return 'Twitch recent broadcasts need Twitch app credentials configured in Intendant. You can still link this profile.';
     case 'Kick': return 'Kick profile links are supported. Recent videos and clips are not connected.';
   }
 }
+
+export const supportsCreatorPublicAvatar = (platform: string) => platform === 'Instagram' || platform === 'Facebook';
