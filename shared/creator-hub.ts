@@ -304,16 +304,23 @@ function isCreatorYouTubeVideo(url: string): boolean {
   } catch { return false; }
 }
 
+function creatorProfileHeading(section: CreatorSection): string {
+  const comparable = (value: string) => value.trim().replace(/^@/, '').toLowerCase();
+  const handle = !section.hideHandle ? section.handle : '';
+  const display = section.displayName || '';
+  const identity = handle || display;
+  const title = section.titleOverride || identity || section.platform;
+  const hasPlatformLabel = comparable(section.platform) !== comparable(title);
+  const detail = [display, handle].find(value => value && comparable(value) !== comparable(title));
+  return [hasPlatformLabel && '-# ' + literal(section.platform),
+    '## ' + literal(title),
+    detail && literal(detail),
+    section.subtitle && literal(section.subtitle)].filter(Boolean).join('\n');
+}
+
 /** A compact but independent Discord card with a real link button, never a Markdown-only profile link. */
 export function createCreatorProfileCard(section: CreatorSection, id: string): ComponentsV2Block {
-  const heading = section.titleOverride || section.platform;
-  const identity = [
-    section.titleOverride && section.titleOverride !== section.platform && section.platform,
-    section.displayName && section.displayName !== section.handle && section.displayName !== heading && section.displayName,
-    !section.hideHandle && section.handle,
-  ].filter((value): value is string => Boolean(value)).map(literal).join(' · ');
-  const content = '## ' + literal(heading) + (identity ? '\n' + identity : '') +
-    (section.subtitle ? '\n' + literal(section.subtitle) : '');
+  const content = creatorProfileHeading(section);
   const avatar = section.avatarOverrideUrl || section.avatarUrl;
   const blocks: ComponentsV2Block[] = [avatar
     ? { id: id + '-header', type: 'section', texts: [content], accessory: { type: 'thumbnail', url: avatar } }
@@ -367,21 +374,6 @@ export function preserveExistingCreatorHubCards(previous: Record<string, unknown
   return { ...next, components };
 }
 
-function removeCompanionDirectoryEntries(draft: EmbedMessageDraft, hub: CreatorHub): EmbedMessageDraft {
-  const companion = new Set(creatorHubCompanionSections(hub).map(section => creatorDirectoryEntry(section).info));
-  if (!companion.size) return draft;
-  return { ...draft, componentsV2: draft.componentsV2.flatMap((block): ComponentsV2Block[] => {
-    if (block.id !== 'hub-directory' || block.type !== 'container') return [block];
-    const blocks = block.blocks.flatMap((entry): ComponentsV2Block[] => {
-      if (entry.type === 'section' && companion.has(entry.texts[0])) return [];
-      if (entry.type !== 'text_display') return [entry];
-      const lines = entry.content.split('\n').filter(line => !companion.has(line));
-      return lines.length ? [{ ...entry, content: lines.join('\n') }] : [];
-    });
-    return blocks.some(entry => entry.type !== 'text_display' || entry.content !== '## More profiles') ? [{ ...block, blocks }] : [];
-  }) };
-}
-
 function creatorDirectoryEntry(section: CreatorSection) {
   const name = section.titleOverride || section.displayName || (!section.hideHandle ? section.handle : '') || section.platform;
   const label = name === section.platform ? name : name + ' on ' + section.platform;
@@ -431,7 +423,8 @@ export function createCreatorDirectoryPage(hub: CreatorHub, requestedPage: numbe
 /** Keep authored covers and featured profiles on the main card, and expose the
  * entire directory through native pagination if the main Discord card fills. */
 export function createCreatorHubDraft(hub: CreatorHub, separateCompanion = false): EmbedMessageDraft {
-  const entries = hub.sections.slice(MAX_CREATOR_FEATURED_SECTIONS);
+  const companion = new Set(separateCompanion ? creatorHubCompanionSections(hub) : []);
+  const entries = hub.sections.slice(MAX_CREATOR_FEATURED_SECTIONS).filter(section => !companion.has(section));
   let candidateCount = 0;
   let candidateChars = 0;
   while (candidateCount < entries.length) {
@@ -449,7 +442,7 @@ export function createCreatorHubDraft(hub: CreatorHub, separateCompanion = false
     } while (candidateCount > 0 && excess > 0);
     draft = renderCreatorHubDraft(hub, entries.slice(0, candidateCount), true);
   }
-  return separateCompanion ? removeCompanionDirectoryEntries(draft, hub) : draft;
+  return draft;
 }
 
 function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSection[], directoryHasNext: boolean): EmbedMessageDraft {
@@ -460,7 +453,7 @@ function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSectio
         section.postArtwork?.overlayUrl === rendered.overlayUrl) cards[0] = { ...lead, imageUrl: rendered.imageUrl };
     return { ...section, cards };
   });
-  const isExpanded = hub.sections.length > MAX_CREATOR_FEATURED_SECTIONS;
+  const hasDirectory = directoryAccounts.length > 0 || directoryHasNext;
   const top: ComponentsV2Block[] = hub.coverUrl ? [gallery('hub-cover', [hub.coverUrl])] : [];
   const extraLinks = hub.profileLinks?.map(link => markdownLink(link.label, link.url)).join('  ·  ');
   const visibleTitle = hub.hideTitle ? '' : hub.title;
@@ -472,7 +465,8 @@ function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSectio
     extraLinks && '### More socials\n' + extraLinks,
   ].filter(Boolean).join('\n');
   if (intro) top.push({ id: 'hub-intro', type: 'text_display', content: intro });
-  const useProfileButton = accounts.map(section => !!section.profileUrl && !isExpanded);
+  // Treat a profile button as part of the card, not optional artwork.
+  const useProfileButton = accounts.map(section => Boolean(section.profileUrl));
   const directoryPortraits = new Set<number>();
   const directoryBlocks = (): ComponentsV2Block[] => {
     const blocks: ComponentsV2Block[] = [];
@@ -496,7 +490,7 @@ function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSectio
   };
   let room = DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX - top.length - Number(Boolean(hub.coverUrl)) -
     accounts.reduce((total, section, i) => total + 2 + (useProfileButton[i] ? 2 : 0) + (section.coverUrl ? 2 : 0), 0) -
-    (isExpanded ? 2 : 0) - (directoryHasNext ? 2 : 0); // directory text + optional paging control
+    (hasDirectory ? 2 : 0) - (directoryHasNext ? 2 : 0); // directory text + optional paging control
   const isYouTube = accounts.map(section => section.platform.toLowerCase() === 'youtube');
   const leadCandidates = accounts.map((section, index) => isYouTube[index] && (section.layout ?? 'showcase') === 'showcase' &&
     section.cards[0] && isCreatorYouTubeVideo(section.cards[0].url) ? section.cards[0] : undefined);
@@ -512,12 +506,12 @@ function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSectio
   // before optional media/controls so a second YouTube account does not lose its photo.
   const avatars = accounts.map(() => false);
   const byAvatarPriority = accounts.map((section, index) => ({ section, index })).sort((a, b) =>
-    (isExpanded ? Number(isYouTube[b.index]) - Number(isYouTube[a.index]) : 0) ||
+    (hasDirectory ? Number(isYouTube[b.index]) - Number(isYouTube[a.index]) : 0) ||
     Number(Boolean(b.section.avatarOverrideUrl)) - Number(Boolean(a.section.avatarOverrideUrl)) ||
     Number(isYouTube[b.index]) - Number(isYouTube[a.index]));
   for (const { section, index } of byAvatarPriority) {
     if (!(section.avatarOverrideUrl || section.avatarUrl) || room < 2 ||
-        (isExpanded && !isYouTube[index] && room - 2 < youtubeMediaReserve)) continue;
+        (hasDirectory && !isYouTube[index] && room - 2 < youtubeMediaReserve)) continue;
     avatars[index] = true;
     room -= 2;
   }
@@ -534,7 +528,7 @@ function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSectio
   const recentCost = recentCosts.reduce<number>((total, cost) => total + cost, 0);
   const splitRecent = recentCosts.map(cost => cost > 0 && room >= recentCost);
   if (splitRecent.some(Boolean)) room -= recentCost;
-  if (isExpanded) {
+  if (hasDirectory) {
     const directoryCost = () => directoryBlocks().reduce((total, block) => total + (block.type === 'section' ? 3 : 1), 0);
     let previous = directoryCost();
     for (const [index, section] of directoryAccounts.entries()) {
@@ -557,13 +551,6 @@ function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSectio
     lead && splitRecent[index] && accounts[index].cards.length > 1).length;
   const separateOlderLinks = hasWatchButtons && olderLinksCost > 0 && room >= olderLinksCost;
   if (separateOlderLinks) room -= olderLinksCost;
-  if (isExpanded) {
-    accounts.forEach((section, index) => {
-      if (!section.profileUrl || room < 2) return;
-      useProfileButton[index] = true;
-      room -= 2;
-    });
-  }
   for (let order = 0; order < MAX_CREATOR_CARDS; order++) {
     for (const [index, images] of artwork.entries()) {
       const cost = order === 0 ? 2 : 1;
@@ -575,16 +562,8 @@ function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSectio
   }
   const sections = accounts.flatMap((section, i): ComponentsV2Block[] => {
     const id = 'hub-' + i;
-    const name = section.titleOverride || section.platform;
-    const identity = [
-      section.titleOverride && section.platform !== section.titleOverride && section.platform,
-      section.displayName && section.displayName !== section.handle && section.displayName !== name && section.displayName,
-      !section.hideHandle && section.handle,
-    ].filter((value): value is string => Boolean(value)).map(literal).join(' · ');
     const profileLabel = section.profileLinkLabel || defaultCreatorProfileLabel(section);
-    const heading = '## ' + literal(name) + (identity ? '\n' + identity : '') +
-      (section.subtitle ? '\n' + literal(section.subtitle) : '') +
-      (section.profileUrl && !useProfileButton[i] ? '\n' + markdownLink(profileLabel, section.profileUrl) : '');
+    const heading = creatorProfileHeading(section);
     const links = section.cards.map(card => markdownLink(card.title +
       (!['Open post', 'Watch'].includes(card.buttonLabel) ? ' · ' + card.buttonLabel : ''), card.url) +
       (card.description ? '\n  ' + literal(card.description) : ''));
@@ -595,7 +574,7 @@ function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSectio
     if (rows) room -= rowExtra;
     const avatarUrl = section.avatarOverrideUrl || section.avatarUrl;
     const avatar = avatarUrl && avatars[i];
-    const postsHeading = (isYouTube[i] ? '' : '### ') + literal(creatorSectionHeading(section));
+    const postsHeading = (isYouTube[i] ? '-# ' : '### ') + literal(creatorSectionHeading(section));
     const uploadsHeading = (content: string): ComponentsV2Block => ({ id: id + '-uploads-heading', type: 'text_display', content });
     const lead = leadCandidates[i];
     const leadText = lead ? (splitRecent[i] && hasWatchButtons
@@ -662,7 +641,7 @@ function renderCreatorHubDraft(hub: CreatorHub, directoryAccounts: CreatorSectio
     };
     return [profile, recent];
   });
-  const directory: ComponentsV2Block[] = isExpanded ? [{
+  const directory: ComponentsV2Block[] = hasDirectory ? [{
     id: 'hub-directory', type: 'container', accentColorHex: '#5865F2',
     blocks: [
       ...directoryBlocks(),
