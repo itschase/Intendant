@@ -8,12 +8,29 @@ Test Discord effects using fixtures or mocks unless separately authorized to sen
 
 Follow [the branch workflow](docs/branch-workflow.md): maintain `announcements` and `embed-studio` independently. Begin distinct module work in its own named lane and isolated worktree when implementation starts. Preserve legacy refs, avoid force updates, and use separate verified release integration into `main`, the only production deployment source.
 
+## Development workflow
+
+For significant work, use the project context and select the smallest relevant set: run `node scripts/agent-route.mjs "task summary"` from the repository root, or use the table below when the client cannot run commands. Use the output as a shortlist and load the actual skill files. Record criteria, relevant skills, browser evidence (when UI changes), and exact test results with the work. If a needed skill is external, check the source, version, license, dependencies, network effects and permissions before installing. Do not auto-execute upstream setup or expand credentials.
+
+- [Product and architecture context](docs/agent-product-context.md)
+- [Current assessment and prioritized gaps](docs/agent-project-assessment.md)
+- [Cross-agent setup and AI Studio handoff](docs/agent-platforms.md)
+
+Finish feature lanes and test their combined candidate before one merge to main. Avoid partial pushes that create avoidable builds; report browser preview and production verification separately. No production mutation is part of a fixture check.
+
+
 ## Project skills
 
 Read the matching project-local skill before changing or validating that surface. Skills live in `.agents/skills/` and can also be opened directly when automatic discovery is unavailable.
 
 | Work | Load |
 |---|---|
+| Product requirements, operator journeys, cross-feature completeness | [intendant-product-completeness](.agents/skills/intendant-product-completeness/SKILL.md) |
+| Rendered visual critique, responsive density and corrective review | [intendant-visual-quality](.agents/skills/intendant-visual-quality/SKILL.md) |
+| Significant development, efficient orchestration and evidence checkpoint | [intendant-agent-execution](.agents/skills/intendant-agent-execution/SKILL.md) |
+| Keyboard, focus, accessibility and contrast audit | [intendant-accessibility-audit](.agents/skills/intendant-accessibility-audit/SKILL.md) |
+| Dashboard text metrics, dense controls, wrapping and truncation | [intendant-dashboard-typography](.agents/skills/intendant-dashboard-typography/SKILL.md) |
+| Broad product goals and opportunity comparison | [intendant-product-opportunity-tree](.agents/skills/intendant-product-opportunity-tree/SKILL.md) |
 | Dashboard, Announcements, fixture browser or accessibility | [intendant-dashboard](.agents/skills/intendant-dashboard/SKILL.md) |
 | Worker routes, Discord OAuth, permissions, signed intake or defensive review | [intendant-worker-security](.agents/skills/intendant-worker-security/SKILL.md) |
 | D1 migrations, compatibility, backfills or query tuning | [intendant-d1](.agents/skills/intendant-d1/SKILL.md) |

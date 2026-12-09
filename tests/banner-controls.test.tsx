@@ -12,7 +12,7 @@ it('previews the actual local family for each font before selection',async()=>{
   render(<BannerTypeControls prefix="Title" value={bannerTextDefaults} patch={patch} />);
   fireEvent.keyDown(screen.getByRole('combobox',{name:'Title font'}),{key:'Enter'});
   const option=await screen.findByRole('option',{name:'Pacifico'});
-  expect(screen.getAllByRole('option')).toHaveLength(22);
+  expect(screen.getAllByRole('option')).toHaveLength(25);
   expect(within(option).getByText('Welcome')).toHaveStyle({fontFamily:'"Intendant Banner pacifico", "Intendant Banner sans", sans-serif'});
   expect(within(screen.getByRole('option',{name:'Oswald'})).getByText('CHASE')).toHaveStyle({fontFamily:'"Intendant Banner oswald", "Intendant Banner sans", sans-serif'});
   expect(patch).not.toHaveBeenCalled();

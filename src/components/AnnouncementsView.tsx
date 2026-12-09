@@ -1,5 +1,6 @@
 import { sentWithoutAnnouncementArtworkCode, validateAnnouncementWithoutArtwork } from '../../shared/announcement-artwork-fallback';
 import { EmbedPreview } from './EmbedPreview';
+import { reuseAnnouncementAppearance } from '../../shared/announcement-appearance';
 import { AnnouncementSharedAppearance } from './AnnouncementSharedAppearance';
 import type { AnnouncementRolePickerTarget } from '../../shared/announcement-role-picker';
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
@@ -13,7 +14,7 @@ import { AnnouncementDraftCompare } from './AnnouncementDraftCompare';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
 import { AnnouncementEventRehearsal } from './AnnouncementEventRehearsal';
 import { AnnouncementLayoutTransfer } from './AnnouncementLayoutTransfer';
-import { announcementComposerIssue, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
+import { announcementComposerIssue, announcementPayloadUsesEmbeds, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { StudioSelect } from '@/components/ui/studio-select';
 import { announcementPreviewCases, announcementPreviewSample, isAnnouncementPreviewCase, type AnnouncementPreviewCase } from '../../shared/announcement-preview-cases';
 import { BannerTextField } from './BannerTextField';
@@ -25,7 +26,7 @@ import { AnnouncementLayerEditor, AnnouncementLayerPreview } from './Announcemen
 import { PaletteLibrary } from '@/components/PaletteLibrary';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { EmbedsWorkspaceResponse, DestinationChannelOption } from '../../shared/types';
-import { allowanceForPhotoShadows, announcementCanvasMaxPixels, announcementCanvasMaxWidth, announcementBackgroundPreview, announcementPresetAvatarGeometry, announcementPresetTextColor, estimatedPhotoShadowPixels, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
+import { allowanceForPhotoShadows, announcementCanvasMaxPixels, announcementCanvasMaxWidth, announcementTextOffsetMax, announcementBackgroundPreview, announcementPresetAvatarGeometry, announcementPresetTextColor, estimatedPhotoShadowPixels, announcementTextAlignment, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText, type AnnouncementArtworkSettings } from '../../shared/announcement-artwork';
 import type { IntendantAdapter } from '@/lib/data-adapter';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -230,6 +231,7 @@ const deliveryReasons: Record<string, string> = {
   ANNOUNCEMENT_CHANNEL_CANNOT_ATTACH: 'Intendant could not attach the banner in the saved channel. Check Attach Files or choose another destination.',
   ANNOUNCEMENT_DM_CLOSED: 'The member does not accept direct messages from this server.',
   INVALID_OR_UNSUPPORTED_MESSAGE: 'The saved message could not be prepared.',
+  ARTWORK_PREPARATION_INTERRUPTED: 'Banner rendering stopped before Intendant attempted to post. Try Render exact in Banner or enable the text-only fallback.',
   ARTWORK_RENDER_FAILED: 'The banner could not be rendered or a required image was unavailable.',
 };
 
@@ -306,6 +308,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const historyDetails = useRef<HTMLDetailsElement>(null);
   const historySummary = useRef<HTMLElement>(null);
   const [reuseSource, setReuseSource] = useState<BannerEvent | ''>('');
+  const [importBannerMode, setImportBannerMode] = useState<'design'|'full'>('design');
   const [messageSource, setMessageSource] = useState<BannerEvent | ''>('');
   const [confirmMessageCopy, setConfirmMessageCopy] = useState(false);
   const copyMessageButton = useRef<HTMLButtonElement>(null);
@@ -322,7 +325,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const [working, setWorking] = useState(false);
   const [testChannelIds, setTestChannelIds] = useState<Partial<Record<BannerEvent,string>>>({});
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{kind:BannerEvent; error?:string; notice?:string; previewOnly?:boolean}>();
+  const [testResult, setTestResult] = useState<{kind:BannerEvent; error?:string; notice?:string; previousMessageUrl?:string;previewOnly?:boolean}>();
   const [testPosts,setTestPosts]=useState<Partial<Record<BannerEvent,{
     url:string;channelId:string;format:'classic'|'v2';receipt:{token:string;expiresAt:number};
   }>>>({});
@@ -368,6 +371,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const baseline = useMemo(() => fromSaved(kind, saved), [kind, saved]);
   const draft = drafts[kind] ?? baseline;
   const { artwork, design: artworkDraft, channelId, message } = draft;
+  const sourceBanner=savedBanners.find(candidate=>candidate.event===reuseSource);
+  const importedBanner=sourceBanner?(importBannerMode==='design'?reuseAnnouncementAppearance(sourceBanner.design,artworkDraft):{
+    design:{...sourceBanner.design,placement:artworkDraft.placement,sendWithoutArtworkOnFailure:artworkDraft.sendWithoutArtworkOnFailure},
+  }):undefined;
   const name = bannerEvents[kind].title;
   const dirty = Boolean(drafts[kind] && JSON.stringify(drafts[kind]) !== JSON.stringify(baseline));
   const anyDirty = (Object.keys(drafts) as BannerEvent[]).some(key => JSON.stringify(drafts[key]) !== JSON.stringify(fromSaved(key,workspace?.eventRules?.find(row=>row.kind===key))));
@@ -441,16 +448,16 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     setNotice('');setSaveError('');
   }
   function reuseBanner() {
-    const source = savedBanners.find(candidate => candidate.event === reuseSource);
-    if (!source || !artwork || working) return;
+    if (!sourceBanner || !importedBanner || 'error' in importedBanner || working) return;
     artGesture.current = null;
     setArtHistory(current => {
       const history = current[kind] ?? { undo: [], redo: [] };
       return { ...current, [kind]: { undo: [...history.undo.slice(-39), artworkDraft], redo: [] } };
     });
-    update({ design: { ...source.design, sendWithoutArtworkOnFailure: artworkDraft.sendWithoutArtworkOnFailure } });
+    update({design:importedBanner.design});
     setReuseSource('');
-    setNotice(eventInfo[source.event].label + ' banner copied to this draft.');
+    setImportBannerMode('design');
+    setNotice(eventInfo[sourceBanner.event].label+' banner imported into this draft. Nothing was sent.');
   }
   function applyLook(look:'clean'|'studio'|'glow') {
     const style=artworkDraft.avatar;
@@ -477,7 +484,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   function selectEvent(event: string) {
     if (!isBannerEvent(event) || event === kind || working) return;
     setConfirmTestDelete(false);
-    setKind(event); setShowArtworkFallback(false); setReuseSource(''); setMessageSource(''); setConfirmMessageCopy(false); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
+    setKind(event); setShowArtworkFallback(false); setReuseSource(''); setImportBannerMode('design'); setMessageSource(''); setConfirmMessageCopy(false); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
     try { sessionStorage.setItem(tabKey,event); } catch { /* Selection still works. */ }
   }
   useEffect(() => {
@@ -590,10 +597,25 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     : dirty?'Draft ready to save':'Saved settings on';
   const draftSteps=disableOnly?[]:draftDetails;
   const testChannelId = testChannelIds[kind] ?? '';
-  const testDestinations = destinations.filter(option => (!artwork || option.botCanAttach) &&
-    (!preview.rendered.embeds.length || option.botCanEmbed));
+  const testPayload = !messageIssue && (!artwork || artworkSettings)
+    ? announcementTestPayload(kind,preview,artwork ? artworkSettings : null) : null;
+  const testNeedsEmbeds = announcementPayloadUsesEmbeds(testPayload?.payload);
+  const channelTestPermission = (option: typeof destinations[number]) =>
+    artwork && !option.botCanAttach ? 'Attach Files' :
+      testNeedsEmbeds && !option.botCanEmbed ? 'Embed Links' : '';
+  const testOptions = destinations.map(option => {
+    const permission=channelTestPermission(option);
+    return permission ? {...option, disabled:true, detail:'Needs '+permission} : option;
+  });
+  const testDestinations = destinations.filter(option => !channelTestPermission(option));
   const testChannel = testDestinations.find(option => option.id === testChannelId);
-  const testIssue=messageIssue || (!artwork||artworkSettings ? announcementTestPayload(kind,preview,artwork?artworkSettings:null).issue : 'Fix the banner settings before sending a test.');
+  const testIssue=messageIssue || testPayload?.issue || (artwork && !artworkSettings ? 'Fix the banner settings before sending a test.' : '');
+  const selectedTestDestination = destinations.find(option => option.id === testChannelId);
+  const missingTestPermission = selectedTestDestination ? channelTestPermission(selectedTestDestination) : '';
+  const testChannelIssue = missingTestPermission
+    ? 'Intendant needs '+missingTestPermission+' in the selected test channel.'
+    : !testDestinations.length && destinations.length > 0
+      ? 'No available channel has the permissions needed for this test layout. Open the list to see what each channel is missing.' : '';
   const currentTest=testPosts[kind];
   const [expiredToken,setExpiredToken]=useState<string>();
   useEffect(()=>{
@@ -604,7 +626,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   },[currentTest]);
   const expiredTest=Boolean(currentTest&&expiredToken===currentTest.receipt.token);
   const testFormat=message.mode==='components_v2'?'v2':'classic';
-  const canReplaceTest=Boolean(currentTest&&!expiredTest&&currentTest.channelId===testChannelId&&currentTest.format===testFormat);
+  const canReplaceTest=Boolean(currentTest&&!expiredTest&&currentTest.channelId===testChannelId);
   async function sendAnnouncementTest(action:'send'|'replace'|'delete'='send') {
     if (testLock.current || working || (action!=='send'&&(!currentTest||expiredTest)) ||
         (action==='replace'&&!canReplaceTest) || (action==='send'&&currentTest&&!expiredTest) ||
@@ -620,12 +642,12 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         ...(action==='delete'?{}:{message,artwork:artwork?artworkSettings:null}),
       };
       const key = JSON.stringify(request);
-      const nonce = action==='send'?(previousTest.current?.key === key ? previousTest.current.nonce : crypto.randomUUID().replaceAll('-', '').slice(0,24)):undefined;
+      const nonce = action!=='delete'?(previousTest.current?.key === key ? previousTest.current.nonce : crypto.randomUUID().replaceAll('-', '').slice(0,24)):undefined;
       if(nonce) previousTest.current = {key,nonce};
       const response = await fetch(path, { method:'POST', credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''}, body:JSON.stringify({...request,nonce}) });
       const result=await response.json().catch(()=>null) as {
-        messageUrl?:string;error?:string;code?:string;deleted?:boolean;testReceipt?:{token:string;expiresAt:number};
+        messageUrl?:string;error?:string;code?:string;deleted?:boolean;previousMessageUrl?:string;testReceipt?:{token:string;expiresAt:number};
       }|null;
       if (!response.ok) stopForWriteAccess(response.status,result?.code,onAccessDenied);
       if (!response.ok) throw new Error(result?.error ?? 'Discord did not confirm the test. Check the channel before retrying.');
@@ -638,7 +660,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         if(!url||!receipt) throw new Error('Discord did not confirm a manageable test. Check the channel before retrying.');
         setTestPosts(posts=>({...posts,[kind]:{url,channelId:testChannelId,format:testFormat,receipt}}));
         previousTest.current=null;
-        setTestResult({kind,notice:action==='replace'?'Test replaced.':'Test sent.'});
+        setTestResult({kind,notice:result?.previousMessageUrl?'New test sent, but the previous test couldn’t be removed.':action==='replace'?'New test sent. Previous test removed.':'Test sent.',previousMessageUrl:result?.previousMessageUrl});
       }
     } catch (error) {
       setTestResult({kind,error:error instanceof Error?error.message:'Could not send the test.'});
@@ -875,7 +897,27 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           <div className="space-y-1.5"><CardTitle>Banner</CardTitle><CardDescription>Add a generated image with the member’s Discord profile photo.</CardDescription></div>
           <label className="flex items-center gap-2 text-sm"><Switch className="rounded-full [&_[data-slot=switch-thumb]]:rounded-full [&_[data-slot=switch-thumb]]:data-[state=checked]:translate-x-3" aria-label="Attach a generated banner" checked={artwork} disabled={working} onCheckedChange={checked=>update({artwork:checked})}/>{artwork?'On':'Off'}</label>
         </CardHeader>
-        <CardContent className={artwork?'min-w-0':'hidden'}>
+        <CardContent className="grid min-w-0 gap-4">
+          <section aria-label="Import banner design" className="grid min-w-0 gap-2 rounded-md border border-border p-3">
+            <h3 className="text-sm font-medium">Import design from another event</h3>
+            {savedBanners.length>0 ? <>
+              <div className="grid min-w-0 gap-2 sm:grid-cols-2">
+                <StudioSelect label="Saved banner" value={sourceBanner?.event??''} disabled={working}
+                  onChange={value=>setReuseSource(isBannerEvent(value)?value:'')}
+                  options={savedBanners.map(({event})=>({value:event,label:eventInfo[event].label}))} placeholder="Choose an event"/>
+                <StudioSelect label="Import option" value={importBannerMode} disabled={working}
+                  onChange={value=>setImportBannerMode(value==='full'?'full':'design')}
+                  options={{design:'Design only (keep wording)',full:'Design and source wording'}}/>
+              </div>
+              <p className="text-xs text-muted-foreground">Only changes this banner draft. The message, channel, and delivery settings stay unchanged.{!artwork?' Turn on the banner to preview or attach it.':''}</p>
+              {importedBanner&&'error' in importedBanner&&<p role="status" className="text-xs text-muted-foreground">{importedBanner.error} Choose Design and source wording to import the complete layout.</p>}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="outline" size="sm"
+                  disabled={working||!importedBanner||'error' in importedBanner} onClick={reuseBanner}>Import into banner draft</Button>
+                {!artwork&&undo.length>0&&<Button type="button" variant="ghost" size="sm" disabled={working} onClick={()=>changeHistory(true)}>Undo banner change</Button>}
+              </div>
+            </>:<p className="text-xs text-muted-foreground">Save a banner in another event to use it here.</p>}
+          </section>
 
       {artwork && <fieldset disabled={working} className="grid min-w-0 gap-5 lg:grid-cols-[minmax(330px,.85fr)_minmax(0,1.25fr)] 2xl:grid-cols-[minmax(370px,.8fr)_minmax(0,1.3fr)]">
         <legend className="sr-only">Banner editor</legend>
@@ -910,17 +952,6 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
                   return next;
                 });
               }}/>}
-            {savedBanners.length > 0 && <details key={kind} className="rounded-md border border-border p-3">
-              <summary className="cursor-pointer select-none text-sm font-medium">Reuse a saved banner</summary>
-              <div className="mt-3 grid gap-2">
-                <StudioSelect label="Copy banner from" value={savedBanners.some(item => item.event === reuseSource) ? reuseSource : ''}
-                  onChange={value => setReuseSource(isBannerEvent(value) ? value : '')}
-                  options={savedBanners.map(({event}) => ({value: event, label: eventInfo[event].label}))} placeholder="Choose an announcement"/>
-                <p className="text-xs text-muted-foreground">Copies the banner, including its text. Message, destination and delivery settings stay unchanged.</p>
-                <Button type="button" variant="outline" size="sm" className="justify-self-start"
-                  disabled={working || !savedBanners.some(item => item.event === reuseSource)} onClick={reuseBanner}>Copy to banner draft</Button>
-              </div>
-            </details>}
             <section aria-label="Canvas size and shape" className="grid min-w-0 gap-3 rounded-md border border-border p-3">
               <div><h3 className="text-balance text-sm font-medium">Canvas size and shape</h3>
                 <p className="text-pretty text-xs text-muted-foreground">Changes the whole banner. A corner radius above zero leaves transparent space outside the card.</p></div>
@@ -928,7 +959,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               <StudioSelect label="Canvas preset" value={artworkDraft.width+'x'+artworkDraft.height} onChange={value=>{const [width,height]=value.split('x').map(Number);if(width&&height)updateArtwork({width,height});}}
                 options={[{value:artworkDraft.width+'x'+artworkDraft.height,label:artworkDraft.width+' x '+artworkDraft.height+' px (current)'}, ...[[1400,400,'Wide HD'],[960,320,'Wide'],[900,450,'Standard'],[1024,500,'Wide landscape'],[800,450,'Landscape'],[560,560,'Square']]
                   .filter(([w,h])=>w!==artworkDraft.width||h!==artworkDraft.height).map(([w,h,label])=>({value:w+'x'+h,label:label+' ('+w+' x '+h+')'}))]}/>
-                <BannerNumber name="Width (px)" min={320} max={Math.min(announcementCanvasMaxWidth,Math.floor(announcementCanvasMaxPixels/artworkDraft.height))} value={artworkDraft.width} onChange={width=>updateArtwork({width})}/>
+                <BannerNumber name="Width (px)" min={320} max={Math.min(announcementCanvasMaxWidth, announcementTextOffsetMax,Math.floor(announcementCanvasMaxPixels/artworkDraft.height))} value={artworkDraft.width} onChange={width=>updateArtwork({width})}/>
                 <BannerNumber name="Height (px)" min={180} max={Math.min(600,Math.floor(announcementCanvasMaxPixels/artworkDraft.width))} value={artworkDraft.height} onChange={height=>updateArtwork({height})}/>
                 <BannerAdjustment name="Banner corner radius (px)" min={0} max={300} value={artworkDraft.canvasRadius??0} onChange={canvasRadius=>updateArtwork({canvasRadius})}/>
               </div>
@@ -1040,6 +1071,21 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
                 <StudioSelect label="Vertical alignment" value={artworkDraft.verticalAlign??'center'} options={{top:'Top',center:'Middle',bottom:'Bottom'}} onChange={v=>updateArtwork({verticalAlign:v as AnnouncementArtworkSettings['verticalAlign']})}/>
                 <BannerAdjustment name="Space between lines (px)" min={0} max={48} value={artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))} onChange={textGap=>updateArtwork({textGap})}/>
               </div>
+              <details className="rounded-md border p-3">
+                <summary className="cursor-pointer select-none text-sm font-medium">Fine positioning</summary>
+                <div className="mt-3 grid gap-3">
+                  <p className="text-xs text-muted-foreground">Move either line without shifting the avatar or the other line. Positive values move right or down.</p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <BannerAdjustment name="Title horizontal offset (px)" min={-announcementTextOffsetMax} max={announcementTextOffsetMax} value={artworkDraft.titleOffsetX??0} onChange={titleOffsetX=>updateArtwork({titleOffsetX})}/>
+                    <BannerAdjustment name="Title vertical offset (px)" min={-announcementTextOffsetMax} max={announcementTextOffsetMax} value={artworkDraft.titleOffsetY??0} onChange={titleOffsetY=>updateArtwork({titleOffsetY})}/>
+                    <BannerAdjustment name="Subtitle horizontal offset (px)" min={-announcementTextOffsetMax} max={announcementTextOffsetMax} value={artworkDraft.subtitleOffsetX??0} onChange={subtitleOffsetX=>updateArtwork({subtitleOffsetX})}/>
+                    <BannerAdjustment name="Subtitle vertical offset (px)" min={-announcementTextOffsetMax} max={announcementTextOffsetMax} value={artworkDraft.subtitleOffsetY??0} onChange={subtitleOffsetY=>updateArtwork({subtitleOffsetY})}/>
+                  </div>
+                  <Button type="button" size="sm" variant="ghost" className="justify-self-start"
+                    disabled={!artworkDraft.titleOffsetX&&!artworkDraft.titleOffsetY&&!artworkDraft.subtitleOffsetX&&!artworkDraft.subtitleOffsetY}
+                    onClick={()=>updateArtwork({titleOffsetX:undefined,titleOffsetY:undefined,subtitleOffsetX:undefined,subtitleOffsetY:undefined})}>Reset text position</Button>
+                </div>
+              </details>
               <details className="rounded-md border p-3"><summary className="cursor-pointer select-none text-sm font-medium">Title font and effects</summary><div className="mt-3">
                 <BannerTypeControls prefix="Title" value={artworkDraft.titleStyle??bannerTextDefaults} patch={next=>updateArtwork({titleStyle:{...bannerTextDefaults,...artworkDraft.titleStyle,...next}})}/>
               </div></details>
@@ -1058,7 +1104,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           </TabsContent>
           {!artworkSettings&&<p role="alert" className="text-sm text-destructive">{shadowBudgetExceeded?'This design has too much combined shadow coverage. Reduce blur or spread, or turn off a layer shadow.':'Check the layers and text. The canvas supports up to 1,400 px wide, within the 600,000-pixel limit.'}</p>}
         </Tabs>
-        <div ref={previewPanel} className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
+        <div id="announcement-banner-preview" ref={previewPanel} className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 space-y-1">
               <h3 className="text-sm font-semibold">Banner preview</h3>
@@ -1109,16 +1155,16 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               imageFor={id=>assetUrls[id]?? '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(id)+'/content'}
               onMove={(index,x,y)=>updateArtwork({layers:artworkDraft.layers!.map((item,i)=>i===index?{...item,x,y}:item)})}/> : <>
             {artworkDraft.layout!=='text-only'&&artworkDraft.badge!=='hidden'&&
-              <div className="relative grid shrink-0 place-items-center text-[5cqw] font-semibold" style={{
+              <div className="relative z-0 grid shrink-0 place-items-center text-[5cqw] font-semibold" style={{
                 width:avatarSize,height:avatarSize,background:hasAvatar?'transparent':artworkDraft.accent,
                 borderRadius:artworkDraft.avatar?bannerPhotoCorner(artworkDraft.avatar,artworkDraft.width):artworkDraft.badge==='square'?0:'50%'}}>
                 {hasAvatar&&artworkDraft.avatar&&visualAvatarUrl?<BannerPhotoCanvas src={visualAvatarUrl} photo={artworkDraft.avatar} canvasWidth={artworkDraft.width} className="absolute inset-0 size-full"/>:bannerInitials(visualVariables.member)}
               </div>}
-            <div className="relative flex min-w-0 w-full flex-col break-words" style={{textAlign:announcementTextAlignment(artworkDraft),
+            <div className="relative z-[1] flex min-w-0 w-full flex-col break-words" style={{textAlign:announcementTextAlignment(artworkDraft),
                 flex:centered?'0 1 auto':'1 1 auto',alignSelf:centered?undefined:vertical,
                 gap:sample.title&&sample.subtitle?canvasPx(artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))):0}}>
-              {sample.title&&<p className="font-semibold" style={{...bannerTypePreviewStyle(artworkDraft.titleStyle??bannerTextDefaults,artworkDraft.width),order:titleBelow?2:1,color:announcementPresetTextColor(artworkDraft,'title')}}>{sample.title}</p>}
-              {sample.subtitle&&<p className="text-[0.875em]" style={{...bannerTypePreviewStyle(artworkDraft.subtitleStyle??{...bannerTextDefaults,fontSize:21,fontWeight:400},artworkDraft.width),order:titleBelow?1:2,color:announcementPresetTextColor(artworkDraft,'subtitle')}}>{sample.subtitle}</p>}
+              {sample.title&&<p className="relative z-[1] font-semibold" style={{...bannerTypePreviewStyle(artworkDraft.titleStyle??bannerTextDefaults,artworkDraft.width),order:titleBelow?2:1,translate:canvasPx(artworkDraft.titleOffsetX??0)+' '+canvasPx(artworkDraft.titleOffsetY??0),color:announcementPresetTextColor(artworkDraft,'title')}}>{sample.title}</p>}
+              {sample.subtitle&&<p className="relative z-0 text-[0.875em]" style={{...bannerTypePreviewStyle(artworkDraft.subtitleStyle??{...bannerTextDefaults,fontSize:21,fontWeight:400},artworkDraft.width),order:titleBelow?1:2,translate:canvasPx(artworkDraft.subtitleOffsetX??0)+' '+canvasPx(artworkDraft.subtitleOffsetY??0),color:announcementPresetTextColor(artworkDraft,'subtitle')}}>{sample.subtitle}</p>}
             </div>
             </>}
             {(visibleFrame||(edge!=='none'&&(artworkDraft.accentOpacity??100)>0))&&<span aria-hidden="true" className="pointer-events-none absolute inset-0 z-[2] border-solid" style={{
@@ -1239,7 +1285,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         <CardDescription>Send the current {eventInfo[kind].label} draft without saving or changing its live destination. No pings or DMs.</CardDescription>
       </CardHeader>
       <CardContent className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-        <DiscordChannelPicker label="Test channel" choices={testDestinations} value={testChannelId}
+        <DiscordChannelPicker label="Test channel" choices={testOptions} value={testChannelId}
           onChange={id=>{setTestChannelIds(previous=>({...previous,[kind]:id}));setTestResult(undefined);}}
           disabled={testing || working || !resources || resources.channelsStatus!=='available'}
           placeholder={resources?.channelsStatus!=='available'?'Channels unavailable':testDestinations.length?'Choose a test channel':'No usable test channels'}
@@ -1253,7 +1299,6 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           <Button type="button" variant="outline" size="sm" disabled={expiredTest||testing||working}
             onClick={()=>setConfirmTestDelete(true)}>Delete test</Button>
           {expiredTest?<span className="text-xs text-muted-foreground">The one-hour test receipt expired. Manage this post in Discord.</span>:
-            currentTest.format!==testFormat?<span className="text-xs text-muted-foreground">This test uses {currentTest.format==='v2'?'Components V2':'Classic'}. Delete it and send a new test to change formats.</span>:
             currentTest.channelId!==testChannelId&&<span className="text-xs text-muted-foreground">Select the original test channel to replace this post.</span>}
         </div>}
         <AlertDialog open={confirmTestDelete} onOpenChange={setConfirmTestDelete}>
@@ -1263,10 +1308,11 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             <AlertDialogAction onClick={()=>{setConfirmTestDelete(false);void sendAnnouncementTest('delete');}}>Delete test</AlertDialogAction>
           </AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
-        {testIssue&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testIssue}</p>}
+        {(testIssue||testChannelIssue)&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testIssue||testChannelIssue}</p>}
+        {artwork&&artPreviewError&&<p className="text-xs text-destructive sm:col-span-full">The last banner preview failed. <a href="#announcement-banner-preview" className="underline underline-offset-4">See the banner error</a>, or turn off Attach a generated banner to test without it.</p>}
         {testResult?.kind===kind && <div className="text-sm sm:col-span-full">
           {testResult.error ? <p role="alert" className="text-destructive">{testResult.error}</p> :
-            <p role="status">{testResult.previewOnly?'Test preview only. Nothing was sent to Discord.':testResult.notice}</p>}
+            <p role="status">{testResult.previewOnly?'Test preview only. Nothing was sent to Discord.':testResult.notice}{testResult.previousMessageUrl&&<> <a className="underline" href={testResult.previousMessageUrl} target="_blank" rel="noreferrer">Open previous test</a></>}</p>}
         </div>}
       </CardContent>
     </Card>}

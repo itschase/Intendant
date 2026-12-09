@@ -238,11 +238,6 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
     const alignment = announcementTextAlignment(card);
     const textX = (size: number) => left + (alignment === 'right' ? available - size :
       alignment === 'center' ? Math.floor((available - size) / 2) : 0);
-    const titleColor=rgb(announcementPresetTextColor(card,'title')),subtitleColor=rgb(announcementPresetTextColor(card,'subtitle'));
-    if(titlePlan)await paintBannerText(paint,input.title,{x:left,y:titleY,w:available,h:titleHeight},titleColor,titleStyle,alignment,1,titlePlan);
-    else if(input.title)draw(title,textX(title.width),titleY,titleColor,(titleStyle.textOpacity??100)/100);
-    if(subtitlePlan)await paintBannerText(paint,input.subtitle??'',{x:left,y:subtitleY,w:available,h:subtitleHeight},subtitleColor,subtitleStyle,alignment,1,subtitlePlan);
-    else if(input.subtitle)draw(subtitle,textX(subtitle.width),subtitleY,subtitleColor,(subtitleStyle.textOpacity??100)/100);
     if (hasBadge) {
       const x = layout === 'centered' ? Math.floor(width / 2) : layout === 'left' ? padding + radius : width - padding - radius;
       const y = layout === 'centered' ? startY - badgeGap - radius : Math.floor(height / 2);
@@ -262,6 +257,14 @@ export async function renderAnnouncementArtwork(settings: unknown, input: { titl
       }
     }
 
+    // The portrait and its effects sit behind the text; the primary name stays above subtitle effects.
+    const titleColor=rgb(announcementPresetTextColor(card,'title')),subtitleColor=rgb(announcementPresetTextColor(card,'subtitle'));
+    const titleOffsetX=card.titleOffsetX??0, subtitleOffsetX=card.subtitleOffsetX??0;
+    const titleFinalY=titleY+(card.titleOffsetY??0), subtitleFinalY=subtitleY+(card.subtitleOffsetY??0);
+    if(subtitlePlan)await paintBannerText(paint,input.subtitle??'',{x:left+subtitleOffsetX,y:subtitleFinalY,w:available,h:subtitleHeight},subtitleColor,subtitleStyle,alignment,1,subtitlePlan);
+    else if(input.subtitle)draw(subtitle,textX(subtitle.width)+subtitleOffsetX,subtitleFinalY,subtitleColor,(subtitleStyle.textOpacity??100)/100);
+    if(titlePlan)await paintBannerText(paint,input.title,{x:left+titleOffsetX,y:titleFinalY,w:available,h:titleHeight},titleColor,titleStyle,alignment,1,titlePlan);
+    else if(input.title)draw(title,textX(title.width)+titleOffsetX,titleFinalY,titleColor,(titleStyle.textOpacity??100)/100);
   }
   const edge = card.edge ?? 'bottom', edgeAlpha = (card.accentOpacity??100)/100;
   if(card.frame?.width&&card.frame.opacity) {

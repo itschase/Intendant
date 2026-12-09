@@ -38,6 +38,9 @@ extra = [
     ('greatvibes', 'GreatVibes-Regular.ttf'),
     ('mrdafoe', 'MrDafoe-Regular.ttf'),
     ('kalam', 'Kalam-Bold.ttf'),
+    ('unbounded', 'Unbounded[wght].ttf'),
+    ('dmserif', 'DMSerifDisplay-Regular.ttf'),
+    ('lilita', 'LilitaOne-Regular.ttf'),
     ('sans-bold', 'NotoSans-Regular.ttf'),
     ('sans-heavy', 'NotoSans-Regular.ttf'),
     ('sans-display', 'NotoSans-Regular.ttf'),
@@ -55,12 +58,12 @@ extra = [
 # checked-in outline masters. They already carry the intended static weight.
 preview_faces = ('serif', 'mono', 'manrope', 'space', 'oswald', 'baskerville',
                  'playfair', 'pacifico', 'saira', 'fraunces', 'oxanium',
-                 'cormorant', 'mrdafoe', 'kalam')
+                 'cormorant', 'mrdafoe', 'kalam', 'unbounded', 'dmserif', 'lilita')
 from_preview = {face + '-display': face + '.woff2' for face in preview_faces}
 extra.extend(from_preview.items())
 
 font_weights = {'sans-bold': 700, 'sans-heavy': 900, 'sans-bold-display': 700, 'sans-heavy-display': 900,
-                'caveat': 700, 'caveat-display': 700, 'spartan': 900, 'spartan-display': 900, 'oxanium': 700, 'cormorant': 600}
+                'caveat': 700, 'caveat-display': 700, 'spartan': 900, 'spartan-display': 900, 'oxanium': 700, 'cormorant': 600, 'unbounded': 600}
 only = set(next((option.split('=', 1)[1].split(',') for option in argv[2:] if option.startswith('--faces=')), []))
 for name, filename in noto + extra:
     if only and name not in only:
@@ -82,7 +85,10 @@ for name, filename in noto + extra:
         detail = name.endswith('-display')
         # Oversample common large lettering while capping the atlas footprint.
         # Non-ASCII characters retain the complete base-size atlas fallback.
-        atlas_chars = set(range(32, 127)) if detail else chars
+        # Keep the wide headline face within the base atlas budget. Both outputs
+        # use Noto Sans for characters outside its Latin-1 and punctuation subset.
+        face_chars = {code for code in chars if code < 0x100 or code >= 0x2000} if name == 'unbounded' else chars
+        atlas_chars = set(range(32, 127)) if detail else face_chars
         font = ImageFont.truetype(static, 144 if detail else 48)
         glyphs, pixels = {}, bytearray()
         for code in sorted(atlas_chars & supported.keys()):
@@ -117,7 +123,7 @@ for name, filename in noto + extra:
         options.name_IDs = ['*']
         options.layout_features = []
         subsetter = subset.Subsetter(options=options)
-        subsetter.populate(unicodes=chars)
+        subsetter.populate(unicodes=face_chars)
         subsetter.subset(tt)
         tt.flavor = 'woff2'
         tt.save(web / f'{name}.woff2')

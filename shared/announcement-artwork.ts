@@ -7,6 +7,7 @@ export const canvasFrameDefaults:BannerCanvasFrame = {width:0,color:'#ffffff',op
 export const canvasFrameWidthMax=32;
 export const announcementCanvasMaxWidth=1400;
 export const announcementCanvasMaxPixels=600_000;
+export const announcementTextOffsetMax=120;
 function parseCanvasFrame(value:unknown):BannerCanvasFrame|null {
   if(!value||typeof value!=='object'||Array.isArray(value))return null;
   const {width=canvasFrameDefaults.width,color=canvasFrameDefaults.color,opacity=canvasFrameDefaults.opacity}=value as Record<string,unknown>;
@@ -48,6 +49,10 @@ export interface AnnouncementArtworkSettings {
   frame?: BannerCanvasFrame;
   titleStyle?: BannerTypography;
   subtitleStyle?: BannerTypography;
+  titleOffsetX?: number;
+  titleOffsetY?: number;
+  subtitleOffsetX?: number;
+  subtitleOffsetY?: number;
   textSize?: 'small' | 'standard' | 'large';
   layers?: ArtworkLayer[];
   title?: string;
@@ -66,7 +71,7 @@ export const defaultAnnouncementArtwork: AnnouncementArtworkSettings = {
 
 export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSettings | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
-  const { format, width, height, layout, background, foreground, titleColor, subtitleColor, accent, accentOpacity, textOrder, verticalAlign, textGap, inset, avatarScale, avatarGap, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, sendWithoutArtworkOnFailure, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, frame, titleStyle, subtitleStyle } = input as Record<string, unknown>;
+  const { format, width, height, layout, background, foreground, titleColor, subtitleColor, accent, accentOpacity, textOrder, verticalAlign, textGap, inset, avatarScale, avatarGap, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, sendWithoutArtworkOnFailure, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, frame, titleStyle, subtitleStyle, titleOffsetX, titleOffsetY, subtitleOffsetX, subtitleOffsetY } = input as Record<string, unknown>;
   if (typeof width !== 'number' || !Number.isInteger(width) || width < 320 || width > announcementCanvasMaxWidth ||
       typeof height !== 'number' || !Number.isInteger(height) || height < 180 || height > 600 ||
       width * height > announcementCanvasMaxPixels ||
@@ -87,6 +92,8 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
       (textSize !== undefined && textSize !== 'small' && textSize !== 'standard' && textSize !== 'large') ||
       (title !== undefined && (!validArtworkLine(title) || title.length > 120)) || (subtitle !== undefined && (!validArtworkLine(subtitle) || subtitle.length > 120))) return null;
   if (sendWithoutArtworkOnFailure !== undefined && typeof sendWithoutArtworkOnFailure !== 'boolean') return null;
+  if (!textOffsetOption(titleOffsetX) || !textOffsetOption(titleOffsetY) ||
+      !textOffsetOption(subtitleOffsetX) || !textOffsetOption(subtitleOffsetY)) return null;
   if (!numericOption(accentOpacity,100) || !numericOption(textGap,48) || !numericOption(inset,64) || !numericOption(avatarGap,64) ||
       (avatarScale!==undefined && (typeof avatarScale!=='number' || !Number.isInteger(avatarScale) || avatarScale<50 || avatarScale>170)) ||
       (textOrder!==undefined && textOrder!=='title-first' && textOrder!=='subtitle-first') ||
@@ -112,6 +119,8 @@ export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSet
     ...(patternOpacity === undefined ? {} : { patternOpacity }), ...(textAlign === undefined ? {} : { textAlign }),
     ...(badge === undefined ? {} : { badge }), ...(placement === undefined ? {} : { placement }), ...(textSize === undefined ? {} : { textSize }),
     ...(sendWithoutArtworkOnFailure===true ? {sendWithoutArtworkOnFailure:true} : {}),
+    ...(titleOffsetX ? {titleOffsetX} : {}), ...(titleOffsetY ? {titleOffsetY} : {}),
+    ...(subtitleOffsetX ? {subtitleOffsetX} : {}), ...(subtitleOffsetY ? {subtitleOffsetY} : {}),
     ...(custom ? { layers: custom } : {}), ...(bg ? {backgroundImage:bg}:{}), ...(photo ? {avatar:photo}:{}),
     ...(canvasRadius === undefined ? {} : {canvasRadius}), ...(canvasFrame?{frame:canvasFrame}:{}), ...(titleTypography ? {titleStyle:titleTypography}:{}), ...(subtitleTypography ? {subtitleStyle:subtitleTypography}:{}), ...(title === undefined ? {} : { title }), ...(subtitle === undefined ? {} : { subtitle }) };
   return estimatedPhotoShadowPixels(settings)<=allowanceForPhotoShadows(settings) ? settings : null;
@@ -229,6 +238,10 @@ function isHexColor(value: unknown): value is string {
   return typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value);
 }
 
+
+function textOffsetOption(value:unknown):value is number|undefined {
+  return value===undefined || (typeof value==='number' && Number.isInteger(value) && Math.abs(value)<=announcementTextOffsetMax);
+}
 
 function numericOption(value:unknown,max:number):value is number|undefined {
   return value===undefined || (typeof value==='number' && Number.isInteger(value) && value>=0 && value<=max);

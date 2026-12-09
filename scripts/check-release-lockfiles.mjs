@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 
 const read = (name) => JSON.parse(readFileSync(new URL('../' + name, import.meta.url), 'utf8'));
+const bunLock = readFileSync(new URL('../bun.lock', import.meta.url), 'utf8');
+if (!bunLock.trim()) throw new Error('bun.lock is empty. Restore the known-good lock or regenerate both locks from the final manifest.');
 const manifest = read('package.json');
 const npmRoot = read('package-lock.json').packages?.[''];
 const sections = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'];

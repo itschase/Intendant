@@ -78,7 +78,7 @@ export function AppSidebar({
   onOpenAddToDiscord,
   onInviteGuild,
 }: AppSidebarProps) {
-  const { setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebar();
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const groupId = useId();
   const layout = useWorkspaceLayout({ accountId, guildId: selectedGuildId, fixture: isFixture });
@@ -103,7 +103,7 @@ export function AppSidebar({
   return (
     <Sidebar collapsible="offcanvas">
       <SidebarHeader className="select-none gap-3 border-b border-sidebar-border px-3 py-3">
-        <div className="flex items-center justify-between px-1">
+        <div className={isMobile ? "flex items-center justify-between pl-1 pr-11" : "flex items-center justify-between px-1"}>
           <a href="/app" aria-label="Intendant home"
             className="select-none text-lg font-semibold text-sidebar-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/30"
             onClick={(event) => {
