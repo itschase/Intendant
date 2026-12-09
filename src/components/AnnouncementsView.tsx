@@ -1,5 +1,6 @@
 import { sentWithoutAnnouncementArtworkCode, validateAnnouncementWithoutArtwork } from '../../shared/announcement-artwork-fallback';
 import { EmbedPreview } from './EmbedPreview';
+import { AnnouncementSharedAppearance } from './AnnouncementSharedAppearance';
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import type { AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, encodeAnnouncementHistoryCursor, type AnnouncementReceipt } from '../../shared/announcement-history';
@@ -866,6 +867,29 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             <TabsTrigger value="layers" className="min-w-0 py-2 text-xs sm:text-sm">Layers</TabsTrigger>
           </TabsList>
           <TabsContent value="layout" className="grid min-w-0 content-start gap-4 py-2">
+            {workspace&&<AnnouncementSharedAppearance key={kind} source={artworkDraft}
+              targets={(Object.keys(eventInfo) as BannerEvent[]).filter(event=>event!==kind).map(event=>({
+                event,label:eventInfo[event].label,
+                design:(drafts[event]??fromSaved(event,workspace.eventRules?.find(row=>row.kind===event))).design,
+              }))}
+              onApply={updates=>{
+                artGesture.current=null;
+                setDrafts(current=>{
+                  const next={...current};
+                  for(const {event,design} of updates) {
+                    const existing=next[event]??fromSaved(event,workspace.eventRules?.find(row=>row.kind===event));
+                    next[event]={...existing,design};
+                  }
+                  return next;
+                });
+                setArtHistory(current=>{
+                  const next={...current};
+                  for(const {event,previous} of updates) {
+                    next[event]={undo:[...(next[event]?.undo??[]).slice(-39),previous],redo:[]};
+                  }
+                  return next;
+                });
+              }}/>}
             {savedBanners.length > 0 && <details key={kind} className="rounded-md border border-border p-3">
               <summary className="cursor-pointer select-none text-sm font-medium">Reuse a saved banner</summary>
               <div className="mt-3 grid gap-2">
