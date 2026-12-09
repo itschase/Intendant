@@ -539,7 +539,7 @@ it('retries a failed Discord channel lookup in place without posting or losing t
   const picker=screen.getByRole('combobox',{name:'Discord channel'});
   await waitFor(()=>expect(picker).toBeEnabled());
   fireEvent.click(picker);
-  expect(await screen.findByRole('option',{name:/updates.*Creators/i})).toBeVisible();
+  expect(await screen.findByRole('option',{name:'#updates',description:'Creators'})).toBeVisible();
   expect(fetcher).toHaveBeenCalledTimes(3);
   expect(fetcher.mock.calls.every(([,init])=>!init?.method)).toBe(true);
 });

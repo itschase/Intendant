@@ -1554,7 +1554,7 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(within(ruleDialog).getByRole('button', { name: 'Save alert' }));
     expect(within(ruleDialog).getByText('Select a Discord destination channel.')).toBeVisible();
     fireEvent.keyDown(within(ruleDialog).getByLabelText('Discord destination channel'), { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('option', { name: '#announcements Community' }));
+    fireEvent.click(await screen.findByRole('option', { name: '#announcements', description: 'Community' }));
     fireEvent.change(within(ruleDialog).getByLabelText(/Alert label/i), {
       target: { value: 'QA Stream Relay' },
     });
@@ -1573,7 +1573,7 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Edit delivery' }));
     const delivery = await screen.findByRole('dialog', { name: 'Edit alert delivery' });
     fireEvent.keyDown(within(delivery).getByLabelText('Discord destination channel'), { key: 'Enter' });
-    fireEvent.click(await screen.findByRole('option', { name: '#event-stage-prep Creator operations' }));
+    fireEvent.click(await screen.findByRole('option', { name: '#event-stage-prep', description: 'Creator operations' }));
     const role = within(delivery).getAllByRole('checkbox')[0];
     fireEvent.click(role);
     fireEvent.click(within(delivery).getByRole('button', { name: 'Save delivery' }));

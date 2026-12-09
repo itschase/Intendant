@@ -63,10 +63,10 @@ it('uses category context to distinguish duplicate names without treating the ca
   const view = render(<DiscordChannelPicker label="Destination" value="" choices={options} onChange={change} />);
   fireEvent.click(screen.getByRole('combobox', { name: 'Destination' }));
   const search = await screen.findByRole('combobox', { name: 'Search channels' });
-  expect(screen.getByRole('option', { name: /updates.*Community/i })).toBeVisible();
+  expect(screen.getByRole('option', { name: '#updates', description: 'Community' })).toBeVisible();
   fireEvent.change(search, { target: { value: '#updates operations' } });
   expect(screen.getAllByRole('option')).toHaveLength(1);
-  expect(screen.getByRole('option', { name: /updates.*Creator operations/i })).toBeVisible();
+  expect(screen.getByRole('option', { name: '#updates', description: 'Creator operations' })).toBeVisible();
   fireEvent.keyDown(search, { key: 'Enter' });
   expect(change).toHaveBeenCalledExactlyOnceWith('2');
   view.rerender(<DiscordChannelPicker label="Destination" value="2" choices={options} onChange={change} />);

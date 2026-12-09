@@ -101,7 +101,7 @@ export function DiscordChannelPicker({ kind = 'channel', id, label, hideLabel, c
           onChange={event => { setQuery(event.target.value); setCursor(0); }}
           onKeyDown={event => { move(event); if (event.key === 'Enter') { event.preventDefault(); choose(visible[activeIndex]); } }} />
         <ul id={listId} role="listbox" aria-label={isServer ? 'Servers' : 'Channels'} className="max-h-56 overflow-y-auto">
-          {visible.map((choice, index) => <li key={choice.id} id={listId + '-' + index} role="option" aria-label={[(!isServer ? '#' : '') + choice.name, choice.detail, choice.categoryName].filter(Boolean).join(' ')} aria-selected={choice.id === value} aria-disabled={choice.disabled || undefined}
+          {visible.map((choice, index) => <li key={choice.id} id={listId + '-' + index} role="option" aria-label={(!isServer ? '#' : '') + choice.name + (choice.detail ? ' (' + choice.detail + ')' : '')} aria-description={choice.categoryName} aria-selected={choice.id === value} aria-disabled={choice.disabled || undefined}
             className={cn('flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm', index === activeIndex && 'bg-accent text-accent-foreground', choice.disabled && 'cursor-default opacity-55')}
             onPointerMove={() => setCursor(index)} onMouseDown={event => event.preventDefault()} onClick={() => choose(choice)}
             onKeyDown={event => { move(event); if (event.key === 'Enter') { event.preventDefault(); choose(choice); } }}>
