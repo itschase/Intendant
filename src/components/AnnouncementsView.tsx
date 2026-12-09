@@ -231,6 +231,7 @@ const deliveryReasons: Record<string, string> = {
   ANNOUNCEMENT_CHANNEL_CANNOT_ATTACH: 'Intendant could not attach the banner in the saved channel. Check Attach Files or choose another destination.',
   ANNOUNCEMENT_DM_CLOSED: 'The member does not accept direct messages from this server.',
   INVALID_OR_UNSUPPORTED_MESSAGE: 'The saved message could not be prepared.',
+  ARTWORK_PREPARATION_INTERRUPTED: 'Banner rendering stopped before Intendant attempted to post. Try Render exact in Banner or enable the text-only fallback.',
   ARTWORK_RENDER_FAILED: 'The banner could not be rendered or a required image was unavailable.',
 };
 
