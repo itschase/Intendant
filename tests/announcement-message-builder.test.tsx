@@ -133,7 +133,7 @@ it('reorders V2 siblings via the preview arrows and keyboard without moving othe
   fireEvent.click(outro);
   expect(preview.textContent).toMatch(/Opening.*Closing.*Inside first.*Inside second/s);
   const closing=within(preview).getByText('Closing').closest<HTMLElement>('[data-announcement-preview-block]')!;
-  expect(within(closing).getByRole('button',{name:'Reorder text 2',exact:true})).toHaveFocus();
+  expect(within(closing).getByRole('button',{name:'Reorder text 2'})).toHaveFocus();
   const nested=within(preview).getByText('Inside first').closest<HTMLElement>('[data-announcement-preview-block]')!;
   const nestedGrip=within(nested).getByRole('button',{name:'Reorder text 1'});
   nestedGrip.focus();
@@ -163,7 +163,7 @@ it('drags a preview block after the grip takes focus from a text field',()=>{
   try {
     screen.getByDisplayValue('First').focus();
     const grip=within(preview).getByRole('button',{name:'Reorder text 1'});
-    const send=(node:EventTarget,type:string,y:number)=>fireEvent(node,Object.assign(new Event(type,{bubbles:true}),
+    const send=(node:HTMLElement|Document,type:string,y:number)=>fireEvent(node,Object.assign(new Event(type,{bubbles:true}),
       {pointerId:1,isPrimary:true,button:0,clientX:0,clientY:y}));
     send(grip,'pointerdown',0);
     grip.focus();
