@@ -36,3 +36,7 @@ Add or reselect the profile in Creator Hub after authorization, verify the impor
 ### YouTube alert recovery and usage
 
 YouTube uses signed push subscriptions. The Worker registers and renews leases for enabled upload settings. A five-minute reconciliation trigger checks at most four due sources per run, limiting active leases to one fallback feed read per 15 minutes. It can attempt at most four deliveries per run and uses the same upload IDs as push. Only public videos published in the last two hours are eligible for this automatic catch-up, and only for settings that already existed when the video was published. No paid API, new Durable Object, or historical backfill.
+
+### Instagram profile photo without connecting an account
+
+For a link-only Instagram card, use **Refresh profile photo** and save. Intendant reads the same profile's public embed only if it is available without signing in. It checks the photo on the Hub’s existing refresh schedule, stores a new image only when it changes, and keeps the last successful image if Instagram becomes unavailable. This does not read posts or start another scheduler. Use **Stop refreshing photo** if you no longer want automatic photo checks.

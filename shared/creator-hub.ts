@@ -24,6 +24,7 @@ export interface CreatorSection {
   mode?: 'automatic' | 'links';
   displayName?: string;
   avatarUrl?: string;
+  refreshPublicAvatar?: boolean;
   avatarOverrideUrl?: string;
   coverUrl?: string;
   titleOverride?: string;
@@ -221,6 +222,7 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
       ...(mode && { mode }),
       ...(displayName && { displayName }),
       ...(avatarUrl && { avatarUrl }),
+      ...(mode === 'links' && source && source.platform === 'Instagram' && section.refreshPublicAvatar === true && { refreshPublicAvatar: true }),
       ...(avatarOverrideUrl && { avatarOverrideUrl }),
       platform,
       handle: '@' + handle,
@@ -259,6 +261,8 @@ export function creatorEditorialCards(section: CreatorSection): CreatorCard[] {
   for (const card of section.cards) if (!ordered.has(card.url)) ordered.set(card.url, card);
   return [...ordered.values()];
 }
+
+export const hasCreatorRefreshSource = (section: CreatorSection): boolean => section.mode === 'automatic' || section.refreshPublicAvatar === true;
 
 export function visibleCreatorCards(section: CreatorSection): CreatorCard[] {
   const limit = section.postLimit ?? MAX_CREATOR_CARDS;

@@ -1,10 +1,11 @@
-import { createCreatorHubDraft, MAX_CREATOR_CARDS, MAX_CREATOR_SECTIONS, validateCreatorHub, type CreatorHub, type CreatorHubSourceHealth, type CreatorSection } from '../../shared/creator-hub';
+import { createCreatorHubDraft, hasCreatorRefreshSource, MAX_CREATOR_CARDS, MAX_CREATOR_SECTIONS, validateCreatorHub, type CreatorHub, type CreatorHubSourceHealth, type CreatorSection } from '../../shared/creator-hub';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { editDiscordBotMessage, type FetchLike } from './discord-api';
 import { isValidSnowflake } from './http';
 import { creatorFeedEnvForGuild, refreshCreatorFeed, type VerifiedCreatorFeedProfile } from './creator-feed-provider';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import type { Env } from '../types';
+import { refreshInstagramPublicAvatar } from './creator-instagram-public-avatar';
 import { applyCreatorPostArtwork } from './creator-post-artwork';
 import { resolveWorkerAppOrigin } from './publisher';
 
@@ -296,14 +297,23 @@ export async function runCreatorHubRefresh(
     let patch: PublicationRow & { publicationId: string; payload: Record<string, unknown> } | null = null;
     try {
       const hub = validateCreatorHub(JSON.parse(row.hub_json));
-      const accounts = hub.sections.filter(section => section.mode === 'automatic').length;
+      const accounts = hub.sections.filter(hasCreatorRefreshSource).length;
       inspectedSources = true;
       if (!accounts) status = 'no_sources';
       else {
         let failures = 0;
         const sections: CreatorSection[] = [];
         for (const section of hub.sections) {
-          if (section.mode !== 'automatic') { sections.push(section); continue; }
+          if (section.mode !== 'automatic') {
+            if (!section.refreshPublicAvatar) { sections.push(section); continue; }
+            const source = parseCreatorFeedSource(section.profileUrl);
+            const avatarUrl = source?.platform === 'Instagram' && outbound < outboundLimit
+              ? await refreshInstagramPublicAvatar(env, row.guild_id, source.handle, resolveWorkerAppOrigin('https://intendant.itschase.workers.dev', env), boundedFetch)
+              : null;
+            if (!avatarUrl) failures++;
+            sections.push(avatarUrl ? { ...section, avatarUrl } : section);
+            continue;
+          }
           const refreshed = await refreshSection(section, boundedFetch, cache, nextCache, now, env, () => outboundLimit - outbound, row.guild_id, Boolean(onlyGuild));
           if (!refreshed) failures++;
           sections.push(refreshed ?? section);

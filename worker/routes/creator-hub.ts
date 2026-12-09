@@ -1,9 +1,10 @@
 import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { creatorFeedConnectionReady, creatorFeedEnvForGuild, refreshCreatorFeed, repairCreatorMedia } from '../lib/creator-feed-provider';
+import { refreshInstagramPublicAvatar } from '../lib/creator-instagram-public-avatar';
 import { readCreatorArtworkSource } from '../lib/creator-artwork-source';
 import { bindCreatorHubPublication, readCreatorHubRefresh, runCreatorHubRefresh, setCreatorHubRefresh, updateBoundCreatorHub } from '../lib/creator-hub-refresh';
-import { emptyCreatorHub, emptyCreatorSection, MAX_CREATOR_CARDS, validateCreatorHub, type CreatorSection } from '../../shared/creator-hub';
+import { emptyCreatorHub, emptyCreatorSection, MAX_CREATOR_CARDS, hasCreatorRefreshSource, validateCreatorHub, type CreatorSection } from '../../shared/creator-hub';
 import type { FetchLike } from '../lib/discord-api';
 import { applyCreatorPostArtwork, creatorOverlayRef } from '../lib/creator-post-artwork';
 import { resolveWorkerAppOrigin } from '../lib/publisher';
@@ -90,7 +91,14 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
           url: card.url, ...(typeof card.imageUrl === 'string' && card.imageUrl.length <= 500 && { imageUrl: card.imageUrl }),
         }] : [];
       });
-      const result = await repairCreatorMedia(section.profileUrl, cards, fetcher, creatorFeedEnvForGuild(env, guildId));
+      const parsed = parseCreatorFeedSource(section.profileUrl);
+      const feedEnv = creatorFeedEnvForGuild(env, guildId);
+      if (parsed?.platform === 'Instagram' && !creatorFeedConnectionReady('Instagram', feedEnv, parsed)) {
+        const avatarUrl = await refreshInstagramPublicAvatar(env, guildId, parsed.handle, resolveWorkerAppOrigin(request.url, env), fetcher);
+        return avatarUrl ? jsonResponse({ avatarUrl, cards: [], refreshPublicAvatar: true })
+          : errorResponse(422, 'Instagram did not return a public profile photo. The existing image was kept.', 'CREATOR_MEDIA_UNAVAILABLE');
+      }
+      const result = await repairCreatorMedia(section.profileUrl, cards, fetcher, feedEnv);
       if (!result?.avatarUrl && !result?.cards.length) {
         return errorResponse(422, 'No verified media was available. Existing images were kept.', 'CREATOR_MEDIA_UNAVAILABLE');
       }
@@ -116,8 +124,8 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
     if (input?.action === 'set-refresh' && typeof input.enabled === 'boolean') {
       if (input.enabled) {
         const saved = await env.DB.prepare('SELECT hub_json FROM creator_hubs WHERE guild_id = ?').bind(guildId).first<{ hub_json: string }>();
-        if (!saved || !validateCreatorHub(JSON.parse(saved.hub_json)).sections.some(section => section.mode === 'automatic')) {
-          return errorResponse(400, 'Save at least one automatic profile before turning on daily updates.', 'CREATOR_SOURCE_REQUIRED');
+        if (!saved || !validateCreatorHub(JSON.parse(saved.hub_json)).sections.some(hasCreatorRefreshSource)) {
+          return errorResponse(400, 'Save at least one automatic profile or public photo before turning on daily updates.', 'CREATOR_SOURCE_REQUIRED');
         }
       }
       const cadence = input.cadenceDays;
@@ -195,6 +203,6 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
         .bind(serialized, actor, now, guildId, version, guildId, Date.now()).run();
   if (result.meta.changes !== 1) return errorResponse(409, 'This hub changed or is refreshing. Reload before saving.', 'CREATOR_HUB_CONFLICT');
   let refresh = await readCreatorHubRefresh(env.DB, guildId);
-  if (!refresh && hub.sections.some(section => section.mode === 'automatic')) refresh = await setCreatorHubRefresh(env.DB, guildId, true);
+  if (!refresh && hub.sections.some(hasCreatorRefreshSource)) refresh = await setCreatorHubRefresh(env.DB, guildId, true);
   return jsonResponse({ hub, version: version + 1, refresh, ...(artworkPending && { artworkPending }) });
 }
