@@ -829,7 +829,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             </div>
           </details>}
           <AnnouncementLayoutTransfer key={guildId+':'+kind} guildId={guildId} value={message} variables={sampleVariables.values}
-            hasArtwork={artwork} channels={resources?.linkChannels??resources?.availableChannels??[]} assets={resources?.mediaAssets??[]}
+            hasArtwork={artwork} bannerPreviewUrl={artwork && imagePreview?.key===artworkPreviewKey ? imagePreview.url : undefined} channels={resources?.linkChannels??resources?.availableChannels??[]} assets={resources?.mediaAssets??[]}
             disabled={working} onApply={next=>update({message:next})}/>
           <AlertDialog open={confirmMessageCopy} onOpenChange={setConfirmMessageCopy}>
             <AlertDialogContent onCloseAutoFocus={event => {

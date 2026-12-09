@@ -13,6 +13,8 @@ The signed-in Koya guild dashboard was used to inspect and capture all event cho
 
 Use **Import or export layout** under Message to move a draft between event tabs or servers. Review pasted JSON, choose replacements for server channels and uploaded images, then apply to the draft. Exported layouts omit private image-access tokens. Banner design, destination, and delivery settings stay in the current tab. Applying a layout does not save or send it.
 
+For a Classic draft, open **Import or export layout → Review Classic to V2**. Check the Discord preview and accept any layout changes before applying. Some Classic settings have no V2 equivalent and must be adjusted first. You can undo the conversion before making further message edits.
+
 - Compare Plain, Classic embed and Components V2 formats with a Discord-style preview. Classic supports message text, embeds, author/title/description, fields, thumbnail and image, footer, timestamp, and link buttons. Components V2 supports text, separators, sections, galleries, link buttons and containers. Variables are filled with member, server and event values on delivery, and available fields enforce Discord’s limits.
 - Use the banner’s automatic placement, attach it after a message, embed it inside a Classic message, or place it directly in a Classic image or V2 gallery with the generated-banner option. Where the banner is referenced explicitly, there is no duplicate generated attachment display.
 - Ban announcements require a private Discord destination explicitly hidden from @everyone. Mention notifications remain off. Sending requires the destination and the bot's permissions to still be valid when the event is processed.
