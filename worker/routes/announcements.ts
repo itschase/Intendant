@@ -20,6 +20,7 @@ import { announcementMessageIssue, parseAnnouncementArtwork, resolveAnnouncement
 import { renderAnnouncementArtwork } from '../lib/announcement-artwork';
 import { announcementTestNonce, readAnnouncementTestReceipt, signAnnouncementTestReceipt } from '../lib/announcement-test-receipt';
 import { listAnnouncementRolePickerTargets } from '../lib/announcement-role-picker';
+import { listAnnouncementSettingsHistory, readAnnouncementSettingVersion, settingsHistoryNotInstalled, writeAnnouncementSettings } from '../lib/announcement-settings-history';
 import { limitedBytes } from '../lib/announcement-png-input';
 
 // The index matches each part of the inner ordering. Materialization caps rows
@@ -67,6 +68,21 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     if(query.get('rolePickerTargets')==='1') {
       try {return jsonResponse({targets:await listAnnouncementRolePickerTargets(env.DB,guildId)});}
       catch {return errorResponse(503,'Could not load published role pickers.','ROLE_PICKER_TARGETS_UNAVAILABLE');}
+    }
+    if (query.has('settingsHistory')) {
+      const kind=query.get('settingsHistory'),raw=query.get('version');
+      const version=raw===null ? null : Number(raw);
+      if(!isBannerEvent(kind) || (version!==null && (!/^[1-9][0-9]*$/.test(raw??'') || !Number.isSafeInteger(version)))) {
+        return errorResponse(400,'Choose an announcement or a saved version.','INVALID_SETTINGS_HISTORY');
+      }
+      try {
+        if(version===null)return jsonResponse({versions:await listAnnouncementSettingsHistory(env.DB,guildId,kind)});
+        const settings=await readAnnouncementSettingVersion(env.DB,guildId,kind,version);
+        return settings ? jsonResponse({settings}) : errorResponse(404,'This saved version is unavailable.','SETTINGS_VERSION_UNAVAILABLE');
+      } catch(error) {
+        if(!settingsHistoryNotInstalled(error))throw error;
+        return errorResponse(503,'Version history is not available yet.','SETTINGS_HISTORY_UNAVAILABLE');
+      }
     }
     if (query.get('readiness') === '1') {
       const intake = await env.DB.prepare('SELECT enabled FROM community_event_intake WHERE guild_id = ?').bind(guildId).first<{enabled: number}>();
@@ -313,18 +329,20 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
         (saved.kind==='ban'&&!explicitlyHidesChannelFromEveryone(channel,guildId)))return errorResponse(403,'Choose an accessible destination first.','DESTINATION_DENIED');
     const access=computeBotChannelCapabilities({channel,guild:live.guild,botMember:live.botMember});
     if(!access.canSend||(saved.artwork_json&&!access.canAttach))return errorResponse(403,'Intendant cannot deliver to this channel.','DESTINATION_DENIED');
-    await env.DB.prepare('UPDATE announcement_rules SET enabled=1,published_by=? WHERE guild_id=? AND id=?').bind(auth.session.user_id,guildId,ruleId).run();
+    const enable=env.DB.prepare('UPDATE announcement_rules SET enabled=1,published_by=? WHERE guild_id=? AND id=?').bind(auth.session.user_id,guildId,ruleId);
     if (isBannerEvent(saved.kind) && ruleId === defaultBannerRuleId(saved.kind)) {
+      await writeAnnouncementSettings(env.DB,[enable],{guildId,ruleId,at:Date.now()});
       await activateExternalAnnouncementIntake(env, guildId);
-    }
+    } else await enable.run();
     return new Response(null,{status:204});
   }
   if (editing && data.enabled === false && (data.toggleOnly===true || !data.kind)) {
-    const [result] = await env.DB.batch([
+    const canonical=Object.keys(bannerEvents).some(kind=>ruleId===defaultBannerRuleId(kind as keyof typeof bannerEvents));
+    const [result] = await writeAnnouncementSettings(env.DB,[
       env.DB.prepare('UPDATE announcement_rules SET enabled = 0 WHERE guild_id = ? AND id = ?').bind(guildId, ruleId),
       env.DB.prepare(`UPDATE announcement_deliveries SET status = 'cancelled', error_code = 'RULE_DISABLED'
         WHERE guild_id = ? AND rule_id = ? AND status = 'pending' AND changes() = 1`).bind(guildId, ruleId),
-    ]);
+    ],canonical && ruleId ? {guildId,ruleId,at:Date.now()} : undefined);
     return result.meta.changes === 1 ? new Response(null, { status: 204 }) : errorResponse(404, 'Announcement settings not found.', 'RULE_NOT_FOUND');
   }
 
@@ -399,7 +417,7 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
   const dmEnabled = Number(data.dmEnabled === true && (kind === 'join' || kind === 'ban'));
   if (editing) {
     const nextEnabled = data.message!==undefined ? data.enabled===true : data.keepDisabled!==true;
-    const results = await env.DB.batch([...inlineStatements,
+    const results = await writeAnnouncementSettings(env.DB,[...inlineStatements,
       env.DB.prepare(`UPDATE announcement_rules SET name = ?, kind = ?, enabled = ?,
         wait_for_screening = ?, dm_enabled = ?, channel_id = ?, template_id = ?, revision_id = ?, published_by = ?, published_at = ?, artwork_json = ?
         WHERE guild_id = ? AND id = ?`)
@@ -407,7 +425,7 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
           auth.session.user_id, now, artwork ? JSON.stringify(artwork) : null, guildId, ruleId),
       env.DB.prepare(`UPDATE announcement_deliveries SET status = 'cancelled', error_code = 'RULE_UPDATED'
         WHERE guild_id = ? AND rule_id = ? AND status = 'pending' AND changes() = 1`).bind(guildId, ruleId),
-    ]);
+    ],ruleId===defaultBannerRuleId(kind) ? {guildId,ruleId,at:now,revisionId} : undefined);
     if (results[inlineStatements.length].meta.changes !== 1) return errorResponse(404, 'Announcement settings not found.', 'RULE_NOT_FOUND');
     if (nextEnabled && ruleId === defaultBannerRuleId(kind)) {
       await activateExternalAnnouncementIntake(env, guildId);
@@ -418,11 +436,12 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
   if(data.defaultEvent===true && await env.DB.prepare('SELECT id FROM announcement_rules WHERE guild_id=? AND id=?').bind(guildId,id).first()){
     return errorResponse(409,'This event is already configured. Reopen it to edit.','ALREADY_CONFIGURED');
   }
-  await env.DB.batch([...inlineStatements,env.DB.prepare(`INSERT INTO announcement_rules
+  await writeAnnouncementSettings(env.DB,[...inlineStatements,env.DB.prepare(`INSERT INTO announcement_rules
     (guild_id, id, name, kind, enabled, wait_for_screening, dm_enabled, channel_id, template_id, revision_id, published_by, published_at, artwork_json)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .bind(guildId, id, name, kind, Number(data.enabled === true), Number(data.waitForScreening !== false), dmEnabled, channelId,
-      templateId, revisionId, auth.session.user_id, now, artwork ? JSON.stringify(artwork) : null)]);
+      templateId, revisionId, auth.session.user_id, now, artwork ? JSON.stringify(artwork) : null)],
+    id===defaultBannerRuleId(kind) ? {guildId,ruleId:id,at:now,revisionId} : undefined);
   if (data.enabled === true && id === defaultBannerRuleId(kind)) {
     await activateExternalAnnouncementIntake(env, guildId);
   }
