@@ -15,6 +15,11 @@ The signed-in Koya guild dashboard was used to inspect and capture all event cho
 - Use the banner’s automatic placement, attach it after a message, embed it inside a Classic message, or place it directly in a Classic image or V2 gallery with the generated-banner option. Where the banner is referenced explicitly, there is no duplicate generated attachment display.
 - Ban announcements require a private Discord destination explicitly hidden from @everyone. Mention notifications remain off. Sending requires the destination and the bot's permissions to still be valid when the event is processed.
 
+- For a native Discord link button, choose **Server channel** to search this server or **Custom URL** for another destination. Private targets still require the viewer's Discord permissions.
+- To use the widest supported banner placement, select **Wide HD (1400 × 400)** in Canvas and **Add wide banner** in Components V2. That adds a top-level gallery rather than an image inside a Classic embed. Discord controls the final display width. The lossless WebP is generated at the selected dimensions and attached to the Discord message, not retained as a separate Intendant file.
+
+At the bottom of the page, **Test announcement** sends the current unsaved draft to a separately selected channel. The test uses your own profile and sample counts, includes a test label, and never pings or sends DMs. It does not prove automatic delivery from a Discord event.
+
 Check the destination and preview before saving an enabled announcement. Use the [announcement delivery runbook](announcement-delivery.md) for receiver, intake, and delivery status.
 
 ## Editing the banner
@@ -22,7 +27,7 @@ Check the destination and preview before saving an enabled announcement. Use the
 - Use the member’s Discord profile photo with a custom background. Upload a supported image, select an already uploaded image from this server, or import from a public HTTPS URL whose host allows browser access. GIF inputs use a static frame. Only the original bounded image asset is stored; the processed art leaves Intendant as a Discord attachment or an explicit download.
 - Adjust fit, zoom, focal point, rotation, opacity, individual corner radii, borders, blur, darken, exposure, contrast, saturation, and tint overlays. Image effects are independent of text and the separate avatar layer. Use adjustment presets, canvas sizes, or copy another saved event’s banner design without its message or destination.
 - Choose one of twenty-two bundled, licensed fonts grouped by style. Each dropdown option includes a live type sample. Adjust weight, size, spacing, line height, opacity, wrapping, style, outline and shadow independently for each text box. Edit titles directly or position, reorder, duplicate, lock and drag custom layers on the canvas. Native script coverage differs by font; extra faces fall back to the bundled Noto glyphs when needed. See [font licenses](announcement-font-licenses/README.md).
-- Undo and redo artwork changes. The immediate canvas simulates the output; Render exact shows the same image bytes as the download and uses the same pipeline as Discord. Use 1:1 to inspect the current exact image at its native size; Fit can shrink it. After edits, the simulated canvas is shown until those exact pixels are ready; the editor adds no rounding to the exact image. See [banner quality checks](banner-quality-checks.md). Appearance options do not require a paid plan.
+- Undo and redo artwork changes. The immediate canvas simulates the output; Render exact shows the same image bytes as the download and uses the same pipeline as Discord. Use 1:1 to inspect the current exact image at its native size, or Phone width to check readability at 320 CSS pixels. The phone view adds no rendering request. If your selected background is enlarged, the Images tab identifies the stored source size. After edits, the simulated canvas is shown until those exact pixels are ready; the editor adds no rounding to the exact image. See [banner quality checks](banner-quality-checks.md). Appearance options do not require a paid plan.
 
 ## Rollout
 

@@ -2,9 +2,16 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { backgroundEnlargement } from '../src/lib/banner-preview';
 import { AnnouncementsView } from '../src/components/AnnouncementsView';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 import { defaultAnnouncementArtwork } from '../shared/announcement-artwork';
+
+it('reports source enlargement for the actual photo fit and zoom',()=>{
+  expect(backgroundEnlargement(1400,400,700,700,{fit:'cover',zoom:100})).toBe(2);
+  expect(backgroundEnlargement(1400,400,700,700,{fit:'contain',zoom:100})).toBeCloseTo(0.57);
+  expect(backgroundEnlargement(1400,400,1400,400,{fit:'stretch',zoom:125})).toBe(1.25);
+});
 
 const guildId='100000000000000001';
 const storageKey='intendant:fixture:announcements:'+guildId;
@@ -58,6 +65,14 @@ it('fits without upscaling, then exposes an accessible horizontally scrollable 1
   expect(screen.getByText(/one CSS pixel per image pixel/)).toBeInTheDocument();
   expect(screen.getByRole('link',{name:'Download preview'})).toHaveAttribute('download','join-banner.webp');
   expect(finish).toHaveLength(1);
+  const phone=screen.getByRole('button',{name:'Phone width'});
+  fireEvent.click(phone);
+  expect(phone).toHaveAttribute('aria-pressed','true');
+  expect(viewport).toHaveStyle('max-width: 320px');
+  expect(surface).toHaveStyle('width: min(100%, 400px)');
+  expect(finish).toHaveLength(1);
+  fireEvent.click(phone);
+  expect(viewport.style.maxWidth).toBe('');
 
   fireEvent.mouseDown(screen.getByRole('tab',{name:'Text'}),{button:0,ctrlKey:false});
   fireEvent.change(screen.getByRole('textbox',{name:'Title text'}),{target:{value:'Current draft'}});
