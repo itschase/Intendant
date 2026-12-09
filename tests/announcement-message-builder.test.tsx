@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeAll, expect, it } from 'vitest';
+import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { useState } from 'react';
 import { AnnouncementMessageBuilder } from '../src/components/AnnouncementMessageBuilder';
 import { defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../shared/announcement-message';
@@ -112,6 +112,70 @@ it('edits nested V2 fields and returns native preview links in clean mode',()=>{
   expect(screen.getByRole('textbox',{name:'Button label'})).toHaveFocus();
   fireEvent.click(edit);
   expect(within(preview).getByRole('link',{name:'Read me'})).toBeVisible();
+});
+
+it('reorders V2 siblings via the preview arrows and keyboard without moving other groups',()=>{
+  const initial=defaultAnnouncementMessage('join');
+  initial.mode='components_v2';
+  initial.draft.componentsV2=[
+    {id:'intro',type:'text_display',content:'Opening'},
+    {id:'group',type:'container',blocks:[
+      {id:'alpha',type:'text_display',content:'Inside first'},
+      {id:'beta',type:'text_display',content:'Inside second'},
+    ]},
+    {id:'outro',type:'text_display',content:'Closing'},
+  ];
+  render(<EditableFixture initial={initial}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Edit from preview'}));
+  const preview=screen.getByTestId('discord-message-preview');
+  expect(preview.textContent).toMatch(/Opening.*Inside first.*Inside second.*Closing/s);
+  const outro=within(preview).getByRole('button',{name:'Move text 3 up in preview'});
+  fireEvent.click(outro);
+  expect(preview.textContent).toMatch(/Opening.*Closing.*Inside first.*Inside second/s);
+  const closing=within(preview).getByText('Closing').closest<HTMLElement>('[data-announcement-preview-block]')!;
+  expect(within(closing).getByRole('button',{name:'Reorder text 2',exact:true})).toHaveFocus();
+  const nested=within(preview).getByText('Inside first').closest<HTMLElement>('[data-announcement-preview-block]')!;
+  const nestedGrip=within(nested).getByRole('button',{name:'Reorder text 1'});
+  nestedGrip.focus();
+  fireEvent.keyDown(nestedGrip,{key:'ArrowDown'});
+  expect(preview.textContent).toMatch(/Opening.*Closing.*Inside second.*Inside first/s);
+  expect(nestedGrip).toHaveFocus();
+  expect(screen.getByText('Text moved to position 2 of 2.')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'Undo message edit'}));
+  expect(preview.textContent).toMatch(/Opening.*Closing.*Inside first.*Inside second/s);
+  fireEvent.click(screen.getByRole('button',{name:'Undo message edit'}));
+  expect(preview.textContent).toMatch(/Opening.*Inside first.*Inside second.*Closing/s);
+  fireEvent.click(screen.getByRole('button',{name:'Redo message edit'}));
+  expect(preview.textContent).toMatch(/Opening.*Closing.*Inside first.*Inside second/s);
+});
+
+it('drags a preview block after the grip takes focus from a text field',()=>{
+  const initial=defaultAnnouncementMessage('join');
+  initial.mode='components_v2';
+  initial.draft.componentsV2=[{id:'one',type:'text_display',content:'First'},{id:'two',type:'text_display',content:'Second'}];
+  render(<EditableFixture initial={initial}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Edit from preview'}));
+  const preview=screen.getByTestId('discord-message-preview');
+  const second=within(preview).getByText('Second');
+  const hit=vi.fn(()=>second);
+  const saved=Object.getOwnPropertyDescriptor(document,'elementFromPoint');
+  Object.defineProperty(document,'elementFromPoint',{configurable:true,value:hit});
+  try {
+    screen.getByDisplayValue('First').focus();
+    const grip=within(preview).getByRole('button',{name:'Reorder text 1'});
+    const send=(node:EventTarget,type:string,y:number)=>fireEvent(node,Object.assign(new Event(type,{bubbles:true}),
+      {pointerId:1,isPrimary:true,button:0,clientX:0,clientY:y}));
+    send(grip,'pointerdown',0);
+    grip.focus();
+    send(document,'pointermove',20);
+    expect(second.closest('[data-announcement-preview-block]')).toHaveAttribute('data-drop-edge','after');
+    send(document,'pointerup',20);
+    expect(preview.textContent).toMatch(/Second.*First/s);
+    expect(grip).toHaveFocus();
+  } finally {
+    if(saved)Object.defineProperty(document,'elementFromPoint',saved);
+    else Reflect.deleteProperty(document,'elementFromPoint');
+  }
 });
 
 it('undoes grouped typing and structural changes, and clears redo after a new edit',()=>{

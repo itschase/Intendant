@@ -7,6 +7,7 @@ import type { ClassicEmbedSpec, ComponentsV2Block, EmbedLinkButtonSpec, GuildMed
 import { EmbedPreview, type EmbedPreviewEditTarget } from './EmbedPreview';
 import { AnnouncementRolePickerLink,type AnnouncementRolePickerLinks } from './AnnouncementRolePickerLink';
 import { announcementDiscordMessageTarget,announcementDiscordMessageUrl,type AnnouncementRolePickerTarget } from '../../shared/announcement-role-picker';
+import { AnnouncementPreviewReorder, type WrapAnnouncementBlock } from './AnnouncementPreviewReorder';
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -336,6 +337,11 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
     target.focus({preventScroll:true});
     target.scrollIntoView?.({block:'nearest',inline:'nearest'});
   }
+  function renderPreview(wrapAnnouncementBlock?:WrapAnnouncementBlock) {
+    return <EmbedPreview messageMode={value.mode==='components_v2'?'components_v2':'classic'} validation={previewAnnouncementMessage(validation,bannerPreviewUrl)} senderName="Intendant"
+      previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} timestampLocale="en-US" socialComposer enableV2PreviewLinks={!editPreview}
+      onEditField={editPreview?editFromPreview:undefined} wrapAnnouncementBlock={wrapAnnouncementBlock}/>;
+  }
   function insert() {
     if(!token)return;
     if(focused.current&&!isUsableTarget(focused.current)){
@@ -419,8 +425,8 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
             </div>
           </div>
           {editPreview&&<p className="mb-2 text-xs text-muted-foreground">Select text, an image, or a button to jump to its settings. Turn off editing to try links.</p>}
-          <EmbedPreview messageMode={value.mode==='components_v2'?'components_v2':'classic'} validation={previewAnnouncementMessage(validation,bannerPreviewUrl)} senderName="Intendant"
-            previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} timestampLocale="en-US" socialComposer enableV2PreviewLinks={!editPreview} onEditField={editPreview?editFromPreview:undefined}/>
+          <AnnouncementPreviewReorder enabled={editPreview&&value.mode==='components_v2'&&draft.componentsV2.length>0} blocks={draft.componentsV2}
+            onChange={componentsV2=>commit({...value,draft:{...draft,componentsV2}})}>{renderPreview}</AnnouncementPreviewReorder>
           {hasArtwork&&<p className="mt-2 text-xs text-muted-foreground">Use the banner editor to render the exact artwork. Custom image positions appear here after rendering.</p>}
           <p className="mt-1 text-xs text-muted-foreground">Preview uses sample values. Member, role and everyone mentions never notify.</p>
         </div>
