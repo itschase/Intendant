@@ -5,7 +5,7 @@ import { Button } from './ui/button';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from './ui/dialog';
 
 export type AnnouncementDraftSnapshot = {
-  enabled: boolean; channelId: string; dmEnabled: boolean;
+  enabled: boolean; channelId: string; dmEnabled: boolean; waitForScreening?:boolean;
   message: AnnouncementMessage; artwork: boolean; design: AnnouncementArtworkSettings;
 };
 
@@ -66,6 +66,7 @@ export function AnnouncementDraftCompare({ event, saved, draft, channels, disabl
       delivery.push({path:'Destination',saved:destination(saved.channelId),draft:destination(draft.channelId)});
     }
     compare(saved.dmEnabled,draft.dmEnabled,'Direct message',delivery);
+    compare(saved.waitForScreening,draft.waitForScreening,'Wait for membership screening',delivery);
     compare(formatLabels[saved.message.mode],formatLabels[draft.message.mode],'Format',message);
     compare(saved.message.draft,draft.message.draft,'',message);
     compare(saved.artwork,draft.artwork,'Attach generated banner',banner);

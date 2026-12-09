@@ -8,6 +8,7 @@ import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, annou
 import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
+import { AnnouncementSettingsHistory } from './AnnouncementSettingsHistory';
 import { AnnouncementDraftCompare } from './AnnouncementDraftCompare';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
 import { AnnouncementEventRehearsal } from './AnnouncementEventRehearsal';
@@ -57,7 +58,7 @@ function stopForWriteAccess(status: number, code: string | undefined, onAccessDe
   if (status === 401) onAccessDenied(401);
   if (status === 403 && (code === 'OWNER_REQUIRED' || code === 'GUILD_ACCESS_DENIED')) onAccessDenied(403);
 }
-type Draft = { enabled: boolean; channelId: string; dmEnabled: boolean; message: AnnouncementMessage; artwork: boolean; design: AnnouncementArtworkSettings };
+type Draft = { enabled: boolean; channelId: string; dmEnabled: boolean; waitForScreening:boolean; message: AnnouncementMessage; artwork: boolean; design: AnnouncementArtworkSettings };
 const empty: Workspace = { eventRules: [], recentDeliveries: [], intakeEnabled: false, dispatchEnabled: false };
 const eventInfo = {
   join: { icon: IconDoorEnter, label: 'Welcome', description: 'Greet a member when they join the server.' },
@@ -257,7 +258,7 @@ function fromSaved(kind: BannerEvent, saved?: SavedEvent): Draft {
   let design: AnnouncementArtworkSettings | null = null;
   try { if (saved?.artwork_json) design = parseAnnouncementArtwork(JSON.parse(saved.artwork_json)); } catch { /* Invalid historical image. */ }
   const message = saved?.message ?? defaultAnnouncementMessage(kind);
-  return { enabled: Boolean(saved?.enabled), channelId: saved?.channel_id ?? '',
+  return { enabled: Boolean(saved?.enabled), channelId: saved?.channel_id ?? '', waitForScreening:saved?.wait_for_screening===1,
     dmEnabled: Boolean(saved?.dm_enabled) && (kind === 'join' || kind === 'ban'),
     artwork: saved ? Boolean(design) : false,
     design: design ?? saved?.disabled_artwork ?? newDesign, message: saved?.inline_message != null && !saved.message ? {...message,draft:{...message.draft,content:saved.inline_message}} : message };
@@ -570,7 +571,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const messageIssue = announcementComposerIssue(preview,artwork);
   const channelIssue = !channel ? 'Choose a Discord channel.' : artwork && !channel.botCanAttach ? 'Intendant cannot attach images in this channel.' :
     preview.rendered.embeds.length && !channel.botCanEmbed ? 'Intendant cannot send embeds in this channel.' : '';
-  const disableOnly = Boolean(saved?.enabled && !draft.enabled && channelId === baseline.channelId && draft.dmEnabled === baseline.dmEnabled && artwork === baseline.artwork &&
+  const disableOnly = Boolean(saved?.enabled && !draft.enabled && channelId === baseline.channelId && draft.dmEnabled === baseline.dmEnabled && draft.waitForScreening === baseline.waitForScreening && artwork === baseline.artwork &&
     JSON.stringify(message) === JSON.stringify(baseline.message) && JSON.stringify(artworkDraft) === JSON.stringify(baseline.design));
   const canSave = Boolean(workspace && dirty && !working && (disableOnly || (!channelIssue && !messageIssue && (!artwork || artworkSettings))));
   const checkingDestinations=!resources&&!channelError;
@@ -722,7 +723,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     setWorking(true); setNotice(''); setSaveError('');
     try {
       const dmEnabled = (kind === 'join' || kind === 'ban') && draft.dmEnabled;
-      const input={name,kind,channelId,message,defaultEvent:true,enabled:draft.enabled,waitForScreening:saved?.wait_for_screening===1,
+      const input={name,kind,channelId,message,defaultEvent:true,enabled:draft.enabled,waitForScreening:draft.waitForScreening,
         dmEnabled, artwork:artwork?artworkSettings:null, disabledArtwork:!artwork?artworkSettings:null};
       const id=saved?.id??defaultBannerRuleId(kind);
       if(adapter.mode!=='fixture'){
@@ -1146,6 +1147,15 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             <div className="flex flex-wrap gap-1.5">
               {saved && <AnnouncementDraftCompare key={kind} event={eventInfo[kind].label} saved={baseline} draft={draft} channels={resources?.availableChannels}
                 disabled={working} canRestore={dirty} onRestore={()=>{reset();setNotice('Last saved settings restored to this draft.');}}/>}
+              {saved && adapter.mode!=='fixture' && <AnnouncementSettingsHistory key={"history-"+kind} event={eventInfo[kind].label} kind={kind}
+                path={path} channels={resources?.availableChannels} disabled={working} dirty={dirty} onAccessDenied={onAccessDenied}
+                onRestore={snapshot=>{
+                  reset();
+                  update({enabled:snapshot.enabled,waitForScreening:snapshot.waitForScreening,dmEnabled:snapshot.dmEnabled,
+                    channelId:snapshot.channelId,message:snapshot.message,artwork:Boolean(snapshot.artwork),
+                    design:snapshot.artwork??snapshot.disabledArtwork??newDesign});
+                  setNotice('Saved version loaded into this draft. Review and save to apply it.');
+                }}/>}
               {dirty && !saved && <Button size="sm" variant="ghost" type="button" disabled={working} onClick={reset}>Discard changes</Button>}
               <Button size="sm" type="button" disabled={!canSave} onClick={()=>void save()}>{working?'Saving…':'Save announcement'}</Button>
             </div>
@@ -1221,7 +1231,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           </section>
       </details>}
     {workspace && <AnnouncementEventRehearsal key={kind} kind={kind} status={workspace} enabled={draft.enabled}
-      waitForScreening={saved?.wait_for_screening===1} channelName={channel?.name} channelIssue={draftDestinationIssue}
+      waitForScreening={draft.waitForScreening} channelName={channel?.name} channelIssue={draftDestinationIssue}
       dmEnabled={draft.dmEnabled} artwork={artwork} format={message.mode}
       messageIssue={messageIssue || (artwork && !artworkSettings ? 'Correct the invalid banner settings.' : undefined)} />}
     {workspace && <Card aria-label="Test announcement" className="min-w-0">
