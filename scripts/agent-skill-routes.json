@@ -27,7 +27,8 @@
       "navigation",
       "sidebar",
       "screenshot",
-      "visual"
+      "visual",
+      "browser qa"
     ],
     "skills": [
       "intendant-visual-quality",
@@ -45,7 +46,10 @@
       "component",
       "interface",
       "shadcn",
-      "form"
+      "form",
+      "destination picker",
+      "channel picker",
+      "combobox"
     ],
     "skills": [
       "intendant-dashboard",
