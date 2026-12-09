@@ -1088,7 +1088,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           </TabsContent>
           {!artworkSettings&&<p role="alert" className="text-sm text-destructive">{shadowBudgetExceeded?'This design has too much combined shadow coverage. Reduce blur or spread, or turn off a layer shadow.':'Check the layers and text. The canvas supports up to 1,400 px wide, within the 600,000-pixel limit.'}</p>}
         </Tabs>
-        <div ref={previewPanel} className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
+        <div id="announcement-banner-preview" ref={previewPanel} className="order-1 min-w-0 rounded-lg border border-border bg-muted/20 p-3 lg:sticky lg:top-16 lg:order-2 lg:self-start">
           <div className="mb-3 flex min-w-0 flex-wrap items-center justify-between gap-2">
             <div className="min-w-0 space-y-1">
               <h3 className="text-sm font-semibold">Banner preview</h3>
@@ -1293,7 +1293,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           </AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
         {(testIssue||testChannelIssue)&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testIssue||testChannelIssue}</p>}
-        {artwork&&artPreviewError&&<p className="text-xs text-destructive sm:col-span-full">The last banner preview failed. {artPreviewError} Retry Render exact, or turn off Attach a generated banner to test without it.</p>}
+        {artwork&&artPreviewError&&<p className="text-xs text-destructive sm:col-span-full">The last banner preview failed. <a href="#announcement-banner-preview" className="underline underline-offset-4">See the banner error</a>, or turn off Attach a generated banner to test without it.</p>}
         {testResult?.kind===kind && <div className="text-sm sm:col-span-full">
           {testResult.error ? <p role="alert" className="text-destructive">{testResult.error}</p> :
             <p role="status">{testResult.previewOnly?'Test preview only. Nothing was sent to Discord.':testResult.notice}{testResult.previousMessageUrl&&<> <a className="underline" href={testResult.previousMessageUrl} target="_blank" rel="noreferrer">Open previous test</a></>}</p>}
