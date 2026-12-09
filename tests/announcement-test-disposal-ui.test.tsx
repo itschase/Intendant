@@ -113,3 +113,60 @@ it('submits a browser-rendered banner in a single test request with no render RP
   expect(payload.artwork).toEqual(image);
   expect(screen.getByRole('combobox',{name:'Destination'})).toHaveTextContent('Choose a channel');
 });
+
+it('recovers a refused test with one read, without sending or losing the draft',async()=>{
+  const guildId='100000000000000001',channelId='100000000000000002',messageId='100000000000000003';
+  const adapter=new FixturePreviewAdapter('dual_operator','normal');
+  Object.defineProperty(adapter,'mode',{value:'live'});
+  let resourceReads=0, settingsReads=0, sends=0;
+  let resolveRefresh:(value:Response)=>void=()=>{};
+  const channel={id:channelId,name:'rehearsal',botCanSend:true,botCanEmbed:true,botCanAttach:true,type:0};
+  const resources={guild:{id:guildId,name:'Test guild'},channelsStatus:'available',mediaAssets:[],availableChannels:[channel]};
+  vi.stubGlobal('fetch',vi.fn(async (endpoint:string,request?:RequestInit)=>{
+    if(request?.method==='POST'){
+      sends++;
+      return sends===1?Response.json({code:'TEST_DESTINATION_DENIED',error:'Intendant cannot send this test to that channel.'},{status:403}):
+        Response.json({testReceipt:{token:'sent',expiresAt:Date.now()+60_000},messageUrl:'https://discord.com/channels/'+guildId+'/'+channelId+'/'+messageId});
+    }
+    if(endpoint.endsWith('resources=1')){
+      resourceReads++;
+      if(resourceReads===1)return Response.json(resources);
+      return new Promise<Response>(resolve=>{resolveRefresh=resolve;});
+    }
+    settingsReads++;
+    return Response.json({eventRules:[],recentDeliveries:[]});
+  }));
+  render(<AnnouncementsView guildId={guildId} adapter={adapter} owner/>);
+  const picker=await screen.findByRole('combobox',{name:'Test channel'});
+  await waitFor(()=>expect(picker).toBeEnabled());
+  fireEvent.keyDown(picker,{key:'ArrowDown'});
+  fireEvent.keyDown(await screen.findByRole('option',{name:'#rehearsal'}),{key:'Enter'});
+  const draft=screen.getByRole('textbox',{name:/message text/i});
+  fireEvent.change(draft,{target:{value:'My unsaved welcome'}});
+  const send=screen.getByRole('button',{name:'Send test'});
+  fireEvent.click(send);
+  expect(await screen.findByRole('link',{name:'Check test channel permissions (new tab)'})).toHaveAttribute('href',
+    '/app/servers/'+guildId+'/channel-directory?channel='+channelId);
+  expect(send).toBeDisabled();
+  const refresh=screen.getByRole('button',{name:'Refresh channels'});
+  fireEvent.click(refresh);
+  await waitFor(()=>expect(resourceReads).toBe(2));
+  expect(refresh).toBeDisabled();
+  expect(send).toBeDisabled();
+  resolveRefresh(Response.json({...resources,channelsStatus:'unavailable',channelsNote:'Discord channels are temporarily unavailable.'}));
+  expect(await screen.findByText('Discord channels are temporarily unavailable.',{selector:'[role="status"]'})).toBeVisible();
+  expect(send).toBeDisabled();
+  expect(picker).toHaveTextContent('rehearsal');
+  fireEvent.click(refresh);
+  await waitFor(()=>expect(resourceReads).toBe(3));
+  resolveRefresh(Response.json(resources));
+  expect(await screen.findByText('Channels refreshed.')).toBeVisible();
+  expect(send).toBeEnabled();
+  expect(draft).toHaveValue('My unsaved welcome');
+  expect(screen.getByRole('combobox',{name:'Destination'})).toHaveTextContent('Choose a channel');
+  expect(settingsReads).toBe(1);
+  expect(sends).toBe(1);
+  fireEvent.click(send);
+  expect(await screen.findByRole('link',{name:'Open test in Discord'})).toBeVisible();
+  expect(sends).toBe(2);
+});

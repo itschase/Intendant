@@ -322,12 +322,14 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const [paging, setPaging] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [channelError, setChannelError] = useState('');
+  const [channelRevision, recheckChannels] = useState(0);
+  const [checkingChannels, setCheckingChannels] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [notice, setNotice] = useState('');
   const [working, setWorking] = useState(false);
   const [testChannelIds, setTestChannelIds] = useState<Partial<Record<BannerEvent,string>>>({});
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{kind:BannerEvent; error?:string; notice?:string; previousMessageUrl?:string;previewOnly?:boolean}>();
+  const [testResult, setTestResult] = useState<{kind:BannerEvent; error?:string; notice?:string; previousMessageUrl?:string;previewOnly?:boolean; deniedChannelId?:string}>();
   const [testPosts,setTestPosts]=useState<Partial<Record<BannerEvent,{
     url:string;channelId:string;format:'classic'|'v2';receipt:{token:string;expiresAt:number};
   }>>>({});
@@ -561,10 +563,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   useEffect(() => {
     if (!owner) return;
     let current=true;
-    void loadResources(()=>current).then(value=>{if(current){setResources(value);setChannelError('');}},
-      ()=>{if(current)setChannelError('Could not load Discord channels or uploaded images.');});
+    void loadResources(()=>current).then(value=>{if(current){setResources(value);setChannelError('');setCheckingChannels(false);}},
+      ()=>{if(current){setChannelError('Could not load Discord channels or uploaded images.');setCheckingChannels(false);}});
     return () => {current=false;};
-  }, [loadResources,owner,revision]);
+  }, [loadResources,owner,revision,channelRevision]);
   useEffect(() => {
     if (!anyDirty) return;
     const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();};
@@ -582,9 +584,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     preview.rendered.embeds.length && !channel.botCanEmbed ? 'Intendant cannot send embeds in this channel.' : '';
   const disableOnly = Boolean(saved?.enabled && !draft.enabled && channelId === baseline.channelId && draft.dmEnabled === baseline.dmEnabled && draft.waitForScreening === baseline.waitForScreening && artwork === baseline.artwork &&
     JSON.stringify(message) === JSON.stringify(baseline.message) && JSON.stringify(artworkDraft) === JSON.stringify(baseline.design));
-  const canSave = Boolean(workspace && dirty && !working && (disableOnly || (!channelIssue && !messageIssue && (!artwork || artworkSettings))));
-  const checkingDestinations=!resources&&!channelError;
+  const checkingDestinations=checkingChannels||(!resources&&!channelError);
   const destinationsUnavailable=Boolean(channelError || (resources && resources.channelsStatus!=='available'));
+  const canUseDestinations=!checkingDestinations&&!destinationsUnavailable;
+  const canSave=Boolean(workspace&&dirty&&!working&&(disableOnly||(canUseDestinations&&!channelIssue&&!messageIssue&&(!artwork||artworkSettings))));
   const draftDestinationIssue=checkingDestinations?'Waiting for Discord channel information.'
     : destinationsUnavailable?'Channel access is unavailable. Check Issues or retry.'
     : !destinations.length?(kind==='ban'?'Choose a private moderation channel the bot can post in. No eligible channel was found.':'No channel that the bot can post in was found. Check the bot’s channel access in Discord.')
@@ -610,12 +613,17 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     return permission ? {...option, disabled:true, detail:'Needs '+permission} : option;
   });
   const testDestinations = destinations.filter(option => !channelTestPermission(option));
-  const testChannel = testDestinations.find(option => option.id === testChannelId);
+  const testChannel = canUseDestinations ? testDestinations.find(option => option.id === testChannelId) : undefined;
   const testIssue=messageIssue || testPayload?.issue || (artwork && !artworkSettings ? 'Fix the banner settings before sending a test.' : '');
   const selectedTestDestination = destinations.find(option => option.id === testChannelId);
   const missingTestPermission = selectedTestDestination ? channelTestPermission(selectedTestDestination) : '';
-  const testChannelIssue = missingTestPermission
+  const testAccessDenied=testResult?.kind===kind&&testResult.deniedChannelId===testChannelId;
+  const testChannelNeedsCheck=Boolean(testChannelId&&(testAccessDenied||missingTestPermission||!selectedTestDestination));
+  const testChannelIssue = checkingDestinations ? 'Checking Discord channels...' : destinationsUnavailable
+    ? (channelError || resources?.channelsNote || 'Discord channels are unavailable.')
+    : missingTestPermission
     ? 'Intendant needs '+missingTestPermission+' in the selected test channel.'
+    : testChannelId && !selectedTestDestination ? 'The selected test channel is no longer available.'
     : !testDestinations.length && destinations.length > 0
       ? 'No available channel has the permissions needed for this test layout. Open the list to see what each channel is missing.' : '';
   const currentTest=testPosts[kind];
@@ -634,10 +642,11 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   async function sendAnnouncementTest(action:'send'|'replace'|'delete'='send') {
     if (testLock.current || working || (action!=='send'&&(!currentTest||expiredTest)) ||
         (action==='replace'&&!canReplaceTest) || (action==='send'&&currentTest&&!expiredTest) ||
-        (action!=='delete'&&(!testChannel||testIssue))) return;
+        (action!=='delete'&&(!testChannel||testIssue||testAccessDenied))) return;
     testLock.current = true;
     setTesting(true);
     setTestResult(undefined);
+    let deniedChannelId:string|undefined;
     try {
       if (adapter.mode === 'fixture') { setTestResult({kind, previewOnly:true}); return; }
       const session = await adapter.getSession();
@@ -669,7 +678,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         messageUrl?:string;error?:string;code?:string;deleted?:boolean;previousMessageUrl?:string;testReceipt?:{token:string;expiresAt:number};
       }|null;
       if (!response.ok) stopForWriteAccess(response.status,result?.code,onAccessDenied);
-      if (!response.ok) throw new Error(result?.error ?? 'Discord did not confirm the test. Check the channel before retrying.');
+      if (!response.ok) {
+        if(result?.code==='TEST_DESTINATION_DENIED')deniedChannelId=action==='delete'?currentTest?.channelId:testChannelId;
+        throw new Error(result?.error ?? 'Discord did not confirm the test. Check the channel before retrying.');
+      }
       if(action==='delete'){
         if(!result?.deleted) throw new Error('Discord did not confirm deletion. Check the channel before retrying.');
         setTestPosts(posts=>({...posts,[kind]:undefined}));
@@ -682,7 +694,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         setTestResult({kind,notice:result?.previousMessageUrl?'New test sent, but the previous test couldn’t be removed.':action==='replace'?'New test sent. Previous test removed.':'Test sent.',previousMessageUrl:result?.previousMessageUrl});
       }
     } catch (error) {
-      setTestResult({kind,error:error instanceof Error?error.message:'Could not send the test.'});
+      setTestResult({kind,error:error instanceof Error?error.message:'Could not send the test.',deniedChannelId});
     } finally { testLock.current=false; setTesting(false); }
   }
   async function uploadBackground(blob: Blob, filename:string) {
@@ -867,12 +879,14 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             {dirty ? <p className="text-xs text-muted-foreground">Unsaved settings · Saved: {baseline.enabled?'On':'Off'}</p> : <span />}
             <Button type="button" variant="ghost" size="sm" onClick={reviewCurrentEventHistory}>Review {eventInfo[kind].label} history</Button>
           </div>
-          <DiscordChannelPicker className="max-w-xl" label="Destination" disabled={!resources||resources.channelsStatus!=='available'||working}
+          <DiscordChannelPicker className="max-w-xl" label="Destination" disabled={!canUseDestinations||working}
             value={channelId} onChange={channelId=>update({channelId})}
             placeholder={resources?.channelsStatus==='available'?(destinations.length?'Choose a channel':kind==='ban'?'No eligible private channels':'No writable channels'):resources?'Channels unavailable':'Loading channels'}
             unavailableLabel="Previously selected channel (unavailable)" choices={destinations}/>
           {resources && resources.channelsStatus!=='available' && <p className="text-xs text-muted-foreground">{resources.channelsNote || 'Discord channels are not available.'}</p>}
           {kind==='ban' && <p className="text-xs text-muted-foreground">Use a channel hidden from @everyone.</p>}
+          {canUseDestinations&&channelId&&channelIssue&&<a className="w-fit text-xs underline underline-offset-4" target="_blank" rel="noreferrer"
+            href={buildDashboardPath({guildId,tab:'channel-directory',query:{channelTarget:channelId}})}>Check destination permissions (new tab)</a>}
           {(kind==='join' || kind==='ban') && <div className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
             <div>
               <p className="text-sm font-medium">Also send a DM</p>
@@ -1319,14 +1333,14 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       <CardContent className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
         <DiscordChannelPicker label="Test channel" choices={testOptions} value={testChannelId}
           onChange={id=>{setTestChannelIds(previous=>({...previous,[kind]:id}));setTestResult(undefined);}}
-          disabled={testing || working || !resources || resources.channelsStatus!=='available'}
+          disabled={testing || working || !canUseDestinations}
           placeholder={resources?.channelsStatus!=='available'?'Channels unavailable':testDestinations.length?'Choose a test channel':'No usable test channels'}
           unavailableLabel="Previously chosen test channel (unavailable)" />
-        <Button type="button" variant="outline" disabled={!testChannel || testing || working || Boolean(testIssue) || Boolean(currentTest&&!expiredTest)}
+        <Button type="button" variant="outline" disabled={!testChannel || testing || working || Boolean(testIssue) || testAccessDenied || Boolean(currentTest&&!expiredTest)}
           onClick={()=>void sendAnnouncementTest()}>{testing?'Working…':'Send test'}</Button>
         {currentTest&&<div className="flex flex-wrap items-center gap-2 text-sm sm:col-span-full" aria-label="Current test message">
           <Button variant="link" size="sm" asChild><a href={currentTest.url} target="_blank" rel="noreferrer">Open test in Discord</a></Button>
-          <Button type="button" variant="outline" size="sm" disabled={!canReplaceTest||!testChannel||testing||working||Boolean(testIssue)}
+          <Button type="button" variant="outline" size="sm" disabled={!canReplaceTest || !testChannel || Boolean(testIssue) || testAccessDenied || testing || working}
             onClick={()=>void sendAnnouncementTest('replace')}>Replace with latest draft</Button>
           <Button type="button" variant="outline" size="sm" disabled={expiredTest||testing||working}
             onClick={()=>setConfirmTestDelete(true)}>Delete test</Button>
@@ -1340,7 +1354,17 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             <AlertDialogAction onClick={()=>{setConfirmTestDelete(false);void sendAnnouncementTest('delete');}}>Delete test</AlertDialogAction>
           </AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
-        {(testIssue||testChannelIssue)&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testIssue||testChannelIssue}</p>}
+        {testIssue&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testIssue}</p>}
+        {testChannelIssue&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testChannelIssue}</p>}
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-full">
+          <Button type="button" variant="outline" size="sm" disabled={checkingDestinations||testing||working} onClick={()=>{
+            setCheckingChannels(true); recheckChannels(value=>value+1);
+            setTestResult(result=>result?.kind===kind&&result.deniedChannelId?undefined:result);
+          }}>Refresh channels</Button>
+          {channelRevision>0&&canUseDestinations&&!testChannelIssue&&<span role="status" className="text-xs text-muted-foreground">Channels refreshed.</span>}
+          {testChannelId&&testChannelNeedsCheck&&<a className="text-xs underline underline-offset-4" target="_blank" rel="noreferrer"
+            href={buildDashboardPath({guildId,tab:'channel-directory',query:{channelTarget:testChannelId}})}>Check test channel permissions (new tab)</a>}
+        </div>
         {artwork&&artPreviewError&&<p className="text-xs text-destructive sm:col-span-full">The last banner preview failed. <a href="#announcement-banner-preview" className="underline underline-offset-4">See the banner error</a>, or turn off Attach a generated banner to test without it.</p>}
         {testResult?.kind===kind && <div className="text-sm sm:col-span-full">
           {testResult.error ? <p role="alert" className="text-destructive">{testResult.error}</p> :
