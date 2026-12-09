@@ -338,7 +338,7 @@ export async function runCreatorHubRefresh(
     const leaseUntil = clock() + leaseMs;
     const take = await env.DB.prepare(
       'UPDATE creator_hub_refresh SET lease_id = ?, lease_until_ms = ? WHERE guild_id = ? AND ' +
-      (onlyGuild ? 'COALESCE(last_checked_ms, 0) <= ? ' : 'enabled = 1 AND next_check_ms <= ? ') + 'AND lease_until_ms <= ? ' +
+      (onlyGuild ? 'COALESCE(last_checked_ms, 0) <= ? ' : 'enabled = 1 AND next_check_ms <= ? ') + 'AND companion_activation_pending = 0 AND lease_until_ms <= ? ' +
       'AND EXISTS (SELECT 1 FROM creator_hubs WHERE guild_id = ? AND version = ?)',
     ).bind(lease, leaseUntil, row.guild_id, onlyGuild ? now - manualCooldownMs : scheduledTime, clock(), row.guild_id, row.version).run();
     if (take.meta.changes !== 1) continue;

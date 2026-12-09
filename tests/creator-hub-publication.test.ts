@@ -183,10 +183,17 @@ it('relinks a confirmed original if a failed replacement was later removed exter
 
 const attachedId = '150000000000000004', nextCompanionId = '150000000000000005';
 async function addCompanionProfiles() {
-  const next = validateCreatorHub({ ...hub, sections: [...hub.sections,
+  const featured = Array.from({ length: 4 }, (_, i) => ({
+    platform: 'YouTube', handle: '@creator' + i, profileUrl: 'https://www.youtube.com/@creator' + i, accent: '#000000', subtitle: '', cards: [],
+  }));
+  const next = validateCreatorHub({ ...hub, sections: [...hub.sections, ...featured,
     { platform: 'Snapchat', handle: '@creator', profileUrl: 'https://www.snapchat.com/@creator', accent: '#FFFC00', subtitle: '', cards: [] },
     { platform: 'X', handle: '@creator', profileUrl: 'https://x.com/creator', accent: '#101010', subtitle: '', cards: [] }] });
   await env.DB.prepare('UPDATE creator_hubs SET hub_json = ? WHERE guild_id = ?').bind(JSON.stringify(next), guildId).run();
+  const grouped = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft: createCreatorHubDraft(next), variables: {}, senderMode: 'bot' });
+  const serialized = JSON.stringify({ discordPayload: grouped.discordPayload, senderMode: 'bot', messageMode: 'components_v2' });
+  await env.DB.prepare("UPDATE embed_publications SET payload_snapshot_json = ? WHERE id = 'old-post'").bind(serialized).run();
+  await env.DB.prepare('UPDATE creator_hub_refresh SET publication_snapshot = ? WHERE guild_id = ?').bind(serialized, guildId).run();
 }
 async function storePairSend(params: PublishRevisionParams, id: string, messageId: string) {
   expect(params.compose).toBeDefined();
@@ -226,7 +233,7 @@ it('posts the companion once in the original channel and patches the primary onl
   expect(state).not.toHaveProperty('companionActivationPending');
   expect(state?.publicationId).toBe('old-post');
   expect(publish).toHaveBeenCalledTimes(1);
-  expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET']);
+  expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET', 'PATCH']);
 });
 it('posts both replacement messages before deleting either previous message', async () => {
   await addCompanionProfiles();
