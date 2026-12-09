@@ -1,4 +1,6 @@
 import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { createCreatorHubDraft, validateCreatorHub } from '../shared/creator-hub';
@@ -35,7 +37,7 @@ beforeAll(async () => {
   runtime = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'creator-hub-publication' } });
   env = { DB: await runtime.getD1Database('DB') as unknown as D1Database, DISCORD_BOT_TOKEN: 'fixture-bot-token', DISCORD_CLIENT_ID: bot };
   for (const file of ['0001_initial.sql', '0004_embed_studio_social_alerts.sql', '0023_creator_hubs.sql', '0031_creator_hub_refresh.sql', '0033_creator_hub_cadence.sql', '0035_creator_hub_replacement.sql']) {
-    const fileContents = await readFile(new URL('../migrations/' + file, import.meta.url), 'utf8');
+    const fileContents = await readFile(resolve(dirname(fileURLToPath(import.meta.url)), '../migrations', file), 'utf8');
     for (const sql of fileContents.replace(/^--.*$/gm, '').split(';').filter(stmt => stmt.trim())) await env.DB.prepare(sql).run();
   }
   for (const id of [guildId, otherGuild]) {
