@@ -85,13 +85,13 @@ export function DiscordChannelPicker({ kind = 'channel', id, label, hideLabel, c
           onChange={event => { setQuery(event.target.value); setCursor(0); }}
           onKeyDown={event => { move(event); if (event.key === 'Enter') { event.preventDefault(); choose(visible[activeIndex]); } }} />
         <ul id={listId} role="listbox" aria-label={isServer ? 'Servers' : 'Channels'} className="max-h-56 overflow-y-auto">
-          {visible.map((choice, index) => <li key={choice.id} id={listId + '-' + index} role="option" aria-label={(!isServer ? '#' : '') + choice.name + (choice.detail ? ' (' + choice.detail + ')' : '')} aria-description={choice.categoryName} aria-selected={choice.id === value} aria-disabled={choice.disabled || undefined}
+          {visible.map((choice, index) => <li key={choice.id} id={listId + '-' + index} role="option" aria-label={(!isServer ? '#' : '') + choice.name + (choice.detail ? ' (' + choice.detail + ')' : '')} aria-describedby={choice.categoryName ? listId + '-category-' + index : undefined} aria-selected={choice.id === value} aria-disabled={choice.disabled || undefined}
             className={cn('flex min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm', index === activeIndex && 'bg-accent text-accent-foreground', choice.disabled && 'cursor-default opacity-55')}
             onPointerMove={() => setCursor(index)} onMouseDown={event => event.preventDefault()} onClick={() => choose(choice)}
             onKeyDown={event => { move(event); if (event.key === 'Enter') { event.preventDefault(); choose(choice); } }}>
             <ChoiceIcon size={14} aria-hidden="true" className="shrink-0" /><span className="min-w-0 flex-1" title={[choice.name,choice.categoryName,choice.detail].filter(Boolean).join(' · ')}>
               <span className="block truncate">{choice.name}{choice.detail ? ' (' + choice.detail + ')' : ''}</span>
-              {choice.categoryName && <span className="block truncate text-xs opacity-75">{choice.categoryName}</span>}
+              {choice.categoryName && <span id={listId + '-category-' + index} className="block truncate text-xs opacity-75">{choice.categoryName}</span>}
             </span>
             {choice.id === value && <IconCheck size={14} aria-hidden="true" className="ml-auto shrink-0" />}
           </li>)}
