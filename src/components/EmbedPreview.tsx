@@ -50,9 +50,11 @@ function previewInline(text: string) {
     const href = previewUrl(match[2] || match[3]);
     if (!href) continue;
     const label = unescapeLinkTitle(match[1]);
-    output.push(<Fragment key={'text-' + cursor}>{previewInlineFormatting(text.slice(cursor, index))}</Fragment>);
-    output.push(<a key={'link-' + index} href={href} target="_blank" rel="noreferrer" className="break-words text-sky-300 underline underline-offset-2">{label}</a>);
-    cursor = index + match[0].length;
+    const end = index + match[0].length;
+    const bold = index >= cursor + 2 && text.slice(index - 2, index) === '**' && text.slice(end, end + 2) === '**';
+    output.push(<Fragment key={'text-' + cursor}>{previewInlineFormatting(text.slice(cursor, bold ? index - 2 : index))}</Fragment>);
+    output.push(<a key={'link-' + index} href={href} target="_blank" rel="noreferrer" className={'break-words text-sky-300 underline underline-offset-2' + (bold ? ' font-semibold' : '')}>{label}</a>);
+    cursor = bold ? end + 2 : end;
   }
   output.push(<Fragment key={'text-' + cursor}>{previewInlineFormatting(text.slice(cursor))}</Fragment>);
   return output;
@@ -66,6 +68,8 @@ function PreviewImage({ className, ...props }: ComponentProps<'img'>) {
 function DiscordPreviewText({ text }: { text: string }) {
   return <div className="min-w-0 whitespace-pre-wrap break-words text-sm leading-relaxed">
     {text.split('\n').map((line, i) => {
+      const subtext = /^-#\s+(.+)$/.exec(line);
+      if (subtext) return <div key={i} className="text-xs leading-snug text-zinc-400">{previewInline(subtext[1])}</div>;
       const heading = /^(#{1,3})\s+(.+)$/.exec(line);
       return heading ? (
         <div key={i} role="heading" aria-level={heading[1].length + 2} className="text-base leading-snug font-semibold">

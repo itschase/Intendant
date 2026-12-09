@@ -282,7 +282,7 @@ it('keeps evergreen YouTube art separate and gives the newest video one widescre
   expect(JSON.stringify(logoCard)).not.toContain(lead.imageUrl);
   expect(uploads).toMatchObject({
     blocks: [
-      { type: 'text_display', content: 'Recent YouTube uploads\n**Latest upload**' },
+      { type: 'text_display', content: '-# Recent YouTube uploads\n**Latest upload**' },
       { type: 'media_gallery', items: [{ url: lead.imageUrl }] },
       { type: 'action_row', buttons: [{ url: lead.url, label: 'Watch video' }] },
       { type: 'text_display', content: expect.stringContaining(older.url) },
@@ -315,7 +315,7 @@ it('keeps the same featured layout for both YouTube channels as the Discord comp
   for (const [i, video] of ['cg8F68vxWjk', 'uzhHbl1dnJc'].entries()) {
     const uploads = draft.componentsV2.find(block => block.id === 'hub-' + i + '-uploads');
     expect(uploads).toMatchObject({ blocks: [
-      { type: 'text_display', content: 'Recent YouTube uploads\n**[Featured video ' + i + '](<https://youtu.be/' + video + '>)**' },
+      { type: 'text_display', content: '-# Recent YouTube uploads\n**[Featured video ' + i + '](<https://youtu.be/' + video + '>)**' },
       { type: 'media_gallery', items: [{ url: 'https://example.com/featured-' + i + '.webp' }] },
     ] });
   }
@@ -375,39 +375,36 @@ it('renders one baked image for the exact featured post and never reuses artwork
   expect(render({ ...section, cards: [next], renderedPostArtwork: { ...section.renderedPostArtwork, sourceUrl: next.imageUrl, postUrl: next.url } })).toContain(imageUrl);
 });
 
-it('fits eight profiles with photos in one card, preserving both lead videos and all profile destinations', () => {
+it('keeps all five native profile buttons and both YouTube lead images when the Hub has eight profiles', () => {
   const base = hubFixture().sections[0];
   const platforms = ['YouTube', 'YouTube', 'Twitch', 'Kick', 'Instagram', 'Facebook', 'X', 'Snapchat'];
   const hub = validateCreatorHub({ title: 'Socials', sections: platforms.map((platform, i) => ({
-    ...base, platform, handle: 'profile' + i, profileUrl: 'https://example.com/accounts/' + i,
-    displayName: 'Account ' + i, avatarUrl: 'https://example.com/photos/' + i + '.webp',
-    cards: i < 2 ? [{
-      title: 'Featured video ' + i, description: '', buttonLabel: 'Watch',
-      url: 'https://youtu.be/' + ['cg8F68vxWjk', 'uzhHbl1dnJc'][i],
-      imageUrl: 'https://example.com/featured-' + i + '.webp',
-    }] : [],
+    ...base, platform, handle: 'profile' + i, profileUrl: 'https://example.com/accounts/' + i, displayName: 'Account ' + i,
+    avatarUrl: 'https://example.com/photos/' + i + '.webp',
+    ...(i === 2 || i === 3 ? { coverUrl: 'https://example.com/cover-' + i + '.webp' } : {}),
+    cards: i < 2 ? [{ title: 'Featured video ' + i, description: '', buttonLabel: 'Watch',
+      url: 'https://youtu.be/' + ['cg8F68vxWjk', 'uzhHbl1dnJc'][i], imageUrl: 'https://example.com/featured-' + i + '.webp' }] : [],
   })) });
-  const draft = createCreatorHubDraft(hub);
-  expect(validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft }).errors).toEqual([]);
-  for (const i of [0, 1]) {
-    const uploads = draft.componentsV2.find(block => block.id === 'hub-' + i + '-uploads');
-    expect(JSON.stringify(uploads)).toContain('featured-' + i + '.webp');
-    expect(JSON.stringify(uploads)).toContain('Featured video ' + i);
+  for (const separate of [false, true]) {
+    const draft = createCreatorHubDraft(hub, separate);
+    const result = validateAndRenderEmbedDraft({ messageMode: 'components_v2', draft });
+    expect(result.errors).toEqual([]);
+    const cards = (result.discordPayload.components as Array<{type: number; components: unknown[]}>).filter(block =>
+      block.type === 17 && JSON.stringify(block).includes('https://example.com/accounts/'));
+    for (let i = 0; i < 5; i++) {
+      const featured = draft.componentsV2.find(block => block.id === 'hub-' + i);
+      expect(JSON.stringify(featured)).toContain('## @profile' + i);
+      expect(JSON.stringify(featured)).toContain('-# ' + platforms[i]);
+      expect(cards.some(card => card.components.some(row =>
+        JSON.stringify(row).includes(JSON.stringify({type: 2, style: 5, label: 'Account ' + i + ' on ' + platforms[i], url: 'https://example.com/accounts/' + i}))))).toBe(true);
+    }
+    for (const i of [0, 1]) {
+      expect(JSON.stringify(draft)).toContain('featured-' + i + '.webp');
+      expect(JSON.stringify(draft)).toContain('Featured video ' + i);
+    }
   }
-  const directory = draft.componentsV2.find(block => block.id === 'hub-directory');
-  expect(directory).toMatchObject({ blocks: [
-    { type: 'text_display', content: '## More profiles' },
-    ...platforms.slice(5).map((platform, index) => ({
-      type: 'section',
-      texts: [expect.stringContaining('on ' + platform)],
-      accessory: { type: 'thumbnail', url: 'https://example.com/photos/' + (index + 5) + '.webp' },
-    })),
-  ] });
-  const payload = JSON.stringify(draft);
-  for (let i = 0; i < platforms.length; i++) {
-    expect(payload).toContain('https://example.com/accounts/' + i);
-    expect(payload).toContain('https://example.com/photos/' + i + '.webp');
-  }
+  const companion = createCreatorHubCompanionDraft(hub);
+  for (let i = 5; i < platforms.length; i++) expect(JSON.stringify(companion)).toContain('https://example.com/photos/' + i + '.webp');
 });
 
 it('keeps every profile link when featured covers leave no room for every extra portrait', () => {
@@ -422,7 +419,7 @@ it('keeps every profile link when featured covers leave no room for every extra 
   const payload = JSON.stringify(draft);
   expect(payload).toContain('https://example.com/hub-cover.webp');
   for (let i = 0; i < input.sections.length; i++) {
-    expect(payload).toContain('https://example.com/profile/' + i + '>');
+    expect(payload).toContain('https://example.com/profile/' + i + (i < 5 ? '"' : '>'));
     if (i < 5) expect(payload).toContain('https://example.com/cover/' + i + '.webp');
   }
 });
