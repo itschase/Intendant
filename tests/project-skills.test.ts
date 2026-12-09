@@ -27,6 +27,22 @@ interface ImportPin {
 
 const imports: ImportPin[] = JSON.parse(read(join(root, "docs/project-skill-upstreams.json")));
 
+interface AdaptationPin {
+  name: string;
+  kind: "project-adaptation";
+  upstream: {
+    repo: string;
+    commit: string;
+    entrypoint: string;
+    license: "MIT";
+    rawSha256: Record<string, string>;
+  };
+  localLfSha256: Record<string, string>;
+}
+
+const adaptations: AdaptationPin[] = JSON.parse(read(join(root, "docs/agent-skill-adaptations.json")));
+
+
 describe("project skills", () => {
   it("routes every installed entrypoint exactly once and has discoverable frontmatter", () => {
     const agents = read(join(root, "AGENTS.md"));
@@ -42,7 +58,7 @@ describe("project skills", () => {
   });
 
   it("resolves local Markdown references in the skill pack and audit", () => {
-    const docs = ["docs/project-skills.md", "docs/project-skill-source-audit.md"].map((path) => join(root, path));
+    const docs = ["docs/project-skills.md", "docs/project-skill-source-audit.md", "docs/agent-source-audit.md"].map((path) => join(root, path));
     const markdownPaths = [...docs, ...listFiles(skillsRoot).filter((file) => file.endsWith(".md"))];
     for (const file of markdownPaths) {
       const content = read(file).replace(/^[ \t]*[\x60]{3}.*\r?\n[\s\S]*?^[ \t]*[\x60]{3}.*$/gm, "");
@@ -70,6 +86,35 @@ describe("project skills", () => {
         const hash = createHash("sha256").update(read(join(dir, file)).replace(/\r\n/g, "\n")).digest("hex");
         expect(hash, entry.name + "/" + file).toBe(entry.files[file]);
       }
+    }
+  });
+
+  it("keeps local adaptations distinct from upstream pins and verifies their text-only checksums", () => {
+    const names = [...imports, ...adaptations].map((entry) => entry.name);
+    expect(new Set(names).size).toBe(names.length);
+    for (const { name, kind, upstream, localLfSha256 } of adaptations) {
+      expect(kind, name).toBe("project-adaptation");
+      expect(upstream.commit, name).toMatch(/^[0-9a-f]{40}$/);
+      expect(upstream.repo, name).toMatch(/^[\w.-]+\/[\w.-]+$/);
+      expect(upstream.entrypoint, name).toMatch(/^[\w./-]+\/SKILL\.md$/);
+      expect(upstream.license, name).toBe("MIT");
+      expect(Object.keys(upstream.rawSha256).sort(), name).toEqual(["LICENSE", upstream.entrypoint].sort());
+      const dir = join(skillsRoot, name);
+      const files = listFiles(dir).map((file) => relative(dir, file).replace(/\\/g, "/")).sort();
+      expect(files, name).toEqual(["LICENSE", "SKILL.md", "UPSTREAM.md"]);
+      expect(files, name).toEqual(Object.keys(localLfSha256).sort());
+      for (const file of files) {
+        const digest = createHash("sha256").update(read(join(dir, file)).replace(/\r\n/g, "\n")).digest("hex");
+        expect(digest, name + "/" + file).toBe(localLfSha256[file]);
+      }
+      const provenance = read(join(dir, "UPSTREAM.md"));
+      expect(provenance, name).toContain("https://github.com/" + upstream.repo + "/blob/" + upstream.commit + "/" + upstream.entrypoint);
+      for (const digest of Object.values(upstream.rawSha256)) {
+        expect(digest, name).toMatch(/^[0-9a-f]{64}$/);
+        expect(provenance, name).toContain(digest);
+      }
+      expect(localLfSha256["SKILL.md"], name).not.toBe(upstream.rawSha256[upstream.entrypoint]);
+      expect(read(join(dir, "LICENSE")), name).toMatch(/Permission is hereby granted/);
     }
   });
 });

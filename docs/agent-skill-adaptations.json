@@ -1,0 +1,59 @@
+[
+  {
+    "name": "intendant-product-opportunity-tree",
+    "kind": "project-adaptation",
+    "upstream": {
+      "repo": "phuryn/pm-skills",
+      "commit": "9af7bfd0bc47fdad43c2eaa7a43cd13918e7aaef",
+      "entrypoint": "pm-product-discovery/skills/opportunity-solution-tree/SKILL.md",
+      "license": "MIT",
+      "rawSha256": {
+        "pm-product-discovery/skills/opportunity-solution-tree/SKILL.md": "6b23e44a5ace86aa20d64cc130322265ace6a53a29831cc403b974098a379bcc",
+        "LICENSE": "a2c922f9b81b4f40347ddfa79c38eda0f1278b5a6d108bd4099b4da254c774ee"
+      }
+    },
+    "localLfSha256": {
+      "LICENSE": "a2c922f9b81b4f40347ddfa79c38eda0f1278b5a6d108bd4099b4da254c774ee",
+      "SKILL.md": "3f9a784ba39a68f169c1ed3500bd59f46682e97a53342f233a8b1e218f98f066",
+      "UPSTREAM.md": "245651c7c59772a26fd7a6ccb8d6c725f51fd1cf1d0b7a108aec92cf42b04bc3"
+    }
+  },
+  {
+    "name": "intendant-accessibility-audit",
+    "kind": "project-adaptation",
+    "upstream": {
+      "repo": "addyosmani/web-quality-skills",
+      "commit": "afa8da942115f2961fdbfa80807ea0b232ff6c00",
+      "entrypoint": "skills/accessibility/SKILL.md",
+      "license": "MIT",
+      "rawSha256": {
+        "skills/accessibility/SKILL.md": "267fb2a0707d6142f2871f22688203a42ba21291a2aa200fb740936e41362b5d",
+        "LICENSE": "c122223ac43e86421958e18623979942c21b642951e2e3736dcb63eff13587c3"
+      }
+    },
+    "localLfSha256": {
+      "LICENSE": "c122223ac43e86421958e18623979942c21b642951e2e3736dcb63eff13587c3",
+      "SKILL.md": "1d413c69d71d543adf2d55989587db4f2c05fa7239c13c0da7ff3935af223b6d",
+      "UPSTREAM.md": "0e499952a67e8eeef192b80847c3c4db8d53da6207201373bfa75bf6ff37f521"
+    }
+  },
+  {
+    "name": "intendant-dashboard-typography",
+    "kind": "project-adaptation",
+    "upstream": {
+      "repo": "jakubkrehel/skills",
+      "commit": "185cb53a3035d48212cb9b553770400c89e249f3",
+      "entrypoint": "skills/better-typography/SKILL.md",
+      "license": "MIT",
+      "rawSha256": {
+        "skills/better-typography/SKILL.md": "b3ce4facc8a774baa5b456d1f1958e91bf4b12e489789ea4308a25dcdc9bf2b4",
+        "LICENSE": "ed1dfe988fc40511b4845ccd9050a143a2002fee3bedc8064c47fa342b5d8d4f"
+      }
+    },
+    "localLfSha256": {
+      "LICENSE": "ed1dfe988fc40511b4845ccd9050a143a2002fee3bedc8064c47fa342b5d8d4f",
+      "SKILL.md": "5b1a55f3532719ccb0ede43a63ac4315feeba657ea8fb33429eb9836849b3084",
+      "UPSTREAM.md": "5f57ac6a335049cb431ab34a43125904850d14176bb0adcd555063a9db69273d"
+    }
+  }
+]

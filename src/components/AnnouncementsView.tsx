@@ -13,7 +13,7 @@ import { AnnouncementDraftCompare } from './AnnouncementDraftCompare';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
 import { AnnouncementEventRehearsal } from './AnnouncementEventRehearsal';
 import { AnnouncementLayoutTransfer } from './AnnouncementLayoutTransfer';
-import { announcementComposerIssue, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
+import { announcementComposerIssue, announcementPayloadUsesEmbeds, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
 import { StudioSelect } from '@/components/ui/studio-select';
 import { announcementPreviewCases, announcementPreviewSample, isAnnouncementPreviewCase, type AnnouncementPreviewCase } from '../../shared/announcement-preview-cases';
 import { BannerTextField } from './BannerTextField';
@@ -322,7 +322,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const [working, setWorking] = useState(false);
   const [testChannelIds, setTestChannelIds] = useState<Partial<Record<BannerEvent,string>>>({});
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{kind:BannerEvent; error?:string; notice?:string; previewOnly?:boolean}>();
+  const [testResult, setTestResult] = useState<{kind:BannerEvent; error?:string; notice?:string; previousMessageUrl?:string;previewOnly?:boolean}>();
   const [testPosts,setTestPosts]=useState<Partial<Record<BannerEvent,{
     url:string;channelId:string;format:'classic'|'v2';receipt:{token:string;expiresAt:number};
   }>>>({});
@@ -590,10 +590,25 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     : dirty?'Draft ready to save':'Saved settings on';
   const draftSteps=disableOnly?[]:draftDetails;
   const testChannelId = testChannelIds[kind] ?? '';
-  const testDestinations = destinations.filter(option => (!artwork || option.botCanAttach) &&
-    (!preview.rendered.embeds.length || option.botCanEmbed));
+  const testPayload = !messageIssue && (!artwork || artworkSettings)
+    ? announcementTestPayload(kind,preview,artwork ? artworkSettings : null) : null;
+  const testNeedsEmbeds = announcementPayloadUsesEmbeds(testPayload?.payload);
+  const channelTestPermission = (option: typeof destinations[number]) =>
+    artwork && !option.botCanAttach ? 'Attach Files' :
+      testNeedsEmbeds && !option.botCanEmbed ? 'Embed Links' : '';
+  const testOptions = destinations.map(option => {
+    const permission=channelTestPermission(option);
+    return permission ? {...option, disabled:true, detail:'Needs '+permission} : option;
+  });
+  const testDestinations = destinations.filter(option => !channelTestPermission(option));
   const testChannel = testDestinations.find(option => option.id === testChannelId);
-  const testIssue=messageIssue || (!artwork||artworkSettings ? announcementTestPayload(kind,preview,artwork?artworkSettings:null).issue : 'Fix the banner settings before sending a test.');
+  const testIssue=messageIssue || testPayload?.issue || (artwork && !artworkSettings ? 'Fix the banner settings before sending a test.' : '');
+  const selectedTestDestination = destinations.find(option => option.id === testChannelId);
+  const missingTestPermission = selectedTestDestination ? channelTestPermission(selectedTestDestination) : '';
+  const testChannelIssue = missingTestPermission
+    ? 'Intendant needs '+missingTestPermission+' in the selected test channel.'
+    : !testDestinations.length && destinations.length > 0
+      ? 'No available channel has the permissions needed for this test layout. Open the list to see what each channel is missing.' : '';
   const currentTest=testPosts[kind];
   const [expiredToken,setExpiredToken]=useState<string>();
   useEffect(()=>{
@@ -604,7 +619,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   },[currentTest]);
   const expiredTest=Boolean(currentTest&&expiredToken===currentTest.receipt.token);
   const testFormat=message.mode==='components_v2'?'v2':'classic';
-  const canReplaceTest=Boolean(currentTest&&!expiredTest&&currentTest.channelId===testChannelId&&currentTest.format===testFormat);
+  const canReplaceTest=Boolean(currentTest&&!expiredTest&&currentTest.channelId===testChannelId);
   async function sendAnnouncementTest(action:'send'|'replace'|'delete'='send') {
     if (testLock.current || working || (action!=='send'&&(!currentTest||expiredTest)) ||
         (action==='replace'&&!canReplaceTest) || (action==='send'&&currentTest&&!expiredTest) ||
@@ -620,12 +635,12 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         ...(action==='delete'?{}:{message,artwork:artwork?artworkSettings:null}),
       };
       const key = JSON.stringify(request);
-      const nonce = action==='send'?(previousTest.current?.key === key ? previousTest.current.nonce : crypto.randomUUID().replaceAll('-', '').slice(0,24)):undefined;
+      const nonce = action!=='delete'?(previousTest.current?.key === key ? previousTest.current.nonce : crypto.randomUUID().replaceAll('-', '').slice(0,24)):undefined;
       if(nonce) previousTest.current = {key,nonce};
       const response = await fetch(path, { method:'POST', credentials:'same-origin',
         headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrfToken??''}, body:JSON.stringify({...request,nonce}) });
       const result=await response.json().catch(()=>null) as {
-        messageUrl?:string;error?:string;code?:string;deleted?:boolean;testReceipt?:{token:string;expiresAt:number};
+        messageUrl?:string;error?:string;code?:string;deleted?:boolean;previousMessageUrl?:string;testReceipt?:{token:string;expiresAt:number};
       }|null;
       if (!response.ok) stopForWriteAccess(response.status,result?.code,onAccessDenied);
       if (!response.ok) throw new Error(result?.error ?? 'Discord did not confirm the test. Check the channel before retrying.');
@@ -638,7 +653,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         if(!url||!receipt) throw new Error('Discord did not confirm a manageable test. Check the channel before retrying.');
         setTestPosts(posts=>({...posts,[kind]:{url,channelId:testChannelId,format:testFormat,receipt}}));
         previousTest.current=null;
-        setTestResult({kind,notice:action==='replace'?'Test replaced.':'Test sent.'});
+        setTestResult({kind,notice:result?.previousMessageUrl?'New test sent, but the previous test couldn’t be removed.':action==='replace'?'New test sent. Previous test removed.':'Test sent.',previousMessageUrl:result?.previousMessageUrl});
       }
     } catch (error) {
       setTestResult({kind,error:error instanceof Error?error.message:'Could not send the test.'});
@@ -1109,16 +1124,16 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               imageFor={id=>assetUrls[id]?? '/api/guilds/'+encodeURIComponent(guildId)+'/media/'+encodeURIComponent(id)+'/content'}
               onMove={(index,x,y)=>updateArtwork({layers:artworkDraft.layers!.map((item,i)=>i===index?{...item,x,y}:item)})}/> : <>
             {artworkDraft.layout!=='text-only'&&artworkDraft.badge!=='hidden'&&
-              <div className="relative grid shrink-0 place-items-center text-[5cqw] font-semibold" style={{
+              <div className="relative z-0 grid shrink-0 place-items-center text-[5cqw] font-semibold" style={{
                 width:avatarSize,height:avatarSize,background:hasAvatar?'transparent':artworkDraft.accent,
                 borderRadius:artworkDraft.avatar?bannerPhotoCorner(artworkDraft.avatar,artworkDraft.width):artworkDraft.badge==='square'?0:'50%'}}>
                 {hasAvatar&&artworkDraft.avatar&&visualAvatarUrl?<BannerPhotoCanvas src={visualAvatarUrl} photo={artworkDraft.avatar} canvasWidth={artworkDraft.width} className="absolute inset-0 size-full"/>:bannerInitials(visualVariables.member)}
               </div>}
-            <div className="relative flex min-w-0 w-full flex-col break-words" style={{textAlign:announcementTextAlignment(artworkDraft),
+            <div className="relative z-[1] flex min-w-0 w-full flex-col break-words" style={{textAlign:announcementTextAlignment(artworkDraft),
                 flex:centered?'0 1 auto':'1 1 auto',alignSelf:centered?undefined:vertical,
                 gap:sample.title&&sample.subtitle?canvasPx(artworkDraft.textGap??Math.max(10,Math.floor(artworkDraft.height/16))):0}}>
-              {sample.title&&<p className="font-semibold" style={{...bannerTypePreviewStyle(artworkDraft.titleStyle??bannerTextDefaults,artworkDraft.width),order:titleBelow?2:1,color:announcementPresetTextColor(artworkDraft,'title')}}>{sample.title}</p>}
-              {sample.subtitle&&<p className="text-[0.875em]" style={{...bannerTypePreviewStyle(artworkDraft.subtitleStyle??{...bannerTextDefaults,fontSize:21,fontWeight:400},artworkDraft.width),order:titleBelow?1:2,color:announcementPresetTextColor(artworkDraft,'subtitle')}}>{sample.subtitle}</p>}
+              {sample.title&&<p className="relative z-[1] font-semibold" style={{...bannerTypePreviewStyle(artworkDraft.titleStyle??bannerTextDefaults,artworkDraft.width),order:titleBelow?2:1,color:announcementPresetTextColor(artworkDraft,'title')}}>{sample.title}</p>}
+              {sample.subtitle&&<p className="relative z-0 text-[0.875em]" style={{...bannerTypePreviewStyle(artworkDraft.subtitleStyle??{...bannerTextDefaults,fontSize:21,fontWeight:400},artworkDraft.width),order:titleBelow?1:2,color:announcementPresetTextColor(artworkDraft,'subtitle')}}>{sample.subtitle}</p>}
             </div>
             </>}
             {(visibleFrame||(edge!=='none'&&(artworkDraft.accentOpacity??100)>0))&&<span aria-hidden="true" className="pointer-events-none absolute inset-0 z-[2] border-solid" style={{
@@ -1239,7 +1254,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         <CardDescription>Send the current {eventInfo[kind].label} draft without saving or changing its live destination. No pings or DMs.</CardDescription>
       </CardHeader>
       <CardContent className="grid min-w-0 gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-        <DiscordChannelPicker label="Test channel" choices={testDestinations} value={testChannelId}
+        <DiscordChannelPicker label="Test channel" choices={testOptions} value={testChannelId}
           onChange={id=>{setTestChannelIds(previous=>({...previous,[kind]:id}));setTestResult(undefined);}}
           disabled={testing || working || !resources || resources.channelsStatus!=='available'}
           placeholder={resources?.channelsStatus!=='available'?'Channels unavailable':testDestinations.length?'Choose a test channel':'No usable test channels'}
@@ -1253,7 +1268,6 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           <Button type="button" variant="outline" size="sm" disabled={expiredTest||testing||working}
             onClick={()=>setConfirmTestDelete(true)}>Delete test</Button>
           {expiredTest?<span className="text-xs text-muted-foreground">The one-hour test receipt expired. Manage this post in Discord.</span>:
-            currentTest.format!==testFormat?<span className="text-xs text-muted-foreground">This test uses {currentTest.format==='v2'?'Components V2':'Classic'}. Delete it and send a new test to change formats.</span>:
             currentTest.channelId!==testChannelId&&<span className="text-xs text-muted-foreground">Select the original test channel to replace this post.</span>}
         </div>}
         <AlertDialog open={confirmTestDelete} onOpenChange={setConfirmTestDelete}>
@@ -1263,10 +1277,11 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
             <AlertDialogAction onClick={()=>{setConfirmTestDelete(false);void sendAnnouncementTest('delete');}}>Delete test</AlertDialogAction>
           </AlertDialogFooter></AlertDialogContent>
         </AlertDialog>
-        {testIssue&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testIssue}</p>}
+        {(testIssue||testChannelIssue)&&<p role="status" className="text-xs text-muted-foreground sm:col-span-full">{testIssue||testChannelIssue}</p>}
+        {artwork&&artPreviewError&&<p className="text-xs text-destructive sm:col-span-full">The last banner preview failed. {artPreviewError} Retry Render exact, or turn off Attach a generated banner to test without it.</p>}
         {testResult?.kind===kind && <div className="text-sm sm:col-span-full">
           {testResult.error ? <p role="alert" className="text-destructive">{testResult.error}</p> :
-            <p role="status">{testResult.previewOnly?'Test preview only. Nothing was sent to Discord.':testResult.notice}</p>}
+            <p role="status">{testResult.previewOnly?'Test preview only. Nothing was sent to Discord.':testResult.notice}{testResult.previousMessageUrl&&<> <a className="underline" href={testResult.previousMessageUrl} target="_blank" rel="noreferrer">Open previous test</a></>}</p>}
         </div>}
       </CardContent>
     </Card>}

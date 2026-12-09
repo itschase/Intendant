@@ -155,6 +155,10 @@ export function previewAnnouncementMessage(result:EmbedValidationResult,bannerPr
     componentsV2:mappedBlocks(result.rendered.componentsV2,url=>url===imagePlaceholder?replacement:url),
   }};
 }
+export function announcementPayloadUsesEmbeds(payload:Record<string,unknown>|undefined):boolean {
+  return Array.isArray(payload?.embeds) && payload.embeds.length > 0;
+}
+
 export function announcementTestPayload(kind:BannerEvent,result:EmbedValidationResult,artwork?:AnnouncementArtworkSettings|null) {
   const marker = '🧪 Test announcement · ' + bannerEvents[kind].title + ' (no member event)';
   const filename = (kind === 'leave' ? 'goodbye-card' : kind === 'boost' ? 'boost-card' : kind === 'ban' ? 'ban-card' : 'welcome-card') + '.webp';

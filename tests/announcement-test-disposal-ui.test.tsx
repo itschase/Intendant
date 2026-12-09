@@ -34,7 +34,7 @@ it('manages the test independently without changing the live announcement destin
   expect(await screen.findByRole('link',{name:'Open test in Discord'})).toHaveAttribute('href',url);
   expect(screen.getByRole('button',{name:'Send test'})).toBeDisabled();
   fireEvent.click(screen.getByRole('button',{name:'Replace with latest draft'}));
-  expect(await screen.findByText('Test replaced.')).toBeVisible();
+  expect(await screen.findByText('New test sent. Previous test removed.')).toBeVisible();
   expect(screen.getByRole('combobox',{name:'Destination'})).toHaveTextContent('Choose a channel');
   fireEvent.click(screen.getByRole('button',{name:'Delete test'}));
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button',{name:'Delete test'}));

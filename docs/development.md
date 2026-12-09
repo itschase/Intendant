@@ -18,17 +18,15 @@ Read [AGENTS.md](../AGENTS.md) and the [branch workflow](branch-workflow.md). Ke
 
 ## Checks
 
-Match the [CI workflow](../.github/workflows/release-verification.yml):
+On a clean, isolated checkout, use Node 24 to match the [CI workflow](../.github/workflows/release-verification.yml):
 
 ```sh
-npm run check:release-lockfiles
-npm ci
-node --test scripts/check-cloudflare-quota.test.mjs scripts/check-dashboard-budget.test.mjs
-npm run lint -- --max-warnings=0
-npm run typecheck
-npm test
-npm run build
+node scripts/verify-development.mjs --release
 ```
+
+The runner checks both lockfiles, performs a clean `npm ci`, tests the quota and bundle safeguards, runs warning-free lint and the application/Worker suite, then builds the production Worker, dashboard, and external Gateway without starting it. The usual production build also typechecks. The Windows checkout must have its own dependency directory; the runner refuses shared junctions rather than cleaning them. It puts its npm/Bun caches and temporary files under the checkout's ignored `.intendant-cache/` directory. If the release runner fails, keep the failing output and do not report a passing build.
+
+For an environment that cannot install dependencies, `node scripts/verify-development.mjs --preflight` is a no-install, Node-only check that compares the npm lock root with the manifest and ensures the Bun lock exists and is nonempty. The Bun check in this mode is presence only; a preflight is not proof of a frozen install or compiling build. When even Node is missing, report **Not run** and give the release command to the reviewer.
 
 Cloudflare Workers Builds uses Bun 1.4.4 with a frozen lockfile. Leave `package.json`, `package-lock.json`, and `bun.lock` unchanged unless dependencies actually change. If they do, regenerate both locks with their real package managers from the final manifest, then verify both; don't repair them by hand or accept a generated ZIP's locks without testing. The prebuild quota gate and postbuild bundle guard are part of the normal build.
 

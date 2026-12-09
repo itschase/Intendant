@@ -90,23 +90,40 @@ describe('operator announcement test sends',()=>{
       content:expect.stringContaining('Test announcement'),embeds:[{title:'Goodbye Example operator'}],
     });
   });
-  it('edits and deletes only the test post recorded by the server',async()=>{
-    const result=await (await send()).json() as {testReceipt:{token:string}};
-    const testReceipt=result.testReceipt.token;
-    const updated=defaultAnnouncementMessage('join');
-    updated.draft.content='New draft';
-    expect((await send({testAction:'replace',testReceipt,message:updated})).status).toBe(200);
-    const [editUrl,editInit]=post.mock.calls.at(-1)!;
-    expect(String(editUrl)).toContain('/channels/'+regular+'/messages/'+messageId);
-    expect(editInit?.method).toBe('PATCH');
-    expect(JSON.parse(String(editInit?.body))).toMatchObject({content:expect.stringContaining('New draft'),embeds:[],components:[],attachments:[],allowed_mentions:{parse:[],roles:[]}});
-    expect((await send({testAction:'delete',testReceipt,testChannelId:foreign,messageId:other})).status).toBe(200);
-    const [deleteUrl,deleteInit]=post.mock.calls.at(-1)!;
-    expect(String(deleteUrl)).toContain('/channels/'+regular+'/messages/'+messageId);
-    expect(deleteInit?.method).toBe('DELETE');
+  it('posts a fresh draft in the same channel, then removes the old test after confirmation',async()=>{
+    const original=await (await send()).json() as {testReceipt:{token:string}};
+    const testReceipt=original.testReceipt.token;
+    const updated={...defaultAnnouncementMessage('join'),mode:'components_v2'};
+    updated.draft.componentsV2=[{id:'text',type:'text_display',content:'New draft'}];
+    const replacement='400000000000000009';
+    post.mockResolvedValueOnce(Response.json({id:replacement,channel_id:regular}));
+    const response=await send({testAction:'replace',testReceipt,message:updated});
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({messageUrl:expect.stringContaining(replacement)});
+    const [postUrl,postInit]=post.mock.calls[1];
+    expect(String(postUrl)).toMatch(/\/messages$/);
+    expect(postInit?.method).toBe('POST');
+    expect(JSON.parse(String(postInit?.body))).toMatchObject({flags:32768,enforce_nonce:true,allowed_mentions:{parse:[],roles:[]}});
+    expect(JSON.parse(String(postInit?.body)).nonce).not.toBe(JSON.parse(String(post.mock.calls[0][1]?.body)).nonce);
+    expect(String(post.mock.calls[2][0]).endsWith('/messages/'+messageId)).toBe(true);
+    expect(post.mock.calls[2][1]?.method).toBe('DELETE');
     expect(prepare).not.toHaveBeenCalled();expect(batch).not.toHaveBeenCalled();
   });
-  it('refuses forged, cross-owner, cross-event, expired, cross-channel and format-changing mutations',async()=>{
+  it('keeps the previous post when sending a replacement fails or is unconfirmed',async()=>{
+    const original=await (await send()).json() as {testReceipt:{token:string}};
+    post.mockResolvedValueOnce(Response.json({code:50013},{status:403}));
+    const response=await send({testAction:'replace',testReceipt:original.testReceipt.token});
+    expect(response.ok).toBe(false);
+    expect(post.mock.calls.map(([,init])=>init?.method)).toEqual(['POST','POST']);
+  });
+  it('returns the previous message link when a fresh replacement posts but cleanup fails',async()=>{
+    const original=await (await send()).json() as {testReceipt:{token:string}};
+    post.mockResolvedValueOnce(Response.json({id:'400000000000000009',channel_id:regular}));
+    post.mockResolvedValueOnce(Response.json({code:50013},{status:403}));
+    const response=await send({testAction:'replace',testReceipt:original.testReceipt.token});
+    expect(await response.json()).toMatchObject({previousMessageUrl:expect.stringContaining(messageId)});
+  });
+  it('refuses forged, cross-owner, cross-event, expired, and cross-channel mutations',async()=>{
     const result=await (await send()).json() as {testReceipt:{token:string;expiresAt:number}};
     const testReceipt=result.testReceipt.token;
     expect((await send({testAction:'delete',testReceipt:testReceipt+'0'})).status).toBe(400);
@@ -114,12 +131,37 @@ describe('operator announcement test sends',()=>{
     expect((await send({testAction:'delete',testReceipt})).status).toBe(400);
     expect((await send({testAction:'delete',testReceipt,kind:'leave'})).status).toBe(400);
     expect((await send({testAction:'replace',testReceipt,testChannelId:privateChannel})).status).toBe(400);
-    const components={...defaultAnnouncementMessage('join'),mode:'components_v2'};
-    components.draft.componentsV2=[{id:'text',type:'text_display',content:'New draft'}];
-    expect(await (await send({testAction:'replace',testReceipt,message:components})).json()).toMatchObject({code:'TEST_FORMAT_CHANGED'});
     const at=vi.spyOn(Date,'now').mockReturnValue(result.testReceipt.expiresAt+1);
     try {expect((await send({testAction:'delete',testReceipt})).status).toBe(400);}finally{at.mockRestore();}
     expect(post).toHaveBeenCalledOnce();
+  });
+  it('preflights Classic banner embeds before image rendering',async()=>{
+    mocks.access.mockReturnValue({canSend:true,canAttach:true,canEmbed:false});
+    const response=await send({artwork:{...defaultAnnouncementArtwork,placement:'embed'}});
+    expect(response.status).toBe(403);
+    expect(await response.json()).toMatchObject({code:'TEST_DESTINATION_DENIED',error:expect.stringContaining('Embed Links')});
+    expect(prepare).not.toHaveBeenCalled();
+    expect(post).not.toHaveBeenCalled();
+  });
+  it('sends real lossless WebP using Discord multipart and returns a receipt',async()=>{
+    const message={...defaultAnnouncementMessage('join'),mode:'components_v2'};
+    message.draft.componentsV2=[{id:'text',type:'text_display',content:'Welcome'},
+      {id:'gallery',type:'media_gallery',items:[{id:'banner',url:'{announcement.image}'}]}];
+    const response=await send({message,artwork:{...defaultAnnouncementArtwork,width:320,height:180}});
+    expect(response.status).toBe(200);
+    const body=post.mock.calls[0][1]?.body;
+    expect(body).toBeInstanceOf(FormData);
+    const form=body as FormData;
+    const payload=JSON.parse(String(form.get('payload_json')));
+    expect(payload.flags).toBe(32768);
+    expect(payload.components.find((block:{type:number})=>block.type===12)).toMatchObject({
+      items:[{media:{url:'attachment://welcome-card.webp'}}],
+    });
+    const file=form.get('files[0]') as File;
+    expect(file.name).toBe('welcome-card.webp');
+    expect(file.type).toBe('image/webp');
+    expect(Buffer.from(await file.arrayBuffer()).subarray(8,16).toString('ascii')).toContain('WEBP');
+    expect(await response.json()).toMatchObject({testReceipt:{token:expect.any(String)}});
   });
   it('never treats a bannerless delivery as a successful visual test',async()=>{
     prepare.mockReturnValue({bind:()=>({all:async()=>({results:[]})})});

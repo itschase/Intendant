@@ -1,12 +1,12 @@
 import { readAnnouncementDeliveryStatus } from '../lib/announcement-delivery-status';
 import { bannerEvents, bannerInlineTemplateId, bannerPlainDraft, defaultBannerRuleId, isBannerEvent } from '../../shared/announcement-design';
-import { activeAnnouncementDraft, announcementComposerIssue, announcementTestPayload, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
+import { activeAnnouncementDraft, announcementComposerIssue, announcementPayloadUsesEmbeds, announcementTestPayload, announcementMessageFromRevision, parseAnnouncementMessage, validateAnnouncementMessage } from '../../shared/announcement-message';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, parseAnnouncementHistoryCursor } from '../../shared/announcement-history';
 import type { EmbedMessageMode } from '../../shared/types';
 import { bannerInitials, bannerProfile } from '../../shared/announcement-profile';
 import { announcementPreviewSample, isAnnouncementPreviewCase } from '../../shared/announcement-preview-cases';
 import { bannerNeedsAvatar, bannerVariables, decodePreviewAvatarPng, loadBannerInputs, saveBannerBackground } from '../lib/announcement-inputs';
-import { computeBotChannelCapabilities, createDiscordBotMessage, defaultMemberCanViewChannel, deleteDiscordBotMessage, editDiscordBotMessage, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
+import { computeBotChannelCapabilities, createDiscordBotMessage, defaultMemberCanViewChannel, deleteDiscordBotMessage, fetchDiscordCurrentUser, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow, getGuildTemplateAndRevision, listGuildMediaAssets } from '../lib/embeds-store';
 import { errorResponse, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import { resolveWorkerAppOrigin } from '../lib/publisher';
@@ -241,24 +241,21 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     }
     const kind = data.kind;
     const destination = receipt?.channelId??data.testChannelId;
-    const rawNonce = data.nonce;
+    const rawNonce = data.nonce ?? (receipt ? 'legacy-replace' : null);
     if (!isBannerEvent(kind) || typeof destination !== 'string' || !isValidSnowflake(destination) ||
         (receipt && data.testChannelId!==destination) ||
-        (action==='send' && (typeof rawNonce!=='string'||!/^[a-f0-9]{24}$/.test(rawNonce)))) {
+        (typeof rawNonce!=='string'||(!/^[a-f0-9]{24}$/.test(rawNonce) && !(receipt && rawNonce==='legacy-replace')))) {
       return errorResponse(400, 'Choose a test channel and announcement.', 'INVALID_TEST_SEND');
     }
     const scope={guildId,userId,channelId:destination,kind};
-    const nonce=action==='send'&&typeof rawNonce==='string'?await announcementTestNonce(env.SESSION_SECRET,scope,rawNonce):null;
-    if(action==='send'&&!nonce) return errorResponse(503,'Test message signing is unavailable.','TEST_SIGNING_UNAVAILABLE');
+    const nonce=await announcementTestNonce(env.SESSION_SECRET,scope,receipt ? rawNonce+':replace:'+receipt.messageId : rawNonce);
+    if(!nonce) return errorResponse(503,'Test message signing is unavailable.','TEST_SIGNING_UNAVAILABLE');
     const message = parseAnnouncementMessage(data.message);
     const artwork = data.artwork == null ? null : parseAnnouncementArtwork(data.artwork);
     if (!message || (data.artwork != null && !artwork)) {
       return errorResponse(400, 'Correct the message or banner before testing.', 'INVALID_TEST_MESSAGE');
     }
     const format=message.mode==='components_v2'?'v2':'classic';
-    if(receipt&&receipt.format!==format) {
-      return errorResponse(400,'Discord cannot switch this test between Classic and Components V2 in place. Delete the existing test, then send a new one.','TEST_FORMAT_CHANGED');
-    }
     const live = await fetchDiscordGuildLiveContext(env, guildId, auth.session.user_id, authorization.guild, fetcher);
     const channel = live.channels?.find(c => c.id === destination && (c.type === 0 || c.type === 5));
     if (!channel || !live.guild || live.guild.owner_id !== auth.session.user_id ||
@@ -266,7 +263,10 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       return errorResponse(403, 'Choose an accessible test channel in this server.', 'TEST_DESTINATION_DENIED');
     }
     const access = computeBotChannelCapabilities({channel, guild:live.guild, botMember:live.botMember});
-    if (!access.canSend || (artwork && !access.canAttach)) {
+    if (artwork && access.canSend && !access.canAttach) {
+      return errorResponse(403, 'Intendant needs Attach Files in that test channel to include the banner.', 'TEST_DESTINATION_DENIED');
+    }
+    if (!access.canSend) {
       return errorResponse(403, 'Intendant cannot send this test to that channel.', 'TEST_DESTINATION_DENIED');
     }
     const profile = bannerProfile({ displayName: auth.session.global_name ?? auth.session.username,
@@ -279,11 +279,11 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
     const rendered = validateAnnouncementMessage(message, values, Boolean(artwork));
     const issue = announcementComposerIssue(rendered, Boolean(artwork));
     if (issue) return errorResponse(400, issue, 'INVALID_TEST_MESSAGE');
-    if (rendered.rendered.embeds.length && !access.canEmbed) {
-      return errorResponse(403, 'Intendant cannot send embeds in that test channel.', 'TEST_DESTINATION_DENIED');
-    }
     const test=announcementTestPayload(kind,rendered,artwork);
     if (test.issue) return errorResponse(400,test.issue,'TEST_LABEL_TOO_LARGE');
+    if (announcementPayloadUsesEmbeds(test.payload) && !access.canEmbed) {
+      return errorResponse(403, 'Intendant needs Embed Links in that test channel for this message or banner.', 'TEST_DESTINATION_DENIED');
+    }
     let attachment: Awaited<ReturnType<typeof renderAnnouncementArtwork>> | undefined;
     if (artwork) {
       try {
@@ -296,21 +296,24 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
         });
         attachment={...attachment,filename:test.filename};
       } catch {
-        return errorResponse(503, 'Could not generate the test banner.', 'ARTWORK_UNAVAILABLE');
+        return errorResponse(503, 'The banner could not be rendered. Try Render exact to check the banner, or turn off Attach a generated banner and test the message by itself.', 'ARTWORK_UNAVAILABLE');
       }
     }
     const options={targetChannelOrThreadId:destination,allowedRoleIds:[],attachments:attachment?[attachment]:undefined};
-    const sent=receipt?
-      await editDiscordBotMessage(env,{...options,messageId:receipt.messageId,
-        payload:{...(format==='classic'?{embeds:[],components:[]}:{}),attachments:[],...test.payload}},fetcher):
-      await createDiscordBotMessage(env,{...options,payload:{...test.payload,nonce,enforce_nonce:true}},fetcher);
+    const sent=await createDiscordBotMessage(env,{...options,payload:{...test.payload,nonce,enforce_nonce:true}},fetcher);
     if (!sent.ok) return errorResponse(sent.statusCode, sent.kind === 'ambiguous'
       ? 'Discord did not confirm the test. Check the channel before retrying.' : sent.error, sent.errorCode);
-    if (!isValidSnowflake(sent.messageId) || sent.channelId !== destination || (receipt && sent.messageId!==receipt.messageId)) {
+    if (!isValidSnowflake(sent.messageId) || sent.channelId !== destination || (receipt && sent.messageId===receipt.messageId)) {
       return errorResponse(502, 'Discord did not confirm the test destination. Check the channel before retrying.', 'TEST_UNCONFIRMED');
     }
     const lease=await signAnnouncementTestReceipt(env.SESSION_SECRET,{...scope,messageId:sent.messageId,format});
-    return jsonResponse({ messageUrl:'https://discord.com/channels/'+guildId+'/'+destination+'/'+sent.messageId, testReceipt:lease });
+    const channelUrl='https://discord.com/channels/'+guildId+'/'+destination+'/';
+    let previousMessageUrl:string|undefined;
+    if(receipt) {
+      const removed=await deleteDiscordBotMessage(env,{targetChannelOrThreadId:destination,messageId:receipt.messageId},fetcher);
+      if(!removed.ok) previousMessageUrl=channelUrl+receipt.messageId;
+    }
+    return jsonResponse({ messageUrl:channelUrl+sent.messageId, testReceipt:lease, previousMessageUrl });
   }
 
   if(data.previewAvatarPng!==undefined)return errorResponse(400,'A preview profile image cannot be saved.','INVALID_PREVIEW_AVATAR');

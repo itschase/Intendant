@@ -18,6 +18,8 @@ Keep Announcements and Embed Studio on their named branches as separate ongoing 
 
 ## Release through main only
 
+Complete planned feature work and targeted checks before opening the release candidate. Run the clean verification gate on the combined candidate, then merge once to trigger one production build. Keep partial changes on local feature lanes; do not use main to verify incomplete work.
+
 Start release integration from the current `origin/main` in a separate worktree. Integrate only the reviewed changes intended for that release, using ordinary pull requests into `main`; a verified lane may be reviewed directly into `main` if its whole diff is in scope. Recheck the combined diff, tests, build, migration compatibility and applicable release gates before promotion. Do not merge unrelated or unfinished changes merely because they share a lane. Record the resulting commit, deployment status and production smoke separately. Keep the feature branches for their next cycle.
 
 `main` is the only production deployment source. Feature and integration branches are not staging or production and must not deploy the Worker or change production configuration. See [the production runbook](development.md#production-release) for the existing release path.

@@ -143,6 +143,8 @@ function Sidebar({
   collapsible?: "offcanvas" | "icon" | "none"
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar()
+  const drawerRef = React.useRef<HTMLDivElement>(null)
+  const returnFocus = React.useRef<{ target: HTMLElement | null; route: string } | null>(null)
 
   if (collapsible === "none") {
     return (
@@ -167,7 +169,30 @@ function Sidebar({
           data-sidebar="sidebar"
           data-slot="sidebar"
           data-mobile="true"
-          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground [&>button]:hidden"
+          ref={drawerRef}
+          onOpenAutoFocus={() => {
+            const active = document.activeElement
+            returnFocus.current = {
+              target: active instanceof HTMLElement && active !== document.body ? active : null,
+              route: window.location.pathname + window.location.search,
+            }
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault()
+            const previous = returnFocus.current
+            returnFocus.current = null
+            const active = document.activeElement
+            // Keep focus in a confirmation or another dialog opened from the drawer.
+            if (active instanceof HTMLElement && !drawerRef.current?.contains(active) &&
+                active.closest('[role="dialog"], [role="alertdialog"]') && !active.closest('[data-mobile="true"]')) return
+            const changed = previous && previous.route !== window.location.pathname + window.location.search
+            const main = document.getElementById("main-content")
+            const target = changed && main?.hasAttribute("tabindex") ? main :
+              previous?.target?.isConnected ? previous.target :
+                document.querySelector<HTMLElement>('[data-sidebar="trigger"]') ?? main
+            target?.focus({ preventScroll: true })
+          }}
+          className="w-(--sidebar-width) bg-sidebar p-0 text-sidebar-foreground"
           style={
             {
               "--sidebar-width": SIDEBAR_WIDTH_MOBILE,

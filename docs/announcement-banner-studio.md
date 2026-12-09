@@ -25,7 +25,7 @@ For a Classic draft, open **Import or export layout → Review Classic to V2**. 
 
 At the bottom of the page, **Test announcement** sends the current unsaved draft to a separately selected channel. The test uses your own profile and sample counts, includes a test label, and never pings or sends DMs. It does not prove automatic delivery from a Discord event.
 
-To manage the current test, use **Open test in Discord**, **Replace with latest draft**, or **Delete test** on the current test. The receipt lasts one hour in the open editor. Test replacements stay in the original channel and format; to switch between Classic and Components V2, delete the test and send a new one.
+To manage the current test, use **Open test in Discord**, **Replace with latest draft**, or **Delete test** on the current test. The receipt lasts one hour in the open editor. Replace posts a fresh test in the original channel with the current draft, even if the format changed. Intendant deletes the old test only after Discord confirms the new one and links the previous post if deletion fails. The test-channel picker names missing Attach Files or Embed Links permissions.
 
 Check the destination and preview before saving an enabled announcement. Use the [announcement delivery runbook](announcement-delivery.md) for receiver, intake, and delivery status.
 

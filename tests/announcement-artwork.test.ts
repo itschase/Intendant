@@ -1,3 +1,4 @@
+import { bannerTextDefaults, photoDefaults } from '../shared/announcement-design';
 import { decodeBannerWebp } from './banner-webp-helpers';
 import { expect, it } from 'vitest';
 import { announcementArtworkPayload, announcementMessageIssue, defaultAnnouncementArtwork, parseAnnouncementArtwork, resolveAnnouncementArtworkText } from '../shared/announcement-artwork';
@@ -172,4 +173,35 @@ it('renders the Wide HD preset at native 1400 by 400 in lossless WebP',async()=>
   expect([width,height]).toEqual([1400,400]);
   expect(Buffer.from(generated.bytes).toString('ascii',8,16)).toBe('WEBPVP8L');
   expect(parseAnnouncementArtwork({...card,height:500})).toBeNull();
+});
+
+it.each(['portrait', 'subtitle'] as const)('keeps the main name above the %s shadow in the encoded WebP',async(effect)=>{
+  const base={
+    ...defaultAnnouncementArtwork,width:400,height:220,edge:'none' as const,
+    layout:effect==='portrait'?'left' as const:'text-only' as const,
+    textOrder:'subtitle-first' as const,textGap:0,avatarGap:0,
+    titleColor:'#fefacc',subtitleColor:'#739cff',
+    titleStyle:{...bannerTextDefaults,fontSize:48,leading:95},
+    subtitleStyle:{...bannerTextDefaults,fontSize:46,leading:95},
+    avatar:{...photoDefaults,radius:100},
+  };
+  const input={title:'WELCOME',subtitle:'WELCOME',initials:'W'};
+  const changed=effect==='portrait'?
+    {...base,avatar:{...base.avatar,shadow:{color:'#ff00aa',opacity:100,blur:8,spread:21,x:63,y:18}}}:
+    {...base,subtitleStyle:{...base.subtitleStyle,shadowColor:'#ff00aa',shadowOpacity:100,shadowBlur:6,shadowX:0,shadowY:30}};
+  const reference=await decodeBannerWebp((await renderAnnouncementArtwork(base,input)).bytes);
+  const withShadow=await decodeBannerWebp((await renderAnnouncementArtwork(changed,input)).bytes);
+  let titleInk=0, overpainted=0, affected=0;
+  for(let i=0;i<reference.rgba.length;i+=4){
+    const different=reference.rgba[i]!==withShadow.rgba[i] || reference.rgba[i+1]!==withShadow.rgba[i+1] ||
+      reference.rgba[i+2]!==withShadow.rgba[i+2];
+    if(different) affected++;
+    if(reference.rgba[i]===0xfe&&reference.rgba[i+1]===0xfa&&reference.rgba[i+2]===0xcc){
+      titleInk++;
+      if(different) overpainted++;
+    }
+  }
+  expect(titleInk).toBeGreaterThan(100);
+  expect(affected).toBeGreaterThan(100);
+  expect(overpainted).toBe(0);
 });

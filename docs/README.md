@@ -10,7 +10,8 @@ Start with [what is live](status.md) or the [product implementation log](product
 | Understand event and statistics processing | [Event intake](community-events.md), [Gateway implementation](community-gateway-readiness.md), [community release gates](community-release-gates.md), [statistics integration](community-stats-integration.md) |
 | Run, test, or release the project | [Development and release](development.md), [branch workflow](branch-workflow.md), [Cloudflare usage gate](cloudflare-usage-release-gate.md) |
 | Review performance | [Route loading](dashboard-route-loading.md), [Appearance request budget](appearance-request-budget.md), [offline operation-budget replay](framework/operation-budget.md) |
-| Give another agent a scoped task | [AI Studio, Antigravity and OpenCode handoff](ai-studio/README.md), [project skills](project-skills.md), [skill source audit](project-skill-source-audit.md) |
+| Give another agent a scoped task | [AI Studio, Antigravity and OpenCode handoff](ai-studio/README.md), [project skills](project-skills.md), [agent platform setup](agent-platforms.md), [source audit](agent-source-audit.md) |
+| Understand the product and prioritize work | [Product context](agent-product-context.md), [current product assessment](agent-project-assessment.md) |
 | Extend the interface | [Interface conventions](interface-conventions.md), [manager experience](intendant-manager-experience.md), [case visibility](staff-case-visibility.md), [ticket fixture](ticket-intake-fixture.md) |
 | Maintain the build notifier | [Build notifier runbook](../ops/build-notifier/README.md) |
 | Find plans, comparisons, or older evidence | [Research and roadmap](research/README.md), [release and handoff archive](archive/README.md) |

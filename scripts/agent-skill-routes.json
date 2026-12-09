@@ -1,0 +1,183 @@
+[
+  {
+    "id": "product",
+    "match": [
+      "roadmap",
+      "feature",
+      "product",
+      "journey",
+      "inventory",
+      "gap",
+      "requirements",
+      "competitor"
+    ],
+    "skills": [
+      "intendant-product-completeness",
+      "intendant-evidence-research"
+    ]
+  },
+  {
+    "id": "browser",
+    "match": [
+      "browser",
+      "accessibility",
+      "keyboard",
+      "responsive",
+      "mobile",
+      "navigation",
+      "sidebar",
+      "screenshot",
+      "visual"
+    ],
+    "skills": [
+      "intendant-visual-quality",
+      "intendant-browser-qa"
+    ]
+  },
+  {
+    "id": "dashboard",
+    "match": [
+      "navigation",
+      "sidebar",
+      "layout",
+      "dashboard",
+      "design",
+      "component",
+      "interface",
+      "shadcn",
+      "form"
+    ],
+    "skills": [
+      "intendant-dashboard",
+      "intendant-design-implementation"
+    ]
+  },
+  {
+    "id": "media",
+    "match": [
+      "banner",
+      "webp",
+      "thumbnail",
+      "image",
+      "typography"
+    ],
+    "skills": [
+      "intendant-banner-quality"
+    ]
+  },
+  {
+    "id": "delivery",
+    "match": [
+      "discord",
+      "webhook",
+      "event",
+      "retry",
+      "delivery",
+      "gateway",
+      "notification"
+    ],
+    "skills": [
+      "intendant-event-delivery",
+      "intendant-worker-security"
+    ]
+  },
+  {
+    "id": "data",
+    "match": [
+      "d1",
+      "database",
+      "migration",
+      "index",
+      "query",
+      "quota",
+      "durable object",
+      "cloudflare",
+      "performance",
+      "cache"
+    ],
+    "skills": [
+      "intendant-d1",
+      "intendant-performance"
+    ]
+  },
+  {
+    "id": "build",
+    "match": [
+      "lockfile",
+      "build",
+      "ci",
+      "release",
+      "deploy",
+      "ai studio",
+      "compiler"
+    ],
+    "skills": [
+      "intendant-pr-ci",
+      "intendant-review-release"
+    ]
+  },
+  {
+    "id": "intake",
+    "match": [
+      "install",
+      "vendor",
+      "skill",
+      "upstream",
+      "plugin",
+      "mcp",
+      "license"
+    ],
+    "skills": [
+      "intendant-skill-intake"
+    ]
+  },
+  {
+    "id": "architecture",
+    "match": [
+      "architecture",
+      "provider",
+      "integration",
+      "api",
+      "refactor"
+    ],
+    "skills": [
+      "intendant-architecture-review",
+      "intendant-integration-design"
+    ]
+  },
+  {
+    "skills": [
+      "intendant-accessibility-audit"
+    ],
+    "id": "accessibility",
+    "match": [
+      "contrast",
+      "a11y",
+      "wcag",
+      "focus audit"
+    ]
+  },
+  {
+    "skills": [
+      "intendant-dashboard-typography"
+    ],
+    "id": "type",
+    "match": [
+      "typography",
+      "font",
+      "wrapping",
+      "truncation"
+    ]
+  },
+  {
+    "skills": [
+      "intendant-product-opportunity-tree"
+    ],
+    "id": "opportunities",
+    "match": [
+      "opportunity",
+      "competitor comparison",
+      "industry"
+    ]
+  }
+]
