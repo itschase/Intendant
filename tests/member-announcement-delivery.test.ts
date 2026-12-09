@@ -6,6 +6,8 @@ import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHostAnnouncementCoordinator } from '../scripts/community-gateway-host';
 import { createCommunityIntakeDelivery } from '../shared/community-gateway-adapters';
+import { defaultAnnouncementArtwork } from '../shared/announcement-artwork';
+import { sentWithoutAnnouncementArtworkCode } from '../shared/announcement-artwork-fallback';
 import { bannerInlineTemplateId, bannerPlainDraft } from '../shared/announcement-design';
 import { departureCorrelationMs, type AnnouncementEventKind } from '../shared/announcement-events';
 import { deriveCommunityGuildKey, signCommunityEvent, signReceiverDiscovery } from '../shared/community-ingest-auth';
@@ -218,6 +220,34 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
   }
 
 
+  it.each([
+    { optedIn: true, content: '{event.type}: {member.name}', post: true, note: sentWithoutAnnouncementArtworkCode },
+    { optedIn: false, content: '{event.type}: {member.name}', post: false, note: 'ARTWORK_RENDER_FAILED' },
+    { optedIn: true, content: '', post: false, note: 'ARTWORK_RENDER_FAILED' },
+  ])('handles missing banner assets safely ($optedIn, post: $post)', async ({ optedIn, content, post, note }) => {
+    const artwork = {
+      ...defaultAnnouncementArtwork, layout: 'text-only', backgroundImage: { assetId: 'fixture-missing' },
+      ...(optedIn ? { sendWithoutArtworkOnFailure: true } : {}),
+    };
+    await db.prepare("UPDATE announcement_rules SET artwork_json=? WHERE guild_id=? AND kind='join'")
+      .bind(JSON.stringify(artwork), guild).run();
+    await db.prepare("UPDATE embed_template_revisions SET payload_json=? WHERE guild_id=?")
+      .bind(JSON.stringify(bannerPlainDraft(content)), guild).run();
+    await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });
+    await wake(start);
+    expect(posts).toHaveLength(Number(post));
+    if (post) {
+      expect(posts[0]).toMatchObject({ channel: welcomeChannel, content: 'join: FixtureMember1', allowed_mentions: { parse: [] } });
+    }
+    const receipt = await db.prepare('SELECT status, error_code, discord_message_id FROM announcement_deliveries WHERE guild_id=? AND subject_id=?')
+      .bind(guild, member(1)).first();
+    expect(receipt).toEqual({
+      status: post ? 'sent' : 'failed', error_code: note, discord_message_id: post ? expect.stringMatching(/^7[0-9]{17}$/) : null,
+    });
+    await wake(start + 1);
+    expect(posts).toHaveLength(Number(post));
+    expect(unexpectedDiscordCalls).toEqual([]);
+  });
   it('drains work accepted while another request holds the guild send slot', async () => {
     const active = { ...env, COMMUNITY_INGEST_ROOT: intakeRoot };
     const makeJoin = (seq: number, at = start) => normalizeCommunityDispatch({

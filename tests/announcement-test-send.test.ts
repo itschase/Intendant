@@ -121,6 +121,14 @@ describe('operator announcement test sends',()=>{
     try {expect((await send({testAction:'delete',testReceipt})).status).toBe(400);}finally{at.mockRestore();}
     expect(post).toHaveBeenCalledOnce();
   });
+  it('never treats a bannerless delivery as a successful visual test',async()=>{
+    prepare.mockReturnValue({bind:()=>({all:async()=>({results:[]})})});
+    const response=await send({artwork:{width:720,height:320,layout:'text-only',background:'#20232b',foreground:'#f6f7fb',
+      accent:'#3f5678',backgroundImage:{assetId:'missing-test-image'},sendWithoutArtworkOnFailure:true}});
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({code:'INVALID_BACKGROUND'});
+    expect(post).not.toHaveBeenCalled();
+  });
   it('rejects nonowners, stale ownership, external channels, public Ban targets and failed CSRF',async()=>{
     expect((await send({testChannelId:foreign})).status).toBe(403);
     expect((await send({kind:'ban',testChannelId:regular})).status).toBe(403);

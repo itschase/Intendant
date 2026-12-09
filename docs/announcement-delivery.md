@@ -13,6 +13,10 @@
 
 Welcome, Boost, and Ban are event-driven when enabled and eligible; they should not wait for a recurring schedule. Goodbye has a deliberate 30-second correlation window so a confirmed ban does not also produce an ordinary Goodbye. The external receiver's delayed wake and recovery path must be proven before enabling it. Scheduled Embed Studio posts are a separate feature.
 
+## Optional banner fallback
+
+In **Announcements → Banner → Canvas**, enable **Send the message if the banner fails** for that event, then save. **Preview without banner** shows the fallback without posting. If a required image is missing or rendering fails, Intendant sends only the still-valid content to the saved destination. An image-only draft cannot post without its image. A Discord receipt still links to the message and delivery history labels it **Sent without banner**. Test sends always require the banner and report the error if it cannot be rendered. The switch is off by default and does not change Discord permission checks.
+
 ## Safe activation sequence
 
 1. Leave production delivery off while validating the external companion with mock transport and an approved test server. Confirm the Discord intents, per-server intake, separate host and scoped credentials, one owner per shard, restart checkpoints, and bounded reconnects.

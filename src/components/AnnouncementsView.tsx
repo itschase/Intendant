@@ -1,3 +1,5 @@
+import { sentWithoutAnnouncementArtworkCode, validateAnnouncementWithoutArtwork } from '../../shared/announcement-artwork-fallback';
+import { EmbedPreview } from './EmbedPreview';
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import type { AnnouncementDeliveryStatus } from '../../shared/announcement-readiness';
 import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, announcementReceiptLookupLimit, encodeAnnouncementHistoryCursor, type AnnouncementReceipt } from '../../shared/announcement-history';
@@ -94,6 +96,10 @@ function describeDelivery(delivery: Delivery, fixture:boolean): DeliveryOutcome 
       return { filter:'attention', label:'Receipt not verified', detail:'This entry is marked sent but has no valid Discord message ID.' };
     }
     if (fixture) return { filter:'sent', label:'Sample sent', detail:'This fixture entry does not represent a live Discord post.' };
+    if (delivery.error_code === sentWithoutAnnouncementArtworkCode) return {
+      filter:'sent', label:'Sent without banner', detail:'Discord accepted the message, but the banner could not be generated.',
+      messageId:delivery.discord_message_id,
+    };
     return { ...deliveryOutcomes.sent, messageId:delivery.discord_message_id };
   }
   return Object.hasOwn(deliveryOutcomes,delivery.status) ? deliveryOutcomes[delivery.status]
@@ -339,6 +345,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const [zoom,setZoom]=useState(100);
   const [actualPixels,setActualPixels]=useState(false);
   const [phonePreview,setPhonePreview]=useState(false);
+  const [showArtworkFallback,setShowArtworkFallback]=useState(false);
+  const [fallbackPreviewWidth,setFallbackPreviewWidth]=useState<'desktop'|'mobile'>('desktop');
   const [artPreviewError, setArtPreviewError] = useState('');
   const storageKey = 'intendant:fixture:announcements:' + guildId;
   const path = '/api/guilds/' + encodeURIComponent(guildId) + '/announcements';
@@ -360,7 +368,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const anyDirty = (Object.keys(drafts) as BannerEvent[]).some(key => JSON.stringify(drafts[key]) !== JSON.stringify(fromSaved(key,workspace?.eventRules?.find(row=>row.kind===key))));
   const undo = artHistory[kind]?.undo ?? [], redo = artHistory[kind]?.redo ?? [];
   const sampleServer=resources?.guild.id===guildId?resources.guild.name:'Example server';
-  const artworkPreviewKey = JSON.stringify([kind, artworkDraft, guildId, sampleServer, previewMember, avatarUrl, previewAt]);
+  const artworkPreviewKey = JSON.stringify([kind, {...artworkDraft,sendWithoutArtworkOnFailure:undefined}, guildId, sampleServer, previewMember, avatarUrl, previewAt]);
   const previewInputsReady=profileReady&&(resources?.guild.id===guildId||Boolean(channelError));
   useEffect(() => () => { if (imagePreview) URL.revokeObjectURL(imagePreview.url); }, [imagePreview]);
   const artworkSettings = parseAnnouncementArtwork(artworkDraft);
@@ -429,7 +437,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       const history = current[kind] ?? { undo: [], redo: [] };
       return { ...current, [kind]: { undo: [...history.undo.slice(-39), artworkDraft], redo: [] } };
     });
-    update({ design: source.design });
+    update({ design: { ...source.design, sendWithoutArtworkOnFailure: artworkDraft.sendWithoutArtworkOnFailure } });
     setReuseSource('');
     setNotice(eventInfo[source.event].label + ' banner copied to this draft.');
   }
@@ -458,7 +466,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   function selectEvent(event: string) {
     if (!isBannerEvent(event) || event === kind || working) return;
     setConfirmTestDelete(false);
-    setKind(event); setReuseSource(''); setMessageSource(''); setConfirmMessageCopy(false); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
+    setKind(event); setShowArtworkFallback(false); setReuseSource(''); setMessageSource(''); setConfirmMessageCopy(false); setNotice(''); setSaveError(''); setArtPreviewError(''); setZoom(100); setActualPixels(false); setShowExport(autoRender);
     try { sessionStorage.setItem(tabKey,event); } catch { /* Selection still works. */ }
   }
   useEffect(() => {
@@ -530,6 +538,8 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
   const destinations=kind==='ban'?channels.filter(c=>c.privateForEveryone!==false):channels;
   const channel = destinations.find(c => c.id === channelId);
   const preview = validateAnnouncementMessage(message,sampleVariables.values,artwork);
+  const artworkFallback = artwork && artworkDraft.sendWithoutArtworkOnFailure && showArtworkFallback
+    ? validateAnnouncementWithoutArtwork(message,sampleVariables.values) : null;
   const messageIssue = announcementComposerIssue(preview,artwork);
   const channelIssue = !channel ? 'Choose a Discord channel.' : artwork && !channel.botCanAttach ? 'Intendant cannot attach images in this channel.' :
     preview.rendered.embeds.length && !channel.botCanEmbed ? 'Intendant cannot send embeds in this channel.' : '';
@@ -933,6 +943,23 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
               <StudioSelect label="Banner position in Discord" value={artworkDraft.placement??'below'} options={{auto:'Automatic',above:'Above message',below:'Attachment below message',...(message.mode!=='components_v2'?{embed:'Inside an embed'}:{})}}
                 onChange={placement=>updateArtwork({placement:placement as AnnouncementArtworkSettings['placement']})}/>
               </div>
+              <label className="flex min-h-9 items-center gap-2 text-sm">
+                <Switch checked={artworkDraft.sendWithoutArtworkOnFailure===true}
+                  onCheckedChange={enabled=>{updateArtwork({sendWithoutArtworkOnFailure:enabled||undefined});setShowArtworkFallback(false);}}/>
+                Send the message if the banner fails
+              </label>
+              {artworkDraft.sendWithoutArtworkOnFailure&&<div className="grid min-w-0 gap-2">
+                <Button type="button" variant="outline" size="sm" className="justify-self-start"
+                  aria-expanded={showArtworkFallback} onClick={()=>setShowArtworkFallback(v=>!v)}>
+                  {showArtworkFallback?'Hide fallback preview':'Preview without banner'}
+                </Button>
+                {showArtworkFallback&&<div className="grid min-w-0 gap-2">
+                  <p className="text-xs text-muted-foreground">Preview only. Test sends still require the banner.</p>
+                  {artworkFallback?<EmbedPreview messageMode={message.mode==='components_v2'?'components_v2':'classic'}
+                    validation={artworkFallback} senderName="Intendant" previewWidth={fallbackPreviewWidth} onPreviewWidthChange={setFallbackPreviewWidth} timestampLocale="en-US"/>:
+                    <p role="status" className="text-xs text-muted-foreground">Nothing can be sent without the banner. Add message content to use the fallback.</p>}
+                </div>}
+              </div>}
             </section>
           </TabsContent>
           <TabsContent value="text" className="grid min-w-0 content-start gap-4 py-2">
