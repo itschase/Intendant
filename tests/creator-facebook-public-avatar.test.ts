@@ -35,6 +35,18 @@ describe('public Facebook profile photo', () => {
     expect((await fetchFacebookPublicAvatar(new URL(canonical), fetcher, signal))?.href).toBe(avatar);
   });
 
+  it('accepts the same Facebook page ID across people and p naming schemes', async () => {
+    const friendly = 'https://www.facebook.com/p/Example-123456789012345/';
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(redirect(canonical))
+      .mockResolvedValueOnce(html(publicHead.replaceAll(canonical, friendly)));
+    expect((await fetchFacebookPublicAvatar(requested, fetcher, signal))?.href).toBe(avatar);
+    const mismatched = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(redirect(canonical))
+      .mockResolvedValueOnce(html(publicHead.replaceAll(canonical, friendly.replace('123456789012345', '999999999999999'))));
+    expect(await fetchFacebookPublicAvatar(requested, mismatched, signal)).toBeNull();
+  });
+
   it('allows only one redirect and only to the same numeric profile', async () => {
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(redirect(canonical))

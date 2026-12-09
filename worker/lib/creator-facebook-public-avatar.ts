@@ -11,7 +11,9 @@ function profileId(url: URL): string | null {
     const id = ids[0];
     return ids.length === 1 && id && /^[1-9]\d{4,24}$/.test(id) ? id : null;
   }
-  return url.pathname.match(/^\/people\/[A-Za-z0-9_.%-]+\/([1-9]\d{4,24})\/?$/)?.[1] ?? null;
+  return url.pathname.match(/^\/people\/[A-Za-z0-9_.%-]{1,60}\/([1-9]\d{4,24})\/?$/)?.[1]
+    ?? url.pathname.match(/^\/p\/[A-Za-z0-9_.%-]{1,60}-([1-9]\d{4,24})\/?$/)?.[1]
+    ?? null;
 }
 
 function tryUrl(value: string | null, base?: URL): URL | null {
