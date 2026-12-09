@@ -8,12 +8,13 @@ import { createHostAnnouncementCoordinator } from '../scripts/community-gateway-
 import { createCommunityIntakeDelivery } from '../shared/community-gateway-adapters';
 import { defaultAnnouncementArtwork } from '../shared/announcement-artwork';
 import { sentWithoutAnnouncementArtworkCode } from '../shared/announcement-artwork-fallback';
-import { bannerInlineTemplateId, bannerPlainDraft } from '../shared/announcement-design';
+import { bannerInlineTemplateId, bannerPlainDraft, photoDefaults } from '../shared/announcement-design';
 import { departureCorrelationMs, type AnnouncementEventKind } from '../shared/announcement-events';
 import { deriveCommunityGuildKey, signCommunityEvent, signReceiverDiscovery } from '../shared/community-ingest-auth';
 import { normalizeCommunityDispatch, type CommunityEvent } from '../shared/community-events';
 import { createAnnouncementDispatchWake } from '../worker/lib/announcement-dispatch-wake';
 import { runAnnouncementTick } from '../worker/lib/announcement-tick';
+import { enqueueSubjectAnnouncements } from '../worker/lib/announcement-queue';
 import type { FetchLike } from '../worker/lib/discord-api';
 import { handleCommunityIngest, persistCommunityMemberEvent } from '../worker/routes/community-ingest';
 import { handleReceiverPairing } from '../worker/routes/community-receiver-pairing';
@@ -61,7 +62,7 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     ]);
     for (const channel of [welcomeChannel, privateChannel]) {
       if (method !== 'POST' || api !== '/channels/' + channel + '/messages') continue;
-      const body = JSON.parse(String(init?.body)) as Omit<Post, 'channel'>;
+      const body = JSON.parse(String(init?.body instanceof FormData ? init.body.get('payload_json') : init?.body)) as Omit<Post, 'channel'>;
       posts.push({ ...body, channel });
       return Response.json({ id: String(700000000000000000n + BigInt(posts.length)) });
     }
@@ -248,6 +249,62 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     expect(posts).toHaveLength(Number(post));
     expect(unexpectedDiscordCalls).toEqual([]);
   });
+  it('keeps artwork preparation pending until transport and prevents overlapping render/post attempts', async () => {
+    const art={...defaultAnnouncementArtwork,width:320,height:180,layout:'left',avatar:photoDefaults};
+    await db.prepare("UPDATE announcement_rules SET artwork_json=? WHERE guild_id=? AND kind='join'")
+      .bind(JSON.stringify(art),guild).run();
+    await frame('GUILD_MEMBER_ADD',1,1,start,{joined_at:rootTime,pending:false});
+    let begin!:()=>void, release!:()=>void;
+    const entering=new Promise<void>(resolve=>{begin=resolve;});
+    const released=new Promise<void>(resolve=>{release=resolve;});
+    let avatarRequests=0;
+    const fetchArtwork:FetchLike=async(input,init)=>{
+      if(new URL(String(input)).hostname==='cdn.discordapp.com'){
+        avatarRequests+=1;
+        begin();
+        await released;
+        const png='iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAYAAAEhL4UpAAAAJUlEQVR4nBXHsQ0AAAyDMO5kzon5L1UXZICMfmjWZvjnCzPNajhpgxHR8uwzZQAAAABJRU5ErkJggg==';
+        return new Response(Uint8Array.from(atob(png),char=>char.charCodeAt(0)),{headers:{'Content-Type':'image/png'}});
+      }
+      return fetcher(input,init);
+    };
+    const tick=runAnnouncementTick(env,fetchArtwork,start);
+    try {
+      await entering;
+      expect(await db.prepare('SELECT status, attempt_count, attempted_at, error_code FROM announcement_deliveries WHERE guild_id=?').bind(guild).first())
+        .toEqual({status:'pending',attempt_count:0,attempted_at:null,error_code:'ARTWORK_PREPARING'});
+      await runAnnouncementTick(env,fetchArtwork,start+1);
+      expect(avatarRequests).toBe(1);
+      expect(posts).toHaveLength(0);
+    } finally {
+      release();
+      await tick;
+    }
+    expect(posts).toHaveLength(1);
+    expect((await receipts())[0]).toMatchObject({status:'sent',attempt_count:1,attempted_at:expect.any(Number)});
+  });
+
+  it.each([false,true])('does not retry artwork after an interrupted preparation (text fallback %s)',async(optedIn)=>{
+    await db.prepare("UPDATE announcement_rules SET artwork_json=? WHERE guild_id=? AND kind='join'")
+      .bind(JSON.stringify({...defaultAnnouncementArtwork,width:320,height:180,layout:'left',avatar:photoDefaults,
+        sendWithoutArtworkOnFailure:optedIn}),guild).run();
+    await frame('GUILD_MEMBER_ADD',1,1,start,{joined_at:rootTime,pending:false});
+    await enqueueSubjectAnnouncements(db,guild,member(1),start);
+    await db.prepare("UPDATE announcement_deliveries SET error_code='ARTWORK_PREPARING',next_attempt_at=? WHERE guild_id=?")
+      .bind(start+30_000,guild).run();
+    await wake(start+1);
+    expect(posts).toHaveLength(0);
+    await wake(start+30_000);
+    const receipt=await db.prepare('SELECT status, attempt_count, error_code FROM announcement_deliveries WHERE guild_id=?').bind(guild).first();
+    expect(receipt).toEqual(optedIn
+      ? {status:'sent',attempt_count:1,error_code:sentWithoutAnnouncementArtworkCode}
+      : {status:'failed',attempt_count:0,error_code:'ARTWORK_PREPARATION_INTERRUPTED'});
+    expect(posts).toHaveLength(Number(optedIn));
+    expect(unexpectedDiscordCalls).toEqual([]);
+    await wake(start+30_001);
+    expect(posts).toHaveLength(Number(optedIn));
+  });
+
   it('drains work accepted while another request holds the guild send slot', async () => {
     const active = { ...env, COMMUNITY_INGEST_ROOT: intakeRoot };
     const makeJoin = (seq: number, at = start) => normalizeCommunityDispatch({
@@ -516,7 +573,7 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
         return Response.json([{ id: secondChannel, guild_id: foreignGuild, type: 0, permission_overwrites: [] }]);
       }
       if (method === 'POST' && api === '/channels/' + secondChannel + '/messages') {
-        const body = JSON.parse(String(init?.body)) as Omit<Post, 'channel'>;
+        const body = JSON.parse(String(init?.body instanceof FormData ? init.body.get('payload_json') : init?.body)) as Omit<Post, 'channel'>;
         posts.push({ ...body, channel: secondChannel });
         return Response.json({ id: String(700000000000000100n + BigInt(posts.length)) });
       }
@@ -647,7 +704,7 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
         return Response.json({ id: dmChannel });
       }
       if (method === 'POST' && api === '/channels/' + dmChannel + '/messages') {
-        const body = JSON.parse(String(init?.body)) as Omit<Post, 'channel'>;
+        const body = JSON.parse(String(init?.body instanceof FormData ? init.body.get('payload_json') : init?.body)) as Omit<Post, 'channel'>;
         posts.push({ ...body, channel: dmChannel });
         return Response.json({ id: String(700000000000000200n + BigInt(posts.length)) });
       }

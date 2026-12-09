@@ -18,6 +18,9 @@ import { sentWithoutAnnouncementArtworkCode, validateAnnouncementWithoutArtwork 
 import { safeAnnouncementMemberName } from '../../shared/community-events';
 
 export const announcementDeliveryBatchSize = 10;
+// Allow bounded artwork I/O without acquiring the Discord transport slot.
+const artworkPreparationLeaseMs = 30_000;
+const artworkPreparing = 'ARTWORK_PREPARING';
 
 /** Drain a bounded batch for an explicitly enabled guild. Safe to invoke concurrently. */
 export async function dispatchGuildAnnouncements(
@@ -31,7 +34,7 @@ export async function dispatchGuildAnnouncements(
     WHERE d.guild_id = ? AND d.status = 'pending' AND d.next_attempt_at <= ? AND d.queued_at >= ?
     AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff b WHERE b.guild_id = d.guild_id AND b.retry_at > ?)
     ORDER BY d.queued_at, d.rule_id, d.event_key LIMIT ${announcementDeliveryBatchSize}`)
-    .bind(guildId, now, now - announcementFreshnessMs, now).all<{ rule_id: string; event_key: string; channel_id: string; template_id: string;
+    .bind(guildId, now, now - announcementFreshnessMs, now).all<{ rule_id: string; event_key: string; channel_id: string; next_attempt_at: number; error_code: string | null; template_id: string;
       revision_id: string; subject_id:string; kind: string; name: string; published_by: string; attempt_count: number; artwork_json: string | null; member_json: string | null; observed_at: number | null }>();
   if (!pending.results.length) return 0;
 
@@ -117,23 +120,24 @@ export async function dispatchGuildAnnouncements(
       revision && !bundle.template.archivedAt ? validateAndRenderEmbedDraft({
         messageMode:revision.messageMode,draft:revision.payload,variables:values,senderMode:'bot',
       }) : null;
-    const claim = await db.prepare(`UPDATE announcement_deliveries SET status = 'sending', attempted_at = ?, attempt_count = attempt_count + 1
-      WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'pending' AND next_attempt_at <= ?
-      AND EXISTS (SELECT 1 FROM community_event_intake WHERE guild_id = ? AND enabled = 1)
-      AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff WHERE guild_id = ? AND retry_at > ?)
-      AND NOT EXISTS (SELECT 1 FROM announcement_deliveries WHERE guild_id = ? AND status = 'sending')
-      AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND id = ? AND enabled = 1
-        AND published_by = ? AND revision_id = ?
-        AND ((? = 1 AND dm_enabled = 1 AND kind IN ('join', 'ban')) OR (? = 0 AND channel_id = ?))
-        AND id = 'announcement-' || kind)`)
-      .bind(now, guildId, row.rule_id, row.event_key, now, guildId, guildId, now, guildId,
-        guildId, row.rule_id, row.published_by, row.revision_id, Number(isDm), Number(isDm), row.channel_id).run();
-    if (claim.meta.changes !== 1) continue;
-    attempted += 1;
-
+    let expectedReadyAt = row.next_attempt_at;
+    let preparationLease: number | undefined;
     if (!rendered || (message ? announcementComposerIssue(rendered,Boolean(row.artwork_json)) : announcementMessageIssue(rendered,Boolean(row.artwork_json)))) {
-      await finish('failed', null, destinationBlock ?? 'INVALID_OR_UNSUPPORTED_MESSAGE');
+      await finishPreparationFailure(destinationBlock ?? 'INVALID_OR_UNSUPPORTED_MESSAGE');
       continue;
+    }
+    if (row.artwork_json && row.error_code !== artworkPreparing) {
+      const prepareAt = Math.max(now, currentTime());
+      const leaseUntil = prepareAt + artworkPreparationLeaseMs;
+      const reserved = await db.prepare(`UPDATE announcement_deliveries
+        SET next_attempt_at = ?, error_code = ?
+        WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'pending'
+          AND next_attempt_at = ? AND queued_at >= ?
+          AND NOT EXISTS (SELECT 1 FROM announcement_deliveries WHERE guild_id = ? AND status = 'sending')`)
+        .bind(leaseUntil, artworkPreparing, guildId, row.rule_id, row.event_key, expectedReadyAt,
+          prepareAt - announcementFreshnessMs, guildId).run();
+      if (reserved.meta.changes !== 1) continue;
+      preparationLease = expectedReadyAt = leaseUntil;
     }
     let attachment: Awaited<ReturnType<typeof renderAnnouncementArtwork>> | undefined;
     let payload = rendered.discordPayload;
@@ -144,6 +148,8 @@ export async function dispatchGuildAnnouncements(
         const card = parseAnnouncementArtwork(JSON.parse(row.artwork_json));
         allowArtworkFallback = card?.sendWithoutArtworkOnFailure === true;
         if (!card) throw new Error('Invalid artwork');
+        // A previous owner stopped before transport. Do not render a poison job again.
+        if (row.error_code === artworkPreparing) throw new Error('Artwork preparation was interrupted');
         const variables = { member: memberName, server: context.guild.name, rule: row.name, values };
         const images = await loadBannerInputs(db,guildId,card,row.subject_id,profile,fetcher);
         if(images.missing)throw new Error('Missing background');
@@ -155,7 +161,7 @@ export async function dispatchGuildAnnouncements(
       } catch {
         const fallback = allowArtworkFallback && message && validateAnnouncementWithoutArtwork(message, values);
         if (!fallback) {
-          await finish('failed', null, 'ARTWORK_RENDER_FAILED');
+          await finishPreparationFailure(row.error_code === artworkPreparing ? 'ARTWORK_PREPARATION_INTERRUPTED' : 'ARTWORK_RENDER_FAILED');
           continue;
         }
         attachment = undefined;
@@ -163,13 +169,36 @@ export async function dispatchGuildAnnouncements(
         deliveryNote = sentWithoutAnnouncementArtworkCode;
       }
     }
+    const claimAt = row.artwork_json ? Math.max(now, currentTime()) : now;
+    const claim = await db.prepare(`UPDATE announcement_deliveries SET status = 'sending', attempted_at = ?, attempt_count = attempt_count + 1, next_attempt_at = 0, error_code = NULL
+      WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'pending' AND next_attempt_at = ? AND queued_at >= ?
+      AND EXISTS (SELECT 1 FROM community_event_intake WHERE guild_id = ? AND enabled = 1)
+      AND NOT EXISTS (SELECT 1 FROM announcement_guild_backoff WHERE guild_id = ? AND retry_at > ?)
+      AND NOT EXISTS (SELECT 1 FROM announcement_deliveries WHERE guild_id = ? AND status = 'sending')
+      AND EXISTS (SELECT 1 FROM announcement_rules WHERE guild_id = ? AND id = ? AND enabled = 1
+        AND published_by = ? AND revision_id = ?
+        AND ((? = 1 AND dm_enabled = 1 AND kind IN ('join', 'ban')) OR (? = 0 AND channel_id = ?))
+        AND id = 'announcement-' || kind)`)
+      .bind(claimAt, guildId, row.rule_id, row.event_key, expectedReadyAt, claimAt - announcementFreshnessMs, guildId, guildId, claimAt, guildId,
+        guildId, row.rule_id, row.published_by, row.revision_id, Number(isDm), Number(isDm), row.channel_id).run();
+    if (claim.meta.changes !== 1) {
+      if (preparationLease !== undefined) {
+        // Another delivery may have taken the transport slot during preparation.
+        await db.prepare(`UPDATE announcement_deliveries SET next_attempt_at = ?, error_code = ?
+          WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'pending' AND next_attempt_at = ? AND error_code = ?`)
+          .bind(row.next_attempt_at, row.error_code, guildId, row.rule_id, row.event_key, preparationLease, artworkPreparing).run();
+      }
+      continue;
+    }
+    attempted += 1;
+
     const current = await db.prepare(`SELECT 1 FROM announcement_deliveries d
       JOIN announcement_rules r ON r.guild_id = d.guild_id AND r.id = d.rule_id
       JOIN community_event_intake i ON i.guild_id = r.guild_id AND i.enabled = 1
       WHERE d.guild_id = ? AND d.rule_id = ? AND d.event_key = ? AND d.status = 'sending' AND d.attempted_at = ?
         AND r.enabled = 1 AND r.revision_id = ? AND r.published_by = ?
         AND ((? = 1 AND r.dm_enabled = 1 AND r.kind IN ('join', 'ban')) OR (? = 0 AND r.channel_id = ?))`)
-      .bind(guildId, row.rule_id, row.event_key, now, row.revision_id, row.published_by, Number(isDm), Number(isDm), row.channel_id).first();
+      .bind(guildId, row.rule_id, row.event_key, claimAt, row.revision_id, row.published_by, Number(isDm), Number(isDm), row.channel_id).first();
     if (!current) {
       await finish('cancelled', null, 'RULE_CHANGED');
       continue;
@@ -181,8 +210,8 @@ export async function dispatchGuildAnnouncements(
         const retryAt = Math.max(now, currentTime()) + Math.ceil(Math.max(1, dm.retryAfterSeconds) * 1000);
         await db.batch([
           db.prepare(`UPDATE announcement_deliveries SET status = ?, error_code = ?, next_attempt_at = ?
-            WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'sending'`)
-            .bind(row.attempt_count < 3 ? 'pending' : 'failed', dm.errorCode, retryAt, guildId, row.rule_id, row.event_key),
+            WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'sending' AND attempted_at = ?`)
+            .bind(row.attempt_count < 3 ? 'pending' : 'failed', dm.errorCode, retryAt, guildId, row.rule_id, row.event_key, claimAt),
           db.prepare(`INSERT INTO announcement_guild_backoff(guild_id, retry_at) VALUES (?, ?)
             ON CONFLICT(guild_id) DO UPDATE SET retry_at = MAX(retry_at, excluded.retry_at)`).bind(guildId, retryAt),
         ]);
@@ -194,17 +223,24 @@ export async function dispatchGuildAnnouncements(
       }
       targetChannelId = dm.channelId;
     }
-    const sent = await createDiscordBotMessage(env, {
-      targetChannelOrThreadId: targetChannelId, payload, allowedRoleIds: [],
-      attachments: attachment ? [attachment] : undefined,
-    }, fetcher);
+    let sent: Awaited<ReturnType<typeof createDiscordBotMessage>>;
+    try {
+      sent = await createDiscordBotMessage(env, {
+        targetChannelOrThreadId: targetChannelId, payload, allowedRoleIds: [],
+        attachments: attachment ? [attachment] : undefined,
+      }, fetcher);
+    } catch {
+      // An unexpected transport exception does not prove that Discord received nothing.
+      await finish('ambiguous', null, 'SEND_INTERRUPTED');
+      continue;
+    }
     if (!sent.ok && sent.kind === 'rate_limited') {
       // Discord's delay starts at the response, not the tick that began the send.
       const retryAt = Math.max(now, currentTime()) + Math.ceil(Math.max(1, sent.retryAfterSeconds ?? 60) * 1000);
       await db.batch([
         db.prepare(`UPDATE announcement_deliveries SET status = ?, error_code = ?, next_attempt_at = ?
-          WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'sending'`)
-          .bind(row.attempt_count < 3 ? 'pending' : 'failed', sent.errorCode, retryAt, guildId, row.rule_id, row.event_key),
+          WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'sending' AND attempted_at = ?`)
+          .bind(row.attempt_count < 3 ? 'pending' : 'failed', sent.errorCode, retryAt, guildId, row.rule_id, row.event_key, claimAt),
         db.prepare(`INSERT INTO announcement_guild_backoff(guild_id, retry_at) VALUES (?, ?)
           ON CONFLICT(guild_id) DO UPDATE SET retry_at = MAX(retry_at, excluded.retry_at)`).bind(guildId, retryAt),
       ]);
@@ -214,10 +250,16 @@ export async function dispatchGuildAnnouncements(
     await finish(sent.ok ? 'sent' : sent.kind === 'ambiguous' ? 'ambiguous' : 'failed',
       sent.ok ? sent.messageId : null, errorCode);
 
+    async function finishPreparationFailure(errorCode: string) {
+      const result = await db.prepare(`UPDATE announcement_deliveries SET status = 'failed', error_code = ?
+        WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'pending' AND next_attempt_at = ?`)
+        .bind(errorCode, guildId, row.rule_id, row.event_key, expectedReadyAt).run();
+      if (result.meta.changes === 1) attempted += 1;
+    }
     async function finish(status: string, messageId: string | null, errorCode: string | null) {
       await db.prepare(`UPDATE announcement_deliveries SET status = ?, discord_message_id = ?, error_code = ?
-        WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'sending'`)
-        .bind(status, messageId, errorCode, guildId, row.rule_id, row.event_key).run();
+        WHERE guild_id = ? AND rule_id = ? AND event_key = ? AND status = 'sending' AND attempted_at = ?`)
+        .bind(status, messageId, errorCode, guildId, row.rule_id, row.event_key, claimAt).run();
     }
   }
   return attempted;
