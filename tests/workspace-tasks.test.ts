@@ -22,3 +22,11 @@ it('uses the same destinations in context as in Find', () => {
     label: 'Open managed messages', tab: 'embeds', query: { studio: 'managed' },
   });
 });
+
+it('round-trips only a valid channel target on the directory route',()=>{
+  const channelTarget='100000000000000902';
+  const url=new URL(buildDashboardPath({guildId,tab:'channel-directory',query:{channelTarget}}),'https://intendant.example');
+  expect(parseDashboardUrl(url.pathname,url.search)).toMatchObject({guildId,tab:'channel-directory',query:{channelTarget}});
+  expect(parseDashboardUrl(url.pathname,'?channel=not-a-channel').query).toEqual({});
+  expect(parseDashboardUrl('/app/servers/'+guildId+'/embeds',url.search).query).toEqual({});
+});

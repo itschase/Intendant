@@ -229,6 +229,9 @@ it('prevents an alert from being saved with a bot that cannot write to the selec
   fireEvent.click(within(dialog).getByRole('combobox',{name:'Discord destination channel'}));
   fireEvent.click(await screen.findByRole('option',{name:/Bot cannot send/i}));
   expect(within(dialog).getByText(/Intendant cannot post here directly/)).toBeVisible();
+  const repair=within(dialog).getByRole('link',{name:'Check channel permissions (new tab)'});
+  expect(repair).toHaveAttribute('href','/app/servers/'+guildId+'/channel-directory?channel='+channel.id);
+  expect(repair).toHaveAttribute('target','_blank');
   expect(within(dialog).getByRole('button',{name:'Save alert'})).toBeDisabled();
   expect(onCreateRule).not.toHaveBeenCalled();
 });

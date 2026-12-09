@@ -85,3 +85,18 @@ it('searches verified categories without an additional Discord request', async (
   expect(within(rows).queryByRole('link',{name:/announcements/})).not.toBeInTheDocument();
   expect(adapter.getGuildRoles).toHaveBeenCalledExactlyOnceWith(guildId);
 });
+
+it('opens a linked channel as a filter without automatically checking Discord',async()=>{
+  const adapter=fixture();
+  vi.spyOn(adapter,'getGuildRoles');
+  const initialChannel='100000000000000902';
+  render(<ChannelDirectoryView guildId={guildId} adapter={adapter} initialChannel={initialChannel} />);
+  expect(screen.getByText(/permissions for the linked channel/)).toBeVisible();
+  expect(adapter.getGuildRoles).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Check channels'}));
+  const rows=await screen.findByRole('list',{name:'Checked channels'});
+  expect(screen.getByRole('searchbox',{name:'Find a channel'})).toHaveValue(initialChannel);
+  expect(within(rows).getAllByRole('link')).toHaveLength(1);
+  expect(within(rows).getByRole('link',{name:/event-stage-prep/})).toBeVisible();
+  expect(adapter.getGuildRoles).toHaveBeenCalledExactlyOnceWith(guildId);
+});

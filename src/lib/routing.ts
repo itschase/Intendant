@@ -57,6 +57,7 @@ export type ChannelCheck = typeof channelChecks[number];
 
 export interface RouteQueryState {
   channelCheck?: ChannelCheck;
+  channelTarget?: string;
   calendar?: 'conflicts';
   sourceView?: CreatorSourceView;
   ops?: 'display' | 'order' | 'fleet';
@@ -220,6 +221,8 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
   } else if (tab === 'channel-directory') {
     const permission = params.get('check');
     if (channelChecks.some(check => check === permission)) query.channelCheck = permission as ChannelCheck;
+    const channel = params.get('channel');
+    if (channel && isSnowflake(channel)) query.channelTarget = channel;
   } else if (tab === 'publishing-calendar') {
     if (params.get('calendar') === 'conflicts') query.calendar = 'conflicts';
   } else if (tab === 'creator-sources') {
@@ -493,6 +496,7 @@ export function buildDashboardPath(input: {
       if (q.preview === 'mobile') params.set('preview', 'mobile');
     } else if (input.tab === 'channel-directory') {
       if (q.channelCheck && channelChecks.includes(q.channelCheck)) params.set('check', q.channelCheck);
+      if (q.channelTarget && isSnowflake(q.channelTarget)) params.set('channel', q.channelTarget);
     } else if (input.tab === 'publishing-calendar') {
       if (q.calendar === 'conflicts') params.set('calendar', 'conflicts');
     } else if (input.tab === 'creator-sources') {

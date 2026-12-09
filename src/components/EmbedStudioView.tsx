@@ -1,3 +1,4 @@
+import { buildDashboardPath } from '@/lib/routing';
 import { ManagedMessages } from '@/components/ManagedMessages';
 import { buildContentBundleDraft, type ContentBundleDraft } from '../../shared/content-bundles';
 import { STUDIO_RECORD_ID, type StudioReceiptRecord } from '../../shared/studio-receipts';
@@ -1267,6 +1268,12 @@ function EmbedStudioBody({
     }
   }
   const destinationIssues: string[] = [];
+  const channelPermissionBlocked = selectedChannelObj && senderMode==='bot' && selectedThreadId==='none' && (
+    !selectedChannelObj.botCanSend || (sendValidation?.valid && (
+      (sendValidation.rendered.embeds.length>0 && !selectedChannelObj.botCanEmbed) ||
+      (sendValidation.rendered.attachments.length>0 && !selectedChannelObj.botCanAttach)
+    ))
+  );
   const verificationUnavailable = workspace.channelsStatus === 'unavailable' ||
     (workspace.channelsStatus === 'available' && senderMode === 'bot' && botHasAdministrator === null);
 
@@ -2908,6 +2915,8 @@ function EmbedStudioBody({
                       {destinationIssues.map(issue => <li key={issue}>{issue}</li>)}
                     </ul>
                   )}
+                  {selectedChannelObj && channelPermissionBlocked && <a className="text-xs underline underline-offset-4" target="_blank" rel="noreferrer"
+                    href={buildDashboardPath({guildId:workspace.guild.id,tab:'channel-directory',query:{channelTarget:selectedChannelObj.id}})}>Check channel permissions (new tab)</a>}
                   <p className="text-xs text-muted-foreground">
                     {isFixture ? 'Fixture data only. No Discord message will be sent.' : 'Based on the last loaded channel and webhook details. Discord is checked again if you send.'}
                   </p>

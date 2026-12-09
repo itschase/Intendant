@@ -649,7 +649,9 @@ function SocialAlertsBody({
               <DiscordChannelPicker id="rule-channel" label="Discord destination channel" value={channelId}
                 choices={primaryChannels.map(channel=>({...channel,detail:channel.botCanSend?undefined:'Bot cannot send'}))}
                 onChange={(next) => { setChannelId(next); setWebhookId('bot'); }} />
-              {wizardBotBlocked && <p role="status" className="text-xs text-muted-foreground">Choose another channel or a webhook for this channel. Intendant cannot post here directly.</p>}
+              {wizardBotBlocked && <div className="space-y-1 text-xs text-muted-foreground"><p role="status">Choose another channel or a webhook for this channel. Intendant cannot post here directly.</p>
+                <a className="underline underline-offset-4" target="_blank" rel="noreferrer" href={buildDashboardPath({guildId:workspace.guild.id,tab:'channel-directory',query:{channelTarget:channelId}})}>Check channel permissions (new tab)</a>
+              </div>}
             </fieldset>
 
             <fieldset className="space-y-3 rounded-md border border-border p-3">
@@ -964,7 +966,9 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave, onCreat
                 {webhooks.map((hook) => <SelectItem key={hook.id} value={hook.id}>{hook.name}</SelectItem>)}
               </SelectContent>
             </Select>
-            {botDestinationBlocked && <p role="status" className="text-xs text-muted-foreground">Choose another channel or a webhook for this channel. Intendant cannot post here directly.</p>}
+            {botDestinationBlocked && <div className="space-y-1 text-xs text-muted-foreground"><p role="status">Choose another channel or a webhook for this channel. Intendant cannot post here directly.</p>
+              <a className="underline underline-offset-4" target="_blank" rel="noreferrer" href={buildDashboardPath({guildId:workspace.guild.id,tab:'channel-directory',query:{channelTarget:channelId}})}>Check channel permissions (new tab)</a>
+            </div>}
             {sender !== 'bot' && !selectedHook && channelId !== rule.channelId ? (
               <p className="text-xs text-muted-foreground">Choose a webhook for this channel or send as Intendant.</p>
             ) : null}

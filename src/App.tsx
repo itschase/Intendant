@@ -1845,7 +1845,7 @@ export default function App({
       }
       const scope = String(session?.user?.id) + ':' + selectedGuildId + ':' + String(isFixture);
       if (activeTab === 'channel-directory') {
-        return <ChannelDirectoryView key={scope + ':' + (routeQuery.channelCheck ?? 'all')} initialPermission={routeQuery.channelCheck} guildId={selectedGuildId} guildName={guildDetail.guild.name} adapter={adapter} />;
+        return <ChannelDirectoryView key={scope + ':' + (routeQuery.channelCheck ?? 'all') + ':' + (routeQuery.channelTarget ?? '')} initialPermission={routeQuery.channelCheck} initialChannel={routeQuery.channelTarget} guildId={selectedGuildId} guildName={guildDetail.guild.name} adapter={adapter} />;
       }
       if (activeTab === 'launch-desk') {
         return <LaunchDeskView key={scope} guildId={selectedGuildId} accountId={session?.user?.id} isFixture={isFixture} onDirtyChange={reportLaunchDraft}

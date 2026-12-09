@@ -20,7 +20,7 @@ const permissions = [
 type Permission = typeof permissions[number][0];
 type Kind = PermissionReviewChannel['type'];
 type Result = { state: 'idle' | 'loading' } | { state: 'ready'; channels: PermissionReviewChannel[]; checkedAt: string } | { state: 'unavailable'; message: string; retryAt?: number };
-type Props = { guildId: string; guildName?: string; adapter: Pick<IntendantAdapter, 'getGuildRoles'>; initialPermission?: ChannelCheck };
+type Props = { guildId: string; guildName?: string; adapter: Pick<IntendantAdapter, 'getGuildRoles'>; initialPermission?: ChannelCheck; initialChannel?: string };
 const types = { text: 'Text', announcement: 'Announcement' } as const;
 const optionAll = { value: 'all', label: 'All types' };
 const permissionOptions = [{ value: 'all', label: 'Any permission' }, ...permissions.map(([value, label]) => ({ value, label }))];
@@ -42,10 +42,10 @@ export function ChannelDirectoryView(props: Props) {
   return <ChannelDirectory key={props.guildId} {...props} />;
 }
 
-function ChannelDirectory({ guildId, guildName, adapter, initialPermission }: Props) {
+function ChannelDirectory({ guildId, guildName, adapter, initialPermission, initialChannel }: Props) {
   const [result, setResult] = useState<Result>({ state: 'idle' });
   const busy = useRef(false);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialChannel ?? '');
   const [kind, setKind] = useState<Kind | 'all'>('all');
   const [permission, setPermission] = useState<Permission | 'all'>(initialPermission ?? 'all');
   const [onlyBlocked, setOnlyBlocked] = useState(false);
@@ -91,7 +91,7 @@ function ChannelDirectory({ guildId, guildName, adapter, initialPermission }: Pr
       <Button type="button" onClick={() => void load()} disabled={result.state === 'loading'}>{loadLabel}</Button>
     </header>
     {result.state === 'idle' && <p className="text-sm text-muted-foreground">
-      {initialPermission ? 'This view will show channels with “' + permissions.find(([key]) => key === initialPermission)?.[1] + '” allowed. You can switch to blocked channels after the check.'
+      {initialChannel ? 'Check Discord to see permissions for the linked channel. Clear the search to see other channels.' : initialPermission ? 'This view will show channels with “' + permissions.find(([key]) => key === initialPermission)?.[1] + '” allowed. You can switch to blocked channels after the check.'
         : 'Check the text and announcement channels you can see.'}
     </p>}
     {result.state === 'loading' && <p role="status" className="text-sm text-muted-foreground">Reading channel permissions from Discord.</p>}

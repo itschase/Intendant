@@ -10,7 +10,7 @@ const guildId='100000000000000001';
 beforeAll(()=>{Object.defineProperty(HTMLElement.prototype,'scrollIntoView',{configurable:true,value:()=>undefined});});
 afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 
-async function open(channelsStatus: EmbedsWorkspaceResponse['channelsStatus']='available') {
+async function open(channelsStatus: EmbedsWorkspaceResponse['channelsStatus']='available', firstCanSend=true) {
   const workspace=await new FixturePreviewAdapter('dual_operator','normal').getEmbedsWorkspace(guildId);
   const template=workspace.templates.find(item=>item.revisions.length>0)!;
   expect(template).toBeDefined();
@@ -23,7 +23,7 @@ async function open(channelsStatus: EmbedsWorkspaceResponse['channelsStatus']='a
   const cap={botCanSend:true,botCanEmbed:true,botCanAttach:true,botCanManageWebhooks:true};
   workspace.channelsStatus=channelsStatus;
   workspace.availableChannels=channelsStatus==='available'?[
-    {id:'100000000000000101',name:'general',type:0,isThread:false,...cap},
+    {id:'100000000000000101',name:'general',type:0,isThread:false,...cap,botCanSend:firstCanSend},
     {id:'100000000000000102',name:'updates',type:0,isThread:false,...cap},
     {id:'100000000000000103',name:'restricted thread',type:11,isThread:true,parentId:'100000000000000101',...cap,botCanSend:false,botCanEmbed:false,botCanAttach:false},
     {id:'100000000000000104',name:'other thread',type:11,isThread:true,parentId:'100000000000000102',...cap},
@@ -99,6 +99,15 @@ it.each(['unavailable','not_installed'] as const)('does not treat %s channel dat
   const {box,fetcher,send}=await open(value);
   expect(box.getByRole('status')).toHaveTextContent(value==='unavailable'?'Destination checks incomplete':'Destination needs attention');
   expect(box.getByText(value==='unavailable'?/Channel access could not be checked/:/not installed on this server/)).toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('links a blocked route to channel verification in a new tab without posting',async()=>{
+  const {box,fetcher,send}=await open('available',false);
+  const repair=box.getByRole('link',{name:'Check channel permissions (new tab)'});
+  expect(repair).toHaveAttribute('href','/app/servers/'+guildId+'/channel-directory?channel=100000000000000101');
+  expect(repair).toHaveAttribute('target','_blank');
   expect(fetcher).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
 });
