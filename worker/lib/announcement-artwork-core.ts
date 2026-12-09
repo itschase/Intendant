@@ -1,5 +1,5 @@
 import { photoDefaults, bannerTextDefaults, type BannerEvent } from '../../shared/announcement-design';
-import { canvasCornerCoverage, measureBannerText, paintBannerText, paintCanvasFrame, paintPhoto, radiusAlpha } from './announcement-design-render';
+import { canvasCornerCoverage, measureBannerText, paintBannerText, paintCanvasFrame, paintPhoto, radiusAlpha } from './announcement-design-render-core';
 import type { BannerRaster } from './announcement-png-input';
 import { announcementPresetAvatarGeometry, announcementPresetTextColor, announcementTextAlignment, parseAnnouncementArtwork } from '../../shared/announcement-artwork';
 import { substituteArtworkVariables, type ArtworkVariables } from '../../shared/announcement-layers';

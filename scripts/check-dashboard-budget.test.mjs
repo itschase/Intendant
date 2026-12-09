@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gzipSync } from 'node:zlib';
-import { checkDashboardBudget, measureDashboardScripts } from './check-dashboard-budget.mjs';
+import { checkDashboardBudget, checkExactPreviewBootstrap, measureDashboardScripts } from './check-dashboard-budget.mjs';
 
 test('counts the entry, static dependencies, and modulepreloads, not deferred modules', () => {
   const modules = new Map(Object.entries({
@@ -30,4 +30,11 @@ test('rejects either raw or compressed regressions', () => {
   assert.doesNotThrow(() => checkDashboardBudget({ bytes: 100, gzipBytes: 35 }, budget));
   assert.throws(() => checkDashboardBudget({ bytes: 101, gzipBytes: 34 }, budget), /budget/);
   assert.throws(() => checkDashboardBudget({ bytes: 99, gzipBytes: 36 }, budget), /budget/);
+});
+
+test('requires a small, separately emitted browser render worker', () => {
+  const fixture = () => ['banner-exact.worker-a1b2.js'];
+  assert.equal(checkExactPreviewBootstrap('.', fixture, () => Buffer.alloc(15_000)).bytes, 15_000);
+  assert.throws(() => checkExactPreviewBootstrap('.', fixture, () => Buffer.alloc(150_001)), /Keep font atlases lazy/);
+  assert.throws(() => checkExactPreviewBootstrap('.', () => [], () => Buffer.alloc(0)), /Expected one/);
 });

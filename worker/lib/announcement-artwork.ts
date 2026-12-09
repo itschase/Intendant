@@ -1,3 +1,4 @@
+import './announcement-design-render';
 import { renderAnnouncementArtworkWithEncoder, type AnnouncementArtworkInput } from './announcement-artwork-core';
 import { encodeAnnouncementWebp } from './announcement-webp';
 

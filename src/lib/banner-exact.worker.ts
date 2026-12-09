@@ -5,7 +5,11 @@ import { encodeAnnouncementWebpWithModule } from '../../worker/lib/announcement-
 import { bannerUploadMax, decodeBannerPng, limitedBytes, type BannerRaster } from '../../worker/lib/announcement-png-input';
 import { resolveAnnouncementArtworkText } from '../../shared/announcement-artwork';
 import { bannerInitials } from '../../shared/announcement-profile';
+import { configureAnnouncementFontSource } from '../../worker/lib/announcement-design-render-core';
+import { loadBrowserBannerFont } from './banner-font-atlases';
 import type { ExactBannerRequest, ExactBannerResult } from './banner-exact-render';
+
+configureAnnouncementFontSource(loadBrowserBannerFont);
 
 let encoder: Promise<WebPModule> | undefined;
 async function encode(rows: Uint8Array, width: number, height: number, rgba?: boolean) {
