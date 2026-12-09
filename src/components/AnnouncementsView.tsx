@@ -4,6 +4,7 @@ import { announcementHistoryCursorHeader, announcementReceiptLookupHeader, annou
 import { BannerAdjustment, BannerColor, BannerDesignControls, BannerFrameControls, BannerNumber, BannerTypeControls } from './BannerDesignControls';
 import { bannerAlphaColor, bannerPhotoCorner, bannerTypePreviewStyle } from '@/lib/banner-preview';
 import { bannerEvents, bannerScriptNamePairing, defaultBannerRuleId, isBannerEvent, type BannerEvent, bannerTextDefaults, photoDefaults, photoShadowDefaults } from '../../shared/announcement-design';
+import { AnnouncementDraftCompare } from './AnnouncementDraftCompare';
 import { AnnouncementMessageBuilder } from './AnnouncementMessageBuilder';
 import { AnnouncementEventRehearsal } from './AnnouncementEventRehearsal';
 import { announcementComposerIssue, announcementTestPayload, defaultAnnouncementMessage, validateAnnouncementMessage, type AnnouncementMessage } from '../../shared/announcement-message';
@@ -1024,8 +1025,10 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
           {dirty && !disableOnly && messageIssue && <p role="alert" className="text-xs text-destructive">{messageIssue}</p>}
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-muted-foreground" role="status">{notice || (dirty ? 'Unsaved changes' : saved ? 'All changes saved' : 'Not configured')}{dirty&&!channel&&!disableOnly?' · Choose a channel to save.':''}</p>
-            <div className="flex gap-1.5">
-              {dirty && <Button size="sm" variant="ghost" type="button" disabled={working} onClick={reset}>Discard changes</Button>}
+            <div className="flex flex-wrap gap-1.5">
+              {saved && <AnnouncementDraftCompare key={kind} event={eventInfo[kind].label} saved={baseline} draft={draft} channels={resources?.availableChannels}
+                disabled={working} canRestore={dirty} onRestore={()=>{reset();setNotice('Last saved settings restored to this draft.');}}/>}
+              {dirty && !saved && <Button size="sm" variant="ghost" type="button" disabled={working} onClick={reset}>Discard changes</Button>}
               <Button size="sm" type="button" disabled={!canSave} onClick={()=>void save()}>{working?'Saving…':'Save announcement'}</Button>
             </div>
           </div>
