@@ -23,6 +23,18 @@ describe('native public creator avatars', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['Twitch', 'https://www.twitch.tv/example69', 'https://static-cdn.jtvnw.net/jtv_user_pictures/88888888-aaaa-bbbb-cccc-111111111111-profile_image-300x300.png'],
+    ['Kick', 'https://kick.com/example69', 'https://files.kick.com/images/user/12345/profile_image/conversion/88888888-aaaa-bbbb-cccc-111111111111-fullsize.webp'],
+  ] as const)('accepts only the native %s avatar with matching public profile identity', async (platform, identity, photo) => {
+    const valid = vi.fn<typeof fetch>().mockResolvedValueOnce(html(document(identity, imageTag(photo))));
+    expect((await fetchNativePublicAvatar(platform, new URL(identity), valid, signal))?.href).toBe(photo);
+    const mismatch = vi.fn<typeof fetch>().mockResolvedValueOnce(html(document(identity.replace('example69', 'other69'), imageTag(photo))));
+    expect(await fetchNativePublicAvatar(platform, new URL(identity), mismatch, signal)).toBeNull();
+    const invalid = vi.fn<typeof fetch>().mockResolvedValueOnce(html(document(identity, imageTag(new URL('/default-profile.png', photo).href))));
+    expect(await fetchNativePublicAvatar(platform, new URL(identity), invalid, signal)).toBeNull();
+  });
+
   it('uses a sharper native Snapchat avatar, not the OG share card or another body image', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(html(document(snapIdentity,
       imageTag('https://www.snapchat.com/@example_69/preview/facebook.jpg'),

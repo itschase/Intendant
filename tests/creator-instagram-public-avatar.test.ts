@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { instagramEmbedPhoto, refreshInstagramPublicAvatar } from '../worker/lib/creator-instagram-public-avatar';
+import { instagramEmbedPhoto, refreshInstagramPublicAvatar, storeCreatorPublicAvatar } from '../worker/lib/creator-instagram-public-avatar';
 import type { Env } from '../worker/types';
 
 const url = 'https://scontent.cdninstagram.com/v/t51.82787-19/892419141_17914841286550985_4103279201802733776_n.jpg?stp=dst-jpg_s150x150_tt6&oe=6B1E5867';
@@ -33,5 +33,40 @@ describe('public Instagram profile photo', () => {
     const fetcher = vi.fn(async () => new Response(null, { status: 302, headers: { Location: 'https://www.instagram.com/accounts/login/' } }));
     expect(await refreshInstagramPublicAvatar({ DB: fakeDb(first) } as Env, '1', handle, origin, fetcher)).toBeNull();
     expect(first).not.toHaveBeenCalled();
+  });
+});
+
+describe('native public photo cache formats', () => {
+  // Existing fixture supplies the RIFF framing; the two encoded axis fields
+  // are set to 64x96 so this test exercises the photo dimension bounds.
+  const webp = Uint8Array.from(atob('UklGRh4AAABXRUJQVlA4TBEAAAAvA4AAAAfQwmJ0uv+BiOh/AAA='), c => c.charCodeAt(0));
+  webp[21] = 63;
+  webp[22] = 192;
+  webp[23] = 23;
+  const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAMAAAADCAYAAAEhL4UpAAAAJUlEQVR4nBXHsQ0AAAyDMO5kzon5L1UXZICMfmjWZvjnCzPNajhpgxHR8uwzZQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0));
+  png[19] = 64;
+  png[23] = 96;
+  const photo = new URL('https://cdn.invalid/verified/avatar');
+  const signal = new AbortController().signal;
+  function fakeStore() {
+    const first = vi.fn(async () => null);
+    const run = vi.fn(async () => ({ meta: { changes: 1 } }));
+    const bind = vi.fn(() => ({ first, run }));
+    return { db: { prepare: vi.fn(() => ({ bind })) } as unknown as Env['DB'], bind, run };
+  }
+  it.each([['image/png', png], ['image/webp', webp]])('validates bytes and retains native %s', async (contentType, bytes) => {
+    const { db, bind, run } = fakeStore();
+    const fetcher = vi.fn(async () => new Response(bytes.slice().buffer, { headers: { 'content-type': contentType } }));
+    const result = await storeCreatorPublicAvatar({ DB: db } as Env, '1', 'a', origin, fetcher, photo, signal, 'native photo');
+    expect(result).toContain('/api/media/public/creatoravatar_');
+    expect(bind).toHaveBeenLastCalledWith(expect.stringContaining('creatoravatar_'), '1', 'native photo',
+      contentType, bytes.length, 64, 96, expect.any(String), expect.any(String), expect.any(String));
+    expect(run).toHaveBeenCalledOnce();
+  });
+  it('does not cache bytes mislabeled as a different image type', async () => {
+    const { db, run } = fakeStore();
+    const fetcher = vi.fn(async () => new Response(png.slice().buffer, { headers: { 'content-type': 'image/webp' } }));
+    expect(await storeCreatorPublicAvatar({ DB: db } as Env, '1', 'a', origin, fetcher, photo, signal, 'native photo')).toBeNull();
+    expect(run).not.toHaveBeenCalled();
   });
 });

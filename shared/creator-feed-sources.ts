@@ -94,4 +94,4 @@ export function creatorFeedProviderHint(platform: Exclude<CreatorFeedPlatform, '
   }
 }
 
-export const supportsCreatorPublicAvatar = (platform: string) => platform === 'Instagram' || platform === 'Facebook' || platform === 'X' || platform === 'Snapchat';
+export const supportsCreatorPublicAvatar = (platform: string) => ['Instagram', 'Facebook', 'X', 'Snapchat', 'Twitch', 'Kick'].includes(platform);
