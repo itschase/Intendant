@@ -362,7 +362,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     setStatus('');
     try {
       setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'update-publication', version })).refresh);
-      setStatus('Updated the linked Discord message. Nothing was reposted.');
+      setStatus(refresh?.companionMessageUrl ? 'Updated both linked Discord messages. Nothing was reposted.' : 'Updated the linked Discord message. Nothing was reposted.');
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
@@ -828,6 +828,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
           {refresh?.companionMessageUrl && <Button variant="link" asChild><a href={refresh.companionMessageUrl} target="_blank" rel="noreferrer">Open additional profile cards</a></Button>}
           {!isFixture && <Button variant="outline" disabled={!!refresh?.retirementPending} aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>{refresh?.publicationId ? 'Replace Discord message' : 'Publish to Discord'}</Button>}
         </div>
+        {refresh?.companionActivationPending && !isFixture && <p role="status" className="text-sm text-muted-foreground">The additional cards are live. Use Update Discord message to finish separating the original post.</p>}
         {refresh?.retirementPending && !isFixture && <div className="flex flex-wrap items-center gap-2">
           <p className="text-sm text-muted-foreground">The replacement is linked, but the previous message was not removed.</p>
           <Button variant="outline" disabled={busy || !csrfToken} onClick={() => void retryRetirement()}>Retry previous message removal</Button>

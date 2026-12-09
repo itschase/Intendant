@@ -69,6 +69,7 @@ export interface CreatorHubRefreshState {
   messageUrl?: string | null;
   retirementPending?: boolean;
   companionMessageUrl?: string | null;
+  companionActivationPending?: boolean;
   cadenceDays?: 1 | 3 | 7;
 }
 export interface CreatorHubResponse {
