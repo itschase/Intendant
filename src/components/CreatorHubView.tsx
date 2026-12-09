@@ -1,5 +1,4 @@
 import { CreatorHubTransferDialog } from '@/components/CreatorHubTransferDialog';
-import { creatorBrandAssetPath, findCreatorBrand } from '../../shared/creator-brand';
 import { CreatorArtworkDialog } from '@/components/CreatorArtworkDialog';
 import { exportCreatorPreview, loadArtworkFile, putCreatorCover } from '@/lib/creator-artwork';
 import { socialPlatformColor } from '../../shared/social-platform-colors';
@@ -443,7 +442,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
         setSaved(result.hub);
         setVersion(result.version);
         setRefresh(result.refresh ?? null);
-        setStatus('Creator Hub saved.');
+        setStatus(result.artworkPending ? 'Hub saved. The logo could not be applied yet; the original thumbnail is still in use.' : 'Creator Hub saved.');
       }
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
@@ -585,8 +584,6 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
         {hub.sections.map((section, index) => {
           const image = section.avatarOverrideUrl || section.avatarUrl;
           const latest = visibleCreatorCards(section)[0];
-          const brand = findCreatorBrand(section.platform);
-          const chosenMark = brand?.variants.find(item => item.id === section.postBrand?.variant);
           const latestSource = latest && (section.mode === 'automatic' ? creatorEditorialCards(section).find(card => card.url === latest.url) : latest);
           const editedImage = latest && section.cardOverrides?.find(override => override.url === latest.url)?.imageUrl;
           const canDesign = latest && (section.mode !== 'automatic' || section.cardOverrides?.some(override => override.url === latest.url) ||
@@ -654,48 +651,33 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
                   onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void uploadProfilePhoto(index, section, file); }} />
               </label>
             </div>
-            {brand && <div className="space-y-2 border-t pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium">Branding for future posts</p>
-                {chosenMark && <img src={creatorBrandAssetPath(chosenMark.file)} alt="" className="h-7 max-w-28 object-contain" />}
-              </div>
-              <div className="grid min-w-0 gap-2 sm:grid-cols-2">
-                <Select value={section.postBrand?.variant ?? 'none'} onValueChange={variant => {
-                  updateSection(index, current => ({ ...current, postBrand: variant === 'none' ? undefined : {
-                    variant, placement: current.postBrand?.placement ?? 'above',
-                  } }));
-                }}>
-                  <SelectTrigger aria-label="Official logo variant" className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No logo</SelectItem>
-                    {brand.variants.map(item => <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>)}
-                  </SelectContent>
-                </Select>
-                <Select value={section.postBrand?.placement ?? 'above'} disabled={!section.postBrand} onValueChange={placement => {
-                  if (placement === 'above' || placement === 'below') updateSection(index, current => current.postBrand ? {
-                    ...current, postBrand: { ...current.postBrand, placement },
-                  } : current);
-                }}>
-                  <SelectTrigger aria-label="Logo placement" className="w-full"><SelectValue /></SelectTrigger>
-                  <SelectContent><SelectItem value="above">Above thumbnail</SelectItem><SelectItem value="below">Below thumbnail</SelectItem></SelectContent>
-                </Select>
-              </div>
-              <p className="text-xs text-muted-foreground">The official logo stays in place when a new thumbnail arrives. It sits beside the post text, so the thumbnail stays untouched.</p>
-            </div>}
             {latest && <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
               <div className="min-w-0">
                 <p className="text-sm font-medium">Featured post preview</p>
                 <p className="max-w-sm truncate text-xs text-muted-foreground" title={latest.title}>{latest.title}</p>
+                {section.postArtwork && <p className="text-xs text-muted-foreground">Logo style set to follow this feed.</p>}
                 {latest.imageUrl?.endsWith('/hq720_2.jpg') &&
                   <p className="text-xs text-muted-foreground">YouTube HD video still. High-resolution cover art is unavailable.</p>}
               </div>
               <div className="flex flex-wrap gap-2">
+                {section.postArtwork && <Button type="button" variant="ghost" size="sm" disabled={busy}
+                  onClick={() => updateSection(index, current => ({ ...current, postArtwork: undefined, renderedPostArtwork: undefined }))}>Stop reusing logo</Button>}
                 {editedImage && <Button type="button" variant="ghost" size="sm" disabled={busy}
                   onClick={() => overrideCard(index, latest.url, { imageUrl: undefined })}>Use original thumbnail</Button>}
                 <CreatorArtworkDialog target="post" platform={section.platform || 'Social profile'}
                   disabled={!canDesign || busy || (!isFixture && !csrfToken)}
                   recipeScope={!isFixture && accountId ? JSON.stringify([accountId, guildId]) : undefined}
                   coverUrl={editedImage || (section.mode !== 'automatic' ? latest.imageUrl : undefined)}
+                  reusableLogoUrl={section.postArtwork?.overlayUrl}
+                  onApplyReusableLogo={isFixture || !csrfToken || section.mode !== 'automatic' ? undefined : async blob => {
+                    const overlayUrl = await putCreatorCover(guildId, csrfToken, section.platform + ' reusable logo layer', blob, 'thumbnail');
+                    updateSection(index, current => {
+                      if (current.profileUrl !== section.profileUrl || current.mode !== 'automatic') return current;
+                      return { ...current, postArtwork: { overlayUrl }, renderedPostArtwork: undefined };
+                    });
+                    setStatus('Logo style added. Save the hub to keep it for future uploads.');
+                    return overlayUrl;
+                  }}
                   loadSource={!isFixture && csrfToken && latestSource?.imageUrl ? () => loadPostThumbnail(latestSource.imageUrl!) : undefined}
                   onApply={isFixture || !csrfToken ? undefined : async blob => {
                     const imageUrl = await putCreatorCover(guildId, csrfToken, section.platform + ' post preview', blob, 'thumbnail');

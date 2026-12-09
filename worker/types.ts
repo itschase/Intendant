@@ -16,6 +16,7 @@ export interface Env {
   COMMUNITY_COUNTER_REFRESH_ENABLED?: string;
   COMMUNITY_MAINTENANCE_ENABLED?: string;
   ASSETS?: Fetcher;
+  IMAGES?: ImagesBinding;
   DISCORD_CLIENT_ID?: string;
   DISCORD_CLIENT_SECRET?: string;
   DISCORD_PUBLIC_KEY?: string;

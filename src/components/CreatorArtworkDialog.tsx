@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
 import { IconGripVertical, IconPhoto, IconPlus, IconTrash } from '@tabler/icons-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -10,7 +11,7 @@ import { Slider as Range } from '@/components/ui/slider';
 import { detectArtworkMark, platformArtworkMarks } from '@/lib/creator-artwork-marks';
 import { readArtworkRecipe, saveArtworkRecipe } from '@/lib/creator-artwork-recipes';
 import {
-  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, defaultArtworkFraming, drawArtwork, exportArtwork, exportCreatorPreview, loadArtworkFile, loadOfficialMark, logoStylePresets, makePlatformLogo,
+  artworkPercent, ARTWORK_HEIGHT, ARTWORK_WIDTH, defaultArtworkFraming, drawArtwork, exportArtwork, exportCreatorLogoOverlay, exportCreatorPreview, loadArtworkFile, loadOfficialMark, logoStylePresets, makePlatformLogo,
   readArtworkStyle, saveArtworkStyle, encodeArtworkStyleCode, decodeArtworkStyleCode, MAX_ARTWORK_STYLE_CODE_LENGTH,
   type ArtworkLogo, type ArtworkLogoStyle,
 } from '@/lib/creator-artwork';
@@ -96,13 +97,15 @@ function PortableLogoStyle({ logo, disabled, apply }: { logo: ArtworkLogo; disab
 type CoverArtworkProps = {
   platform: string;
   onApply?: (blob: Blob) => Promise<string | void>;
+  onApplyReusableLogo?: (layer: Blob) => Promise<string | void>;
+  reusableLogoUrl?: string;
   recipeScope?: string;
   coverUrl?: string;
   target?: 'cover' | 'post';
   loadSource?: () => Promise<File>;
 };
 
-function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, target = 'cover', loadSource }: CoverArtworkProps & { onDone: () => void }) {
+function CoverArtworkEditor({ platform, onApply, onApplyReusableLogo, reusableLogoUrl, onDone, recipeScope, coverUrl, target = 'cover', loadSource }: CoverArtworkProps & { onDone: () => void }) {
   const backgroundId = useId(), logoId = useId();
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLDivElement>(null);
@@ -115,7 +118,11 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
     return mark ? [makePlatformLogo(mark)] : [];
   });
   const [selectedId, setSelectedId] = useState('platform-mark');
-  const [restoreKey] = useState(() => recipeScope && coverUrl ? { scope: recipeScope, coverUrl } : null);
+  const [reuseLogo, setReuseLogo] = useState(Boolean(reusableLogoUrl));
+  const [restoreKey] = useState(() => {
+    const artworkUrl = reusableLogoUrl || coverUrl;
+    return recipeScope && artworkUrl ? { scope: recipeScope, coverUrl: artworkUrl } : null;
+  });
   const [working, setWorking] = useState(Boolean(restoreKey));
   const [applied, setApplied] = useState(false);
   const [savedStyle, setSavedStyle] = useState(() => recipeScope ? readArtworkStyle(recipeScope) : null);
@@ -259,10 +266,13 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
     job.current = true;
     setError(''); setWorking(true);
     try {
-      const file = await (target === 'post' ? exportCreatorPreview : exportArtwork)(background, forCanvas(logos), framing);
+      const persistent = reuseLogo && onApplyReusableLogo;
+      const layers = forCanvas(logos);
+      const file = persistent ? await exportCreatorLogoOverlay(layers)
+        : await (target === 'post' ? exportCreatorPreview : exportArtwork)(background, layers, framing);
       if (!mounted.current) return;
-      if (onApply) {
-        const nextCoverUrl = await onApply(file);
+      if (persistent || onApply) {
+        const nextCoverUrl = persistent ? await persistent(file) : await onApply?.(file);
         if (recipeScope && nextCoverUrl && backgroundFile.current) {
           try {
             await saveArtworkRecipe(recipeScope, nextCoverUrl, {
@@ -375,6 +385,7 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, { x: 85, y: 78, size: 23 })}>Bottom right</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, { x: 50, y: 50, size: 28 })}>Centered</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, { x: 15, y: 22, size: 23 })}>Top left</Button>
+        <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, { glow: 24, glowColor: '#ffffff' })}>Soft glow</Button>
       </div> : <div className="flex flex-wrap gap-2" aria-label="Cover style presets">
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.whiteGlow)}>White corner glow</Button>
         <Button type="button" size="sm" variant="outline" onClick={() => change(active.id, logoStylePresets.platformColor)}>{active.mark ? 'Platform color' : 'Original corner'}</Button>
@@ -408,10 +419,10 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
         <Slider name="Horizontal position (%)" value={active.x} onChange={x => change(active.id, { x })} />
         <Slider name="Vertical position (%)" value={active.y} onChange={y => change(active.id, { y })} />
         <Slider name="Logo size (%)" value={active.size} min={5} max={85} onChange={size => change(active.id, { size })} />
-        {!active.mark && <><Slider name="Logo opacity (%)" value={active.opacity} onChange={opacity => change(active.id, { opacity })} />
+        <Slider name="Logo opacity (%)" value={active.opacity} onChange={opacity => change(active.id, { opacity })} />
         <Slider name="Glow (px)" value={active.glow} max={60} onChange={glow => change(active.id, { glow })} />
         <label className="flex flex-wrap items-center justify-between gap-2 text-sm">Glow color
-          <Input type="color" value={active.glowColor} className="w-14 p-1" onChange={event => change(active.id, { glowColor: event.target.value })} /></label></>}
+          <Input type="color" value={active.glowColor} className="w-14 p-1" onChange={event => change(active.id, { glowColor: event.target.value })} /></label>
       </div>
       {!active.mark && <div className="flex flex-wrap gap-2">
         <Button type="button" size="sm" variant={active.tint ? 'outline' : 'secondary'} onClick={() => change(active.id, { tint: null })}>Original colors</Button>
@@ -422,19 +433,25 @@ function CoverArtworkEditor({ platform, onApply, onDone, recipeScope, coverUrl, 
           <Input type="color" value={active.tint ?? '#ffffff'} className="w-14 p-1" onInput={event => change(active.id, { tint: event.currentTarget.value })} /></label>
       </div>}
     </fieldset>}
+    {onApplyReusableLogo && <label className="flex items-start gap-2 border-t pt-3 text-sm">
+      <Checkbox checked={reuseLogo} disabled={working} onCheckedChange={checked => setReuseLogo(checked === true)} />
+      <span><span className="font-medium">Apply this logo style to future uploads</span>
+        <span className="block text-xs text-muted-foreground">Keeps your logo layers and effects when the thumbnail changes. Use only with artwork you have permission to customize.</span>
+      </span>
+    </label>}
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="max-w-sm text-xs text-muted-foreground">{onApply
-        ? target === 'post' ? 'Saves one lossless WebP for this post. Later posts use their own thumbnail.' : 'Saves one WebP to Guild Media and sets it as the draft cover. Anyone with the image link can view it.'
+        ? target === 'post' ? reuseLogo ? 'Saves the logo style, not the current background. Save the hub to apply it.' : 'Saves one lossless WebP for this post.' : 'Saves one WebP to Guild Media and sets it as the draft cover. Anyone with the image link can view it.'
         : 'Artwork is rendered on this device. Download it to keep a copy.'}</p>
       <Button type="button" disabled={!background || working || Boolean(stockKey && official?.key !== stockKey)} onClick={() => applied ? onDone() : void finish()}>
-        {applied ? 'Done' : working ? 'Working…' : onApply ? target === 'post' ? 'Use as post preview' : 'Use as cover' : 'Download WebP'}
+        {applied ? 'Done' : working ? 'Working…' : onApply ? target === 'post' ? reuseLogo ? 'Use this logo style' : 'Use as post preview' : 'Use as cover' : 'Download WebP'}
       </Button>
     </div>
   </div>;
 }
 
-export function CreatorArtworkDialog({ platform, onApply, disabled, recipeScope, coverUrl, target = 'cover', loadSource }: CoverArtworkProps & { disabled?: boolean }) {
+export function CreatorArtworkDialog({ platform, onApply, onApplyReusableLogo, reusableLogoUrl, disabled, recipeScope, coverUrl, target = 'cover', loadSource }: CoverArtworkProps & { disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild><Button type="button" variant="outline" size="sm" disabled={disabled}>
@@ -445,7 +462,7 @@ export function CreatorArtworkDialog({ platform, onApply, disabled, recipeScope,
         <DialogTitle>{platform} {target === 'post' ? 'post preview designer' : 'cover artwork'}</DialogTitle>
         <DialogDescription>{target === 'post' ? 'Start with the current thumbnail or upload an image, then frame it and place a logo.' : 'Add a background, then adjust the platform mark or upload your own logo.'}</DialogDescription>
       </DialogHeader>
-      {open && <CoverArtworkEditor platform={platform} onApply={onApply} recipeScope={recipeScope} coverUrl={coverUrl} target={target} loadSource={loadSource} onDone={() => setOpen(false)} />}
+      {open && <CoverArtworkEditor platform={platform} onApply={onApply} onApplyReusableLogo={onApplyReusableLogo} reusableLogoUrl={reusableLogoUrl} recipeScope={recipeScope} coverUrl={coverUrl} target={target} loadSource={loadSource} onDone={() => setOpen(false)} />}
     </DialogContent>
   </Dialog>;
 }

@@ -213,6 +213,19 @@ function readUint32BE(bytes: Uint8Array, offset: number): number {
   );
 }
 
+/** Read the VP8L header without decoding pixels. */
+export function losslessWebpDimensions(bytes: Uint8Array): { width: number; height: number; hasAlpha: boolean } | null {
+  if (bytes.length < 25 || bytes[0] !== 0x52 || bytes[1] !== 0x49 || bytes[2] !== 0x46 || bytes[3] !== 0x46 ||
+      bytes[8] !== 0x57 || bytes[9] !== 0x45 || bytes[10] !== 0x42 || bytes[11] !== 0x50 ||
+      bytes[12] !== 0x56 || bytes[13] !== 0x50 || bytes[14] !== 0x38 || bytes[15] !== 0x4c || bytes[20] !== 0x2f ||
+      (bytes[24] & 0xe0) !== 0) return null;
+  return {
+    width: 1 + (bytes[21] | (bytes[22] & 0x3f) << 8),
+    height: 1 + ((bytes[22] >> 6) | bytes[23] << 2 | (bytes[24] & 0x0f) << 10),
+    hasAlpha: (bytes[24] & 0x10) !== 0,
+  };
+}
+
 function detectImageMetadata(
   bytes: Uint8Array,
 ): { contentType: InspectedImage['contentType']; width: number | null; height: number | null } | null {
@@ -266,6 +279,9 @@ function detectImageMetadata(
     }
     return { contentType: 'image/jpeg', width, height };
   }
+
+  const lossless = losslessWebpDimensions(bytes);
+  if (lossless) return { contentType: 'image/webp', width: lossless.width, height: lossless.height };
 
   // WEBP: RIFF....WEBP
   if (

@@ -5,6 +5,8 @@ import { isValidSnowflake } from './http';
 import { creatorFeedEnvForGuild, refreshCreatorFeed, type VerifiedCreatorFeedProfile } from './creator-feed-provider';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import type { Env } from '../types';
+import { applyCreatorPostArtwork } from './creator-post-artwork';
+import { resolveWorkerAppOrigin } from './publisher';
 
 export const creatorHubRefreshCron = '25 6 * * *';
 const dayMs = 24 * 60 * 60 * 1000;
@@ -234,11 +236,15 @@ async function refreshSection(
     // Validate before recording a successful fetch; invalid provider cards must
     // not overwrite the last good feed, or fault the other source sections.
     const valid = validateCreatorHub({ title: 'Creator Hub', sections: [refreshed] }).sections[0];
+    const composited = valid.postArtwork
+      ? await applyCreatorPostArtwork(env, guildId, resolveWorkerAppOrigin('https://intendant.itschase.workers.dev', env),
+        valid, fetcher, 'system_creator_hub', section, now)
+      : { section: valid };
     nextCache.set(parsed.url, {
       sourceUrl: parsed.url, profile, resolvedAt: trusted ? prior!.resolvedAt : now,
       status: 'current', checkedAt: now, successAt: now,
     });
-    return valid;
+    return composited.section;
   } catch {
     recordFailure(remainingRequestBudget() < 0 ? 'deferred' : 'unavailable', now);
     return null;

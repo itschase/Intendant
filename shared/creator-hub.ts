@@ -1,4 +1,3 @@
-import { creatorBrandAssetUrl, findCreatorBrand, parseCreatorPostBrand, type CreatorPostBrand } from './creator-brand';
 import { DISCORD_LIMITS } from './embed-validation';
 import { parseCreatorFeedSource } from './creator-feed-sources';
 import type { ComponentsV2Block, EmbedMessageDraft } from './types';
@@ -17,7 +16,9 @@ export interface CreatorCard {
 export interface CreatorCardOverride { url: string; title?: string; description?: string; imageUrl?: string; hidden?: boolean }
 export const MAX_CREATOR_OVERRIDES = 12;
 export interface CreatorSection {
-  postBrand?: CreatorPostBrand;
+  /** Guild-owned, pre-rendered transparent logo layers. Legacy badges are ignored. */
+  postArtwork?: { overlayUrl: string };
+  renderedPostArtwork?: { postUrl: string; sourceUrl: string; overlayUrl: string; imageUrl: string };
   cardOverrides?: CreatorCardOverride[];
   pinnedCards?: CreatorCard[];
   mode?: 'automatic' | 'links';
@@ -71,6 +72,7 @@ export interface CreatorHubResponse {
   hub: CreatorHub;
   version: number;
   refresh?: CreatorHubRefreshState | null;
+  artworkPending?: boolean;
 }
 export const emptyCreatorHub: CreatorHub = { title: 'Social profiles', sections: [] };
 export const emptyCreatorSection = (): CreatorSection => ({
@@ -110,6 +112,14 @@ function safeLink(value: unknown, label: string, required = true): string {
         !/\/api\/(?:v\d+\/)?webhooks(?:\/|$)/i.test(url.pathname)) return url.href;
   } catch { /* use field-specific validation below */ }
   throw new Error(`${label} needs a public HTTPS link without credentials.`);
+}
+
+export function isCreatorArtworkAssetUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.search && !url.hash &&
+      /^\/api\/media\/public\/[a-zA-Z0-9_-]{12,100}\/[a-zA-Z0-9_-]{12,130}$/.test(url.pathname);
+  } catch { return false; }
 }
 
 export function validateCreatorHub(raw: unknown): CreatorHub {
@@ -160,7 +170,14 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
       throw new Error(label + ' needs a post limit from 0 to 3.');
     }
     const platform = line(section.platform, 28, `${label} platform`);
-    const postBrand = parseCreatorPostBrand(platform, section.postBrand);
+    const config = mode === 'automatic' && section.postArtwork ? record(section.postArtwork) : undefined;
+    const overlayUrl = config ? safeLink(config.overlayUrl, label + ' reusable logo') : undefined;
+    if (overlayUrl && !isCreatorArtworkAssetUrl(overlayUrl)) throw new Error(label + ' needs a saved Guild Media logo.');
+    const rendered = overlayUrl && section.renderedPostArtwork ? record(section.renderedPostArtwork) : undefined;
+    const renderedPostArtwork = rendered && rendered.overlayUrl === overlayUrl &&
+      typeof rendered.imageUrl === 'string' && isCreatorArtworkAssetUrl(rendered.imageUrl)
+      ? { postUrl: safeLink(rendered.postUrl, label + ' branded post'), sourceUrl: safeLink(rendered.sourceUrl, label + ' branded source'),
+          overlayUrl: overlayUrl!, imageUrl: safeLink(rendered.imageUrl, label + ' branded artwork') } : undefined;
     const previewBannerUrl = safeLink(section.previewBannerUrl ?? '', label + ' recent posts banner', false);
     const pins = mode === 'automatic' ? section.pinnedCards : undefined;
     if (pins !== undefined && (!Array.isArray(pins) || pins.length > MAX_CREATOR_PINS)) {
@@ -189,7 +206,8 @@ export function validateCreatorHub(raw: unknown): CreatorHub {
           return { url: safeLink(entry.url, label + ' override post link'), ...(title && { title }), ...(description && { description }), ...(imageUrl && { imageUrl }), ...(entry.hidden === true && { hidden: true }) };
         }) : [];
     return {
-      ...(postBrand && { postBrand }),
+      ...(overlayUrl && { postArtwork: { overlayUrl } }),
+      ...(renderedPostArtwork && { renderedPostArtwork }),
       ...(overrides.length && { cardOverrides: overrides }),
       ...(pinnedCards.length && { pinnedCards }),
       ...(sectionCoverUrl && { coverUrl: sectionCoverUrl }),
@@ -284,7 +302,13 @@ function isCreatorYouTubeVideo(url: string): boolean {
 /** Keep all destinations and authored covers; share the remaining Discord
  * component budget fairly among automatic and hand-picked post artwork. */
 export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
-  const accounts = hub.sections.map(section => ({ ...section, cards: visibleCreatorCards(section) }));
+  const accounts = hub.sections.map(section => {
+    const cards = visibleCreatorCards(section);
+    const lead = cards[0], rendered = section.renderedPostArtwork;
+    if (lead && rendered?.postUrl === lead.url && rendered.sourceUrl === lead.imageUrl &&
+        section.postArtwork?.overlayUrl === rendered.overlayUrl) cards[0] = { ...lead, imageUrl: rendered.imageUrl };
+    return { ...section, cards };
+  });
   const top: ComponentsV2Block[] = hub.coverUrl ? [gallery('hub-cover', [hub.coverUrl])] : [];
   const extraLinks = hub.profileLinks?.map(link => markdownLink(link.label, link.url)).join('  ·  ');
   const visibleTitle = hub.hideTitle ? '' : hub.title;
@@ -324,24 +348,20 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     shown[index].push(artwork[index][0]);
     room -= 2;
   });
-  const reservedBrands = accounts.map((section, index) => {
-    const mark = section.postBrand && findCreatorBrand(section.platform)?.variants.find(option => option.id === section.postBrand?.variant);
-    const needed = shown[index].length ? 3 : 5;
-    if (!mark || !artwork[index][0] || section.layout === 'rows' || room < needed) return undefined;
-    if (!shown[index].length) shown[index].push(artwork[index][0]);
-    room -= needed;
-    return mark;
-  });
-  const splitRecent = accounts.map((section, index) => {
-    const separate = isYouTube[index] && section.cards.length > 0 && room >= 2;
-    if (separate) room -= reservedBrands[index] ? 1 : 2;
-    return separate;
-  });
-  const leadCards = leadCandidates.map((lead, index) => {
-    if (!lead || !splitRecent[index] || room < 2) return undefined;
-    room -= 2;
-    return lead;
-  });
+  // Keep paired YouTube layouts consistent: size all recent cards as a group.
+  // At the component ceiling every account keeps its lead title/media; YouTube
+  // switches all Watch buttons to inline links, or folds all recent cards in.
+  const recentCosts = accounts.map((section, index) => isYouTube[index] && section.cards.length ? 2 : 0);
+  const recentCost = recentCosts.reduce<number>((total, cost) => total + cost, 0);
+  const splitRecent = recentCosts.map(cost => cost > 0 && room >= recentCost);
+  if (splitRecent.some(Boolean)) room -= recentCost;
+  const watchCost = leadCandidates.filter((lead, index) => lead && splitRecent[index]).length * 2;
+  const hasWatchButtons = watchCost > 0 && room >= watchCost;
+  if (hasWatchButtons) room -= watchCost;
+  const olderLinksCost = leadCandidates.filter((lead, index) =>
+    lead && splitRecent[index] && accounts[index].cards.length > 1).length;
+  const separateOlderLinks = hasWatchButtons && olderLinksCost > 0 && room >= olderLinksCost;
+  if (separateOlderLinks) room -= olderLinksCost;
   for (let order = 0; order < MAX_CREATOR_CARDS; order++) {
     for (const [index, images] of artwork.entries()) {
       const cost = order === 0 ? 2 : 1;
@@ -371,22 +391,21 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     if (rows) room -= rowExtra;
     const avatarUrl = section.avatarOverrideUrl || section.avatarUrl;
     const avatar = avatarUrl && avatars[i];
-    const postsHeading = '### ' + literal(creatorSectionHeading(section));
-    const mark = reservedBrands[i];
-    const placement = section.postBrand?.placement;
-    const showMark = !!mark && !!images.length && !rows;
-    const brandedHeading = (content: string): ComponentsV2Block => showMark && mark
-      ? { id: id + '-uploads-heading', type: 'section', texts: [content], accessory: { type: 'thumbnail', url: creatorBrandAssetUrl(mark.file) } }
-      : { id: id + '-uploads-heading', type: 'text_display', content };
-    const sideBrand = showMark && mark ? {
-      id: id + '-post-brand', type: 'section' as const, texts: [markdownLink('On ' + section.platform, section.profileUrl || section.cards[0].url)],
-      accessory: { type: 'thumbnail' as const, url: creatorBrandAssetUrl(mark.file) },
-    } : undefined;
-    const showcase = !splitRecent[i] && !rows && links.length > 0 && images.length > 0 && (section.layout ?? 'showcase') === 'showcase' && room >= 1;
+    const postsHeading = (isYouTube[i] ? '' : '### ') + literal(creatorSectionHeading(section));
+    const uploadsHeading = (content: string): ComponentsV2Block => ({ id: id + '-uploads-heading', type: 'text_display', content });
+    const lead = leadCandidates[i];
+    const leadText = lead ? (splitRecent[i] && hasWatchButtons
+      ? '**' + literal(lead.title) + '**'
+      : '**' + markdownLink(lead.title, lead.url) + '**')
+      + (lead.description ? '\n' + literal(lead.description) : '') : '';
+    const remainingLinks = links.slice(1).map(link => '- ' + link).join('\n');
+    const showcase = !lead && !splitRecent[i] && !rows && links.length > 0 && images.length > 0 && (section.layout ?? 'showcase') === 'showcase' && room >= 1;
     if (showcase) room -= 1;
     const list = links.map(link => '- ' + link).join('\n');
-    const header = splitRecent[i] ? heading : heading + (links.length && !showcase ? '\n\n' + postsHeading : '') +
-      (!rows && !showcase && links.length ? '\n' + list : '');
+    const header = splitRecent[i] ? heading : lead
+      ? heading + '\n\n' + postsHeading + '\n' + leadText + (remainingLinks ? '\n\n' + remainingLinks : '')
+      : heading + (links.length && !showcase ? '\n\n' + postsHeading : '') +
+        (!rows && !showcase && links.length ? '\n' + list : '');
     const blocks: ComponentsV2Block[] = [
       ...(section.coverUrl ? [gallery(id + '-cover', [section.coverUrl])] : []),
       avatar ? { id: id + '-heading', type: 'section', texts: [header], accessory: { type: 'thumbnail', url: avatarUrl } }
@@ -402,9 +421,7 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     if (!splitRecent[i]) {
       if (rows) blocks.push(...postRows);
       else if (images.length) {
-        if (sideBrand && placement === 'above') blocks.push(sideBrand);
         blocks.push(postArt());
-        if (sideBrand && placement === 'below') blocks.push(sideBrand);
         if (showcase) blocks.push({ id: id + '-recent', type: 'text_display', content: postsHeading + '\n' + list });
       }
     }
@@ -413,23 +430,18 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     ] });
     const profile: ComponentsV2Block = { id, type: 'container', accentColorHex: section.accent, blocks };
     if (!splitRecent[i]) return [profile];
-    const lead = leadCards[i];
     if (lead) {
-      const remainingLinks = links.slice(1).map(link => '- ' + link).join('\n');
-      const separateLinks = remainingLinks && room >= 1;
-      if (separateLinks) room -= 1;
-      const title = brandedHeading(postsHeading + '\n**' + literal(lead.title) + '**' + (lead.description ? '\n' + literal(lead.description) : '') +
+      const separateLinks = separateOlderLinks && remainingLinks;
+      const title = uploadsHeading(postsHeading + '\n' + leadText +
         (!separateLinks && remainingLinks ? '\n\n' + remainingLinks : ''));
-      const after = showMark && placement === 'below';
       return [profile, {
         id: id + '-uploads', type: 'container', accentColorHex: section.accent,
         blocks: [
-          ...(!after ? [title] : []),
+          title,
           ...(images.length ? [postArt()] : []),
-          ...(after ? [title] : []),
-          { id: id + '-watch-row', type: 'action_row', buttons: [
+          ...(hasWatchButtons ? [{ id: id + '-watch-row', type: 'action_row' as const, buttons: [
             { id: id + '-watch', label: 'Watch video', url: lead.url },
-          ] },
+          ] }] : []),
           ...(separateLinks ? [{
             id: id + '-more-videos', type: 'text_display' as const, content: remainingLinks,
           }] : []),
@@ -439,9 +451,8 @@ export function createCreatorHubDraft(hub: CreatorHub): EmbedMessageDraft {
     const recent: ComponentsV2Block = {
       id: id + '-uploads', type: 'container', accentColorHex: section.accent,
       blocks: [
-        ...(!showMark || placement !== 'below' ? [brandedHeading(postsHeading + (!rows ? '\n' + list : ''))] : []),
+        uploadsHeading(postsHeading + (!rows ? '\n' + list : '')),
         ...(!rows && images.length ? [postArt()] : []),
-        ...(showMark && placement === 'below' ? [brandedHeading(postsHeading + (!rows ? '\n' + list : ''))] : []),
         ...(rows ? postRows : []),
       ],
     };
