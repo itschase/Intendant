@@ -4,7 +4,7 @@ The preview faces (WOFF2 subsets renamed to Intendant Banner under the SIL Open
 Font License) and renderer atlases are generated from the following Google Fonts
 sources at git commit `4662aa00aa3cbe69de11428b65ead922c2ab9683`. Every bundled family has a distinct Worker atlas; the three preexisting Noto
 atlases continue to use the original compiled coverage and licensing. Noto Sans
-also offers real 700 and 900 weights alongside its regular atlas. Large Latin text uses 144-pixel ASCII detail atlases. Other characters use the base atlas for the selected font where available, or the existing Noto Sans fallback.
+also offers real 700 and 900 weights alongside its regular atlas. Large Latin text uses 144-pixel ASCII detail atlases. Other characters use the base atlas for the selected font where available, or the existing Noto Sans fallback. Unbounded keeps Latin-1 and the bundled punctuation in both preview and exact WebP; it uses Noto Sans for other glyphs.
 
 | Typeface | Source under [google/fonts](https://github.com/google/fonts/tree/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl) | License |
 | --- | --- | --- |

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { URL } from 'node:url';
 import { expect, it } from 'vitest';
 import { bannerFontLabels, bannerFontNativeWeight, bannerScriptNamePairing,
   bannerTextDefaults, bannerTextSizeMax, parseBannerTypography, type BannerFont,
@@ -50,6 +51,15 @@ it('serves real browser fonts and distinct exact lossless glyphs for the new fam
   expect(fingerprints.size).toBe(4);
 });
 
+it('keeps accented Latin in Unbounded and uses Noto Sans when its subset has no glyph',async()=>{
+  const input='AéЖ';
+  const western=await measureBannerText(input,400,200,{...bannerTextDefaults,font:'unbounded',fontSize:32,fontWeight:600});
+  const noto=await measureBannerText(input,400,200,{...bannerTextDefaults,font:'sans',fontSize:32,fontWeight:400});
+  const [plain,accented,fallback]=western.glyphLines[0];
+  expect(accented.ink).toBe(plain.ink);
+  expect(fallback.ink).toBe(noto.glyphLines[0][2].ink);
+  expect(fallback.ink).not.toBe(plain.ink);
+});
 it('accepts tighter controls for mixed opacity and bigger export text without changing a legacy style',()=>{
   const legacy=JSON.parse(JSON.stringify({...bannerTextDefaults,textOpacity:undefined}));
   expect(parseBannerTypography(legacy)?.textOpacity).toBe(100);

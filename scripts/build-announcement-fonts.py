@@ -85,7 +85,10 @@ for name, filename in noto + extra:
         detail = name.endswith('-display')
         # Oversample common large lettering while capping the atlas footprint.
         # Non-ASCII characters retain the complete base-size atlas fallback.
-        atlas_chars = set(range(32, 127)) if detail else chars
+        # Keep the wide headline face within the base atlas budget. Both outputs
+        # use Noto Sans for characters outside its Latin-1 and punctuation subset.
+        face_chars = {code for code in chars if code < 0x100 or code >= 0x2000} if name == 'unbounded' else chars
+        atlas_chars = set(range(32, 127)) if detail else face_chars
         font = ImageFont.truetype(static, 144 if detail else 48)
         glyphs, pixels = {}, bytearray()
         for code in sorted(atlas_chars & supported.keys()):
@@ -120,7 +123,7 @@ for name, filename in noto + extra:
         options.name_IDs = ['*']
         options.layout_features = []
         subsetter = subset.Subsetter(options=options)
-        subsetter.populate(unicodes=chars)
+        subsetter.populate(unicodes=face_chars)
         subsetter.subset(tt)
         tt.flavor = 'woff2'
         tt.save(web / f'{name}.woff2')

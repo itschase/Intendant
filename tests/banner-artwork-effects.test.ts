@@ -70,7 +70,7 @@ it('includes twenty-two genuinely different typefaces in rendered attachments',a
     {...artwork.layers[0],typography:{...bannerTextDefaults,font,fontSize:36}},
   ]},{title:''})));
   const outputs=new Set(renders.map(result=>Buffer.from(result.bytes).toString('base64')));
-  expect(fonts.length).toBe(22);
+  expect(fonts.length).toBe(25);
   expect(outputs.size).toBe(fonts.length);
 });
 
