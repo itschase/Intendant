@@ -164,3 +164,12 @@ it('paints configurable layers in order, with opacity, placement, and viewer var
   expect(parseAnnouncementArtwork({ ...settings, layers: [{ ...settings.layers[2], text: '{private.email}' }] })).toBeNull();
   expect(parseAnnouncementArtwork({ ...settings, layers: Array(13).fill(settings.layers[0]) })).toBeNull();
 });
+
+it('renders the Wide HD preset at native 1400 by 400 in lossless WebP',async()=>{
+  const card={...defaultAnnouncementArtwork,width:1400,height:400};
+  const generated=await renderAnnouncementArtwork(card,{title:'Welcome to the server',subtitle:'Member #1400',initials:'AL'});
+  const {width,height}=await decodeBannerWebp(generated.bytes);
+  expect([width,height]).toEqual([1400,400]);
+  expect(Buffer.from(generated.bytes).toString('ascii',8,16)).toBe('WEBPVP8L');
+  expect(parseAnnouncementArtwork({...card,height:500})).toBeNull();
+});

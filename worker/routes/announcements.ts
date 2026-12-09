@@ -78,7 +78,14 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
           botCanAttach:permissions.canAttach,botCanEmbed:permissions.canEmbed,botCanManageWebhooks:permissions.canManageWebhooks,
           privateForEveryone:explicitlyHidesChannelFromEveryone(channel,guildId)};
       }) : []).sort((a,b)=>a.name.localeCompare(b.name));
-      return jsonResponse({guild:{id:guildId,name:guild?.name??authorization.guild.name},mediaAssets,availableChannels,
+      // Links are navigation targets, not delivery destinations. Reuse the server’s channel read.
+      const linkTypes = new Set([0,2,5,13,15,16]);
+      const linkChannels = (guild && channels ? channels.filter(channel => linkTypes.has(channel.type) &&
+        isValidSnowflake(channel.id)).map(channel=>({
+        id:channel.id,name:channel.name??channel.id,
+        ...(explicitlyHidesChannelFromEveryone(channel,guildId)?{detail:'Private'}:{}),
+      })) : []).sort((a,b)=>a.name.localeCompare(b.name));
+      return jsonResponse({guild:{id:guildId,name:guild?.name??authorization.guild.name},mediaAssets,availableChannels,linkChannels,
         channelsStatus:guild&&channels&&botMember?'available':context.status==='not_installed'?'not_installed':'unavailable',
         channelsNote:guild&&channels&&!botMember?'Could not verify the bot’s channel permissions.':context.statusMessage});
     }

@@ -9,6 +9,7 @@ const regular='300000000000000001', privateChannel='300000000000000002', foreign
 const messageId='400000000000000001';
 const mocks=vi.hoisted(()=>({session:vi.fn(),authorize:vi.fn(),context:vi.fn(),access:vi.fn(),csrf:vi.fn(),origin:vi.fn()}));
 vi.mock('../worker/routes/auth',()=>({resolveAuthenticatedSession:mocks.session}));
+vi.mock('../worker/lib/embeds-store',async original=>({...await original<typeof import('../worker/lib/embeds-store')>(),listGuildMediaAssets:async()=>[]}));
 vi.mock('../worker/routes/guilds',()=>({authorizeGuildLive:mocks.authorize}));
 vi.mock('../worker/lib/http',async original=>({...await original<typeof import('../worker/lib/http')>(),verifySameOrigin:mocks.origin,verifyCsrfHeader:mocks.csrf}));
 vi.mock('../worker/lib/discord-api',async original=>({...await original<typeof import('../worker/lib/discord-api')>(),
@@ -46,6 +47,16 @@ describe('operator announcement test sends',()=>{
     expect(JSON.parse(String(init?.body))).toMatchObject({content:expect.stringMatching(/^🧪 Test announcement.*\n\nDraft Example operator/s),
       allowed_mentions:{parse:[],roles:[]},nonce:'abcdef123456abcdef123456',enforce_nonce:true});
     expect(prepare).not.toHaveBeenCalled();expect(batch).not.toHaveBeenCalled();
+  });
+  it('lists voice and forum links separately from announcement posting destinations',async()=>{
+    const forum='300000000000000004', voice='300000000000000005', category='300000000000000006';
+    mocks.context.mockResolvedValueOnce({guild:{id:guild,owner_id:owner,name:'Fixture server'},botMember:{},
+      channels:[{id:regular,type:0,name:'welcome'},{id:forum,type:15,name:'questions'},{id:voice,type:2,name:'lounge'},{id:category,type:4,name:'section'}]});
+    const reply=await handleAnnouncements(new Request('https://intendant.test/api/guilds/'+guild+'/announcements?resources=1'),env,guild,post);
+    const body=await reply.json() as {availableChannels:{id:string}[];linkChannels:{id:string}[]};
+    expect(body.availableChannels.map(row=>row.id)).toEqual([regular]);
+    expect(body.linkChannels.map(row=>row.id)).toEqual([voice,forum,regular]);
+    expect(post).not.toHaveBeenCalled();
   });
   it('renders the same V2 components and prepends a test marker',async()=>{
     const message={...defaultAnnouncementMessage('boost'),mode:'components_v2'};

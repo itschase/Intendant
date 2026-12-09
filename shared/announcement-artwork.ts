@@ -5,6 +5,8 @@ import { DISCORD_IS_COMPONENTS_V2_FLAG, DISCORD_LIMITS, type EmbedValidationResu
 export type BannerCanvasFrame = {width:number;color:string;opacity:number};
 export const canvasFrameDefaults:BannerCanvasFrame = {width:0,color:'#ffffff',opacity:100};
 export const canvasFrameWidthMax=32;
+export const announcementCanvasMaxWidth=1400;
+export const announcementCanvasMaxPixels=600_000;
 function parseCanvasFrame(value:unknown):BannerCanvasFrame|null {
   if(!value||typeof value!=='object'||Array.isArray(value))return null;
   const {width=canvasFrameDefaults.width,color=canvasFrameDefaults.color,opacity=canvasFrameDefaults.opacity}=value as Record<string,unknown>;
@@ -64,9 +66,9 @@ export const defaultAnnouncementArtwork: AnnouncementArtworkSettings = {
 export function parseAnnouncementArtwork(input: unknown): AnnouncementArtworkSettings | null {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const { format, width, height, layout, background, foreground, titleColor, subtitleColor, accent, accentOpacity, textOrder, verticalAlign, textGap, inset, avatarScale, avatarGap, gradientEnd, gradientDirection, pattern, patternColor, patternSpacing, patternOpacity, textAlign, edge, badge, placement, textSize, layers, title, subtitle, backgroundImage, avatar, canvasRadius, frame, titleStyle, subtitleStyle } = input as Record<string, unknown>;
-  if (typeof width !== 'number' || !Number.isInteger(width) || width < 320 || width > 1200 ||
+  if (typeof width !== 'number' || !Number.isInteger(width) || width < 320 || width > announcementCanvasMaxWidth ||
       typeof height !== 'number' || !Number.isInteger(height) || height < 180 || height > 600 ||
-      width * height > 600_000 ||
+      width * height > announcementCanvasMaxPixels ||
       (layout !== 'centered' && layout !== 'left' && layout !== 'right' && layout !== 'text-only') ||
       (format !== undefined && format !== 'webp' && format !== 'png') ||
       !isHexColor(background) || !isHexColor(foreground) || !isHexColor(accent) ||

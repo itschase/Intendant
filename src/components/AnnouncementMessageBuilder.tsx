@@ -5,6 +5,7 @@ import { announcementImageToken, previewAnnouncementMessage, validateAnnouncemen
 import { DISCORD_LIMITS } from '../../shared/embed-validation';
 import type { ClassicEmbedSpec, ComponentsV2Block, EmbedLinkButtonSpec, GuildMediaAsset } from '../../shared/types';
 import { EmbedPreview } from './EmbedPreview';
+import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -20,7 +21,10 @@ type Props = {
   hasArtwork: boolean;
   mediaAssets?: GuildMediaAsset[];
   bannerPreviewUrl?: string;
+  guildId?: string;
+  linkChannels?: readonly DiscordChannelChoice[];
 };
+const ServerChannelLinks = createContext<{guildId?:string; choices:readonly DiscordChannelChoice[]}>({choices:[]});
 const modes: Record<AnnouncementMessage['mode'],string> = { plain:'Plain text', classic:'Classic embed', components_v2:'Components V2' };
 const blocks: Record<ComponentsV2Block['type'],string> = {
   text_display:'Text display', section:'Section', separator:'Separator', media_gallery:'Media gallery', action_row:'Button row', container:'Container',
@@ -128,10 +132,31 @@ function EditorList<T extends {id:string}>({title,itemLabel,items,change,childre
   </div>;
 }
 
+const channelUrl = (guildId:string, channelId:string) => 'https://discord.com/channels/'+guildId+'/'+channelId;
+function sameGuildChannelId(raw:string,guildId:string|undefined) {
+  const match = /^https:\/\/discord\.com\/channels\/(\d{17,20})\/(\d{17,20})\/?$/i.exec(raw.trim());
+  return guildId && match?.[1]===guildId ? match[2] : '';
+}
 function LinkFields({item,change}:{item:EmbedLinkButtonSpec;change:(next:EmbedLinkButtonSpec)=>void}) {
+  const {guildId,choices}=useContext(ServerChannelLinks);
+  const known=sameGuildChannelId(item.url,guildId);
+  const [preferred,setPreferred]=useState<'channel'|'url'>();
+  const mode=preferred??(guildId&&(!item.url||known)?'channel':'url');
+  const selectChannel=(id:string)=>{
+    const channel=choices.find(choice=>choice.id===id);
+    if(!guildId||!channel)return;
+    const label=item.label.trim()?item.label:('#'+channel.name.replace(/^#/,'')).slice(0,80).replace(/[\uD800-\uDBFF]$/,'');
+    change({...item,label,url:channelUrl(guildId,id)});
+  };
   return <div className="grid min-w-0 gap-3 sm:grid-cols-2">
     <TextField name="Button label" value={item.label} max={80} change={label=>change({...item,label})}/>
-    <TextField name="Button link" value={item.url} placeholder="https://" change={url=>change({...item,url})}/>
+    {guildId&&<Choice name="Button destination" value={mode} options={{channel:'Server channel',url:'Custom URL'}} change={setPreferred}/>}
+    {guildId&&mode==='channel'?<div className="min-w-0 space-y-1.5 sm:col-span-2">
+      <DiscordChannelPicker label="Link to channel" value={known} choices={choices} onChange={selectChannel}
+        placeholder={choices.length?'Choose a server channel':'Server channels unavailable'} unavailableLabel="Linked channel unavailable"/>
+      {known&&choices.length>0&&!choices.some(choice=>choice.id===known)&&<p role="status" className="text-xs text-muted-foreground">This channel is no longer listed. Choose another channel to replace the link.</p>}
+      {!known&&item.url&&<p className="text-xs text-muted-foreground">The current link stays until you choose a channel.</p>}
+    </div>:<TextField name="Button link" value={item.url} placeholder="https://" change={url=>change({...item,url})}/>}
   </div>;
 }
 function ClassicFields({item,change,hasArtwork}:{item:ClassicEmbedSpec;change:(next:ClassicEmbedSpec)=>void;hasArtwork:boolean}) {
@@ -220,7 +245,12 @@ function V2Editor({items,change,hasArtwork,nested=false}:{items:ComponentsV2Bloc
   </div>;
 }
 
-export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,mediaAssets,bannerPreviewUrl}:Props) {
+function hasGeneratedBanner(items: ComponentsV2Block[]): boolean {
+  return items.some(block=>block.type==='media_gallery' ? block.items.some(item=>item.url===announcementImageToken) :
+    block.type==='container' && hasGeneratedBanner(block.blocks));
+}
+
+export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,mediaAssets,bannerPreviewUrl,guildId,linkChannels}:Props) {
   const focused=useRef<TokenTarget|null>(null);
   const [focusedName,setFocusedName]=useState('');
   const [previewWidth,setPreviewWidth]=useState<'desktop'|'mobile'>('desktop');
@@ -265,7 +295,7 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
     });
     setInsertNotice('Inserted '+marker+' in '+title.toLowerCase()+'.');
   }
-  return <TokenFocus.Provider value={target=>{
+  return <ServerChannelLinks.Provider value={{guildId,choices:linkChannels??[]}}><TokenFocus.Provider value={target=>{
       if(focused.current?.element!==target.element){setFocusedName(target.title);setInsertNotice('');}
       focused.current=target;
     }}>
@@ -292,7 +322,14 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
               <EditorList title="Classic embeds" itemLabel="Embed" items={draft.embeds} change={embeds=>update({embeds})} max={10} add={newEmbed}>{(embed,change)=><ClassicFields item={embed} change={change} hasArtwork={hasArtwork}/>}</EditorList>
               <EditorList title="Message link buttons" itemLabel="Button" items={draft.linkButtons} change={linkButtons=>update({linkButtons})} max={5} add={newButton}>{(btn,change)=><LinkFields item={btn} change={change}/>}</EditorList>
             </>}
-          </>:<V2Editor items={draft.componentsV2} change={componentsV2=>update({componentsV2})} hasArtwork={hasArtwork}/>}
+          </>:<>
+            {hasArtwork&&!hasGeneratedBanner(draft.componentsV2)&&<Button type="button" variant="outline" size="sm" className="justify-self-start"
+              disabled={validation.stats.componentCount>DISCORD_LIMITS.V2_TOTAL_COMPONENTS_MAX-2}
+              onClick={()=>update({componentsV2:[...draft.componentsV2,{id:copyId(),type:'media_gallery',items:[{id:copyId(),url:announcementImageToken}]}]})}>
+              <IconPlus/>Add wide banner
+            </Button>}
+            <V2Editor items={draft.componentsV2} change={componentsV2=>update({componentsV2})} hasArtwork={hasArtwork}/>
+          </>}
           {draft.attachments.length>0&&<div className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm">
             <p>This older message has attached files. Remove them to keep editing this announcement. Its banner is separate.</p>
             <Button variant="outline" type="button" onClick={()=>update({attachments:[]})}>Remove legacy attachments</Button>
@@ -300,11 +337,11 @@ export function AnnouncementMessageBuilder({value,onChange,variables,hasArtwork,
         </div>
         <div className="min-w-0 xl:sticky xl:top-4 xl:self-start">
           <EmbedPreview messageMode={value.mode==='components_v2'?'components_v2':'classic'} validation={previewAnnouncementMessage(validation,bannerPreviewUrl)} senderName="Intendant"
-            previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} timestampLocale="en-US" socialComposer/>
+            previewWidth={previewWidth} onPreviewWidthChange={setPreviewWidth} mediaAssets={mediaAssets} timestampLocale="en-US" socialComposer enableV2PreviewLinks/>
           {hasArtwork&&<p className="mt-2 text-xs text-muted-foreground">Use the banner editor to render the exact artwork. Custom image positions appear here after rendering.</p>}
           <p className="mt-1 text-xs text-muted-foreground">Preview uses sample values. Member, role and everyone mentions never notify.</p>
         </div>
       </TabsContent>
     </Tabs>
-  </TokenFocus.Provider>;
+  </TokenFocus.Provider></ServerChannelLinks.Provider>;
 }
