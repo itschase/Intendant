@@ -5,6 +5,7 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {AnnouncementsView} from '../src/components/AnnouncementsView';
 import {FixturePreviewAdapter} from '../src/fixture/fixture-adapter';
 import {defaultAnnouncementArtwork} from '../shared/announcement-artwork';
+import {announcementTestArtworkMime,unpackAnnouncementTestArtwork} from '../shared/announcement-test-artwork';
 
 afterEach(()=>{cleanup();vi.unstubAllGlobals();sessionStorage.clear();localStorage.clear();});
 it('manages the test independently without changing the live announcement destination',async()=>{
@@ -70,4 +71,45 @@ it('labels test channels that cannot attach a banner or render a Classic banner 
   expect(screen.getByRole('option',{name:/no-embeds.*Needs Embed Links/})).toHaveAttribute('aria-disabled','true');
   expect(screen.getByRole('button',{name:'Send test'})).toBeDisabled();
   expect(requests.every(request=>JSON.parse(String(request.body)).preview===true)).toBe(true);
+});
+
+it('submits a browser-rendered banner in a single test request with no render RPC or live setting write',async()=>{
+  const guildId='100000000000000001',channelId='100000000000000002';
+  const adapter=new FixturePreviewAdapter('dual_operator','normal');
+  Object.defineProperty(adapter,'mode',{value:'live'});
+  const renderRequests:unknown[]=[];
+  const image=Uint8Array.from({length:32},(_,i)=>i);
+  const artwork=new Blob([image],{type:'image/webp'});
+  class BrowserRenderer extends EventTarget{
+    postMessage(request:unknown){renderRequests.push(request);queueMicrotask(()=>this.dispatchEvent(new MessageEvent('message',{data:{blob:artwork,avatar:'none'}})));}
+    terminate(){}
+  }
+  vi.stubGlobal('Worker',BrowserRenderer);
+  vi.stubGlobal('IntersectionObserver',undefined);
+  const sent:RequestInit[]=[];
+  const testUrl='https://discord.com/channels/'+guildId+'/'+channelId+'/100000000000000003';
+  vi.stubGlobal('fetch',vi.fn(async (endpoint:string,request?:RequestInit)=>{
+    if(request?.method==='POST'){
+      sent.push(request);
+      return Response.json({testReceipt:{token:'test-only',expiresAt:Date.now()+60000},messageUrl:testUrl});
+    }
+    if(endpoint.endsWith('resources=1'))return Response.json({guild:{id:guildId,name:'Fixture'},channelsStatus:'available',mediaAssets:[],
+      availableChannels:[{id:channelId,name:'test-only',botCanSend:true,botCanEmbed:true,botCanAttach:true,type:0}]});
+    return Response.json({eventRules:[{id:'announcement-join',name:'Welcome',kind:'join',enabled:0,channel_id:'',
+      artwork_json:JSON.stringify({...defaultAnnouncementArtwork,width:1400,height:400})}],recentDeliveries:[]});
+  }));
+  render(<AnnouncementsView guildId={guildId} adapter={adapter} owner/>);
+  const picker=await screen.findByRole('combobox',{name:'Test channel'});
+  await waitFor(()=>expect(picker).toBeEnabled());
+  fireEvent.keyDown(picker,{key:'ArrowDown'});
+  fireEvent.keyDown(await screen.findByRole('option',{name:'#test-only'}),{key:'Enter'});
+  fireEvent.click(screen.getByRole('button',{name:'Send test'}));
+  expect(await screen.findByRole('link',{name:'Open test in Discord'})).toHaveAttribute('href',testUrl);
+  expect(renderRequests).toHaveLength(1);
+  expect(sent).toHaveLength(1);
+  expect(new Headers(sent[0].headers).get('Content-Type')).toBe(announcementTestArtworkMime);
+  const payload=unpackAnnouncementTestArtwork(new Uint8Array(await (sent[0].body as Blob).arrayBuffer()))!;
+  expect(JSON.parse(new TextDecoder().decode(payload.metadata))).toMatchObject({testSend:true,testChannelId:channelId,artwork:{width:1400,height:400}});
+  expect(payload.artwork).toEqual(image);
+  expect(screen.getByRole('combobox',{name:'Destination'})).toHaveTextContent('Choose a channel');
 });
