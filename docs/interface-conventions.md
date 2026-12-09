@@ -12,6 +12,8 @@
 
 ## Editor workspaces
 
+- Publishing destination search accepts channel names, channel IDs and message links, as well as category names when supplied by Discord. Do not reveal a category a viewer cannot see. Distinguish identical names by category, show sender restrictions without hiding valid webhook routes, and let failed lookups retry without leaving the editor.
+
 - Use the shared shadcn select and field styles, with labels, keyboard access, and empty or unavailable states. Do not use native selects in the Announcements workspace except inside browser-provided controls. Where a font changes what users see, display a sample before selection.
 - Use available width for side-by-side editing and preview, and show preview before its inspector on narrow screens. Put frequently adjusted controls first; group layout, text, images, and layers rather than hiding important options under a generic advanced list.
 - Preserve the field and caret a user explicitly picked when they interact with a variable menu. Never overwrite unrelated fields when applying an insert. Distinguish instantaneous design preview from the downloadable attachment, with debounced exact rendering only when requested.
@@ -28,4 +30,4 @@ This pass reviewed the workspace inventory and its navigation. It does not chang
 
 **Launch Desk steps** can point to exact sections instead of generic starting pages: Compose, Templates, Scheduled or Sent in Studio; schedule conflicts in Calendar; or problem and overlap views in Creator Sources. Channel Directory is also available when a plan needs a destination check. Saved plans, duplicates and portable playbooks preserve the selected section. They still do not carry Discord IDs, destination assignments, or delivery controls.
 
-Find can search by task or show all starter tasks under **Tasks**. Actions such as **Reorder Discord roles**, **Find overlapping alerts**, and **Check which channels allow embeds** open the matching view, not just the workspace homepage. The same task catalog backs the related-workspaces links, selected Overview shortcuts and Launch Desk handoffs. These links do not post, change settings, or run a check. The Channel Directory waits for **Check channels** and then applies the requested permission filter to the verified results.
+Find can search by task or show all starter tasks under **Tasks**. Actions such as **Reorder Discord roles**, **Find overlapping alerts**, and **Check which channels allow embeds** open the matching view, not just the workspace homepage. The same task catalog backs the related-workspaces links, selected Overview shortcuts and Launch Desk handoffs. These links do not post, change settings, or run a check. The Channel Directory waits for **Check channels** and then applies the requested permission filter to the verified results. Channel names, visible categories, links and IDs use the same search as the publishing picker, without rechecking Discord when the search changes.

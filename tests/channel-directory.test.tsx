@@ -73,3 +73,15 @@ it('honors Discord rate limits and discards an in-flight prior server response',
   expect(adapter.getGuildRoles).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole('list', { name: 'Checked channels' })).toBeNull();
 });
+
+it('searches verified categories without an additional Discord request', async () => {
+  const adapter=fixture();
+  vi.spyOn(adapter,'getGuildRoles');
+  render(<ChannelDirectoryView guildId={guildId} adapter={adapter} />);
+  fireEvent.click(screen.getByRole('button',{name:'Check channels'}));
+  const rows=await screen.findByRole('list',{name:'Checked channels'});
+  fireEvent.change(screen.getByRole('searchbox',{name:'Find a channel'}),{target:{value:'#event-stage-prep creator operations'}});
+  expect(within(rows).getByRole('link',{name:/event-stage-prep in Creator operations/})).toBeVisible();
+  expect(within(rows).queryByRole('link',{name:/announcements/})).not.toBeInTheDocument();
+  expect(adapter.getGuildRoles).toHaveBeenCalledExactlyOnceWith(guildId);
+});

@@ -2,7 +2,7 @@
 
 December 5, 2026
 
-[AGENTS.md](../AGENTS.md) routes contributors to the canonical project-local skills. They are written for Intendant’s existing React/shadcn dashboard, Cloudflare Workers, D1/SQLite and Discord OAuth. Each skill has a small scope and links to the owning repository instructions. A Codex client can discover them in `.agents/skills/`; opening the linked files directly supports other clients. The skills contain instructions, reference text, license notices, and optional discovery metadata. The repository adds a manifest test, not hooks, executable skill payloads, MCP configuration, dependencies, or a CI job. [Codex skills documentation](https://developers.openai.com/codex/skills)
+[AGENTS.md](../AGENTS.md) routes contributors to the canonical project-local skills. They are written for Intendant’s existing React/shadcn dashboard, Cloudflare Workers, D1/SQLite and Discord OAuth. Each skill has a small scope and links to the owning repository instructions. A Codex client can discover them in `.agents/skills/`; opening the linked files directly supports other clients. The skills contain instructions, reference text, license notices, and optional discovery metadata. The release workflow validates the canonical skill frontmatter, routing registry, and local verification entry point. It does not run skill instructions, hooks, or external services, and it adds no dependencies or separate build. [Codex skills documentation](https://developers.openai.com/codex/skills)
 
 See the [framework source audit](agent-source-audit.md), [platform setup](agent-platforms.md), and the offline command `node scripts/agent-route.mjs "task description"` for selective routing.
 

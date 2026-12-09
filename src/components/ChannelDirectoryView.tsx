@@ -1,4 +1,5 @@
 import type { ChannelCheck } from '@/lib/routing';
+import { destinationMatcher } from '@/lib/destination-search';
 import { useMemo, useRef, useState } from 'react';
 import { IconHash, IconSpeakerphone } from '@tabler/icons-react';
 import type { GuildRolesResponse, PermissionReviewChannel } from '../../shared/types';
@@ -23,14 +24,6 @@ type Props = { guildId: string; guildName?: string; adapter: Pick<IntendantAdapt
 const types = { text: 'Text', announcement: 'Announcement' } as const;
 const optionAll = { value: 'all', label: 'All types' };
 const permissionOptions = [{ value: 'all', label: 'Any permission' }, ...permissions.map(([value, label]) => ({ value, label }))];
-
-function searched(channel: PermissionReviewChannel, raw: string) {
-  const query = raw.normalize('NFKC').trim().toLowerCase();
-  const url = /^https:\/\/(?:canary\.|ptb\.)?discord\.com\/channels\/\d{17,20}\/(\d{17,20})(?:\/\d{17,20})?\/?$/.exec(query);
-  const mention = /^<#(\d{17,20})>$/.exec(query);
-  if (url || mention) return channel.id === (url ?? mention)?.[1];
-  return channel.name.normalize('NFKC').toLowerCase().includes(query.replace(/^#/, '')) || channel.id.includes(query);
-}
 
 function readSnapshot(data: GuildRolesResponse, guildId: string): Result {
   if (data.guild.id !== guildId || !data.userAuthority.authorized) return { state: 'unavailable', message: 'Access to this server could not be confirmed.' };
@@ -76,9 +69,10 @@ function ChannelDirectory({ guildId, guildName, adapter, initialPermission }: Pr
 
   const matched = useMemo(() => {
     if (result.state !== 'ready') return [];
+    const matchesQuery=destinationMatcher(query,{partialId:true});
     return result.channels.filter(channel => {
       if (kind !== 'all' && channel.type !== kind) return false;
-      if (!searched(channel, query)) return false;
+      if (!matchesQuery(channel)) return false;
       if (permission !== 'all') return channel[permission] !== onlyBlocked;
       return !onlyBlocked || permissions.some(([key]) => !channel[key]);
     });
@@ -106,7 +100,7 @@ function ChannelDirectory({ guildId, guildName, adapter, initialPermission }: Pr
       <div className="flex flex-wrap items-end gap-3 rounded-lg border p-3 sm:p-4">
         <div className="min-w-48 flex-1 space-y-1.5">
           <Label htmlFor="channel-directory-search">Find a channel</Label>
-          <Input type="search" id="channel-directory-search" maxLength={180} value={query} placeholder="Name, channel link or ID"
+          <Input type="search" id="channel-directory-search" maxLength={180} value={query} placeholder="Name, category, link or ID"
             onChange={event => { setQuery(event.target.value); setLimit(24); }} />
         </div>
         <StudioSelect label="Channel type" value={kind} options={[optionAll, ...Object.entries(types).map(([value, label]) => ({ value, label }))]}
@@ -130,7 +124,8 @@ function ChannelDirectory({ guildId, guildName, adapter, initialPermission }: Pr
               <Icon size={17} aria-hidden="true" className="mt-0.5 shrink-0 text-muted-foreground" />
               <div className="min-w-0">
                 <a className="break-words text-sm font-semibold hover:underline" href={'https://discord.com/channels/' + encodeURIComponent(guildId) + '/' + encodeURIComponent(channel.id)}
-                  target="_blank" rel="noreferrer">{channel.name}<span className="sr-only"> (opens Discord)</span></a>
+                  target="_blank" rel="noreferrer" aria-label={channel.name + (channel.categoryName ? ' in ' + channel.categoryName : '') + ' (opens Discord)'}>{channel.name}</a>
+                {channel.categoryName && <p className="break-words text-xs text-muted-foreground">{channel.categoryName}</p>}
                 <p className="break-all text-xs text-muted-foreground">{types[channel.type]} · {channel.id}</p>
               </div>
             </div>

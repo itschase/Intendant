@@ -302,6 +302,7 @@ export interface PermissionReviewChannel {
   id: string;
   name: string;
   type: 'text' | 'announcement';
+  categoryName?: string;
   canSend: boolean;
   canEmbed: boolean;
   canAttach: boolean;
@@ -812,6 +813,7 @@ export interface DestinationChannelOption {
   name: string;
   type: number;
   parentId?: string | null;
+  categoryName?: string;
   isThread: boolean;
   botCanSend: boolean;
   botCanEmbed: boolean;

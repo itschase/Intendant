@@ -257,6 +257,8 @@ function SocialAlertsBody({
   const wizardWebhooks = workspace.webhooks.filter((hook) => hook.status === 'active' && hook.channelId === channelId);
   const wizardWebhook = wizardWebhooks.find((hook) => hook.id === webhookId);
   const wizardSenderMode: PublishSenderMode = wizardWebhook ? wizardWebhook.managedByIntendant ? 'managed_webhook' : 'existing_webhook' : 'bot';
+  const selectedWizardChannel = primaryChannels.find(channel => channel.id === channelId);
+  const wizardBotBlocked = wizardSenderMode === 'bot' && selectedWizardChannel?.botCanSend === false;
 
   const filteredRules = providerFilter
     ? workspace.rules.filter((r) => r.provider === providerFilter)
@@ -284,8 +286,12 @@ function SocialAlertsBody({
       setSourceError('This source is not available for automatic alerts.');
       return;
     }
-    if (!primaryChannels.some(channel => channel.id === channelId)) {
+    if (!selectedWizardChannel) {
       setWizardError('Select a Discord destination channel.');
+      return;
+    }
+    if(wizardBotBlocked){
+      setWizardError('Intendant cannot send to this channel. Choose another channel or a configured webhook.');
       return;
     }
     const normalized = readSocialAlertMessage(message);
@@ -640,8 +646,10 @@ function SocialAlertsBody({
                   onChange={(e) => setRuleName(e.target.value)}
                 />
               </div>
-              <DiscordChannelPicker id="rule-channel" label="Discord destination channel" value={channelId} choices={primaryChannels}
+              <DiscordChannelPicker id="rule-channel" label="Discord destination channel" value={channelId}
+                choices={primaryChannels.map(channel=>({...channel,detail:channel.botCanSend?undefined:'Bot cannot send'}))}
                 onChange={(next) => { setChannelId(next); setWebhookId('bot'); }} />
+              {wizardBotBlocked && <p role="status" className="text-xs text-muted-foreground">Choose another channel or a webhook for this channel. Intendant cannot post here directly.</p>}
             </fieldset>
 
             <fieldset className="space-y-3 rounded-md border border-border p-3">
@@ -732,7 +740,7 @@ function SocialAlertsBody({
             <Button variant="outline" onClick={() => setCreateOpen(false)}>
               Cancel
             </Button>
-            <Button disabled={mutating || (inferredSource?.kind === 'hub-only' || inferredSource?.kind === 'post-link') || !selectedCapability?.ready} onClick={() => void handleCreateSubmit()}>
+            <Button disabled={mutating || wizardBotBlocked || (inferredSource?.kind === 'hub-only' || inferredSource?.kind === 'post-link') || !selectedCapability?.ready} onClick={() => void handleCreateSubmit()}>
               {mutating && provider === 'youtube' ? 'Finding channel…' : 'Save alert'}
             </Button>
           </DialogFooter>
@@ -895,7 +903,10 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave, onCreat
     rule.provider === 'youtube' ? youtubeSenderName : undefined, rule.source.displayName, rule.source.avatarUrl);
   const selectedChannel = channels.find((channel) => channel.id === channelId);
   const currentMissing = !channels.some((channel) => channel.id === rule.channelId);
-  const valid = (channelId === rule.channelId || !!selectedChannel) && (sender === 'bot' || !!selectedHook || (sender === rule.webhookId && channelId === rule.channelId));
+  const changesBotDestination = channelId !== rule.channelId || rule.senderMode !== 'bot';
+  const botDestinationBlocked = changesBotDestination && sender === 'bot' && selectedChannel?.botCanSend === false;
+  const valid = !botDestinationBlocked && (channelId === rule.channelId || !!selectedChannel) && (sender === 'bot' || !!selectedHook || (sender === rule.webhookId && channelId === rule.channelId));
+  const channelOptions = channels.map(channel=>({...channel,detail:channel.botCanSend?undefined:'Bot cannot send'}));
   async function createWebhook() {
     if (!selectedChannel || !onCreateManagedSender || creatingWebhook || mutating) return;
     setError(null);
@@ -941,7 +952,7 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave, onCreat
         <div className="min-w-0 space-y-3">
           <DiscordChannelPicker id="edit-alert-channel" label="Discord destination channel" value={channelId}
             disabled={creatingWebhook} choices={currentMissing
-              ? [{ id: rule.channelId, name: rule.channelName, detail: 'current' }, ...channels] : channels}
+              ? [{ id: rule.channelId, name: rule.channelName, detail: 'Current channel unavailable' }, ...channelOptions] : channelOptions}
             onChange={(next) => { setChannelId(next); setError(null); }} />
           <div className="min-w-0 space-y-1">
             <Label htmlFor="edit-alert-sender">Sender</Label>
@@ -953,6 +964,7 @@ function EditAlertDelivery({ rule, workspace, mutating, onClose, onSave, onCreat
                 {webhooks.map((hook) => <SelectItem key={hook.id} value={hook.id}>{hook.name}</SelectItem>)}
               </SelectContent>
             </Select>
+            {botDestinationBlocked && <p role="status" className="text-xs text-muted-foreground">Choose another channel or a webhook for this channel. Intendant cannot post here directly.</p>}
             {sender !== 'bot' && !selectedHook && channelId !== rule.channelId ? (
               <p className="text-xs text-muted-foreground">Choose a webhook for this channel or send as Intendant.</p>
             ) : null}

@@ -435,7 +435,7 @@ export function buildGuildRolesInspection(params: {
   viewerGuildPermsFromOAuth: bigint;
   checkedAt: string;
   lastSuccessfulCheckAt: string | null;
-  inspectDeliveryChannel?: (channel: DiscordChannel, guildBits: bigint, assignedRoles: ReadonlySet<string>) => Omit<PermissionReviewChannel, 'id' | 'name' | 'type'>;
+  inspectDeliveryChannel?: (channel: DiscordChannel, guildBits: bigint, assignedRoles: ReadonlySet<string>) => Omit<PermissionReviewChannel, 'id' | 'name' | 'type' | 'categoryName'>;
 }): GuildRolesResponse {
   const {
     guild,
@@ -489,6 +489,8 @@ export function buildGuildRolesInspection(params: {
   const visibleOverwritesByRole = new Map<string, RoleChannelOverwriteSummary[]>();
   let checkedVisibleChannels = 0;
   const deliveryChannels: PermissionReviewChannel[] = [];
+  const visibleCategoryNames = new Map<string,string>();
+  const deliveryParentIds = new Map<string,string>();
 
   const viewerIsVerifiedOwnerOrAdmin =
     viewerIsOwnerFromOAuth ||
@@ -511,7 +513,9 @@ export function buildGuildRolesInspection(params: {
       });
       if (!visible) continue;
       checkedVisibleChannels += 1;
+      if(inspectDeliveryChannel && ch.type===4 && ch.name) visibleCategoryNames.set(ch.id,ch.name);
       if (inspectDeliveryChannel && (ch.type === 0 || ch.type === 5)) {
+        if(ch.parent_id)deliveryParentIds.set(ch.id,ch.parent_id);
         deliveryChannels.push({
           id: ch.id,
           name: ch.name ?? 'Channel ' + ch.id,
@@ -693,7 +697,10 @@ export function buildGuildRolesInspection(params: {
       botRoleIds: botMember.roles,
     },
     channelCoverage,
-    deliveryChannels: canEvaluateVisibleChannels && inspectDeliveryChannel ? deliveryChannels : undefined,
+    deliveryChannels: canEvaluateVisibleChannels && inspectDeliveryChannel ? deliveryChannels.map(channel=>{
+      const categoryName=visibleCategoryNames.get(deliveryParentIds.get(channel.id) ?? '');
+      return categoryName?{...channel,categoryName}:channel;
+    }) : undefined,
     roles,
   };
 }

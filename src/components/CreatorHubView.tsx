@@ -92,6 +92,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   const [refresh, setRefresh] = useState<CreatorHubRefreshState | null>(fixture?.refresh ?? null);
   const [channelId, setChannelId] = useState('');
   const [showPublish, setShowPublish] = useState(false);
+  const [destinationAttempt, setDestinationAttempt] = useState(0);
   const [destinations, setDestinations] = useState<DiscordChannelChoice[]>([]);
   const [destinationState, setDestinationState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const base = `/api/guilds/${encodeURIComponent(guildId)}`;
@@ -126,7 +127,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       setDestinationState('ready');
     }).catch(() => { if (!controller.signal.aborted) setDestinationState('failed'); });
     return () => controller.abort();
-  }, [base, isFixture, showPublish]);
+  }, [base, destinationAttempt, isFixture, showPublish]);
 
   const { cleanHub, reviewError } = useMemo(() => {
     try { return { cleanHub: hub && validateCreatorHub(hub), reviewError: '' }; }
@@ -840,7 +841,10 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
             placeholder={destinationState === 'loading' ? 'Loading channels' : destinationState === 'failed' ? 'Channels unavailable' : destinations.length ? 'Choose a channel' : 'No writable channels'}
             unavailableLabel="Previously selected channel (unavailable)"
             onChange={setChannelId} />
-          {destinationState === 'failed' && <p role="status" className="text-sm text-muted-foreground">Could not verify channels. Reopen publishing to try again.</p>}
+          {destinationState === 'failed' && <div className="flex flex-wrap items-center gap-2">
+            <p role="status" className="text-sm text-muted-foreground">Could not verify channels.</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => { setDestinationState('loading'); setDestinationAttempt(value => value + 1); }}>Retry channels</Button>
+          </div>}
           <div className="flex flex-wrap items-center gap-2">
             <Button disabled={!canPublish || busy || destinationState !== 'ready' || !destinations.some(channel => channel.id === channelId) || !!refresh?.retirementPending} onClick={() => void publish()}>{refresh?.publicationId ? 'Post replacement' : 'Send new message'}</Button>
           </div>

@@ -662,6 +662,18 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     ]);
   });
 
+  it('reuses live guild and bot role reads for the Welcome authorization gate',async()=>{
+    await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });
+    const paths:string[]=[];
+    await runAnnouncementTick(env,async(input,init)=>{
+      const pathname=new URL(String(input)).pathname.replace(/^\/api\/v10/,'');
+      if(!init?.method||init.method==='GET')paths.push(pathname);
+      return fetcher(input,init);
+    },start);
+    expect(paths.sort()).toEqual(['/guilds/'+guild,'/guilds/'+guild+'/channels','/guilds/'+guild+'/members/'+bot].sort());
+    expect(posts).toHaveLength(1);
+  });
+
   it('records explicit failure codes instead of silent expiration when bot is absent or lacks Administrator', async () => {
     await frame('GUILD_MEMBER_ADD', 1, 1, start, { joined_at: rootTime, pending: false });
     await runAnnouncementTick(env, async (input, init) => {
