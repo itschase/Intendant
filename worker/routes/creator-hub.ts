@@ -1,4 +1,4 @@
-import { publishCreatorHubMessage, retryCreatorHubRetirement } from '../lib/creator-hub-publication';
+import { publishCreatorHubCompanion, publishCreatorHubMessage, retryCreatorHubRetirement } from '../lib/creator-hub-publication';
 import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { parseCreatorFeedSource, supportsCreatorPublicAvatar } from '../../shared/creator-feed-sources';
 import { creatorFeedConnectionReady, creatorFeedEnvForGuild, refreshCreatorFeed, repairCreatorMedia } from '../lib/creator-feed-provider';
@@ -118,6 +118,7 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
     }
     if (input?.action === 'update-publication' && typeof input.version === 'number' && Number.isSafeInteger(input.version) && input.version > 0) {
       const result = await updateBoundCreatorHub(env, guildId, input.version, fetcher);
+      if (result === 'companion-failed') return errorResponse(502, 'Could not update the second Discord message. The primary was kept. If you removed all companion profiles, use Replace Discord message.', 'CREATOR_COMPANION_UPDATE_FAILED');
       if (result !== 'updated') return errorResponse(result === 'failed' ? 502 : 409, result === 'failed' ? 'Discord could not update the message. No new message was sent.' : 'Reload the hub and check that the original Discord message is still linked.', 'CREATOR_UPDATE_UNAVAILABLE');
       return jsonResponse({ refresh: await readCreatorHubRefresh(env.DB, guildId) });
     }
@@ -140,6 +141,21 @@ export async function handleCreatorHub(request: Request, env: Env, guildId: stri
       if (cadence !== undefined && cadence !== 1 && cadence !== 3 && cadence !== 7) return errorResponse(400, 'Choose daily, every three days, or weekly.', 'CREATOR_CADENCE_INVALID');
       const refresh = await setCreatorHubRefresh(env.DB, guildId, input.enabled, Date.now(), cadence);
       return refresh ? jsonResponse({ refresh }) : errorResponse(409, 'A refresh is already running. Try again shortly.', 'CREATOR_REFRESH_BUSY');
+    }
+    if (input?.action === 'publish-companion') {
+      if (typeof input.version !== 'number' || !Number.isSafeInteger(input.version) || input.version < 1 ||
+          typeof input.expectedPublicationId !== 'string' || !/^[A-Za-z0-9_-]{1,120}$/.test(input.expectedPublicationId)) {
+        return errorResponse(400, 'Reload the linked Hub before posting its second message.', 'CREATOR_PUBLISH_INVALID');
+      }
+      const posted = await publishCreatorHubCompanion(env, {
+        guildId, version: input.version, expectedPublicationId: input.expectedPublicationId, fetcher,
+        appOrigin: resolveWorkerAppOrigin(request.url, env), viewerGuild: authz.guild, actorUserId: auth.session.user_id,
+        actorLabel: auth.session.global_name ?? auth.session.username,
+      });
+      if (!posted.ok) return errorResponse(posted.status, posted.error, posted.code);
+      const main = await updateBoundCreatorHub(env, guildId, input.version, fetcher,
+        { expectedPublicationId: input.expectedPublicationId, preservePrimary: true });
+      return jsonResponse({ refresh: await readCreatorHubRefresh(env.DB, guildId), mainUpdated: main === 'updated' });
     }
     if (input?.action === 'publish' || input?.action === 'retry-retirement') {
       const actor = { viewerGuild: authz.guild, actorUserId: auth.session.user_id, actorLabel: auth.session.global_name ?? auth.session.username };
