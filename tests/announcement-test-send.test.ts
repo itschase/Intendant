@@ -180,6 +180,12 @@ describe('operator announcement test sends',()=>{
     mocks.access.mockReturnValueOnce({canSend:true,canEmbed:true,canAttach:false});
     expect((await upload()).status).toBe(403);
     expect(post).not.toHaveBeenCalled();
+    prepare.mockReturnValueOnce({bind:()=>({all:async()=>({results:[]})})});
+    const removed=await upload({artwork:{...artwork,backgroundImage:{assetId:'removed-image'}}});
+    expect(removed.status).toBe(400);
+    expect(await removed.json()).toMatchObject({code:'INVALID_BACKGROUND'});
+    expect(post).not.toHaveBeenCalled();
+    prepare.mockClear();
     const response=await upload();
     expect(response.status).toBe(200);
     const form=post.mock.calls[0][1]?.body as FormData;
