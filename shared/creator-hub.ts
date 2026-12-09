@@ -67,6 +67,7 @@ export interface CreatorHubRefreshState {
   status: string;
   publicationId: string | null;
   messageUrl?: string | null;
+  retirementPending?: boolean;
   cadenceDays?: 1 | 3 | 7;
 }
 export interface CreatorHubResponse {

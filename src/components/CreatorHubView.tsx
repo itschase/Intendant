@@ -15,7 +15,7 @@ import {
 } from '../../shared/creator-hub';
 import { creatorFeedProviderHint, parseCreatorFeedSource, supportsCreatorPublicAvatar } from '../../shared/creator-feed-sources';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
-import type { EmbedMessageDraft, EmbedPublicationRecord } from '../../shared/types';
+import type { EmbedMessageDraft } from '../../shared/types';
 import { EmbedPreview } from '@/components/EmbedPreview';
 import { useStudioPreviewEditor } from '@/components/StudioPreviewEditor';
 import { CreatorHubReview } from '@/components/CreatorHubReview';
@@ -94,7 +94,6 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
   const [showPublish, setShowPublish] = useState(false);
   const [destinations, setDestinations] = useState<DiscordChannelChoice[]>([]);
   const [destinationState, setDestinationState] = useState<'loading' | 'ready' | 'failed'>('loading');
-  const [receiptUrl, setReceiptUrl] = useState<string | null>(null);
   const base = `/api/guilds/${encodeURIComponent(guildId)}`;
 
   useEffect(() => {
@@ -188,7 +187,6 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
 
   function draftChange(update: (current: CreatorHub) => CreatorHub) {
     setStatus('');
-    setReceiptUrl(null);
     setCopiedTemplateId(null);
     setHub((current) => current ? update(current) : current);
   }
@@ -366,40 +364,34 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
 
   async function publish() {
     const destination = channelId.trim();
-    if (!hub || !canPublish || busy || destinationState !== 'ready' || !destinations.some(channel => channel.id === destination)) return;
+    if (!canPublish || busy || refresh?.retirementPending || destinationState !== 'ready' ||
+        !destinations.some(channel => channel.id === destination)) return;
     setBusy(true);
     setError('');
     setStatus('');
-    setReceiptUrl(null);
     try {
-      const response = await fetch(`${base}/embeds/publish`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' },
-        body: JSON.stringify({
-          draft: createCreatorHubDraft(validateCreatorHub(hub)),
-          messageMode: 'components_v2',
-          channelId: destination,
-          senderMode: 'bot',
-          idempotencyKey: `creator_hub_v${version}_${destination}`,
-        }),
+      const result = await hubAction<{ refresh: CreatorHubRefreshState; retired: boolean; cleanupPending: boolean }>({
+        action: 'publish', version, channelId: destination, expectedPublicationId: refresh?.publicationId ?? null,
       });
-      if (!response.ok) throw await parseError(response);
-      const result = await response.json() as { publication: EmbedPublicationRecord; deduplicated: boolean };
-      const messageId = result.publication.discordMessageId;
-      if (messageId && /^\d{17,20}$/.test(messageId)) {
-        setReceiptUrl(`https://discord.com/channels/${guildId}/${destination}/${messageId}`);
-      }
-      setStatus(result.deduplicated ? 'This saved version was already sent to that channel.' : 'Creator Hub sent to Discord.');
-      if (messageId && result.publication.id) {
-        try {
-          const binding = await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'bind-publication', publicationId: result.publication.id });
-          setRefresh(binding.refresh);
-          setStatus(binding.refresh.enabled ? 'Creator Hub sent and linked for future updates.' : 'Creator Hub sent. You can edit this message from the Hub.');
-        } catch {
-          setError('The message was sent, but automatic updates could not be linked.');
-        }
-      }
+      setRefresh(result.refresh);
+      setShowPublish(false);
+      setStatus(result.cleanupPending ? 'Replacement posted. The previous message is still there.'
+        : result.retired ? 'Replacement posted. Previous message removed.' : 'Creator Hub published to Discord.');
+    } catch (reason) { setError(getError(reason)); }
+    finally { setBusy(false); }
+  }
+
+  async function retryRetirement() {
+    if (busy || !csrfToken || !refresh?.retirementPending) return;
+    setBusy(true);
+    setStatus('');
+    setError('');
+    try {
+      const result = await hubAction<{ refresh: CreatorHubRefreshState; retired: boolean; restored?: true }>({ action: 'retry-retirement' });
+      setRefresh(result.refresh);
+      if (result.retired) setStatus('Previous Discord message removed.');
+      else if (result.restored) setStatus('The replacement was removed. The previous message is linked again.');
+      else setError('Could not remove the previous message. Check the bot’s channel and pin permissions, then retry.');
     } catch (reason) { setError(getError(reason)); }
     finally { setBusy(false); }
   }
@@ -806,20 +798,23 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
             destinations={transferDestinations} dirty={dirty || busy || !preview?.valid} isFixture={isFixture}
             onOpenDestination={onOpenTransferDestination} onOpenStudio={onOpenTransferStudio} />}
           {copiedTemplateId && <Button variant="link" asChild><a href={buildDashboardPath({ guildId, tab: 'embeds', templateId: copiedTemplateId })}>Open Embed Studio</a></Button>}
-          {refresh?.messageUrl && <><Button variant="outline" disabled={!canPublish} onClick={() => void updateExisting()}>Update Discord message</Button>
+          {refresh?.messageUrl && <><Button variant="outline" disabled={!canPublish || busy} onClick={() => void updateExisting()}>Update Discord message</Button>
             <Button variant="link" asChild><a href={refresh.messageUrl} target="_blank" rel="noreferrer">Open linked message</a></Button></>}
-          {!isFixture && <Button variant="outline" aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>{refresh?.messageUrl ? 'Publish a new copy' : 'Publish to Discord'}</Button>}
+          {!isFixture && <Button variant="outline" disabled={!!refresh?.retirementPending} aria-expanded={showPublish} onClick={() => { if (!showPublish) { setDestinationState('loading'); setDestinations([]); } setShowPublish(!showPublish); }}>{refresh?.publicationId ? 'Replace Discord message' : 'Publish to Discord'}</Button>}
         </div>
+        {refresh?.retirementPending && !isFixture && <div className="flex flex-wrap items-center gap-2">
+          <p className="text-sm text-muted-foreground">The replacement is linked, but the previous message was not removed.</p>
+          <Button variant="outline" disabled={busy || !csrfToken} onClick={() => void retryRetirement()}>Retry previous message removal</Button>
+        </div>}
         {showPublish && <div className="space-y-3 rounded-lg border bg-card p-4">
-          <p className="text-sm text-muted-foreground">{canPublish ? hub.sections.some(hasCreatorRefreshSource) ? 'The linked Discord message updates in place on future checks.' : 'Send a new message. Existing posts stay unchanged.' : 'Save a hub with a valid Discord preview first.'}</p>
+          <p className="text-sm text-muted-foreground">{canPublish ? refresh?.publicationId ? 'The previous message is removed after Discord confirms the replacement.' : 'Posts one message and links it to this Hub.' : 'Save a hub with a valid Discord preview first.'}</p>
           <DiscordChannelPicker label="Discord channel" choices={destinations} value={channelId}
             placeholder={destinationState === 'loading' ? 'Loading channels' : destinationState === 'failed' ? 'Channels unavailable' : destinations.length ? 'Choose a channel' : 'No writable channels'}
             unavailableLabel="Previously selected channel (unavailable)"
-            onChange={(next) => { setChannelId(next); setReceiptUrl(null); }} />
+            onChange={setChannelId} />
           {destinationState === 'failed' && <p role="status" className="text-sm text-muted-foreground">Could not verify channels. Reopen publishing to try again.</p>}
           <div className="flex flex-wrap items-center gap-2">
-            <Button disabled={!canPublish || destinationState !== 'ready' || !destinations.some(channel => channel.id === channelId) || !!receiptUrl} onClick={() => void publish()}>Send new message</Button>
-            {receiptUrl && <Button variant="link" asChild><a href={receiptUrl} target="_blank" rel="noreferrer">Open Discord message</a></Button>}
+            <Button disabled={!canPublish || busy || destinationState !== 'ready' || !destinations.some(channel => channel.id === channelId) || !!refresh?.retirementPending} onClick={() => void publish()}>{refresh?.publicationId ? 'Post replacement' : 'Send new message'}</Button>
           </div>
         </div>}
       </fieldset>

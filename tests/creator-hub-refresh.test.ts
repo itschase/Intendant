@@ -28,7 +28,7 @@ beforeAll(async () => {
   runtime = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'creator-hub-refresh' } });
   db = await runtime.getD1Database('DB') as unknown as D1Database;
   await db.prepare('CREATE TABLE guilds (id TEXT PRIMARY KEY)').run();
-  for (const file of ['0023_creator_hubs.sql', '0004_embed_studio_social_alerts.sql', '0031_creator_hub_refresh.sql', '0033_creator_hub_cadence.sql']) {
+  for (const file of ['0023_creator_hubs.sql', '0004_embed_studio_social_alerts.sql', '0031_creator_hub_refresh.sql', '0033_creator_hub_cadence.sql', '0035_creator_hub_replacement.sql']) {
     const text = await readFile(resolve(dirname(fileURLToPath(import.meta.url)), '../migrations', file), 'utf8');
     for (const stmt of text.replace(/^--.*$/gm, '').split(';').filter(s => s.trim())) {
       if (file.startsWith('0004') && !stmt.includes('CREATE TABLE IF NOT EXISTS embed_publications')) continue;
