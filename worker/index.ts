@@ -135,6 +135,8 @@ import {
   handleAdminImportSiteArchive,
   handleAdminPublishRelease,
   handleAdminActivateRelease,
+  handleAdminEditorPublisherStatus,
+  handleAdminEditorPublishStep,
   handleAdminRedirects,
   handleAdminRollbackRelease,
   handleAdminUpdatePage,
@@ -337,6 +339,13 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         return handleAdminPublishRelease(request, env, fetcher);
       }
       const adminReleaseRollback = /^\/api\/admin\/pages\/releases\/([^/]+)\/rollback$/.exec(pathname);
+      if (pathname === '/api/admin/pages/publisher' && request.method === 'GET') {
+        return handleAdminEditorPublisherStatus(request, env, fetcher);
+      }
+      const adminDirectPublish = /^\/api\/admin\/pages\/releases\/([^/]+)\/publish$/.exec(pathname);
+      if (adminDirectPublish && request.method === 'POST') {
+        return handleAdminEditorPublishStep(request, env, decodeURIComponent(adminDirectPublish[1]), fetcher, ctx);
+      }
       const adminReleaseActivate = /^\/api\/admin\/pages\/releases\/([^/]+)\/activate$/.exec(pathname);
       if (adminReleaseActivate && request.method === 'POST') {
         return handleAdminActivateRelease(request, env, decodeURIComponent(adminReleaseActivate[1]), fetcher);

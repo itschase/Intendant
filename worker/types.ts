@@ -42,6 +42,7 @@ export interface Env {
   TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
   SITE_ACCESS_ENFORCEMENT?: string;
+  SITE_RELEASE_PUBLISHER?: Fetcher;
   SITE_PRIMARY_ORIGIN?: string;
   SITE_FALLBACK_ORIGIN?: string;
   CF_PAGES_ACCOUNT_ID?: string;

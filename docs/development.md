@@ -30,6 +30,8 @@ For an environment that cannot install dependencies, `node scripts/verify-develo
 
 Cloudflare Workers Builds uses Bun 1.4.4 with a frozen lockfile. Leave `package.json`, `package-lock.json`, and `bun.lock` unchanged unless dependencies actually change. If they do, regenerate both locks with their real package managers from the final manifest, then verify both; don't repair them by hand or accept a generated ZIP's locks without testing. The prebuild quota gate and postbuild bundle guard are part of the normal build.
 
+See [publishing public pages from the editor](editor-publication.md) for the isolated Pages publisher.
+
 ## Production release
 
 1. Use a reviewed PR into `main`. Verify Cloudflare's target and preserve its dashboard-managed variables and secrets (`keep_vars`). The Worker is `intendant`; binding `DB` points to the production database named `intendant-staging-db` for historical reasons. Do not confuse that name with an isolated staging environment.

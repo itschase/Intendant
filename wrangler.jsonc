@@ -6,6 +6,7 @@
   "workers_dev": true,
   "preview_urls": false,
   "keep_vars": true,
+  "services": [{ "binding": "SITE_RELEASE_PUBLISHER", "service": "intendant-site-publisher" }],
   "images": { "binding": "IMAGES" },
   "assets": {
     "not_found_handling": "single-page-application",

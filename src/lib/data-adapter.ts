@@ -223,6 +223,8 @@ export interface IntendantAdapter {
     site: SiteDocument;
     siteDraftRevision: number;
     liveReleaseId: string | null;
+    directPublishingAvailable?: boolean;
+    pendingEditorReleaseId?: string | null;
     pages: SitePageRecord[];
     redirects: SiteRedirectRecord[];
     media: SiteMediaAsset[];
@@ -275,6 +277,7 @@ export interface IntendantAdapter {
     pageIds?: string[];
     idempotencyKey?: string;
     expectedParentReleaseId?: string | null;
+    expectedPageDraftRevision?: number;
   }): Promise<{
     ok: boolean;
     deduplicated?: boolean;
@@ -288,6 +291,7 @@ export interface IntendantAdapter {
     releases: SiteReleaseRecord[];
     pages: SitePageRecord[];
   }>;
+  publishAdminPageStep?(releaseId: string): Promise<{ pending: boolean; phase: string }>;
   activateAdminRelease(releaseId: string): Promise<{ ok: boolean; release: SiteReleaseRecord; releases: SiteReleaseRecord[] }>;
   exportAdminSiteArchive(releaseId?: string): Promise<Record<string, unknown>>;
   importAdminSiteArchive(archive: Record<string, unknown>): Promise<{

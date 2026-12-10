@@ -462,6 +462,8 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     site: SiteDocument;
     siteDraftRevision: number;
     liveReleaseId: string | null;
+    directPublishingAvailable?: boolean;
+    pendingEditorReleaseId?: string | null;
     pages: SitePageRecord[];
     redirects: SiteRedirectRecord[];
     media: SiteMediaAsset[];
@@ -631,6 +633,7 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     pageIds?: string[];
     idempotencyKey?: string;
     expectedParentReleaseId?: string | null;
+    expectedPageDraftRevision?: number;
   }): Promise<{
     ok: boolean;
     deduplicated?: boolean;
@@ -672,6 +675,14 @@ export class LiveWorkerAdapter implements IntendantAdapter {
       releases: SiteReleaseRecord[];
       pages: SitePageRecord[];
     };
+  }
+
+  async publishAdminPageStep(releaseId: string): Promise<{ pending: boolean; phase: string }> {
+    const resp = await fetch('/api/admin/pages/releases/' + encodeURIComponent(releaseId) + '/publish', {
+      method: 'POST', credentials: 'same-origin', headers: this.jsonHeaders(),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return await resp.json() as { pending: boolean; phase: string };
   }
 
   async activateAdminRelease(releaseId: string): Promise<{ ok: boolean; release: SiteReleaseRecord; releases: SiteReleaseRecord[] }> {

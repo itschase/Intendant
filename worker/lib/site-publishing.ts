@@ -462,7 +462,7 @@ export async function storeSiteMediaAsset(params: {
   };
 }
 
-interface ReleaseBundle {
+export interface ReleaseBundle {
   site: SiteDocument;
   pages: Array<{
     id: string; slug: string; status: SitePageRecord['status']; systemKey: SitePageRecord['systemKey'];
@@ -477,7 +477,7 @@ interface ReleaseBundle {
   fallbackOrigin?: string | null;
 }
 
-async function buildReleaseBundle(bundle: ReleaseBundle) {
+export async function buildReleaseBundle(bundle: ReleaseBundle) {
   return buildStaticSiteArtifacts({
     ...bundle,
     pages: bundle.pages.map(p => ({ ...p, draftRevision: p.revisionNumber, publishedRevisionNumber: p.revisionNumber })),
@@ -489,7 +489,7 @@ async function buildReleaseBundle(bundle: ReleaseBundle) {
 // belong to an isolated operator/CI environment, never this application Worker.
 export async function publishSiteRelease(params: {
   env: Env; actorUserId: string; pageIdsToPublish?: string[] | null;
-  idempotencyKey?: string | null; expectedParentReleaseId?: string | null;
+  idempotencyKey?: string | null; expectedParentReleaseId?: string | null; expectedPageDraftRevision?: number;
   appOrigin: string; fetcher?: FetchLike;
 }): Promise<
   | { ok: true; deduplicated: boolean; release: SiteReleaseRecord; pages: SitePageRecord[] }
@@ -502,7 +502,7 @@ export async function publishSiteRelease(params: {
       .bind(params.idempotencyKey).first<SiteReleaseRow>();
     if (existing) return { ok: true, deduplicated: true, release: releaseRecordFromRow(existing), pages: await loadAllSitePages(env.DB) };
   }
-  const [{ site, liveReleaseId }, pageRows, redirects, settings, publicSite] = await Promise.all([
+  const [{ site: draftSite, liveReleaseId }, pageRows, draftRedirects, settings, publicSite] = await Promise.all([
     readSiteDocument(env.DB),
     env.DB.prepare(`SELECT * FROM site_pages ORDER BY is_system DESC, slug ASC`).all<SitePageRow>(),
     loadSiteRedirects(env.DB), readSiteAccessSettings(env.DB), loadPublicSiteProjection(env.DB, env),
@@ -514,6 +514,12 @@ export async function publishSiteRelease(params: {
   if (targets && (!targets.size || [...targets].some(id => !pageRows.results.some(p => p.id === id)))) {
     return { ok: false, httpStatus: 400, code: 'INVALID_RELEASE_SCOPE', message: 'Choose at least one existing page.' };
   }
+  if (params.expectedPageDraftRevision !== undefined && (targets?.size !== 1 ||
+    pageRows.results.find(row => targets.has(row.id))?.draft_revision !== params.expectedPageDraftRevision)) {
+    return { ok: false, httpStatus: 409, code: 'REVISION_CONFLICT', message: 'The page draft changed. Reload and review it before publishing.' };
+  }
+  const site = targets ? publicSite.site : draftSite;
+  const redirects = targets ? publicSite.redirects : draftRedirects;
   const priorRelease = liveReleaseId ? await env.DB.prepare(`SELECT manifest_json FROM site_releases WHERE id = ?`).bind(liveReleaseId).first<{ manifest_json: string }>() : null;
   const priorManifest = priorRelease ? JSON.parse(priorRelease.manifest_json) as SiteReleaseRecord['manifest'] : null;
   const pages: ReleaseBundle['pages'] = targets ? publicSite.pages.map(p => ({ ...p, status: 'published',
@@ -572,7 +578,7 @@ export async function publishSiteRelease(params: {
 // An explicit owner action after external static upload. Read every expected file
 // from both configured origins before changing any public application pointer.
 export async function activatePreparedSiteRelease(params: {
-  env: Env; releaseId: string; actorUserId: string; fetcher?: FetchLike;
+  env: Env; releaseId: string; actorUserId: string; fetcher?: FetchLike; keepClaimOnFailure?: boolean;
 }): Promise<{ ok: true; release: SiteReleaseRecord; pending?: boolean } | { ok: false; httpStatus: number; error: string }> {
   const { env, releaseId, actorUserId } = params;
   const row = await env.DB.prepare(`SELECT * FROM site_releases WHERE id = ?`).bind(releaseId).first<SiteReleaseRow>();
@@ -592,7 +598,8 @@ export async function activatePreparedSiteRelease(params: {
     if (url.protocol !== 'https:' || url.origin !== origin || url.username || url.password) return { ok: false, httpStatus: 409, error: 'Static targets must be HTTPS origins.' };
   }
   const claim = await env.DB.prepare(`UPDATE site_documents SET promotion_release_id = ?
-    WHERE id = 'default' AND (promotion_release_id IS NULL OR promotion_release_id = ?) AND live_release_id IS ?`)
+    WHERE id = 'default' AND (promotion_release_id IS NULL OR promotion_release_id = ?) AND live_release_id IS ?
+    ${env.SITE_RELEASE_PUBLISHER && !params.keepClaimOnFailure ? 'AND NOT EXISTS (SELECT 1 FROM site_editor_publication WHERE release_id=site_documents.promotion_release_id)' : ''}`)
     .bind(releaseId, releaseId, row.parent_release_id).run();
   if (claim.meta.changes !== 1) return { ok: false, httpStatus: 409, error: 'Another activation is in progress or the release parent changed.' };
   const requestToken = crypto.randomUUID();
@@ -610,6 +617,11 @@ export async function activatePreparedSiteRelease(params: {
     const progress = await env.DB.prepare(`SELECT next_probe FROM site_release_verification WHERE release_id = ?`).bind(releaseId).first<{ next_probe: number }>();
     let next = progress!.next_probe;
     let budget = 16;
+    const manifestProbe = plan.findIndex(probe => probe.artifact === 'release-manifest.json');
+    if (next === 0) {
+      for (const origin of origins) await verifyStaticTarget({ origin: origin!, ...built, fetcher: params.fetcher ?? fetch, range: { start: manifestProbe, count: 1 } });
+      budget -= origins.length;
+    }
     while (next < plan.length * origins.length && budget > 0) {
       const index = Math.floor(next / plan.length);
       const start = next % plan.length;
@@ -627,7 +639,6 @@ export async function activatePreparedSiteRelease(params: {
     }
     // Recheck manifest identity after all chunks. A target switched between
     // requests cannot inherit the earlier candidate's successful asset checks.
-    const manifestProbe = plan.findIndex(probe => probe.artifact === 'release-manifest.json');
     for (const [index, origin] of origins.entries()) {
       await verifyStaticTarget({ origin: origin!, files: built.files, manifest: built.manifest,
         fetcher: params.fetcher ?? fetch, range: { start: manifestProbe, count: 1 } });
@@ -654,7 +665,7 @@ export async function activatePreparedSiteRelease(params: {
     const message = error instanceof Error ? error.message : 'Release verification failed. Last recorded live release is unchanged.';
     await env.DB.prepare(`UPDATE site_releases SET status = ?, error_message = ?, target_receipts_json = ? WHERE id = ? AND status != 'live'`)
       .bind(receipts.length ? 'partial' : 'prepared', message, JSON.stringify(receipts), releaseId).run();
-    await env.DB.prepare(`UPDATE site_documents SET promotion_release_id = NULL WHERE id = 'default' AND promotion_release_id = ?`).bind(releaseId).run();
+    if (!params.keepClaimOnFailure) await env.DB.prepare(`UPDATE site_documents SET promotion_release_id = NULL WHERE id = 'default' AND promotion_release_id = ?`).bind(releaseId).run();
     return { ok: false, httpStatus: 409, error: message };
   }
 }
