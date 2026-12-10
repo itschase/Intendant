@@ -589,13 +589,13 @@ export function SetupView({
             <p className="text-sm leading-relaxed text-muted-foreground">
               Setup checks the bot’s server-level permissions. It does not verify channel overwrites or confirm that the bot can post in a particular channel.
             </p>
-            {hasAuthority && hasServerAdministrator(detail.botAccess) ? (
+            {hasAuthority && isInstalled && hasServerAdministrator(detail.botAccess) ? (
               <p className="text-sm leading-relaxed text-muted-foreground">
                 Roles &amp; Permissions shows role overwrites only for channels you can view. It does not determine a specific member’s effective access.
               </p>
             ) : null}
           </div>
-          {hasAuthority && hasServerAdministrator(detail.botAccess) ? (
+          {hasAuthority && isInstalled && hasServerAdministrator(detail.botAccess) ? (
             <Button variant="outline" size="sm" className="w-fit shrink-0" asChild>
               <a href={buildDashboardPath({ guildId: detail.guild.id, tab: 'roles' })}>
                 Open Roles &amp; Permissions
