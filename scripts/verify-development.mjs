@@ -60,6 +60,7 @@ function verify(mode) {
       'scripts/check-dashboard-budget.test.mjs',
       'scripts/agent-route.test.mjs',
       'scripts/verify-development.test.mjs',
+      'scripts/pages-publication-adapter.test.mjs',
     ], env);
     npm('run', 'lint', '--', '--max-warnings=0', '--ignore-pattern', '.intendant-cache/');
     // Serial fixture startup avoids Windows Miniflare port and cold-start contention.

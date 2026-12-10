@@ -660,6 +660,18 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     };
   }
 
+  async activateAdminRelease(releaseId: string): Promise<{ ok: boolean; release: SiteReleaseRecord; releases: SiteReleaseRecord[] }> {
+    for (let step = 0; step < 128; step++) {
+      const resp = await fetch(`/api/admin/pages/releases/${encodeURIComponent(releaseId)}/activate`, {
+        method: 'POST', credentials: 'same-origin', headers: this.jsonHeaders(),
+      });
+      if (!resp.ok) throw await parseError(resp);
+      const result = await resp.json() as { ok: boolean; pending?: boolean; release: SiteReleaseRecord; releases: SiteReleaseRecord[] };
+      if (!result.pending) return result;
+    }
+    throw new AdapterError(409, 'UNKNOWN', 'Verification paused after its request budget. Resume this release to continue.');
+  }
+
   async exportAdminSiteArchive(releaseId?: string): Promise<Record<string, unknown>> {
     const query = releaseId ? `?releaseId=${encodeURIComponent(releaseId)}` : '';
     const resp = await fetch(`/api/admin/pages/export${query}`, {

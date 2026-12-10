@@ -280,6 +280,7 @@ export interface IntendantAdapter {
     releases: SiteReleaseRecord[];
     pages: SitePageRecord[];
   }>;
+  activateAdminRelease(releaseId: string): Promise<{ ok: boolean; release: SiteReleaseRecord; releases: SiteReleaseRecord[] }>;
   exportAdminSiteArchive(releaseId?: string): Promise<Record<string, unknown>>;
   importAdminSiteArchive(archive: Record<string, unknown>): Promise<{
     ok: boolean;

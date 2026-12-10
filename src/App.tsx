@@ -1778,6 +1778,14 @@ export default function App({
     pendingInviteRef.current = null;
     setServerLookupError(null);
     await adapter.signOut();
+    // Remove only this account's public-site recovery copies after sign-out.
+    // Legacy unscoped copies are never loaded by the account-scoped editor.
+    if (session?.user?.id) {
+      try {
+        const prefix = `intendant:site-page-draft:${isFixture ? 'fixture' : 'live'}:${session.user.id}:default:`;
+        for (const key of Object.keys(window.localStorage)) if (key.startsWith(prefix)) window.localStorage.removeItem(key);
+      } catch { /* Sign-out still succeeds when device storage is unavailable. */ }
+    }
     setSession({
       authenticated: false,
       configured: session?.configured ?? true,

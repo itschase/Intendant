@@ -132,6 +132,7 @@ import {
   handleAdminGetPagesWorkspace,
   handleAdminImportSiteArchive,
   handleAdminPublishRelease,
+  handleAdminActivateRelease,
   handleAdminRedirects,
   handleAdminRollbackRelease,
   handleAdminUpdatePage,
@@ -300,6 +301,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         return handleAdminPublishRelease(request, env, fetcher);
       }
       const adminReleaseRollback = /^\/api\/admin\/pages\/releases\/([^/]+)\/rollback$/.exec(pathname);
+      const adminReleaseActivate = /^\/api\/admin\/pages\/releases\/([^/]+)\/activate$/.exec(pathname);
+      if (adminReleaseActivate && request.method === 'POST') {
+        return handleAdminActivateRelease(request, env, decodeURIComponent(adminReleaseActivate[1]), fetcher);
+      }
       if (adminReleaseRollback && request.method === 'POST') {
         return handleAdminRollbackRelease(request, env, decodeURIComponent(adminReleaseRollback[1]), fetcher);
       }

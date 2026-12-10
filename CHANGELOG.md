@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Public release readback now checks canonical routes, redirect behavior, content types and headers, with resumable batches for larger sites. Provider configuration stays part of the verified export package.
+- Hashed public assets no longer inherit conflicting cache lifetimes from overlapping header rules. The public app reports an unavailable site instead of substituting starter copy after an API failure.
+- Added a journaled staging/promotion protocol and read-only external static verifier. Production promotion and access cutover remain separate operator decisions.
+
 - Paused the managed announcement receiver to protect the shared Durable Objects quota. Saved announcement rules and previews remain available. Dashboard reads and rule saves no longer start the receiver.
 
 - Activated the Discord Gateway receiver and scheduled sender for the selected test server. Existing per-event switches and destinations stay unchanged; stale events are not replayed as announcements.

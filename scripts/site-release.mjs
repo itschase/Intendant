@@ -9,8 +9,21 @@
  */
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { registerHooks } from 'node:module';
+
+// Native Node strips TS types but requires explicit relative extensions. Scope
+// this resolver to our compiler graph; no loader, dependency or Vite required.
+registerHooks({ resolve(specifier, context, nextResolve) {
+  if (specifier.startsWith('./') || specifier.startsWith('../')) {
+    const candidate = new URL(specifier + '.ts', context.parentURL);
+    if (candidate.protocol === 'file:' && candidate.pathname.includes('/shared/') && existsSync(candidate)) {
+      return nextResolve(candidate.href, context);
+    }
+  }
+  return nextResolve(specifier, context);
+} });
 
 function parseArgs(argv) {
   const [command, ...rest] = argv;
@@ -30,6 +43,14 @@ function sha256(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
+function artifactPath(root, path) {
+  if (typeof path !== 'string' || !path || path.includes('\\') || path.includes(':') || path.startsWith('/') || path.split('/').some(p => p === '..' || p === '.')) throw new Error('Unsafe artifact path.');
+  const full = resolve(root, path);
+  const rel = relative(root, full);
+  if (rel.startsWith('..') || isAbsolute(rel)) throw new Error('Artifact escapes output directory.');
+  return full;
+}
+
 export async function exportStaticBundleFromFile(params) {
   const { inputPath, outDir, liveOrigin, primaryOrigin, fallbackOrigin } = params;
   const raw = JSON.parse(readFileSync(resolve(inputPath), 'utf8'));
@@ -39,6 +60,7 @@ export async function exportStaticBundleFromFile(params) {
 
   // Dynamically load shared compiler via Vite/tsx if run via tsx, or fallback lightweight verification
   const absOut = resolve(outDir);
+  if (existsSync(absOut) && readdirSync(absOut).length) throw new Error('Export requires an empty output directory to exclude stale/private files.');
   mkdirSync(absOut, { recursive: true });
 
   // Use ts/tsx or precompiled JS helper when exporting directly from bundle JSON
@@ -67,13 +89,13 @@ export async function exportStaticBundleFromFile(params) {
     media: mediaList,
     revisionTag: raw.revisionTag ?? `cli-${new Date().toISOString().slice(0, 10)}`,
     createdAt: raw.createdAt ?? new Date().toISOString(),
-    liveAppOrigin: liveOrigin ?? null,
-    primaryOrigin: primaryOrigin ?? null,
-    fallbackOrigin: fallbackOrigin ?? null,
+    liveAppOrigin: liveOrigin ?? raw.liveAppOrigin ?? null,
+    primaryOrigin: primaryOrigin ?? raw.primaryOrigin ?? null,
+    fallbackOrigin: fallbackOrigin ?? raw.fallbackOrigin ?? null,
   });
 
   for (const [relPath, bytes] of built.files.entries()) {
-    const dest = join(absOut, relPath);
+    const dest = artifactPath(absOut, relPath);
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, bytes);
   }
@@ -88,9 +110,28 @@ export function verifyStaticOutputDirectory(dir) {
   }
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const errors = [];
+  const inventory = JSON.parse(readFileSync(join(absDir, 'artifact-integrity.json'), 'utf8'));
+  if (inventory.revisionTag !== manifest.revisionTag || !Array.isArray(inventory.files) || !inventory.files.length) throw new Error('Invalid artifact integrity inventory.');
+  const expectedPaths = new Set(['artifact-integrity.json']);
+  for (const item of inventory.files) {
+    const file = artifactPath(absDir, item.path);
+    if (expectedPaths.has(item.path)) throw new Error('Duplicate artifact integrity path.');
+    expectedPaths.add(item.path);
+    if (!existsSync(file)) { errors.push(`Missing artifact: ${item.path}`); continue; }
+    const bytes = readFileSync(file);
+    if (bytes.length !== item.byteSize || sha256(bytes) !== item.sha256) errors.push(`Integrity mismatch: ${item.path}`);
+  }
+  const inspectFiles = (cur) => {
+    for (const name of readdirSync(cur)) {
+      const full = join(cur, name);
+      if (statSync(full).isDirectory()) inspectFiles(full);
+      else if (!expectedPaths.has(relative(absDir, full).replaceAll('\\', '/'))) errors.push(`Unlisted artifact: ${relative(absDir, full)}`);
+    }
+  };
+  inspectFiles(absDir);
 
   for (const route of manifest.routes ?? []) {
-    const file = join(absDir, route.filePath);
+    const file = artifactPath(absDir, route.filePath);
     if (!existsSync(file)) {
       errors.push(`Missing route artifact: ${route.filePath}`);
       continue;
@@ -111,7 +152,7 @@ export function verifyStaticOutputDirectory(dir) {
 
   for (const asset of manifest.assets ?? []) {
     const clean = asset.publicPath.replace(/^\/+/, '');
-    const file = join(absDir, clean);
+    const file = artifactPath(absDir, clean);
     if (!existsSync(file)) {
       errors.push(`Missing asset artifact: ${clean}`);
       continue;

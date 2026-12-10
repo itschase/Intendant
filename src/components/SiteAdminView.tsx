@@ -479,6 +479,7 @@ export function SiteAdminView({
           >
             <SitePagesEditor
               adapter={adapter}
+                recoveryScope={`${isFixture ? 'fixture' : 'live'}:${session?.user?.id ?? 'signed-out'}:default`}
               selectedPageId={pageId}
               onNavigateAdminPages={(nextPageId) =>
                 onNavigate(buildAdminPath({ section: 'pages', pageId: nextPageId ?? null }))

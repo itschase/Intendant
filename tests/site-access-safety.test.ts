@@ -1,0 +1,79 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { sqliteD1 } from './sqlite-d1';
+import { deriveCsrfToken } from '../worker/routes/auth';
+import { encryptString, sha256Hex } from '../worker/lib/crypto';
+import { authorizeProtectedSiteRequest, resolveUserSiteAccessSnapshot } from '../worker/lib/site-access';
+import { handleAdminCutover, handleSubmitAccessApplication } from '../worker/routes/site-access';
+import { handleAdminUpdatePage } from '../worker/routes/site-pages';
+import { ensureDefaultSiteInitialized } from '../worker/lib/site-publishing';
+import type { Env } from '../worker/types';
+
+const open: ReturnType<typeof sqliteD1>[] = [];
+afterEach(() => { for (const f of open.splice(0)) f.close(); });
+async function sessionFixture(owner = false) {
+  const f = sqliteD1(); open.push(f);
+  const userId = owner ? '900000000000000001' : '900000000000000002';
+  const env = { DB: f.db, APP_ORIGIN: 'https://app.example', DISCORD_CLIENT_ID: '900000000000000003', DISCORD_CLIENT_SECRET: 'synthetic-client-secret',
+    DISCORD_REDIRECT_URI: 'https://app.example/api/auth/callback', SESSION_SECRET: 'synthetic-session-secret-for-tests', TOKEN_ENCRYPTION_KEY: '11'.repeat(32),
+    MASTER_ADMINISTRATOR: '900000000000000001', SITE_ACCESS_ENFORCEMENT: 'enforced' } as Env;
+  const token = 'synthetic-session-token-for-route-tests';
+  const csrf = await deriveCsrfToken(token, env.SESSION_SECRET!);
+  const now = Date.now();
+  f.sqlite.prepare(`INSERT INTO sessions (id, user_id, username, access_token_encrypted, token_expires_at, csrf_token_hash, expires_at, created_at, updated_at)
+    VALUES (?, ?, 'synthetic-user', ?, ?, ?, ?, ?, ?)`)
+    .run(await sha256Hex(token), userId, await encryptString('synthetic-access-token', env.TOKEN_ENCRYPTION_KEY!), now + 3600000, await sha256Hex(csrf), now + 3600000, now, now);
+  const request = (path: string, body?: unknown) => new Request('https://app.example' + path, {
+    method: body ? 'POST' : 'GET', headers: { cookie: `intendant_session=${token}`, origin: 'https://app.example', 'x-csrf-token': csrf, 'content-type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  return { ...f, env, request, userId };
+}
+
+it.each([{}, { TURNSTILE_SITE_KEY: 'synthetic-site-key' }, { TURNSTILE_SECRET_KEY: 'synthetic-secret-key' }])('rejects application submission with missing or half-configured CAPTCHA: %j', async keys => {
+  const f = await sessionFixture(); Object.assign(f.env, keys);
+  const network = vi.fn();
+  const response = await handleSubmitAccessApplication(f.request('/api/site/access/applications', { purpose: 'Configure community announcements', turnstileToken: 'dev-local-bypass' }), f.env, network);
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ code: 'TURNSTILE_NOT_CONFIGURED' });
+  expect(network).not.toHaveBeenCalled();
+  expect(f.sqlite.prepare('SELECT COUNT(*) AS n FROM site_access_applications').get()!.n).toBe(0);
+});
+
+it.each([{ success: true }, { success: true, hostname: 'wrong.example', action: 'site_access_apply' }, { success: true, hostname: 'app.example' }, { success: true, hostname: 'app.example', action: 'wrong' }])('rejects success tokens without exact hostname and action: %j', async verification => {
+  const f = await sessionFixture(); Object.assign(f.env, { TURNSTILE_SITE_KEY: 'synthetic-site-key', TURNSTILE_SECRET_KEY: 'synthetic-secret-key' });
+  const fetcher = vi.fn(async () => Response.json(verification));
+  const response = await handleSubmitAccessApplication(f.request('/api/site/access/applications', { purpose: 'Configure community announcements', turnstileToken: 'synthetic-valid-length-token' }), f.env, fetcher);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toMatchObject({ code: 'TURNSTILE_FAILED' });
+});
+
+it('blocks access cutover before readiness and preserves owner recovery without an approval row', async () => {
+  const f = await sessionFixture(true);
+  await ensureDefaultSiteInitialized(f.db);
+  expect((await resolveUserSiteAccessSnapshot(f.env, f.userId)).isMaster).toBe(true);
+  const response = await handleAdminCutover(f.request('/api/admin/access/cutover', { gateEnabled: true }), f.env);
+  expect(response.status).toBe(409);
+  expect(f.sqlite.prepare('SELECT gate_enabled FROM site_access_settings').get()?.gate_enabled ?? 0).toBe(0);
+});
+
+it('rechecks approval on each protected request, including an existing session after revocation', async () => {
+  const f = await sessionFixture();
+  const request = f.request('/api/guilds');
+  expect((await authorizeProtectedSiteRequest(request, f.env)).ok).toBe(false);
+  f.sqlite.prepare(`INSERT INTO site_access_grants (user_id, status, source, granted_by_user_id, granted_at, updated_at) VALUES (?, 'approved', 'manual_id', 'owner', 'now', 'now')`).run(f.userId);
+  expect((await authorizeProtectedSiteRequest(request, f.env)).ok).toBe(true);
+  f.sqlite.prepare("UPDATE site_access_grants SET status = 'revoked' WHERE user_id = ?").run(f.userId);
+  const revoked = await authorizeProtectedSiteRequest(request, f.env);
+  expect(revoked.ok).toBe(false);
+  if (!revoked.ok) expect(revoked.response.status).toBe(403);
+});
+
+it('saves the exact editor payload with conditional revision and rejects stale saves', async () => {
+  const f = await sessionFixture(true); await ensureDefaultSiteInitialized(f.db);
+  const doc = JSON.parse(f.sqlite.prepare("SELECT draft_doc_json FROM site_pages WHERE id = 'sys_home'").get()!.draft_doc_json as string);
+  doc.title = 'Owner edited home';
+  const body = { doc, expectedDraftRevision: 1, recordRevision: true };
+  expect((await handleAdminUpdatePage(f.request('/api/admin/pages/sys_home', body), f.env, 'sys_home')).status).toBe(200);
+  expect((await handleAdminUpdatePage(f.request('/api/admin/pages/sys_home', body), f.env, 'sys_home')).status).toBe(409);
+  expect(f.sqlite.prepare("SELECT draft_revision FROM site_pages WHERE id = 'sys_home'").get()!.draft_revision).toBe(2);
+});

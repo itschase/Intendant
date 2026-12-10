@@ -26,7 +26,7 @@ jobs:
       - name: Typecheck application, fixtures, and Worker before testing
         run: npm run typecheck
       - name: Test quota and bundle safeguards
-        run: node --test scripts/check-cloudflare-quota.test.mjs scripts/check-dashboard-budget.test.mjs scripts/verify-development.test.mjs
+        run: node --test scripts/check-cloudflare-quota.test.mjs scripts/check-dashboard-budget.test.mjs scripts/verify-development.test.mjs scripts/pages-publication-adapter.test.mjs
       - name: Lint application and Worker
         run: npm run lint -- --max-warnings=0
       - name: Test application and Worker

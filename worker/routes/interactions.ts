@@ -129,7 +129,7 @@ export async function handleDiscordInteraction(
 
   if (payload.type === 3 && typeof payload.data?.custom_id === 'string') {
     if (payload.data.custom_id.startsWith('isa:')) {
-      return handleSiteAccessReviewInteraction(payload, env, options.fetcher ?? fetch);
+      return handleSiteAccessReviewInteraction(payload, env, options.fetcher ?? fetch, options.context);
     }
     if (payload.data.custom_id.startsWith('ich:')) return handleCreatorDirectory(payload, env);
     if (payload.data.custom_id.startsWith('irp:')) {
@@ -142,7 +142,7 @@ export async function handleDiscordInteraction(
 
   if (payload.type === 5 && typeof payload.data?.custom_id === 'string') {
     if (payload.data.custom_id.startsWith('isa_modal:')) {
-      return handleSiteAccessReviewInteraction(payload, env, options.fetcher ?? fetch);
+      return handleSiteAccessReviewInteraction(payload, env, options.fetcher ?? fetch, options.context);
     }
   }
 
