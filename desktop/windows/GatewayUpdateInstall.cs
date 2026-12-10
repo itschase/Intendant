@@ -158,12 +158,16 @@ internal static class GatewayUpdateInstall {
     string freshRuntime=Path.Combine(root,"Runtime-"+version), workRuntime=Path.Combine(location.FullName,"Runtime");
     string package=Path.Combine(location.FullName,"verified.zip");
     bool lockHeld=false, replaced=false, committed=false, runtimeMoved=false;
+    string phase="receiver shutdown";
+    int result=3;
     Process launched=null;
     using(var gate=new Mutex(false,MutexName+(fixture==0?"":"UpdateFixture")))
     using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,ReadyEvent(args[1]))) {
       try {
         lockHeld=Acquire(gate,TimeSpan.FromSeconds(25));
-        if(!lockHeld)return 3;
+        if(!lockHeld)throw new TimeoutException();
+        result=1;
+        phase="package verification";
         RequirePlainDirectory(root); RequirePlainDirectory(location.Parent.FullName); RequirePlainDirectory(location.FullName);
         RequirePlainFile(package); RequirePlainFile(current);
         Version installed=AssemblyName.GetAssemblyName(current).Version;
@@ -176,16 +180,24 @@ internal static class GatewayUpdateInstall {
         Stage(bytes,workRuntime,next);
         if(AssemblyName.GetAssemblyName(next).Version!=new Version(version.Major,version.Minor,version.Build,0))
           throw new InvalidDataException();
+        phase="runtime activation";
         Directory.Move(workRuntime,freshRuntime);
         runtimeMoved=true;
-        Swap(next,current,backup);
+        phase="executable replacement";
+        if(fixture==3) {
+          // Simulate Windows briefly holding the previous executable open.
+          using(var held=new FileStream(current,FileMode.Open,FileAccess.Read,FileShare.Read))
+          using(var unlock=new System.Threading.Timer(_=>held.Dispose(),null,750,Timeout.Infinite))
+            Swap(next,current,backup);
+        } else Swap(next,current,backup);
         replaced=true;
         gate.ReleaseMutex();lockHeld=false;
-        launched=Launch(current,root,fixture==0?"--updated "+args[1]+(hidden?" tray":""):"--probe-update "+(fixture==1?args[1]:"invalid"));
-        if(launched==null || !ready.WaitOne(TimeSpan.FromSeconds(15)) || launched.HasExited)throw new IOException("Updated app did not open.");
+        phase="app startup";
+        launched=Launch(current,root,fixture==0?"--updated "+args[1]+(hidden?" tray":""):"--probe-update "+(fixture!=2?args[1]:"invalid"));
+        if(launched==null || !WaitForReady(launched,ready,TimeSpan.FromSeconds(40)))throw new IOException("Updated app did not open.");
         committed=true;
         return 0;
-      } catch(Exception) {
+      } catch(Exception error) {
         bool restored=false;
         try {
           if(launched!=null && !launched.HasExited) { launched.Kill(); launched.WaitForExit(5000); }
@@ -194,16 +206,23 @@ internal static class GatewayUpdateInstall {
           if(lockHeld && replaced){ Rollback(backup,current); restored=true; }
           if(lockHeld && runtimeMoved)RemoveRuntime(freshRuntime);
           if(lockHeld) { gate.ReleaseMutex();lockHeld=false; if(fixture==0)using(var previous=Launch(current,root,hidden?"--tray":"")){} }
-        } catch(Exception) {
-          if(fixture==0)MessageBox.Show("Intendant Gateway could not restore the previous version. Keep the Updates folder and contact your operator.","Intendant Gateway");
+        } catch(Exception recovery) {
+          RecordResult(location.FullName,version,phase,error,"recovery failed",recovery);
+          if(fixture==0)MessageBox.Show("Intendant Gateway could not restore the previous version. Keep the Updates folder for troubleshooting.","Intendant Gateway");
           return 4;
         }
-        if(fixture==0)MessageBox.Show(restored?"The update didn't start. The previous version was restored.":"The update could not be installed. The installed version was not changed.","Intendant Gateway");
-        return 1;
+        RecordResult(location.FullName,version,phase,error,restored?"previous version restored":"installed version unchanged",null);
+        if(fixture==0)MessageBox.Show("Update "+version+" stopped during "+phase+". "+
+          (restored?"The previous version was restored.":"The installed version was not changed.")+
+          " You can retry from Settings.","Intendant Gateway");
+        return result;
       } finally {
         if(launched!=null)launched.Dispose();
         if(lockHeld)gate.ReleaseMutex();
-        if(committed)TryDelete(package);
+        if(committed) {
+          RecordResult(location.FullName,version,"complete",null,"installed",null);
+          TryDelete(package);
+        }
       }
     }
   }
@@ -258,12 +277,40 @@ internal static class GatewayUpdateInstall {
     }
   }
 
+  static bool WaitForReady(Process process,EventWaitHandle ready,TimeSpan limit) {
+    var timer=Stopwatch.StartNew();
+    while(timer.Elapsed<limit) {
+      if(ready.WaitOne(200))return !process.HasExited;
+      if(process.HasExited)return false;
+    }
+    return false;
+  }
+
+  static void RecordResult(string work,Version version,string phase,Exception error,string outcome,Exception recovery) {
+    try {
+      string entry=DateTime.UtcNow.ToString("o")+" | v"+version+" | "+phase+" | "+outcome;
+      if(error!=null)entry+=" | "+error.GetType().Name+" 0x"+error.HResult.ToString("X8");
+      if(recovery!=null)entry+=" | "+recovery.GetType().Name+" 0x"+recovery.HResult.ToString("X8");
+      using(var stream=new FileStream(Path.Combine(work,"result.log"),FileMode.CreateNew,FileAccess.Write,FileShare.Read))
+      using(var writer=new StreamWriter(stream))writer.WriteLine(entry);
+    } catch(IOException) {} catch(UnauthorizedAccessException) {}
+  }
+
   static void Swap(string next,string current,string backup) {
-    File.Replace(next,current,backup,false);
+    var timer=Stopwatch.StartNew();
+    while(true) {
+      try { File.Replace(next,current,backup,false);return; }
+      catch(IOException error) {
+        // The previous process can still hold its image briefly after releasing the mutex.
+        int code=error.HResult & 0xffff;
+        if((code!=32 && code!=33) || timer.Elapsed>=TimeSpan.FromSeconds(6))throw;
+        Thread.Sleep(150);
+      }
+    }
   }
 
   static void Rollback(string backup,string current) {
-    File.Replace(backup,current,null,false);
+    Swap(backup,current,null);
   }
 
   internal static void SelfTest(string state) {
