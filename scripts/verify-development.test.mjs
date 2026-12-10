@@ -18,6 +18,7 @@ function withFixture(callback) {
     for (const name of ['verify-development.mjs', 'check-release-lockfiles.mjs']) {
       writeFileSync(join(scripts, name), readFileSync(join(checkout, 'scripts', name)));
     }
+    writeFileSync(join(root, '.node-version'), process.versions.node + '\n');
     const manifest = { dependencies: { example: '^1.0.0' } };
     writeFileSync(join(root, 'package.json'), JSON.stringify(manifest));
     writeFileSync(join(root, 'package-lock.json'), JSON.stringify({ packages: { '': manifest } }));
@@ -76,4 +77,14 @@ test('release verification refuses shared dependency directories', () => withFix
   assert.match(result.stderr, /must be a real directory/);
   assert.doesNotMatch(result.stdout, /\bci --include=dev/);
   assert.equal(readFileSync(join(shared, 'keep.txt'), 'utf8'), 'must remain untouched');
+}));
+
+test('release verification requires the pinned Node version; preflight does not', () => withFixture((root, run) => {
+  writeFileSync(join(root, '.node-version'), '0.0.0\n');
+  writeFileSync(join(root, 'bun.lock'), 'synthetic placeholder');
+  const release = run('--release');
+  assert.equal(release.status, 1);
+  assert.match(release.stderr, /requires Node 0\.0\.0 from \.node-version/);
+  assert.doesNotMatch(release.stdout, /\bci --include=dev/);
+  assert.equal(run('--preflight').status, 0);
 }));

@@ -36,8 +36,9 @@ function verify(mode) {
     return;
   }
 
-  if (process.versions.node.split('.')[0] !== '24') {
-    console.warn('Local Node ' + process.versions.node + ' differs from CI Node 24; this does not replace the CI check.');
+  const expectedNode = readFileSync(join(root, '.node-version'), 'utf8').trim();
+  if (process.versions.node !== expectedNode) {
+    throw new Error('Release verification requires Node ' + expectedNode + ' from .node-version; found ' + process.versions.node + '. Switch Node and rerun, or use --preflight for a no-install check.');
   }
   const baseline = lockPair.map((name) => readFileSync(join(root, name)));
   const cache = join(root, '.intendant-cache');

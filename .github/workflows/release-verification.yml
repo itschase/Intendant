@@ -17,13 +17,13 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version-file: .node-version
           cache: npm
       - name: Check both lockfiles against the manifest
         run: npm run check:release-lockfiles
       - run: npm ci
       - name: Test quota and bundle safeguards
-        run: node --test scripts/check-cloudflare-quota.test.mjs scripts/check-dashboard-budget.test.mjs
+        run: node --test scripts/check-cloudflare-quota.test.mjs scripts/check-dashboard-budget.test.mjs scripts/verify-development.test.mjs
       - name: Lint application and Worker
         run: npm run lint -- --max-warnings=0
       - name: Test application and Worker
