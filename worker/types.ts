@@ -3,6 +3,7 @@ import type { AnnouncementGateway } from './lib/announcement-gateway';
 export interface Env {
   GATEWAY_TOKEN?: string;
   ANNOUNCEMENT_GATEWAY?: DurableObjectNamespace<AnnouncementGateway>;
+  COMMUNITY_GATEWAY_SCOPE?: string;
   COMMUNITY_GATEWAY_GUILD_ID?: string;
   COMMUNITY_GATEWAY_GUILD_IDS?: string;
   DB: D1Database;

@@ -7,7 +7,7 @@ import {
   communityClockWindowMs as clockWindow, communityInboxRetentionMs as retention,
   deriveCommunityGuildKey, isAnnouncementWakeEnvelope, verifyCommunitySignature,
 } from '../../shared/community-ingest-auth';
-import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild, readGatewayHostKey } from '../lib/announcement-scope';
+import { hasExternalAnnouncementReceiver, isManagedAnnouncementGuild, readGatewayHostKey, usesInstalledAnnouncementGuilds } from '../lib/announcement-scope';
 import { createAnnouncementDispatchWake } from '../lib/announcement-dispatch-wake';
 import { runGuildAnnouncementTick } from '../lib/announcement-tick';
 import type { FetchLike } from '../lib/discord-api';
@@ -209,10 +209,15 @@ export async function persistCommunityMemberEvent(
     premiumSince: event.member?.premiumSince, boostKnown: event.member?.boostKnown,
   } : null;
   const eventKey = communityEventKey(event);
+  const receiverEnrollment = announcementOnly && usesInstalledAnnouncementGuilds(env) ?
+    `AND EXISTS (SELECT 1 FROM guilds g WHERE g.id = community_event_intake.guild_id
+      AND g.installed_at IS NOT NULL AND g.last_diagnostic_status <> 'not_installed')
+      AND EXISTS (SELECT 1 FROM announcement_rules a WHERE a.guild_id = community_event_intake.guild_id
+        AND a.enabled = 1 AND a.id = 'announcement-' || a.kind)` : '';
   const results = await env.DB.batch([
     env.DB.prepare(`INSERT INTO community_event_inbox
       (guild_id, event_key, kind, subject_id, observed_at, received_at, member_json)
-      SELECT guild_id, ?, ?, ?, ?, ?, ? FROM community_event_intake WHERE guild_id = ? AND enabled = 1
+      SELECT guild_id, ?, ?, ?, ?, ?, ? FROM community_event_intake WHERE guild_id = ? AND enabled = 1 ${receiverEnrollment}
       ON CONFLICT(guild_id, event_key) DO NOTHING`)
       .bind(eventKey, event.kind, event.subjectId, event.observedAt, now, member ? JSON.stringify(member) : null, guild),
     env.DB.prepare(`INSERT INTO announcement_work (guild_id, event_key, subject_id, due_at)

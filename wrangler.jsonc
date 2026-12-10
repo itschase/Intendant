@@ -12,7 +12,7 @@
     "run_worker_first": ["/api/*", "/interactions"]
   },
   "vars": {
-    "COMMUNITY_GATEWAY_GUILD_ID": "1463387834940657803"
+    "COMMUNITY_GATEWAY_SCOPE": "installed"
   },
   "triggers": { "crons": ["25 6 * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"] },
   "durable_objects": {

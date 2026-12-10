@@ -18,8 +18,8 @@ First-run setup
    the Intendant Cloudflare Worker:
       GATEWAY_TOKEN
 3. Choose Test and save. The website supplies its enabled server scope.
-   There is no server ID to enter. If no servers are eligible, check the
-   deployment's server allowlist and member-event intake on the website.
+   There is no server ID to enter. Enable announcements in the dashboard
+   of any server where Intendant is installed.
 4. Select Verify Discord token and enter the existing Intendant bot
    token. It is checked directly with Discord and never sent to the site.
    Make sure Server Members Intent is enabled in Discord.
@@ -37,7 +37,7 @@ Daily use
 - Add --tray to the executable's Windows sign-in shortcut to open
   silently and start the receiver when setup is complete. It asks Windows
   to stay awake while open without keeping the screen on.
-- Restart the receiver whenever the deployment's server scope changes.
+- The receiver refreshes eligible servers while it runs.
   Use Announcements > Delivery history to confirm actual Discord posts.
   Pairing the app does not switch on any announcement setting.
 

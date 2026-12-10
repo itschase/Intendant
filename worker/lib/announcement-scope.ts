@@ -3,6 +3,10 @@ import type { Env } from '../types';
 
 const maxManagedGuilds = 100;
 
+export function usesInstalledAnnouncementGuilds(env: Pick<Env, 'COMMUNITY_GATEWAY_SCOPE'>) {
+  return env.COMMUNITY_GATEWAY_SCOPE === 'installed';
+}
+
 export function readGatewayHostKey(env: Env): string | null {
   const value = env.GATEWAY_TOKEN?.trim();
   return value && /^[a-f0-9]{64}$/i.test(value) ? value : null;
@@ -64,16 +68,16 @@ export function hasManagedAnnouncementConfig(
 }
 
 export function hasManagedAnnouncementScope(
-  env: Pick<Env, 'COMMUNITY_GATEWAY_GUILD_ID' | 'COMMUNITY_GATEWAY_GUILD_IDS'>,
+  env: Pick<Env, 'COMMUNITY_GATEWAY_GUILD_ID' | 'COMMUNITY_GATEWAY_GUILD_IDS' | 'COMMUNITY_GATEWAY_SCOPE'>,
 ): boolean {
   const scope = parseManagedAnnouncementScope(env);
-  return scope.valid && scope.guildIds.size > 0;
+  return usesInstalledAnnouncementGuilds(env) || (scope.valid && scope.guildIds.size > 0);
 }
 
 export function isManagedAnnouncementGuild(
-  env: Pick<Env, 'COMMUNITY_GATEWAY_GUILD_ID' | 'COMMUNITY_GATEWAY_GUILD_IDS'>,
+  env: Pick<Env, 'COMMUNITY_GATEWAY_GUILD_ID' | 'COMMUNITY_GATEWAY_GUILD_IDS' | 'COMMUNITY_GATEWAY_SCOPE'>,
   guildId: string,
 ): boolean {
   const scope = parseManagedAnnouncementScope(env);
-  return scope.valid && scope.guildIds.has(guildId);
+  return isValidSnowflake(guildId) && (usesInstalledAnnouncementGuilds(env) || (scope.valid && scope.guildIds.has(guildId)));
 }
