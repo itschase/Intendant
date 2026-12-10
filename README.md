@@ -13,7 +13,7 @@ Intendant is a Discord server management bot and dashboard. Each server has its 
 
 ## Local development
 
-Use Node 24 to match CI. In a clean checkout, run:
+Use the Node version in [`.node-version`](.node-version) to match CI and Cloudflare Workers Builds. In a clean checkout, run:
 
 ```sh
 npm ci

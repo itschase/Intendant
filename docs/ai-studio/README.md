@@ -8,6 +8,8 @@ Start from verified `origin/main`. Read [current status](../status.md), [AGENTS.
 
 > At the end list each changed file, how to try the feature, and what you actually verified. If only the browser preview ran, say so. If its unminified build fails, show the exact error; don't change the production build or its limits to make the preview pass. Leave publishing to me.
 
+The release runtime is pinned in [`.node-version`](../../.node-version). The browser preview may use a different version supplied by Google. Do not alter the pin or lockfiles to accommodate the preview, and do not claim release verification from it. If the preview fails because of its Node version, report `node -v` (if available) and the exact error. Use the pinned runtime outside AI Studio for release verification.
+
 AI Studio’s browser editor does not operate the repository’s worktrees or run its Linux release workflow. Its summary is not proof of what GitHub receives. Check the outgoing file list before clicking **Push**. If it shows changes to protected files, or the only destination is main, do not push that export directly. Use an exported copy or a non-production branch. The local reviewer restores unchanged dependency lockfiles from the last green commit if the export rewrites them.
 
 Use the PR release gate below on the exact GitHub commit. A browser preview and a Cloudflare production build are separate checks.

@@ -18,7 +18,7 @@ Read [AGENTS.md](../AGENTS.md) and the [branch workflow](branch-workflow.md). Ke
 
 ## Checks
 
-On a clean, isolated checkout, use Node 24 to match the [CI workflow](../.github/workflows/release-verification.yml):
+On a clean, isolated checkout, use the exact Node version in [`.node-version`](../.node-version), shared by the [CI workflow](../.github/workflows/release-verification.yml) and Cloudflare Workers Builds. Do not set a conflicting Cloudflare build-time `NODE_VERSION`:
 
 ```sh
 node scripts/verify-development.mjs --release
