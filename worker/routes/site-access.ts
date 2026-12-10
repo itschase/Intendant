@@ -194,10 +194,16 @@ export async function handleGetAccessStatus(
     }
   }
 
+  const history = url.searchParams.get('includeHistory') === '1'
+    ? (await env.DB.prepare(`SELECT id, status, purpose, public_reason AS publicReason,
+        submitted_at AS submittedAt, decided_at AS decidedAt FROM site_access_applications
+        WHERE user_id = ? ORDER BY created_at DESC, id DESC LIMIT 20`).bind(auth.session.user_id).all()).results
+    : undefined;
   return jsonResponse({
     access: snapshot,
     ...(guildOptions !== undefined ? { guildOptions } : {}),
-  });
+    ...(history !== undefined ? { history } : {}),
+  }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function handleSubmitAccessApplication(

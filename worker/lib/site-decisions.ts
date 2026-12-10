@@ -1,6 +1,6 @@
 import type { SiteAccessApplicationRecord, SiteApplicationStatus } from '../../shared/site-access';
 import type { FetchLike } from './discord-api';
-import { isMasterAdministrator, type SiteAccessApplicationRow } from './site-access';
+import { isMasterAdministrator, readSiteAccessSettings, type SiteAccessApplicationRow } from './site-access';
 import { dispatchOrUpdateApplicationReviewCard, loadApplicationFull } from './site-review-card';
 import type { Env } from '../types';
 
@@ -94,8 +94,9 @@ export async function decideSiteApplication(
   const revision = current.revision + 1;
   const note = input.internalNote?.trim().slice(0, 500) || null;
   const reason = input.publicReason?.trim().slice(0, 300) || null;
-  const reapply = action === 'reopen' || ((action === 'deny' || action === 'revoke') && input.allowReapply) ? 1 : 0;
-  const hours = Number.isFinite(input.cooldownHours) ? Math.max(0, Math.min(720, input.cooldownHours!)) : 24;
+  const reapply = action === 'reopen' || action === 'deny' || (action === 'revoke' && input.allowReapply) ? 1 : 0;
+  const configuredHours = action === 'deny' ? (await readSiteAccessSettings(env.DB)).reapplyCooldownHours : 24;
+  const hours = Math.max(0, Math.min(720, Number.isFinite(input.cooldownHours) ? input.cooldownHours! : configuredHours));
   const cooldown = reapply && action !== 'reopen' && hours ? new Date(Date.now() + hours * 3600000).toISOString() : null;
   const accepted = `EXISTS (SELECT 1 FROM site_access_applications WHERE id = ? AND revision = ? AND status = ? AND updated_at = ?)`;
   const statements = [env.DB.prepare(`UPDATE site_access_applications SET status = ?, revision = revision + 1,

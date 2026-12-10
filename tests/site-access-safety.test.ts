@@ -3,7 +3,7 @@ import { sqliteD1 } from './sqlite-d1';
 import { deriveCsrfToken } from '../worker/routes/auth';
 import { encryptString, sha256Hex } from '../worker/lib/crypto';
 import { authorizeProtectedSiteRequest, resolveUserSiteAccessSnapshot } from '../worker/lib/site-access';
-import { handleAdminCutover, handleAdminUpdateOwnerProfile, handleSubmitAccessApplication } from '../worker/routes/site-access';
+import { handleAdminCutover, handleAdminUpdateOwnerProfile, handleGetAccessStatus, handleSubmitAccessApplication } from '../worker/routes/site-access';
 import { handleAdminUpdatePage } from '../worker/routes/site-pages';
 import { ensureDefaultSiteInitialized } from '../worker/lib/site-publishing';
 import type { Env } from '../worker/types';
@@ -110,4 +110,20 @@ it('projects only authorized public Discord artwork and manually supplied links'
   expect(rejected.status).toBe(400);
   const mismatch = vi.fn(async () => Response.json({ id: '900000000000000099', username: 'not-the-owner' }));
   expect((await handleAdminUpdateOwnerProfile(f.request('/api/admin/owner-profile', { syncFromSession: true }), f.env, mismatch)).status).toBe(503);
+});
+
+it('returns public history only for the authenticated applicant without fetching Discord', async () => {
+  const f = await sessionFixture();
+  const insert = f.sqlite.prepare(`INSERT INTO site_access_applications
+    (id,user_id,status,username,purpose,submitted_at,created_at,updated_at,internal_note,public_reason)
+    VALUES (?,?,'denied','sample','Sample purpose','now','now','now','Reviewer private note','Public reason')`);
+  insert.run('own', f.userId);
+  insert.run('other', '900000000000000009');
+  const fetcher = vi.fn();
+  const response = await handleGetAccessStatus(f.request('/api/access/status?includeHistory=1'), f.env, fetcher);
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  const body = await response.json();
+  expect(body).toMatchObject({ history: [{ id: 'own', status: 'denied', publicReason: 'Public reason' }] });
+  expect(JSON.stringify(body)).not.toContain('Reviewer private note');
+  expect(fetcher).not.toHaveBeenCalled();
 });

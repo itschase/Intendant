@@ -40,13 +40,15 @@ it('mounts Turnstile for an unapproved account while dashboard enforcement is of
   const existing = await adapter.getAccessStatus();
   const access = { ...existing.access, status: 'unapplied' as const, allowed: true, gateEnabled: false, canApply: true, isMaster: false };
   const session = { ...baseSession, access, turnstileSiteKey: 'fixture-site-key' };
-  vi.spyOn(adapter, 'getAccessStatus').mockResolvedValue({ ...existing, access });
+  vi.spyOn(adapter, 'getAccessStatus').mockResolvedValue({ ...existing, access, history: [{ id: 'own-history', status: 'denied',
+    purpose: 'Previous community setup', publicReason: 'Please clarify server ownership', submittedAt: '2026-01-01T00:00:00Z', decidedAt: '2026-01-02T00:00:00Z' }] });
   const renderWidget = vi.fn(() => 'fixture-widget');
   vi.stubGlobal('turnstile', { render: renderWidget, remove: vi.fn() });
 
   render(<PublicSiteShell adapter={adapter} slug="/apply" session={session} theme="dark" isFixture={false}
     onNavigate={vi.fn()} onRefreshSession={async () => session} onToggleTheme={vi.fn()} onSignOut={vi.fn()} />);
   expect(await screen.findByRole('button', { name: 'Submit application' })).toBeInTheDocument();
+  expect(await screen.findByRole('region', { name: 'Application history' })).toHaveTextContent('Previous community setup');
   await waitFor(() => expect(renderWidget).toHaveBeenCalledWith(expect.any(HTMLDivElement),
     expect.objectContaining({ sitekey: 'fixture-site-key', action: 'site_access_apply' })));
 });

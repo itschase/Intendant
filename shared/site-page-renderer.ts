@@ -1,3 +1,4 @@
+import { intendantBrandMark } from './intendant-brand';
 import { normalizeOwnerLinks, ownerDecorationUrl, safeOwnerHttps } from './site-access';
 import {
   normalizeHexColor,
@@ -536,7 +537,7 @@ export function renderStaticPageHtml(opts: RenderPageHtmlOptions): string {
   const headerHtml = hideHeader
     ? ''
     : `<header class="is-header"><div class="is-header-inner"><a class="is-brand" href="/">${
-        layout.logoVariant === 'mark' ? `<span class="is-brand-mark" aria-hidden="true">${escapeHtml(layout.brandName.slice(0, 1))}</span>` : ''
+        layout.logoVariant === 'mark' ? `<img class="is-brand-mark" src="${intendantBrandMark}" alt="" width="28" height="28">` : ''
       }<span>${escapeHtml(layout.brandName)}</span></a><nav class="is-nav" aria-label="Primary">${navLinks}${signInBtn}${primaryHeaderCta}</nav></div></header>`;
 
   const footerCols = layout.footerColumns

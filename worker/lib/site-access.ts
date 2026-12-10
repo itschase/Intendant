@@ -423,7 +423,7 @@ export async function resolveUserSiteAccessSnapshot(
       };
     }
 
-    if (grantRow?.status === 'revoked' || latestAppRow?.status === 'revoked') {
+    if (latestAppRow?.status === 'revoked' || (grantRow?.status === 'revoked' && !latestAppRow)) {
       return {
         status: 'revoked',
         allowed: false,
@@ -439,7 +439,7 @@ export async function resolveUserSiteAccessSnapshot(
     if (latestAppRow?.status === 'pending') {
       return {
         status: 'pending',
-        allowed: !gateEnabled,
+        allowed: !gateEnabled && grantRow?.status !== 'revoked',
         isMaster: false,
         gateEnabled,
         canApply: false,
@@ -450,16 +450,19 @@ export async function resolveUserSiteAccessSnapshot(
     }
 
     if (latestAppRow?.status === 'denied') {
-      const cooldownPassed = !latestAppRow.cooldown_until || Date.parse(latestAppRow.cooldown_until) <= nowMs;
+      const deniedAt = Date.parse(latestAppRow.decided_at ?? latestAppRow.updated_at);
+      const hours = Math.max(0, Math.min(720, settings.reapplyCooldownHours));
+      const legacyCooldown = latestAppRow.can_reapply !== 1 && hours > 0 && Number.isFinite(deniedAt) ? new Date(deniedAt + hours * 3600000).toISOString() : null;
+      const cooldownUntil = latestAppRow.cooldown_until ?? legacyCooldown;
       return {
         status: 'denied',
-        allowed: !gateEnabled,
+        allowed: !gateEnabled && grantRow?.status !== 'revoked',
         isMaster: false,
         gateEnabled,
-        canApply: latestAppRow.can_reapply === 1 && cooldownPassed,
+        canApply: !cooldownUntil || Date.parse(cooldownUntil) <= nowMs,
         application: appSummary,
         publicReason: latestAppRow.public_reason ?? null,
-        cooldownUntil: latestAppRow.cooldown_until ?? null,
+        cooldownUntil,
       };
     }
 

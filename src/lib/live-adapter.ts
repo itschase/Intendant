@@ -5,6 +5,7 @@ import type {
   SiteAccessGrantRecord,
   SiteAccessNotificationDeliveryRecord,
   SiteAccessStatusSnapshot,
+  SiteApplicationHistoryEntry,
   SiteAdminCutoverReadiness,
   SiteAdminServerRow,
   SiteNotificationConfig,
@@ -115,18 +116,22 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     return (await resp.json()) as SitePublicProjection;
   }
 
-  async getAccessStatus(options?: { includeGuilds?: boolean }): Promise<{
+  async getAccessStatus(options?: { includeGuilds?: boolean; includeHistory?: boolean }): Promise<{
+    history?: SiteApplicationHistoryEntry[];
     access: SiteAccessStatusSnapshot;
     guildOptions?: Array<{ id: string; name: string; authority: string }>;
   }> {
-    const query = options?.includeGuilds ? '?includeGuilds=1' : '';
-    const resp = await fetch(`/api/access/status${query}`, {
+    const query = new URLSearchParams();
+    if (options?.includeGuilds) query.set('includeGuilds', '1');
+    if (options?.includeHistory) query.set('includeHistory', '1');
+    const resp = await fetch(`/api/access/status${query.size ? '?' + query : ''}`, {
       credentials: 'same-origin',
       cache: 'no-store',
       headers: { Accept: 'application/json' },
     });
     if (!resp.ok) throw await parseError(resp);
     return (await resp.json()) as {
+      history?: SiteApplicationHistoryEntry[];
       access: SiteAccessStatusSnapshot;
       guildOptions?: Array<{ id: string; name: string; authority: string }>;
     };
