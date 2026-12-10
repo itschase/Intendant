@@ -832,6 +832,10 @@ export async function handleGetInstallUrl(
     return errorResponse(400, 'Intendant requires Administrator.', 'INVALID_INSTALL_MODE');
   }
 
+  if (guildId !== null && !isValidSnowflake(guildId)) {
+    return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
+  }
+
   let gateEnabled = env.SITE_ACCESS_ENFORCEMENT === 'enforced';
   if (!gateEnabled) {
     try {
@@ -850,10 +854,6 @@ export async function handleGetInstallUrl(
   }
 
   if (guildId !== null) {
-    if (!isValidSnowflake(guildId)) {
-      return errorResponse(400, 'Invalid Discord server identifier.', 'INVALID_GUILD_ID');
-    }
-
     const auth = await resolveAuthenticatedSession(request, env);
     if (!auth) {
       return errorResponse(401, 'Authentication required to invite to a specific server.', 'UNAUTHENTICATED');
