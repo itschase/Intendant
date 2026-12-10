@@ -134,6 +134,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
   private siteWorkspace: ReturnType<typeof buildFixtureSiteWorkspace>;
   private publishedPublicPages: SitePublicProjection['pages'];
   private publishedSiteDoc: SiteDocument;
+  private siteReleaseArchives = new Map<string, Record<string, unknown>>();
 
   constructor(
     personaId: FixturePersonaId = 'dual_operator',
@@ -1280,46 +1281,26 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     const nowIso = new Date().toISOString();
     const relTag = `rel_fix_${Date.now()}`;
     const targetIds = new Set(input?.pageIds ?? []);
-    for (const p of this.siteWorkspace.pages) {
-      if (p.status === 'archived') continue;
-      if (targetIds.size === 0 || targetIds.has(p.id) || p.status === 'published') {
-        p.status = 'published';
-        const revId = `rev_${p.id}_pub_${p.draftRevision}`;
-        p.publishedRevisionId = revId;
-        p.publishedRevisionNumber = p.draftRevision;
-        p.hasPendingChanges = false;
-        p.updatedAt = nowIso;
-        (this.siteWorkspace.revisionsByPage[p.id] ??= []).unshift({
-          id: revId,
-          pageId: p.id,
-          revisionNumber: p.draftRevision,
-          doc: deepClone(p.draftDoc),
-          summary: `Published in ${relTag}`,
-          createdByUserId: FIXTURE_PERSONAS.master_admin.user.id,
-          createdAt: nowIso,
-        });
-      }
-    }
-
-    const pubPages = this.siteWorkspace.pages.filter((p) => p.status === 'published');
-    const artifacts = buildStaticSiteArtifacts({
+    const pubPages = this.siteWorkspace.pages.filter(p => p.status !== 'archived' && p.status !== 'unpublished').map(p => {
+      const old = this.publishedPublicPages.find(previous => previous.id === p.id);
+      return targetIds.size && !targetIds.has(p.id) && old ? { ...p, draftDoc: old.doc } : p;
+    });
+    const artifacts = await buildStaticSiteArtifacts({
       revisionTag: relTag,
       site: this.siteWorkspace.site,
       pages: pubPages.map((p) => ({
         id: p.id,
         slug: p.slug,
-        revisionNumber: p.draftRevision,
+        status: p.status,
+        draftRevision: p.draftRevision,
+        publishedRevisionNumber: p.publishedRevisionNumber,
         systemKey: p.systemKey,
         doc: p.draftDoc,
       })),
       redirects: this.siteWorkspace.redirects,
-      media: this.siteWorkspace.media.map((m) => ({
-        id: m.id,
-        filename: m.filename,
-        contentType: m.contentType,
-        byteSize: m.byteSize,
-        sha256: m.sha256,
-        dataBase64: '',
+      media: this.siteWorkspace.media.map((asset) => ({
+        asset,
+        bytes: Uint8Array.from(atob(asset.previewUrl.split(',')[1] ?? ''), (c) => c.charCodeAt(0)),
       })),
       createdAt: nowIso,
     });
@@ -1336,7 +1317,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
           status: 'prepared',
           url: null,
           deploymentId: relTag,
-          verifiedAt: nowIso,
+          verifiedAt: null,
           errorMessage: null,
         },
         {
@@ -1351,20 +1332,11 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       errorMessage: null,
       createdByUserId: FIXTURE_PERSONAS.master_admin.user.id,
       createdAt: nowIso,
-      publishedAt: nowIso,
+      publishedAt: null,
     };
 
     this.siteWorkspace.releases.unshift(release);
-    this.siteWorkspace.liveReleaseId = release.id;
-    this.siteWorkspace.readiness.liveReleaseTag = relTag;
-    this.publishedSiteDoc = deepClone(this.siteWorkspace.site);
-    this.publishedPublicPages = pubPages.map((p) => ({
-      id: p.id,
-      slug: p.slug,
-      systemKey: p.systemKey,
-      doc: deepClone(p.draftDoc),
-      updatedAt: nowIso,
-    }));
+    this.siteReleaseArchives.set(release.id, JSON.parse(artifacts.bundleJson) as Record<string, unknown>);
 
     return {
       ok: true,
@@ -1374,37 +1346,39 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     };
   }
 
-  async rollbackAdminRelease(releaseId: string): Promise<{
-    ok: boolean;
-    release: SiteReleaseRecord;
-    releases: SiteReleaseRecord[];
-    pages: SitePageRecord[];
-  }> {
+  async activateAdminRelease(releaseId: string): Promise<{ ok: boolean; release: SiteReleaseRecord; releases: SiteReleaseRecord[] }> {
     this.assertMasterAdmin();
-    const target = this.siteWorkspace.releases.find((r) => r.id === releaseId);
-    if (!target) throw new AdapterError(404, 'UNKNOWN', 'Release not found.');
-    const nowIso = new Date().toISOString();
-    this.siteWorkspace.liveReleaseId = target.id;
-    this.siteWorkspace.readiness.liveReleaseTag = target.revisionTag;
-    const rbRelease: SiteReleaseRecord = {
-      ...deepClone(target),
-      id: `srel_rb_${Date.now()}`,
-      revisionTag: `rb_${target.revisionTag}`,
-      parentReleaseId: releaseId,
-      createdAt: nowIso,
-      publishedAt: nowIso,
-    };
-    this.siteWorkspace.releases.unshift(rbRelease);
-    return {
-      ok: true,
-      release: deepClone(rbRelease),
-      releases: deepClone(this.siteWorkspace.releases),
-      pages: deepClone(this.siteWorkspace.pages),
-    };
+    const release = this.siteWorkspace.releases.find(r => r.id === releaseId);
+    const archive = this.siteReleaseArchives.get(releaseId);
+    if (!release || !archive) throw new AdapterError(404, 'UNKNOWN', 'Fixture release not found.');
+    if (release.parentReleaseId !== this.siteWorkspace.liveReleaseId) throw new AdapterError(409, 'REVISION_CONFLICT', 'Fixture live parent changed.');
+    release.status = 'live'; release.publishedAt = new Date().toISOString();
+    this.siteWorkspace.liveReleaseId = release.id;
+    this.publishedSiteDoc = deepClone(archive.site as SiteDocument);
+    this.publishedPublicPages = (archive.pages as Array<{ id: string; slug: string; systemKey: SitePageRecord['systemKey']; doc: PageDocument }>).map(p => ({ ...p, updatedAt: release.publishedAt! }));
+    return { ok: true, release: deepClone(release), releases: deepClone(this.siteWorkspace.releases) };
   }
 
-  async exportAdminSiteArchive(): Promise<Record<string, unknown>> {
+  async rollbackAdminRelease(releaseId: string): Promise<{ ok: boolean; release: SiteReleaseRecord; releases: SiteReleaseRecord[]; pages: SitePageRecord[] }> {
     this.assertMasterAdmin();
+    const target = this.siteWorkspace.releases.find(r => r.id === releaseId);
+    const archive = this.siteReleaseArchives.get(releaseId);
+    if (!target?.publishedAt || !archive) throw new AdapterError(404, 'UNKNOWN', 'A previously activated fixture archive is required.');
+    const id = crypto.randomUUID();
+    const release: SiteReleaseRecord = { ...deepClone(target), id, revisionTag: 'rollback-' + id,
+      status: 'prepared', parentReleaseId: this.siteWorkspace.liveReleaseId, publishedAt: null, targetReceipts: [], createdAt: new Date().toISOString() };
+    this.siteWorkspace.releases.unshift(release);
+    this.siteReleaseArchives.set(id, deepClone(archive));
+    return { ok: true, release: deepClone(release), releases: deepClone(this.siteWorkspace.releases), pages: deepClone(this.siteWorkspace.pages) };
+  }
+
+  async exportAdminSiteArchive(releaseId?: string): Promise<Record<string, unknown>> {
+    this.assertMasterAdmin();
+    if (releaseId) {
+      const archive = this.siteReleaseArchives.get(releaseId);
+      if (!archive) throw new AdapterError(404, 'UNKNOWN', 'Fixture archive not found.');
+      return deepClone(archive);
+    }
     return {
       schemaVersion: 1,
       exportedAt: new Date().toISOString(),

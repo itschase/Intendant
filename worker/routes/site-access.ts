@@ -150,11 +150,11 @@ async function verifyTurnstileToken(params: {
     return { ok: false, error: `CAPTCHA verification failed or expired (${codes}). Complete a fresh challenge.` };
   }
 
-  if (data.hostname && data.hostname.toLowerCase() !== expectedHostname.toLowerCase()) {
+  if (data.hostname?.toLowerCase() !== expectedHostname.toLowerCase()) {
     return { ok: false, error: 'CAPTCHA token hostname mismatch.' };
   }
 
-  if (data.action && data.action !== 'site_access_apply') {
+  if (data.action !== 'site_access_apply') {
     return { ok: false, error: 'CAPTCHA action mismatch.' };
   }
 
@@ -273,8 +273,11 @@ export async function handleSubmitAccessApplication(
     );
   }
 
-  // Validate Turnstile server-side whenever TURNSTILE_SECRET_KEY is configured
-  if (isConfiguredValue(env.TURNSTILE_SECRET_KEY)) {
+  // Never allow submissions with absent or half-configured verification.
+  if (!isConfiguredValue(env.TURNSTILE_SECRET_KEY) || !isConfiguredValue(env.TURNSTILE_SITE_KEY)) {
+    return errorResponse(503, 'Applications are temporarily unavailable while verification is configured.', 'TURNSTILE_NOT_CONFIGURED');
+  }
+  {
     const token = typeof body.turnstileToken === 'string' ? body.turnstileToken.trim() : '';
     const appOrigin = resolveAppOrigin(request, env);
     const expectedHostname = new URL(appOrigin).hostname;
@@ -289,7 +292,7 @@ export async function handleSubmitAccessApplication(
     }
   }
 
-  let guildSnapshot: ReturnType<typeof summarizeApplicantGuilds> = { snapshot: [], partial: false };
+  let guildSnapshot: ReturnType<typeof summarizeApplicantGuilds>;
   let guildSnapshotAt: string | null = null;
   try {
     const liveGuilds = await fetchUserGuildsLive(auth.accessToken, fetcher);
@@ -419,8 +422,10 @@ export async function handleAdminCutover(request: Request, env: Env): Promise<Re
   }
 
   const readiness = await getCutoverReadiness(env);
-  if (body.gateEnabled && !readiness.masterConfigured) {
-    return errorResponse(409, 'MASTER_ADMINISTRATOR must be configured before enabling the gate.', 'CUTOVER_PRECONDITION_FAILED');
+  if (body.gateEnabled && (!readiness.masterConfigured || !readiness.migrationReady ||
+    !readiness.captchaConfigured || !readiness.notificationConfigured || !readiness.notificationPrivacyReady ||
+    !readiness.liveReleaseTag || !readiness.staticPrimaryOrigin || !readiness.staticFallbackOrigin)) {
+    return errorResponse(409, 'Complete owner, database, verification, private review destination and verified static release setup before enabling access enforcement.', 'CUTOVER_PRECONDITION_FAILED');
   }
 
   const nowIso = new Date().toISOString();

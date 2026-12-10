@@ -14,7 +14,6 @@ import {
   type SiteAccessStatusSnapshot,
 } from '../../shared/site-access';
 import {
-  createStarterPageDocument,
   defaultSiteDocument,
   normalizePublicSlug,
   sanitizePublicHref,
@@ -38,6 +37,7 @@ declare global {
         container: HTMLElement,
         options: {
           sitekey: string;
+          action?: string;
           theme?: 'dark' | 'light' | 'auto';
           callback?: (token: string) => void;
           'expired-callback'?: () => void;
@@ -69,12 +69,7 @@ function buildFallbackProjection(): SitePublicProjection {
   const site = defaultSiteDocument(defaultOwnerPublicProfile());
   return {
     site,
-    pages: [
-      { id: 'pg_sys_home', slug: '/', systemKey: 'home', doc: createStarterPageDocument('home', '/'), updatedAt: '' },
-      { id: 'pg_sys_features', slug: '/features', systemKey: 'features', doc: createStarterPageDocument('features', '/features'), updatedAt: '' },
-      { id: 'pg_sys_apply', slug: '/apply', systemKey: 'apply', doc: createStarterPageDocument('apply', '/apply'), updatedAt: '' },
-      { id: 'pg_sys_not_found', slug: '/404', systemKey: 'not_found', doc: createStarterPageDocument('not_found', '/404'), updatedAt: '' },
-    ],
+    pages: [],
     redirects: [],
     media: [],
     liveReleaseTag: null,
@@ -98,10 +93,23 @@ export function PublicSiteShell({
   fixtureToolbar,
 }: PublicSiteShellProps) {
   const [projection, setProjection] = useState<SitePublicProjection | null>(null);
+  const [publicLoadFailed, setPublicLoadFailed] = useState(false);
+  const [publicRetry, setPublicRetry] = useState(0);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const sessionUserId = session?.user?.id;
+  const sessionAccess = session?.access;
+  const sessionAuthenticated = Boolean(session?.authenticated);
+
   // Access portal state
-  const [accessState, setAccessState] = useState<SiteAccessStatusSnapshot | null>(session?.access ?? null);
+  const [accessUpdate, setAccessUpdate] = useState<{
+    userId: string;
+    baseline: SiteAccessStatusSnapshot | undefined;
+    access: SiteAccessStatusSnapshot;
+  } | null>(null);
+  const accessState = accessUpdate && accessUpdate.userId === sessionUserId && accessUpdate.baseline === sessionAccess
+    ? accessUpdate.access
+    : sessionAccess ?? null;
   const [guildOptions, setGuildOptions] = useState<Array<{ id: string; name: string; authority: string }>>([]);
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [purpose, setPurpose] = useState('');
@@ -116,47 +124,41 @@ export function PublicSiteShell({
   const turnstileRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    setAccessState(session?.access ?? null);
-  }, [session?.access]);
 
   useEffect(() => {
     let active = true;
     void adapter
       .getPublicSite()
       .then((data) => {
-        if (active) setProjection(data);
+        if (active) { setProjection(data); setPublicLoadFailed(false); }
       })
       .catch(() => {
-        if (active) setProjection((prev) => prev ?? buildFallbackProjection());
+        if (active) setPublicLoadFailed(true);
       });
     return () => {
       active = false;
     };
-  }, [adapter]);
+  }, [adapter, publicRetry]);
 
   const loadAccessStatus = useCallback(async () => {
-    if (!session?.authenticated) {
-      setAccessState(session?.access ?? null);
-      setGuildOptions([]);
-      return;
-    }
+    if (!sessionAuthenticated || !sessionUserId) return;
     setLoadingStatus(true);
     try {
       const res = await adapter.getAccessStatus({ includeGuilds: true });
-      setAccessState(res.access);
+      if (sessionUserId) setAccessUpdate({ userId: sessionUserId, baseline: sessionAccess, access: res.access });
       if (res.guildOptions) setGuildOptions(res.guildOptions);
     } catch {
       // Fall back to session access snapshot
     } finally {
       setLoadingStatus(false);
     }
-  }, [adapter, session?.authenticated, session?.access]);
+  }, [adapter, sessionAuthenticated, sessionAccess, sessionUserId]);
 
   useEffect(() => {
     const clean = normalizePublicSlug(slug) ?? '/';
     if (clean === '/apply' && session?.authenticated) {
-      void loadAccessStatus();
+      const request = window.setTimeout(() => { void loadAccessStatus(); }, 0);
+      return () => window.clearTimeout(request);
     }
   }, [slug, session?.authenticated, loadAccessStatus]);
 
@@ -185,6 +187,7 @@ export function PublicSiteShell({
       }
       turnstileWidgetIdRef.current = window.turnstile.render(turnstileRef.current, {
         sitekey: turnstileSiteKey,
+        action: 'site_access_apply',
         theme: theme === 'dark' ? 'dark' : 'light',
         callback: (token) => setTurnstileToken(token),
         'expired-callback': () => setTurnstileToken(''),
@@ -251,7 +254,10 @@ export function PublicSiteShell({
     }
   }, [resolvedRoute.redirectedTo, onNavigate]);
 
-  const activePageDoc: PageDocument = resolvedRoute.page.doc;
+  const activePageDoc: PageDocument = resolvedRoute.page?.doc ?? {
+    schemaVersion: 1, title: 'Intendant', description: '', navLabel: '', canonicalPath: '/',
+    noindex: true, ogImageAssetId: null, blocks: [],
+  };
   useEffect(() => {
     document.title = activePageDoc.title || 'Intendant';
   }, [activePageDoc.title]);
@@ -286,9 +292,9 @@ export function PublicSiteShell({
         : ''
       : turnstileSiteKey
         ? turnstileToken
-        : 'dev-local-bypass';
+          : '';
 
-    if ((isFixture || turnstileSiteKey) && !tokenToSend) {
+    if (!tokenToSend) {
       setSubmitError('Complete the verification check before submitting.');
       return;
     }
@@ -301,7 +307,7 @@ export function PublicSiteShell({
         notes: notes.trim() || null,
         turnstileToken: tokenToSend,
       });
-      setAccessState(res.access);
+      if (sessionUserId) setAccessUpdate({ userId: sessionUserId, baseline: sessionAccess, access: res.access });
       setSubmitSuccess(
         res.deduplicated
           ? 'Your pending application is already saved.'
@@ -601,6 +607,14 @@ export function PublicSiteShell({
     );
   };
 
+  if (!projection || !resolvedRoute.page) return <main className="min-h-svh bg-background p-6 text-foreground">
+    {publicLoadFailed || projection ? <Alert variant="destructive">
+      <AlertTitle>Public pages could not be loaded</AlertTitle>
+      <AlertDescription>The published site is unavailable through this application right now. No replacement content has been loaded.</AlertDescription>
+      <Button type="button" variant="outline" className="mt-3" onClick={() => { setPublicLoadFailed(false); setPublicRetry(value => value + 1); }}>Retry public pages</Button>
+    </Alert> : <p role="status">Loading public pages...</p>}
+  </main>;
+
   return (
     <div className="flex min-h-svh flex-col bg-background text-foreground">
       {fixtureBanner}
@@ -663,9 +677,9 @@ export function PublicSiteShell({
               {canOpenDashboard ? (
                 <Button
                   type="button"
-                  size="sm"
+                  size="default"
                   variant="outline"
-                  className="hidden sm:inline-flex"
+                  className="hidden h-9 sm:inline-flex"
                   onClick={() => onNavigate('/app')}
                 >
                   <LayoutDashboard className="size-3.5" aria-hidden="true" />
@@ -700,7 +714,7 @@ export function PublicSiteShell({
                 />
               ) : layout.showHeaderSignInAction && !isFixture ? (
                 <Button asChild size="sm" variant="outline">
-                  <a href={adapter.buildSignInUrl('/apply') ?? '/api/auth/login?returnTo=/apply'}>
+                  <a aria-label="Sign in with Discord" href={adapter.buildSignInUrl('/apply') ?? '/api/auth/login?returnTo=/apply'}>
                     <LogIn className="size-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">Sign in</span>
                   </a>

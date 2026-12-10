@@ -2,6 +2,8 @@ import {
   collectReferencedMediaIds,
   createStarterPageDocument,
   detectRedirectCycle,
+  normalizePublicSlug,
+  isReservedSiteSlug,
   type PageDocument,
   type SiteDocument,
   type SiteMediaAsset,
@@ -10,6 +12,7 @@ import {
   type SiteReleaseManifest,
 } from './site-pages';
 import { buildStaticSiteStylesheet, escapeHtml, renderStaticPageHtml } from './site-page-renderer';
+import { assertPublicSiteDocument, publicPageDocument } from './site-document-safety';
 
 export interface StaticMediaBinary {
   asset: SiteMediaAsset;
@@ -63,12 +66,26 @@ function extFromContentType(ct: SiteMediaAsset['contentType']): string {
 }
 
 export function routeSlugToStaticFilePath(slug: string): string {
+  if (normalizePublicSlug(slug) !== slug || isReservedSiteSlug(slug)) throw new Error('Invalid public artifact route.');
   if (slug === '/') return 'index.html';
   const clean = slug.replace(/^\/+/, '').replace(/\/+$/, '');
   return `${clean}/index.html`;
 }
 
 export async function buildStaticSiteArtifacts(input: StaticBuildInput): Promise<StaticBuildOutput> {
+  assertPublicSiteDocument(input.site);
+  input = { ...input, pages: input.pages.map(page => ({ ...page, doc: publicPageDocument(page.doc) })) };
+  for (const redirect of input.redirects) {
+    if (normalizePublicSlug(redirect.fromPath) !== redirect.fromPath || isReservedSiteSlug(redirect.fromPath) ||
+      normalizePublicSlug(redirect.toPath) !== redirect.toPath || isReservedSiteSlug(redirect.toPath) ||
+      (redirect.statusCode !== 301 && redirect.statusCode !== 302)) throw new Error('Invalid public redirect.');
+  }
+  const seen = new Set<string>();
+  for (const page of input.pages) {
+    routeSlugToStaticFilePath(page.slug);
+    if (seen.has(page.slug)) throw new Error(`Duplicate route: ${page.slug}`);
+    seen.add(page.slug);
+  }
   const cycle = detectRedirectCycle(input.redirects);
   if (cycle) {
     throw new Error(`Redirect loop detected starting at "${cycle}".`);
@@ -108,8 +125,12 @@ export async function buildStaticSiteArtifacts(input: StaticBuildInput): Promise
   const sortedMedia = [...input.media]
     .filter((m) => referencedIds.has(m.asset.id))
     .sort((a, b) => a.asset.id.localeCompare(b.asset.id));
+  for (const id of referencedIds) {
+    if (!sortedMedia.some(m => m.asset.id === id)) throw new Error(`Missing local image bytes for ${id}.`);
+  }
 
   for (const item of sortedMedia) {
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(item.asset.id)) throw new Error('Invalid media identifier.');
     const hash = await sha256HexBytes(item.bytes);
     const ext = extFromContentType(item.asset.contentType);
     const publicPath = `assets/media/${item.asset.id}-${hash.slice(0, 10)}.${ext}`;
@@ -195,12 +216,23 @@ Sitemap: ${originBase}/sitemap.xml
     .sort((a, b) => a.fromPath.localeCompare(b.fromPath))
     .map((r) => `${r.fromPath} ${r.toPath} ${r.statusCode}`);
   files.set('_redirects', encodeUtf8(redirectsLines.join('\n') + (redirectsLines.length ? '\n' : '')));
+  // Overlapping Pages header rules combine values. Keep the global rule free
+  // of Cache-Control so hashed assets never inherit max-age=0.
+  const pageCacheRules = manifestRoutes.flatMap(route => route.slug === '/404' ? [] :
+    [...new Set([route.slug, route.slug === '/' ? '/' : `${route.slug}/`])].map(path => `${path}\n  Cache-Control: public, max-age=0, must-revalidate`));
+  files.set('_headers', encodeUtf8([
+    '/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin',
+    '/assets/*\n  Cache-Control: public, max-age=31536000, immutable',
+    ...pageCacheRules,
+    '/release-manifest.json\n  Cache-Control: no-store',
+    '/artifact-integrity.json\n  Cache-Control: no-store',
+  ].join('\n') + '\n'));
 
   // 6. Compute deterministic contentHash across routes + assets
   const digestSeed = JSON.stringify({
     routes: manifestRoutes.map((r) => ({ slug: r.slug, sha256: r.sha256 })),
     assets: manifestAssets.map((a) => ({ publicPath: a.publicPath, sha256: a.sha256 })),
-    redirects: input.redirects,
+    files: await Promise.all([...files].sort(([a], [b]) => a.localeCompare(b)).map(async ([path, bytes]) => ({ path, sha256: await sha256HexBytes(bytes) }))),
   });
   const contentHash = await sha256HexBytes(encodeUtf8(digestSeed));
 
@@ -238,9 +270,22 @@ Sitemap: ${originBase}/sitemap.xml
     pages: sanitizedPages,
     redirects: manifest.redirects,
     manifest,
+    liveAppOrigin: input.liveAppOrigin ?? null,
+    primaryOrigin: input.primaryOrigin ?? null,
+    fallbackOrigin: input.fallbackOrigin ?? null,
+    mediaFiles: sortedMedia.map(m => ({
+      asset: m.asset,
+      base64: btoa(Array.from(m.bytes, b => String.fromCharCode(b)).join('')),
+    })),
   };
   const bundleJson = JSON.stringify(bundle, null, 2);
   files.set('site-bundle.json', encodeUtf8(bundleJson));
+
+  // Covers every file, including CSS, redirects and the editable portable bundle.
+  const integrity = await Promise.all([...files].sort(([a], [b]) => a.localeCompare(b)).map(async ([path, bytes]) => ({
+    path, byteSize: bytes.length, sha256: await sha256HexBytes(bytes),
+  })));
+  files.set('artifact-integrity.json', encodeUtf8(JSON.stringify({ schemaVersion: 1, revisionTag: input.revisionTag, files: integrity }, null, 2)));
 
   return { files, manifest, bundleJson };
 }

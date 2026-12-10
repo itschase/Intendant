@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
   IconArrowBackUp as Undo,
   IconArrowForwardUp as Redo,
   IconArrowLeft as ArrowLeft,
   IconArrowUp as ArrowUp,
   IconArrowDown as ArrowDown,
+  IconArrowRight as ArrowRight,
   IconCopy as Copy,
   IconDeviceDesktop as DesktopIcon,
   IconDeviceMobile as MobileIcon,
@@ -34,6 +35,8 @@ import {
   type SiteRedirectRecord,
   type SiteReleaseRecord,
 } from '../../shared/site-pages';
+import { SiteEditorSelect } from '@/components/SiteEditorSelect';
+import { cloneSiteBlock, indentSiteBlock, outdentSiteBlock } from '../../shared/site-editor-operations';
 import { SiteBlockView } from '@/components/SiteBlockView';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -51,6 +54,7 @@ import { AdapterError, type IntendantAdapter } from '@/lib/data-adapter';
 
 export interface SitePagesEditorProps {
   adapter: IntendantAdapter;
+  recoveryScope: string;
   selectedPageId: string | null;
   onNavigateAdminPages: (pageId?: string | null) => void;
   onNavigatePublic: (slug: string) => void;
@@ -331,8 +335,7 @@ function duplicateBlockInList(blocks: SiteBlock[], targetId: string): SiteBlock[
   for (const b of blocks) {
     if (b.id === targetId) {
       out.push(b);
-      const clone: SiteBlock = JSON.parse(JSON.stringify(b));
-      clone.id = `blk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      const clone = cloneSiteBlock(b);
       clone.layerName = `${b.layerName ?? b.type} copy`;
       out.push(clone);
     } else if ((b.type === 'container' || b.type === 'card') && b.children) {
@@ -346,6 +349,7 @@ function duplicateBlockInList(blocks: SiteBlock[], targetId: string): SiteBlock[
 
 export function SitePagesEditor({
   adapter,
+  recoveryScope,
   selectedPageId,
   onNavigateAdminPages,
   onNavigatePublic,
@@ -399,9 +403,24 @@ export function SitePagesEditor({
   const [saveState, setSaveState] = useState<'saved' | 'unsaved' | 'saving' | 'conflict' | 'local_recovery'>('saved');
   const [conflictServerPage, setConflictServerPage] = useState<SitePageRecord | null>(null);
   const [localRecoveryDoc, setLocalRecoveryDoc] = useState<PageDocument | null>(null);
+  const [localRecoveryRevision, setLocalRecoveryRevision] = useState<number | null>(null);
   const [publishing, setPublishing] = useState(false);
   const [savingLayout, setSavingLayout] = useState(false);
+  const [activationTarget, setActivationTarget] = useState<SiteReleaseRecord | null>(null);
+  const [activating, setActivating] = useState(false);
+  const mutationVersion = useRef(0);
   const archiveInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!dirty || !activePage || !draftDoc) return;
+    try {
+      window.localStorage.setItem(`intendant:site-page-draft:${recoveryScope}:${activePage.id}`,
+        JSON.stringify({ baseRevision: activePage.draftRevision, doc: draftDoc }));
+    } catch { /* The visible unsaved state remains truthful if device storage fails. */ }
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty, activePage, draftDoc, recoveryScope]);
 
   const loadWorkspace = useCallback(async () => {
     setLoading(true);
@@ -422,21 +441,13 @@ export function SitePagesEditor({
   }, [adapter]);
 
   useEffect(() => {
-    void loadWorkspace();
+    const request = window.setTimeout(() => { void loadWorkspace(); }, 0);
+    return () => window.clearTimeout(request);
   }, [loadWorkspace]);
 
   // Load selected page detail when editing
   useEffect(() => {
-    if (!selectedPageId) {
-      setActivePage(null);
-      setDraftDoc(null);
-      setRevisions([]);
-      setDirty(false);
-      setSaveState('saved');
-      setConflictServerPage(null);
-      setLocalRecoveryDoc(null);
-      return;
-    }
+    if (!selectedPageId) return;
 
     let cancelled = false;
     void adapter
@@ -452,15 +463,15 @@ export function SitePagesEditor({
         setDirty(false);
         setSaveState('saved');
         setConflictServerPage(null);
+        setLocalRecoveryDoc(null);
 
         try {
-          const cached = window.localStorage.getItem(`intendant:site-page-draft:${res.page.id}`);
+          const cached = window.localStorage.getItem(`intendant:site-page-draft:${recoveryScope}:${res.page.id}`);
           if (cached) {
             const parsed = JSON.parse(cached) as { baseRevision?: number; doc?: PageDocument };
-            if (parsed?.doc && parsed.baseRevision === res.page.draftRevision) {
+            if (parsed?.doc) {
               setLocalRecoveryDoc(parsed.doc);
-            } else {
-              window.localStorage.removeItem(`intendant:site-page-draft:${res.page.id}`);
+              setLocalRecoveryRevision(parsed.baseRevision ?? null);
             }
           }
         } catch {
@@ -474,10 +485,11 @@ export function SitePagesEditor({
     return () => {
       cancelled = true;
     };
-  }, [adapter, selectedPageId]);
+  }, [adapter, selectedPageId, recoveryScope]);
 
   const applyDraftMutation = useCallback(
     (nextDoc: PageDocument) => {
+      mutationVersion.current += 1;
       setDraftDoc((prev) => {
         if (prev) setPastDocs((p) => [...p.slice(-24), prev]);
         return nextDoc;
@@ -488,7 +500,7 @@ export function SitePagesEditor({
       if (activePage) {
         try {
           window.localStorage.setItem(
-            `intendant:site-page-draft:${activePage.id}`,
+            `intendant:site-page-draft:${recoveryScope}:${activePage.id}`,
             JSON.stringify({ baseRevision: activePage.draftRevision, doc: nextDoc }),
           );
         } catch {
@@ -496,11 +508,12 @@ export function SitePagesEditor({
         }
       }
     },
-    [activePage],
+    [activePage, recoveryScope],
   );
 
   const handleUndo = () => {
     if (!pastDocs.length || !draftDoc) return;
+    mutationVersion.current += 1;
     const prev = pastDocs[pastDocs.length - 1];
     setPastDocs((p) => p.slice(0, -1));
     setFutureDocs((f) => [draftDoc, ...f]);
@@ -511,6 +524,7 @@ export function SitePagesEditor({
 
   const handleRedo = () => {
     if (!futureDocs.length || !draftDoc) return;
+    mutationVersion.current += 1;
     const next = futureDocs[0];
     setFutureDocs((f) => f.slice(1));
     setPastDocs((p) => [...p, draftDoc]);
@@ -519,32 +533,35 @@ export function SitePagesEditor({
     setSaveState('unsaved');
   };
 
-  const handleSaveDraft = async (forceOverwrite = false) => {
-    if (!activePage || !draftDoc) return;
+  const handleSaveDraft = async (notify = true) => {
+    if (!activePage || !draftDoc) return false;
+    const savingVersion = mutationVersion.current;
     setSaveState('saving');
     setError(null);
     try {
       const res = await adapter.updateAdminPage(activePage.id, {
-        draftDoc,
-        title: draftDoc.title,
-        expectedRevision: forceOverwrite ? undefined : activePage.draftRevision,
+        doc: draftDoc,
+        expectedDraftRevision: activePage.draftRevision,
+        recordRevision: true,
         summary: 'Visual editor save',
       });
       if (res.page) {
         setActivePage(res.page);
-        setDraftDoc(res.page.draftDoc);
+        if (savingVersion === mutationVersion.current) setDraftDoc(res.page.draftDoc);
       }
       if (res.revisions) setRevisions(res.revisions);
       setPages(res.pages);
-      setDirty(false);
-      setSaveState('saved');
+      const savedCurrent = savingVersion === mutationVersion.current;
+      setDirty(!savedCurrent);
+      setSaveState(savedCurrent ? 'saved' : 'unsaved');
       setConflictServerPage(null);
       try {
-        window.localStorage.removeItem(`intendant:site-page-draft:${activePage.id}`);
+        if (savedCurrent) window.localStorage.removeItem(`intendant:site-page-draft:${recoveryScope}:${activePage.id}`);
       } catch {
         // Ignore storage error
       }
-      toast.success('Page draft saved.');
+      if (notify) toast.success('Page draft saved.');
+      return savedCurrent;
     } catch (err) {
       if (err instanceof AdapterError && err.status === 409) {
         setSaveState('conflict');
@@ -556,16 +573,22 @@ export function SitePagesEditor({
         }
         toast.error('Draft save conflict: another edit was saved first.');
       } else {
-        setSaveState('unsaved');
+        setSaveState('local_recovery');
         setError(err instanceof Error ? err.message : 'Failed to save draft.');
       }
+      return false;
     }
   };
 
+  const saveLatestDraft = useEffectEvent(() => { void handleSaveDraft(false); });
+  useEffect(() => {
+    if (!dirty || saveState !== 'unsaved' || localRecoveryDoc) return;
+    const timer = window.setTimeout(() => saveLatestDraft(), 1500);
+    return () => window.clearTimeout(timer);
+  }, [dirty, draftDoc, saveState, localRecoveryDoc]);
+
   const handlePublishRelease = async () => {
-    if (dirty && activePage && draftDoc) {
-      await handleSaveDraft(false);
-    }
+    if (dirty && activePage?.id === selectedPageId && draftDoc && !(await handleSaveDraft())) return;
     setPublishing(true);
     setError(null);
     try {
@@ -575,12 +598,12 @@ export function SitePagesEditor({
       });
       setReleases(res.releases);
       setPages(res.pages);
-      setLiveReleaseId(res.release.id);
+      if (res.release.status === 'live') setLiveReleaseId(res.release.id);
       if (activePage) {
         const refreshed = res.pages.find((p) => p.id === activePage.id);
         if (refreshed) setActivePage(refreshed);
       }
-      toast.success(`Published release ${res.release.revisionTag}.`);
+      toast.success(res.release.status === 'live' ? `Release ${res.release.revisionTag} is live.` : `Release ${res.release.revisionTag} prepared. Download and deploy it before activation.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to publish release.');
     } finally {
@@ -679,17 +702,17 @@ export function SitePagesEditor({
     reader.readAsDataURL(file);
   };
 
-  const handleExportArchive = async () => {
+  const handleExportArchive = async (releaseId?: string) => {
     try {
-      const archive = await adapter.exportAdminSiteArchive();
+      const archive = await adapter.exportAdminSiteArchive(releaseId);
       const blob = new Blob([JSON.stringify(archive, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `intendant-site-archive-${Date.now()}.json`;
+      a.download = releaseId ? `intendant-release-${releaseId}.json` : `intendant-private-drafts-${Date.now()}.json`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success('Exported portable site archive.');
+      toast.success(releaseId ? 'Exported exact release archive.' : 'Exported private draft backup.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Archive export failed.');
     }
@@ -725,7 +748,7 @@ export function SitePagesEditor({
   }
 
   // ROUTE EDITOR VIEW
-  if (selectedPageId && activePage && draftDoc && site) {
+  if (selectedPageId && activePage?.id === selectedPageId && draftDoc && site) {
     const selectedBlock = findBlockById(draftDoc.blocks, selectedBlockId);
     const canvasWidthCls =
       devicePreview === 'mobile'
@@ -759,7 +782,7 @@ export function SitePagesEditor({
                 <button
                   type="button"
                   aria-label="Move block up"
-                  className="rounded p-0.5 hover:bg-background"
+                  className="inline-flex size-6 items-center justify-center rounded hover:bg-background focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => applyDraftMutation({ ...draftDoc, blocks: moveBlockInList(draftDoc.blocks, blk.id, -1) })}
                 >
                   <ArrowUp className="size-3" />
@@ -767,7 +790,7 @@ export function SitePagesEditor({
                 <button
                   type="button"
                   aria-label="Move block down"
-                  className="rounded p-0.5 hover:bg-background"
+                  className="inline-flex size-6 items-center justify-center rounded hover:bg-background focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => applyDraftMutation({ ...draftDoc, blocks: moveBlockInList(draftDoc.blocks, blk.id, 1) })}
                 >
                   <ArrowDown className="size-3" />
@@ -775,11 +798,19 @@ export function SitePagesEditor({
                 <button
                   type="button"
                   aria-label="Duplicate block"
-                  className="rounded p-0.5 hover:bg-background"
+                  className="inline-flex size-6 items-center justify-center rounded hover:bg-background focus-visible:ring-2 focus-visible:ring-ring"
                   onClick={() => applyDraftMutation({ ...draftDoc, blocks: duplicateBlockInList(draftDoc.blocks, blk.id) })}
                 >
                   <Copy className="size-3" />
                 </button>
+                <button type="button" aria-label="Move block into previous container" className="inline-flex size-6 items-center justify-center rounded hover:bg-background focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => applyDraftMutation({ ...draftDoc, blocks: indentSiteBlock(draftDoc.blocks, blk.id) })}>
+                  <ArrowRight className="size-3" aria-hidden="true" />
+                </button>
+                {depth > 0 ? <button type="button" aria-label="Move block out of container" className="inline-flex size-6 items-center justify-center rounded hover:bg-background focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => applyDraftMutation({ ...draftDoc, blocks: outdentSiteBlock(draftDoc.blocks, blk.id) })}>
+                  <ArrowLeft className="size-3" aria-hidden="true" />
+                </button> : null}
                 <button
                   type="button"
                   aria-label="Delete block"
@@ -876,6 +907,8 @@ export function SitePagesEditor({
                 ? 'Saving...'
                 : saveState === 'conflict'
                   ? 'Save conflict (409)'
+                  : saveState === 'local_recovery'
+                    ? 'Save failed; device copy retained'
                   : dirty
                     ? 'Unsaved draft'
                     : 'Saved on server'}
@@ -886,7 +919,7 @@ export function SitePagesEditor({
               size="sm"
               variant="outline"
               disabled={saveState === 'saving'}
-              onClick={() => void handleSaveDraft(false)}
+              onClick={() => void handleSaveDraft()}
             >
               <span>Save draft</span>
             </Button>
@@ -898,7 +931,7 @@ export function SitePagesEditor({
               onClick={() => void handlePublishRelease()}
             >
               <Rocket className="size-3.5" aria-hidden="true" />
-              <span>{publishing ? 'Publishing...' : 'Publish release'}</span>
+              <span>{publishing ? 'Preparing...' : 'Prepare release'}</span>
             </Button>
           </div>
         </div>
@@ -914,12 +947,14 @@ export function SitePagesEditor({
           <Alert className="bg-card">
             <AlertTitle>Unsaved local draft found</AlertTitle>
             <AlertDescription className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <span>You have an unsubmitted draft saved locally for this revision.</span>
+                <span>{localRecoveryRevision === activePage.draftRevision ? 'An unsent draft for this revision is saved on this device.' : 'This device copy belongs to an older revision. Download it to compare before changing the server draft.'}</span>
               <div className="flex gap-2">
                 <Button
                   type="button"
                   size="sm"
+                    disabled={localRecoveryRevision !== activePage.draftRevision}
                   onClick={() => {
+                      mutationVersion.current += 1;
                     setDraftDoc(localRecoveryDoc);
                     setDirty(true);
                     setSaveState('unsaved');
@@ -928,13 +963,18 @@ export function SitePagesEditor({
                 >
                   Restore local draft
                 </Button>
+                  <Button type="button" size="sm" variant="outline" onClick={() => {
+                    const link = document.createElement('a');
+                    link.href = URL.createObjectURL(new Blob([JSON.stringify(localRecoveryDoc, null, 2)], { type: 'application/json' }));
+                    link.download = 'intendant-device-draft.json'; link.click(); URL.revokeObjectURL(link.href);
+                  }}>Download device copy</Button>
                 <Button
                   type="button"
                   size="sm"
                   variant="outline"
                   onClick={() => {
                     try {
-                      window.localStorage.removeItem(`intendant:site-page-draft:${activePage.id}`);
+                      window.localStorage.removeItem(`intendant:site-page-draft:${recoveryScope}:${activePage.id}`);
                     } catch {
                       // Ignore
                     }
@@ -953,7 +993,7 @@ export function SitePagesEditor({
             <AlertTitle>Revision conflict (409)</AlertTitle>
             <AlertDescription className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span>
-                The server draft is now at revision {conflictServerPage.draftRevision}. Choose whether to reload the server draft or overwrite with your changes.
+                  The server draft is now at revision {conflictServerPage.draftRevision}. Download your local changes before reloading the server draft.
               </span>
               <div className="flex gap-2">
                 <Button
@@ -970,8 +1010,14 @@ export function SitePagesEditor({
                 >
                   Reload server draft
                 </Button>
-                <Button type="button" size="sm" onClick={() => void handleSaveDraft(true)}>
-                  Overwrite server draft
+                <Button type="button" size="sm" onClick={() => {
+                  const link = document.createElement('a');
+                  link.href = URL.createObjectURL(new Blob([JSON.stringify(draftDoc, null, 2)], { type: 'application/json' }));
+                  link.download = 'intendant-local-page-draft.json';
+                  link.click();
+                  URL.revokeObjectURL(link.href);
+                }}>
+                  Download local draft
                 </Button>
               </div>
             </AlertDescription>
@@ -1021,7 +1067,7 @@ export function SitePagesEditor({
                     Add block
                   </label>
                   <div className="flex gap-1.5">
-                    <select
+                    <SiteEditorSelect aria-label="Add block"
                       id="add-block-select"
                       defaultValue="card"
                       onChange={(e) => {
@@ -1040,7 +1086,7 @@ export function SitePagesEditor({
                           + {opt.label}
                         </option>
                       ))}
-                    </select>
+                    </SiteEditorSelect>
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {(['hero', 'card', 'heading', 'callout', 'faq'] as const).map((quick) => (
@@ -1307,7 +1353,7 @@ export function SitePagesEditor({
                       </div>
                       <div className="space-y-1">
                         <label className="font-medium text-foreground">Level</label>
-                        <select
+                        <SiteEditorSelect aria-label="Level"
                           value={selectedBlock.level}
                           onChange={(e) =>
                             applyDraftMutation({
@@ -1325,7 +1371,7 @@ export function SitePagesEditor({
                           <option value={2}>H2</option>
                           <option value={3}>H3</option>
                           <option value={4}>H4</option>
-                        </select>
+                        </SiteEditorSelect>
                       </div>
                     </>
                   ) : null}
@@ -1378,7 +1424,7 @@ export function SitePagesEditor({
                         </div>
                         <div className="space-y-1">
                           <label className="font-medium text-foreground">Icon</label>
-                          <select
+                          <SiteEditorSelect aria-label="Icon"
                             value={selectedBlock.iconName ?? ''}
                             onChange={(e) =>
                               applyDraftMutation({
@@ -1398,7 +1444,7 @@ export function SitePagesEditor({
                                 {ic}
                               </option>
                             ))}
-                          </select>
+                          </SiteEditorSelect>
                         </div>
                       </div>
                     </>
@@ -1465,7 +1511,7 @@ export function SitePagesEditor({
                     <>
                       <div className="space-y-1">
                         <label className="font-medium text-foreground">Media asset</label>
-                        <select
+                        <SiteEditorSelect aria-label="Media asset"
                           value={selectedBlock.assetId ?? ''}
                           onChange={(e) =>
                             applyDraftMutation({
@@ -1483,7 +1529,7 @@ export function SitePagesEditor({
                               {m.filename}
                             </option>
                           ))}
-                        </select>
+                        </SiteEditorSelect>
                       </div>
                       <div className="space-y-1">
                         <label className="font-medium text-foreground">Alt text</label>
@@ -1522,7 +1568,7 @@ export function SitePagesEditor({
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">
                         <label className="font-medium text-foreground">Layout</label>
-                        <select
+                        <SiteEditorSelect aria-label="Layout"
                           value={selectedBlock.direction}
                           onChange={(e) =>
                             applyDraftMutation({
@@ -1537,11 +1583,11 @@ export function SitePagesEditor({
                           <option value="grid">Grid</option>
                           <option value="stack">Stack</option>
                           <option value="row">Row</option>
-                        </select>
+                        </SiteEditorSelect>
                       </div>
                       <div className="space-y-1">
                         <label className="font-medium text-foreground">Desktop cols</label>
-                        <select
+                        <SiteEditorSelect aria-label="Desktop cols"
                           value={selectedBlock.columnsDesktop}
                           onChange={(e) =>
                             applyDraftMutation({
@@ -1557,7 +1603,7 @@ export function SitePagesEditor({
                           <option value={2}>2 cols</option>
                           <option value={3}>3 cols</option>
                           <option value={4}>4 cols</option>
-                        </select>
+                        </SiteEditorSelect>
                       </div>
                     </div>
                   ) : null}
@@ -1626,7 +1672,7 @@ export function SitePagesEditor({
                     </div>
                     <div className="space-y-1">
                       <label className="font-medium text-foreground">Surface</label>
-                      <select
+                      <SiteEditorSelect aria-label="Surface"
                         value={selectedBlock.style?.surfaceVariant ?? 'transparent'}
                         onChange={(e) =>
                           applyDraftMutation({
@@ -1646,7 +1692,7 @@ export function SitePagesEditor({
                         <option value="card">Card surface</option>
                         <option value="muted">Muted surface</option>
                         <option value="bordered">Bordered</option>
-                      </select>
+                      </SiteEditorSelect>
                     </div>
                   </div>
                 </div>
@@ -1873,7 +1919,7 @@ export function SitePagesEditor({
           </Button>
           <Button type="button" size="sm" disabled={publishing} onClick={() => void handlePublishRelease()}>
             <Rocket className="size-3.5" aria-hidden="true" />
-            <span>{publishing ? 'Publishing...' : 'Publish release'}</span>
+            <span>{publishing ? 'Preparing...' : 'Prepare release'}</span>
           </Button>
         </div>
       </div>
@@ -2016,14 +2062,14 @@ export function SitePagesEditor({
           >
             <Input placeholder="/old-path" value={redirFrom} onChange={(e) => setRedirFrom(e.target.value)} required />
             <Input placeholder="/new-path" value={redirTo} onChange={(e) => setRedirTo(e.target.value)} required />
-            <select
+            <SiteEditorSelect aria-label="Page editor option"
               value={redirCode}
               onChange={(e) => setRedirCode(Number(e.target.value) as 301 | 302)}
               className="h-9 rounded-md border border-input bg-background px-2 text-xs text-foreground"
             >
               <option value={301}>301</option>
               <option value={302}>302</option>
-            </select>
+            </SiteEditorSelect>
             <Button type="submit" size="sm">Add</Button>
           </form>
 
@@ -2076,7 +2122,12 @@ export function SitePagesEditor({
                       {rel.manifest.routes.length} routes · {new Date(rel.createdAt).toLocaleString()}
                     </p>
                   </div>
-                  {!isLive ? (
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm" variant="outline" onClick={() => void handleExportArchive(rel.id)}>Download release</Button>
+                    {!isLive && (rel.status === 'prepared' || rel.status === 'partial' || rel.status === 'publishing') ? (
+                      <Button type="button" size="sm" onClick={() => setActivationTarget(rel)}>Verify and activate</Button>
+                    ) : null}
+                  {!isLive && rel.publishedAt ? (
                     <Button
                       type="button"
                       size="sm"
@@ -2087,15 +2138,15 @@ export function SitePagesEditor({
                           .then((res) => {
                             setReleases(res.releases);
                             setPages(res.pages);
-                            setLiveReleaseId(res.release.id);
-                            toast.success(`Rolled back to ${rel.revisionTag}.`);
+                            toast.success(`Rollback archive for ${rel.revisionTag} prepared. Deploy and verify it to activate.`);
                           })
                           .catch((err) => toast.error(err instanceof Error ? err.message : 'Rollback failed.'));
                       }}
                     >
-                      Roll back
+                      Prepare rollback
                     </Button>
                   ) : null}
+                  </div>
                 </div>
               );
             })}
@@ -2104,6 +2155,29 @@ export function SitePagesEditor({
       </div>
 
       {/* Create Page Dialog */}
+      <Dialog open={Boolean(activationTarget)} onOpenChange={(open) => { if (!open && !activating) setActivationTarget(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Verify and activate this release?</DialogTitle>
+            <DialogDescription>Stage and verify immutable candidates at both sites before any public promotion. After an approved promotion, this action checks public routes, assets, redirects and headers in resumable batches before recording the release as live. It does not upload or promote files.</DialogDescription>
+          </DialogHeader>
+          {activationTarget?.errorMessage ? <p role="alert" className="text-sm text-destructive">{activationTarget.errorMessage}</p> : null}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={activating} onClick={() => setActivationTarget(null)}>Cancel</Button>
+            <Button type="button" disabled={activating} onClick={() => {
+              if (!activationTarget) return;
+              setActivating(true);
+              void adapter.activateAdminRelease(activationTarget.id).then(result => {
+                setReleases(result.releases); setLiveReleaseId(result.release.id); setActivationTarget(null);
+                toast.success('Both static sites verified. Release activated.');
+              }).catch(error => {
+                const message = error instanceof Error ? error.message : 'Release could not be verified.';
+                setActivationTarget(previous => previous ? { ...previous, errorMessage: message } : null);
+              }).finally(() => setActivating(false));
+            }}>{activating ? 'Verifying both sites...' : 'Verify and activate'}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={createDialogOpen} onOpenChange={setCreateDialogOpen}>
         <DialogContent>
           <DialogHeader>
@@ -2121,7 +2195,7 @@ export function SitePagesEditor({
             </div>
             <div className="space-y-1">
               <label className="text-xs font-medium text-foreground">Starter template</label>
-              <select
+              <SiteEditorSelect aria-label="Starter template"
                 value={newTemplate}
                 onChange={(e) => setNewTemplate(e.target.value as 'blank' | 'features' | 'apply')}
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
@@ -2129,7 +2203,7 @@ export function SitePagesEditor({
                 <option value="blank">Blank page</option>
                 <option value="features">Features layout</option>
                 <option value="apply">Access application layout</option>
-              </select>
+              </SiteEditorSelect>
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setCreateDialogOpen(false)}>

@@ -12,7 +12,8 @@ it('upgrades the deployed 0005 schema without changing existing Embed Studio and
     const migrations = (await readdir(dir)).filter(name => name.endsWith('.sql')).sort();
     const apply = async (file: string) => {
       const sql = await readFile(new URL(file, dir), 'utf8');
-      for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter(s => s.trim())) await db.prepare(statement).run();
+      const statements = sql.replace(/^--.*$/gm, '').split(';').filter(s => s.trim());
+      if (statements.length > 0) await db.batch(statements.map(statement => db.prepare(statement)));
     };
     for (const file of migrations.filter(name => Number(name.slice(0, 4)) <= 5)) await apply(file);
     const guild = '160000000000000001';

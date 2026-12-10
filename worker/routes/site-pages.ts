@@ -17,6 +17,7 @@ import {
 } from '../lib/http';
 import { authorizeMasterAdminRequest } from '../lib/site-access';
 import {
+  activatePreparedSiteRelease,
   ensureDefaultSiteInitialized,
   loadAllSitePages,
   loadPageWithRevisions,
@@ -29,6 +30,7 @@ import {
   readSiteDocument,
   rollbackSiteRelease,
   storeSiteMediaAsset,
+  saveSitePageDraft,
   validateSlugAndRedirectTarget,
   type SiteMediaAssetRow,
   type SitePageRow,
@@ -83,18 +85,8 @@ export async function handleServeSiteMedia(
   }
 
   // Verify asset is either referenced on a published public page/layout OR requester is the authorized owner previewing drafts
-  const { site } = await readSiteDocument(env.DB);
-  const pubPages = await env.DB.prepare(
-    `SELECT COALESCE(r.doc_json, p.draft_doc_json) AS doc_json
-     FROM site_pages p
-     LEFT JOIN site_page_revisions r ON r.id = p.published_revision_id
-     WHERE p.status = 'published'`,
-  ).all<{ doc_json: string }>();
-
-  const publicReferenced = collectReferencedMediaIds(
-    site,
-    pubPages.results.map((r) => ({ doc: JSON.parse(r.doc_json) as PageDocument })),
-  );
+  const projection = await loadPublicSiteProjection(env.DB, env);
+  const publicReferenced = collectReferencedMediaIds(projection.site, projection.pages);
 
   const isPubliclyReferenced = publicReferenced.has(mediaId);
   if (!isPubliclyReferenced) {
@@ -359,36 +351,21 @@ export async function handleAdminUpdatePage(request: Request, env: Env, pageId: 
     );
   }
 
-  const nextDoc = body.doc as PageDocument;
-  const nextTitle = typeof nextDoc.title === 'string' && nextDoc.title.trim() ? nextDoc.title.trim().slice(0, 120) : row.title;
-  const nextRevision = row.draft_revision + 1;
-  const nextDocJson = JSON.stringify({ ...nextDoc, title: nextTitle, schemaVersion: 1 });
-
-  await env.DB.prepare(
-    `UPDATE site_pages
-     SET title = ?, draft_doc_json = ?, draft_revision = ?, last_editor_user_id = ?, updated_at = ?
-     WHERE id = ?`,
-  )
-    .bind(nextTitle, nextDocJson, nextRevision, admin.auth.session.user_id, nowIso, pageId)
-    .run();
-
-  if (body.recordRevision === true || nextRevision % 5 === 0) {
-    await env.DB.prepare(
-      `INSERT INTO site_page_revisions (
-         id, page_id, revision_number, doc_json, summary, created_by_user_id, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-      .bind(
-        `rev_${pageId}_${nextRevision}`,
-        pageId,
-        nextRevision,
-        nextDocJson,
-        typeof body.summary === 'string' ? body.summary.slice(0, 120) : 'Saved draft checkpoint',
-        admin.auth.session.user_id,
-        nowIso,
-      )
-      .run();
+  if (!Number.isSafeInteger(body.expectedDraftRevision) || Number(body.expectedDraftRevision) < 1) {
+    return errorResponse(428, 'The current draft revision is required for every save.', 'DRAFT_REVISION_REQUIRED');
   }
+  const nextDoc = body.doc as PageDocument;
+  if (typeof nextDoc.title !== 'string' || !Array.isArray(nextDoc.blocks) || nextDoc.blocks.length > 200 || nextDoc.canonicalPath !== row.slug) {
+    return errorResponse(400, 'Invalid page document structure.', 'INVALID_PAGE_DOC');
+  }
+  nextDoc.title = nextDoc.title.trim().slice(0, 120) || row.title;
+  nextDoc.schemaVersion = 1;
+  const saved = await saveSitePageDraft({
+    db: env.DB, pageId, expectedRevision: Number(body.expectedDraftRevision), doc: nextDoc,
+    actorUserId: admin.auth.session.user_id, recordRevision: body.recordRevision === true,
+    summary: typeof body.summary === 'string' ? body.summary.slice(0, 120) : undefined,
+  });
+  if (!saved) return errorResponse(409, 'Another edit was saved first. Reload or download your local draft.', 'REVISION_CONFLICT');
 
   const detail = await loadPageWithRevisions(env.DB, pageId);
   return jsonResponse({ ...detail, pages: await loadAllSitePages(env.DB) });
@@ -433,14 +410,12 @@ export async function handleAdminUpdateSiteLayout(request: Request, env: Env): P
   const nowIso = new Date().toISOString();
   await env.DB.prepare(
     `UPDATE site_documents
-     SET theme_json = ?, layout_json = ?, shared_sections_json = ?,
+     SET draft_config_json = ?,
          draft_revision = draft_revision + 1, updated_by_user_id = ?, updated_at = ?
      WHERE id = 'default'`,
   )
     .bind(
-      JSON.stringify(nextSite.theme),
-      JSON.stringify(nextSite.layout),
-      JSON.stringify(nextSite.sharedSections),
+      JSON.stringify(nextSite),
       admin.auth.session.user_id,
       nowIso,
     )
@@ -551,6 +526,13 @@ export async function handleAdminDeleteSiteMedia(request: Request, env: Env, med
     );
   }
 
+  // Retained release archives remain recoverable, including prior live imagery.
+  const retained = await env.DB.prepare(`SELECT bundle_snapshot_json FROM site_releases`).all<{ bundle_snapshot_json: string }>();
+  if (retained.results.some(r => {
+    const bundle = JSON.parse(r.bundle_snapshot_json) as { mediaFiles?: Array<{ asset: { id: string } }> };
+    return bundle.mediaFiles?.some(m => m.asset.id === mediaId);
+  })) return errorResponse(409, 'This image belongs to a retained release archive.', 'MEDIA_IN_RELEASE');
+
   const res = await env.DB.prepare(`DELETE FROM site_media_assets WHERE id = ?`).bind(mediaId).run();
   if ((res.meta?.changes ?? 0) !== 1) {
     return errorResponse(404, 'Media asset not found.', 'MEDIA_NOT_FOUND');
@@ -630,6 +612,17 @@ export async function handleAdminRollbackRelease(
   });
 }
 
+export async function handleAdminActivateRelease(request: Request, env: Env, releaseId: string, fetcher: FetchLike = fetch): Promise<Response> {
+  const admin = await authorizeMasterAdminRequest(request, env);
+  if (!admin.ok) return admin.response;
+  if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, admin.auth.session.csrf_token_hash))) {
+    return errorResponse(403, 'Request verification failed.', 'CSRF_INVALID');
+  }
+  const result = await activatePreparedSiteRelease({ env, releaseId, actorUserId: admin.auth.session.user_id, fetcher });
+  if (!result.ok) return errorResponse(result.httpStatus, result.error, 'ACTIVATION_NOT_VERIFIED');
+  return jsonResponse({ ok: true, pending: result.pending ?? false, release: result.release, releases: await loadSiteReleases(env.DB) }, { status: result.pending ? 202 : 200 });
+}
+
 export async function handleAdminExportSiteArchive(request: Request, env: Env): Promise<Response> {
   const admin = await authorizeMasterAdminRequest(request, env);
   if (!admin.ok) return admin.response;
@@ -637,9 +630,9 @@ export async function handleAdminExportSiteArchive(request: Request, env: Env): 
   const url = new URL(request.url);
   const releaseId = url.searchParams.get('releaseId');
   if (releaseId) {
-    const row = await env.DB.prepare(`SELECT bundle_json FROM site_releases WHERE id = ?`).bind(releaseId).first<{ bundle_json: string | null }>();
-    if (!row?.bundle_json) return errorResponse(404, 'Release archive not found.', 'RELEASE_NOT_FOUND');
-    return new Response(row.bundle_json, {
+    const row = await env.DB.prepare(`SELECT bundle_snapshot_json FROM site_releases WHERE id = ?`).bind(releaseId).first<{ bundle_snapshot_json: string | null }>();
+    if (!row?.bundle_snapshot_json) return errorResponse(404, 'Release archive not found.', 'RELEASE_NOT_FOUND');
+    return new Response(row.bundle_snapshot_json, {
       status: 200,
       headers: {
         'Content-Type': 'application/json; charset=utf-8',
@@ -697,14 +690,12 @@ export async function handleAdminImportSiteArchive(request: Request, env: Env): 
   const importedSite = body.site as SiteDocument;
   await env.DB.prepare(
     `UPDATE site_documents
-     SET theme_json = ?, layout_json = ?, shared_sections_json = ?,
+     SET draft_config_json = ?,
          draft_revision = draft_revision + 1, updated_by_user_id = ?, updated_at = ?
      WHERE id = 'default'`,
   )
     .bind(
-      JSON.stringify(importedSite.theme),
-      JSON.stringify(importedSite.layout),
-      JSON.stringify(importedSite.sharedSections ?? []),
+      JSON.stringify(importedSite),
       admin.auth.session.user_id,
       nowIso,
     )

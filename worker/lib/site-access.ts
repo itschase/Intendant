@@ -491,7 +491,7 @@ export async function authorizeProtectedSiteRequest(
   | { ok: false; response: Response }
 > {
   // Pre-auth fast check for cutover status if unauthenticated so pre-cutover staged behavior stays explicit
-  let auth: AuthenticatedContext | null = null;
+  let auth: AuthenticatedContext | null;
   try {
     auth = await resolveAuthenticatedSession(request, env);
   } catch {
@@ -542,7 +542,7 @@ export async function authorizeMasterAdminRequest(
   request: Request,
   env: Env,
 ): Promise<{ ok: true; auth: AuthenticatedContext } | { ok: false; response: Response }> {
-  let auth: AuthenticatedContext | null = null;
+  let auth: AuthenticatedContext | null;
   try {
     auth = await resolveAuthenticatedSession(request, env);
   } catch {
@@ -580,7 +580,7 @@ export async function getCutoverReadiness(env: Env): Promise<SiteAdminCutoverRea
     }>(),
     env.DB.prepare(`SELECT COUNT(*) AS n FROM site_access_grants WHERE status = 'approved'`).first<{ n: number }>(),
     env.DB.prepare(`SELECT COUNT(*) AS n FROM site_access_applications WHERE status = 'pending'`).first<{ n: number }>(),
-    env.DB.prepare(`SELECT revision_tag FROM site_releases WHERE status = 'live' ORDER BY published_at DESC, created_at DESC LIMIT 1`).first<{ revision_tag: string }>(),
+      env.DB.prepare(`SELECT r.revision_tag FROM site_releases r JOIN site_documents d ON d.live_release_id = r.id WHERE d.id = 'default' AND r.status = 'live'`).first<{ revision_tag: string }>(),
   ]);
 
   return {

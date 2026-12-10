@@ -18,7 +18,6 @@ import {
   type SiteAccessNotificationDeliveryRecord,
   type SiteAdminCutoverReadiness,
   type SiteAdminServerRow,
-  type SiteNotificationConfig,
   type SiteOwnerPublicProfile,
   type SiteReviewCardTemplate,
 } from '../../shared/site-access';
@@ -98,9 +97,7 @@ export function SiteAdminView({
   const [applications, setApplications] = useState<SiteAccessApplicationRecord[]>([]);
   const [appCounts, setAppCounts] = useState<Record<string, number>>({});
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
-  const [internalNote, setInternalNote] = useState('');
-  const [publicReason, setPublicReason] = useState('');
-  const [allowReapply, setAllowReapply] = useState(false);
+  const [reviewDraft, setReviewDraft] = useState<{ id: string; internalNote?: string; publicReason?: string; allowReapply?: boolean } | null>(null);
   const [deciding, setDeciding] = useState(false);
 
   // Users tab state
@@ -111,7 +108,6 @@ export function SiteAdminView({
   const [savingUser, setSavingUser] = useState(false);
 
   // Notifications tab state
-  const [notifConfig, setNotifConfig] = useState<SiteNotificationConfig | null>(null);
   const [recentDeliveries, setRecentDeliveries] = useState<SiteAccessNotificationDeliveryRecord[]>([]);
   const [notifGuildId, setNotifGuildId] = useState('');
   const [notifChannelId, setNotifChannelId] = useState('');
@@ -153,13 +149,11 @@ export function SiteAdminView({
       });
       setApplications(res.applications);
       setAppCounts(res.counts);
-      if (res.applications.length > 0 && !res.applications.some((a) => a.id === selectedAppId)) {
-        setSelectedAppId(res.applications[0].id);
-      }
+
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load access applications.');
     }
-  }, [adapter, appStatusFilter, appSearch, selectedAppId]);
+  }, [adapter, appStatusFilter, appSearch]);
 
   const loadUsers = useCallback(async () => {
     setError(null);
@@ -178,7 +172,6 @@ export function SiteAdminView({
         adapter.getAdminNotifications(),
         adapter.listAdminServers({ page: 1 }),
       ]);
-      setNotifConfig(notifRes.config);
       setRecentDeliveries(notifRes.recentDeliveries);
       setNotifGuildId(notifRes.config.guildId ?? srvRes.servers[0]?.id ?? '');
       setNotifChannelId(notifRes.config.channelId ?? '');
@@ -203,14 +196,16 @@ export function SiteAdminView({
 
   useEffect(() => {
     if (!isMaster) return;
-    if (section === 'servers') {
-      void loadServers();
-    } else if (section === 'access') {
-      if (accessTab === 'applications') void loadApplications();
-      else if (accessTab === 'users') void loadUsers();
-      else if (accessTab === 'notifications') void loadNotifications();
-      else if (accessTab === 'cutover') void loadOverview();
-    }
+    const request = window.setTimeout(() => {
+      if (section === 'servers') void loadServers();
+      else if (section === 'access') {
+        if (accessTab === 'applications') void loadApplications();
+        else if (accessTab === 'users') void loadUsers();
+        else if (accessTab === 'notifications') void loadNotifications();
+        else if (accessTab === 'cutover') void loadOverview();
+      }
+    }, 0);
+    return () => window.clearTimeout(request);
   }, [isMaster, section, accessTab, loadServers, loadApplications, loadUsers, loadNotifications, loadOverview]);
 
   useEffect(() => {
@@ -224,13 +219,16 @@ export function SiteAdminView({
 
   const selectedApp = applications.find((a) => a.id === selectedAppId) ?? applications[0] ?? null;
 
-  useEffect(() => {
-    if (selectedApp) {
-      setInternalNote(selectedApp.internalNote ?? '');
-      setPublicReason(selectedApp.publicReason ?? '');
-      setAllowReapply(selectedApp.canReapply);
-    }
-  }, [selectedApp?.id]);
+  const edit = reviewDraft?.id === selectedApp?.id ? reviewDraft : null;
+  const internalNote = edit?.internalNote ?? selectedApp?.internalNote ?? '';
+  const publicReason = edit?.publicReason ?? selectedApp?.publicReason ?? '';
+  const allowReapply = edit?.allowReapply ?? selectedApp?.canReapply ?? false;
+  const updateReviewDraft = (patch: { internalNote?: string; publicReason?: string; allowReapply?: boolean }) => {
+    if (selectedApp) setReviewDraft((previous) => ({
+      ...(previous?.id === selectedApp.id ? previous : { id: selectedApp.id }),
+      ...patch,
+    }));
+  };
 
   if (!isMaster) {
     return (
@@ -275,6 +273,7 @@ export function SiteAdminView({
         allowReapply,
       });
       setApplications((prev) => prev.map((a) => (a.id === res.application.id ? res.application : a)));
+      setReviewDraft((prev) => prev?.id === res.application.id ? null : prev);
       void onRefreshSession({ includePendingCount: true });
       if (res.discordSyncError) {
         toast.warning(`Saved decision (${decision}), but Discord review card sync reported: ${res.discordSyncError}`);
@@ -480,6 +479,7 @@ export function SiteAdminView({
           >
             <SitePagesEditor
               adapter={adapter}
+                recoveryScope={`${isFixture ? 'fixture' : 'live'}:${session?.user?.id ?? 'signed-out'}:default`}
               selectedPageId={pageId}
               onNavigateAdminPages={(nextPageId) =>
                 onNavigate(buildAdminPath({ section: 'pages', pageId: nextPageId ?? null }))
@@ -642,15 +642,15 @@ export function SiteAdminView({
                       <div className="grid gap-3 sm:grid-cols-2">
                         <div className="space-y-1">
                           <label className="text-xs font-medium text-foreground">Internal reviewer note (private)</label>
-                          <Textarea rows={2} value={internalNote} onChange={(e) => setInternalNote(e.target.value)} />
+                          <Textarea rows={2} value={internalNote} onChange={(e) => updateReviewDraft({ internalNote: e.target.value })} />
                         </div>
                         <div className="space-y-1">
                           <label className="text-xs font-medium text-foreground">Applicant-visible reason (optional)</label>
-                          <Textarea rows={2} value={publicReason} onChange={(e) => setPublicReason(e.target.value)} />
+                          <Textarea rows={2} value={publicReason} onChange={(e) => updateReviewDraft({ publicReason: e.target.value })} />
                         </div>
                       </div>
                       <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <input type="checkbox" checked={allowReapply} onChange={(e) => setAllowReapply(e.target.checked)} />
+                        <input type="checkbox" checked={allowReapply} onChange={(e) => updateReviewDraft({ allowReapply: e.target.checked })} />
                         <span>Allow applicant to submit a revised application after denial</span>
                       </label>
                       <div className="flex flex-wrap gap-2">
@@ -909,8 +909,7 @@ export function SiteAdminView({
                             privacyAcknowledged: privacyAck,
                             template: cardTemplate,
                           })
-                          .then((res) => {
-                            setNotifConfig(res.config);
+                          .then(() => {
                             toast.success('Notification channel and card template saved.');
                           })
                           .catch((err) => setError(err instanceof Error ? err.message : 'Save failed.'))

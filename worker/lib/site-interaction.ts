@@ -21,6 +21,7 @@ function ephemeral(content: string): Response {
 }
 
 export interface SiteReviewInteractionPayload {
+  token?: string;
   type?: number;
   guild_id?: string;
   channel_id?: string;
@@ -52,6 +53,7 @@ export async function handleSiteAccessReviewInteraction(
   payload: SiteReviewInteractionPayload,
   env: Env,
   fetcher: FetchLike = fetch,
+  context?: { waitUntil(promise: Promise<unknown>): void },
 ): Promise<Response> {
   const actorId = payload.member?.user?.id ?? payload.user?.id ?? null;
   if (!isMasterAdministrator(actorId, env)) {
@@ -59,6 +61,22 @@ export async function handleSiteAccessReviewInteraction(
   }
 
   const customId = payload.data?.custom_id ?? '';
+  const action = parseReviewCustomId(customId)?.action;
+  if (context && payload.token && isConfiguredValue(env.DISCORD_CLIENT_ID) &&
+    (payload.type === 5 || (payload.type === 3 && (action === 'approve' || action === 'deny')))) {
+    // Acknowledge immediately; durable decision + optional Discord readback can
+    // finish outside Discord's response deadline. Modal-opening buttons stay synchronous.
+    context.waitUntil((async () => {
+      const response = await handleSiteAccessReviewInteraction(payload, env, fetcher);
+      const result = await response.json() as { data?: Record<string, unknown> };
+      if (!result.data) return;
+      await fetcher(`https://discord.com/api/v10/webhooks/${encodeURIComponent(env.DISCORD_CLIENT_ID!)}/${encodeURIComponent(payload.token!)}/messages/@original`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(result.data), redirect: 'manual', signal: AbortSignal.timeout(5000),
+      });
+    })().catch(() => { /* The decision remains in D1; reconciliation is explicit. */ }));
+    return jsonResponse({ type: 5, data: { flags: EPHEMERAL_FLAG } });
+  }
 
   // Handle modal submit (`type === 5`) for Deny with note or Revoke confirmation
   if (payload.type === 5 && customId.startsWith(SITE_REVIEW_MODAL_PREFIX)) {
@@ -69,7 +87,7 @@ export async function handleSiteAccessReviewInteraction(
       (action !== 'deny_note' && action !== 'revoke_confirm') ||
       !appId ||
       appId === 'synthetic_test' ||
-      !Number.isSafeInteger(rev)
+      !Number.isSafeInteger(rev) || !/^[1-9]\d*$/.test(revStr ?? '')
     ) {
       return ephemeral('Invalid review modal submission.');
     }
@@ -95,8 +113,9 @@ export async function handleSiteAccessReviewInteraction(
 
     if (
       !deliveryRow ||
-      (payload.channel_id && deliveryRow.channel_id !== payload.channel_id) ||
-      (payload.message?.id && deliveryRow.discord_message_id && deliveryRow.discord_message_id !== payload.message.id)
+      payload.guild_id !== deliveryRow.guild_id ||
+      (payload.channel_id ?? payload.channel?.id) !== deliveryRow.channel_id ||
+      !deliveryRow.discord_message_id || deliveryRow.discord_message_id !== payload.message?.id
     ) {
       return ephemeral('This Discord message is not bound to an active application delivery record.');
     }
@@ -142,9 +161,9 @@ export async function handleSiteAccessReviewInteraction(
   const channelId = payload.channel_id ?? payload.channel?.id;
   if (
     !deliveryRow ||
-    (payload.guild_id && deliveryRow.guild_id !== payload.guild_id) ||
-    (channelId && deliveryRow.channel_id !== channelId) ||
-    (payload.message?.id && deliveryRow.discord_message_id && deliveryRow.discord_message_id !== payload.message.id)
+    payload.guild_id !== deliveryRow.guild_id ||
+    channelId !== deliveryRow.channel_id ||
+    !deliveryRow.discord_message_id || deliveryRow.discord_message_id !== payload.message?.id
   ) {
     return ephemeral('This button does not match the recorded review card destination.');
   }

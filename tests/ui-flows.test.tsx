@@ -412,7 +412,7 @@ describe('Intendant UI flows and state isolation', () => {
     expect(document.documentElement).toHaveClass('dark');
 
     // Open account DropdownMenu
-    const accountTrigger = screen.getByRole('button', { name: 'Example Operator' });
+    const accountTrigger = screen.getByRole('button', { name: 'Account menu for Example Operator' });
     fireEvent.keyDown(accountTrigger, { key: 'Enter' });
     expect(await screen.findByText('@operator_example')).toBeInTheDocument();
   });
@@ -614,7 +614,7 @@ describe('Intendant UI flows and state isolation', () => {
       auditEvents: [],
     });
 
-    const adapter: IntendantAdapter = {
+    const adapter: IntendantAdapter = Object.assign<IntendantAdapter, Partial<IntendantAdapter>>(new FixturePreviewAdapter(), {
       ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
@@ -634,7 +634,7 @@ describe('Intendant UI flows and state isolation', () => {
       },
       setDiagnosticsEnabled: async () => makeDetail(),
       signOut: async () => {},
-    };
+    });
 
     openGuild('300000000000000003');
     render(<App adapter={adapter} />);
@@ -677,9 +677,9 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByText('Intendant is the highest server role.')).toBeInTheDocument();
   });
 
-  it('provides Add to Discord on signed-out landing page while keeping sign-in scopes separate', async () => {
+  it('routes the public landing sign-in to Apply without fetching a bot install link', async () => {
     const getInstallUrlsSpy = vi.fn(async (id?: string) => makeInstallUrls(id));
-    const unauthAdapter: IntendantAdapter = {
+    const unauthAdapter: IntendantAdapter = Object.assign<IntendantAdapter, Partial<IntendantAdapter>>(new FixturePreviewAdapter(), {
       ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
@@ -704,27 +704,18 @@ describe('Intendant UI flows and state isolation', () => {
         throw new Error('unused');
       },
       signOut: async () => {},
-    };
-
-    render(<App adapter={unauthAdapter} />);
-    const signInLink = await screen.findByRole('link', { name: /Continue with Discord/i });
-    expect(signInLink).toHaveAttribute('href', '/api/auth/login');
-
-    const addButton = screen.getByRole('button', { name: /Add to Discord/i });
-    fireEvent.click(addButton);
-
-    const dialog = await screen.findByRole('dialog');
-    expect(getInstallUrlsSpy).toHaveBeenCalledWith(undefined);
-    const adminLink = await within(dialog).findByRole('link', {
-      name: /^Add to Discord$/i,
     });
 
-    expect(adminLink).toHaveAttribute('href', expect.stringContaining('permissions=8'));
-    expect(adminLink).toHaveAttribute('href', expect.stringContaining('integration_type=0'));
-    expect(adminLink.getAttribute('href')).not.toContain('guild_id=');
+    render(<App adapter={unauthAdapter} />);
+    const header = await screen.findByRole('banner');
+    const signInLink = await within(header).findByRole('link', { name: 'Sign in with Discord' });
+    expect(signInLink).toHaveAttribute('href', '/api/auth/login?returnTo=%2Fapply');
+    expect(screen.queryByRole('button', { name: /Add to Discord/i })).not.toBeInTheDocument();
+    expect(getInstallUrlsSpy).not.toHaveBeenCalled();
   });
 
   it('supports Add to Discord and Refresh servers without signing out when manageable servers list is empty', async () => {
+    window.history.replaceState({}, '', '/app');
     let guilds: GuildSummary[] = [];
     const newGuild: GuildSummary = {
       id: '300000000000000003',
@@ -738,7 +729,7 @@ describe('Intendant UI flows and state isolation', () => {
       lastSuccessfulCheckAt: null,
     };
 
-    const adapter: IntendantAdapter = {
+    const adapter: IntendantAdapter = Object.assign<IntendantAdapter, Partial<IntendantAdapter>>(new FixturePreviewAdapter(), {
       ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
@@ -789,7 +780,7 @@ describe('Intendant UI flows and state isolation', () => {
         throw new Error('unused');
       },
       signOut: async () => {},
-    };
+    });
 
     const { unmount } = render(<App adapter={adapter} />);
     expect(
@@ -905,7 +896,7 @@ describe('Intendant UI flows and state isolation', () => {
     ]);
     const getDetailSpy = vi.fn(async () => makeCedarDetail());
 
-    const adapter: IntendantAdapter = {
+    const adapter: IntendantAdapter = Object.assign<IntendantAdapter, Partial<IntendantAdapter>>(new FixturePreviewAdapter(), {
       ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
@@ -922,7 +913,7 @@ describe('Intendant UI flows and state isolation', () => {
       refreshDiagnostics: async () => makeCedarDetail(),
       setDiagnosticsEnabled: async () => makeCedarDetail(),
       signOut: async () => {},
-    };
+    });
 
     render(<App adapter={adapter} />);
     expect(await screen.findByRole('heading', { name: 'Cedar Guild' })).toBeInTheDocument();
@@ -1046,6 +1037,7 @@ describe('Intendant UI flows and state isolation', () => {
   });
 
   it('exercises all fixture review states (empty, denied, unavailable, loading)', async () => {
+    window.history.replaceState({}, '', '/app');
     const emptyAdapter = new FixturePreviewAdapter('dual_operator', 'empty');
     const { unmount: unmountEmpty } = render(<App adapter={emptyAdapter} />);
     expect(await screen.findByText(/No manageable Discord servers found/i)).toBeInTheDocument();
@@ -1131,7 +1123,7 @@ describe('Intendant UI flows and state isolation', () => {
     });
 
     let callCount = 0;
-    const adapter: IntendantAdapter = {
+    const adapter: IntendantAdapter = Object.assign<IntendantAdapter, Partial<IntendantAdapter>>(new FixturePreviewAdapter(), {
       ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
@@ -1170,7 +1162,7 @@ describe('Intendant UI flows and state isolation', () => {
       refreshDiagnostics: async () => makeDetail(guilds[1]),
       setDiagnosticsEnabled: async () => makeDetail(guilds[1]),
       signOut: async () => {},
-    };
+    });
 
     openGuild();
     render(<App adapter={adapter} />);
@@ -1228,7 +1220,7 @@ describe('Intendant UI flows and state isolation', () => {
   });
 
   it('wires sign-in routing, diagnostics toggle feedback, and inline refresh error handling in live mode', async () => {
-    const unauthAdapter: IntendantAdapter = {
+    const unauthAdapter: IntendantAdapter = Object.assign<IntendantAdapter, Partial<IntendantAdapter>>(new FixturePreviewAdapter(), {
       ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
@@ -1253,11 +1245,12 @@ describe('Intendant UI flows and state isolation', () => {
         throw new Error('unused');
       },
       signOut: async () => {},
-    };
+    });
 
     const { unmount } = render(<App adapter={unauthAdapter} />);
-    const signInLink = await screen.findByRole('link', { name: /Continue with Discord/i });
-    expect(signInLink).toHaveAttribute('href', '/api/auth/login');
+    const publicHeader = await screen.findByRole('banner');
+    const signInLink = await within(publicHeader).findByRole('link', { name: 'Sign in with Discord' });
+    expect(signInLink).toHaveAttribute('href', '/api/auth/login?returnTo=%2Fapply');
     expect(document.documentElement).toHaveClass('dark');
     unmount();
 
@@ -1313,7 +1306,7 @@ describe('Intendant UI flows and state isolation', () => {
       throw new AdapterError(503, 'DISCORD_API_UNAVAILABLE', 'Discord temporarily rate-limited.');
     });
 
-    const liveAdapter: IntendantAdapter = {
+    const liveAdapter: IntendantAdapter = Object.assign<IntendantAdapter, Partial<IntendantAdapter>>(new FixturePreviewAdapter(), {
       ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
@@ -1330,7 +1323,7 @@ describe('Intendant UI flows and state isolation', () => {
       refreshDiagnostics: refreshSpy,
       setDiagnosticsEnabled: toggleSpy,
       signOut: async () => {},
-    };
+    });
 
     openGuild();
     render(<App adapter={liveAdapter} />);
@@ -1360,7 +1353,7 @@ describe('Intendant UI flows and state isolation', () => {
       '',
       '/app/servers/200000000000000002/issues?severity=error&ignored=evil',
     );
-    const unauthAdapter: IntendantAdapter = {
+    const unauthAdapter: IntendantAdapter = Object.assign<IntendantAdapter, Partial<IntendantAdapter>>(new FixturePreviewAdapter(), {
       ...makeBaseAdapterStubs(),
       mode: 'live',
       signInUrl: '/api/auth/login',
@@ -1385,7 +1378,7 @@ describe('Intendant UI flows and state isolation', () => {
         throw new Error('unused');
       },
       signOut: async () => {},
-    };
+    });
     const { unmount } = render(<App adapter={unauthAdapter} />);
     const signIn = await screen.findByRole('link', { name: /Continue with Discord/i });
     expect(signIn).toHaveAttribute(

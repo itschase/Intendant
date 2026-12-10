@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { MultiServerPublishView, type MultiServerDirectPublishInput } from '../src/components/MultiServerPublishView';
 import type { EmbedPublicationRecord, EmbedsWorkspaceResponse } from '../shared/types';
@@ -34,6 +34,7 @@ async function pick(label: string, option: string) {
   field.focus();
   fireEvent.keyDown(field, { key: 'ArrowDown' });
   fireEvent.keyDown(await screen.findByRole('option', { name: option }), { key: 'Enter' });
+  await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
 }
 
 async function selectTargets() {
