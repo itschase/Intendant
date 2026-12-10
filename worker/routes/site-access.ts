@@ -1,3 +1,4 @@
+import { deleteDiscordBotMessage } from '../lib/discord-api';
 import {
   buildDefaultReviewCardTemplate,
   defaultOwnerPublicProfile,
@@ -1023,6 +1024,69 @@ export async function handleAdminRetryApplicationNotify(
     error: delivery.error,
     application: app,
   });
+}
+
+export async function handleAdminDeleteApplication(
+  request: Request, env: Env, applicationId: string, fetcher: FetchLike = fetch,
+): Promise<Response> {
+  const admin = await authorizeMasterAdminRequest(request, env);
+  if (!admin.ok) return admin.response;
+  if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, admin.auth.session.csrf_token_hash))) {
+    return errorResponse(403, 'Request verification failed.', 'CSRF_INVALID');
+  }
+  const body = await readBoundedJson(request, 1024);
+  if (!body || typeof body.expectedRevision !== 'number' || !Number.isSafeInteger(body.expectedRevision) || body.expectedRevision < 1) {
+    return errorResponse(400, 'Refresh the application before deleting it.', 'INVALID_REVISION');
+  }
+  const claim = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const claimResult = await env.DB.prepare(`INSERT INTO site_access_application_deletion_claims
+      (application_id, claim_token, expires_at)
+    SELECT a.id, ?, ? FROM site_access_applications a WHERE a.id = ? AND a.revision = ?
+      AND NOT EXISTS (SELECT 1 FROM site_access_notification_deliveries d WHERE d.application_id = a.id
+        AND d.is_synthetic_test = 0 AND d.discord_message_id IS NULL AND d.status IN ('queued','ambiguous','sent'))
+    ON CONFLICT(application_id) DO UPDATE SET claim_token = excluded.claim_token, expires_at = excluded.expires_at
+    WHERE site_access_application_deletion_claims.expires_at < ?`)
+    .bind(claim, new Date(Date.now() + 90000).toISOString(), applicationId, body.expectedRevision, now).run();
+  if (claimResult.meta.changes !== 1) {
+    return errorResponse(409, 'Refresh the application and resolve any pending or uncertain Discord delivery before deleting it.', 'APPLICATION_DELETE_BLOCKED');
+  }
+
+  try {
+    const delivery = await env.DB.prepare(`SELECT channel_id, discord_message_id FROM site_access_notification_deliveries
+      WHERE application_id = ? AND is_synthetic_test = 0`).bind(applicationId)
+      .first<{ channel_id: string; discord_message_id: string | null }>();
+    if (delivery?.discord_message_id) {
+      if (!isValidSnowflake(delivery.channel_id) || !isValidSnowflake(delivery.discord_message_id)) {
+        return errorResponse(409, 'The Discord review card reference is invalid. No application was deleted.', 'APPLICATION_CARD_INVALID');
+      }
+      const result = await deleteDiscordBotMessage(env, { targetChannelOrThreadId: delivery.channel_id, messageId: delivery.discord_message_id }, fetcher);
+      if (!result.ok) return errorResponse(502, 'The Discord review card could not be removed. The application was kept.', 'APPLICATION_CARD_DELETE_FAILED');
+    }
+    const owned = 'EXISTS (SELECT 1 FROM site_access_application_deletion_claims WHERE application_id = ? AND claim_token = ?)';
+    const results = await env.DB.batch([
+      env.DB.prepare(`INSERT INTO site_access_revoked_reapply (user_id, revoked_at, can_reapply, cooldown_until)
+        SELECT g.user_id, g.revoked_at, a.can_reapply, a.cooldown_until
+        FROM site_access_grants g JOIN site_access_applications a ON g.application_id = a.id
+        WHERE a.id = ? AND g.status = 'revoked' AND g.revoked_at IS NOT NULL AND ${owned}
+        ON CONFLICT(user_id) DO UPDATE SET revoked_at = excluded.revoked_at,
+          can_reapply = excluded.can_reapply, cooldown_until = excluded.cooldown_until`)
+        .bind(applicationId, applicationId, claim),
+      env.DB.prepare(`UPDATE site_access_grants SET application_id = NULL, internal_note = NULL, public_reason = NULL
+        WHERE application_id = ? AND ${owned}`).bind(applicationId, applicationId, claim),
+      env.DB.prepare(`DELETE FROM site_access_events WHERE application_id = ? AND ${owned}`).bind(applicationId, applicationId, claim),
+      env.DB.prepare(`DELETE FROM site_access_notification_deliveries WHERE application_id = ? AND ${owned}`).bind(applicationId, applicationId, claim),
+      env.DB.prepare(`DELETE FROM site_access_applications WHERE id = ? AND revision = ? AND ${owned}`)
+        .bind(applicationId, body.expectedRevision, applicationId, claim),
+    ]);
+    if (results[results.length - 1]?.meta.changes !== 1) {
+      return errorResponse(409, 'The application changed before the deletion finished. Refresh and retry.', 'APPLICATION_DELETE_BLOCKED');
+    }
+    return jsonResponse({ ok: true });
+  } finally {
+    await env.DB.prepare('DELETE FROM site_access_application_deletion_claims WHERE application_id = ? AND claim_token = ?')
+      .bind(applicationId, claim).run();
+  }
 }
 
 export async function handleAdminRedactApplicationSnapshot(

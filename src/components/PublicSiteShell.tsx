@@ -476,7 +476,7 @@ export function PublicSiteShell({
       );
     }
 
-    if (effectiveStatus === 'revoked') {
+    if (effectiveStatus === 'revoked' && !accessState?.canApply) {
       return (
         <section className="rounded-[var(--is-radius,10px)] border border-border bg-card p-6 space-y-3">
           <h2 className="text-xl font-semibold text-foreground">{block.revokedHeading}</h2>
@@ -489,6 +489,7 @@ export function PublicSiteShell({
               </AlertDescription>
             </Alert>
           ) : null}
+          {accessState?.cooldownUntil && <p className="text-xs text-muted-foreground">You can reapply after {new Date(accessState.cooldownUntil).toLocaleString()}.</p>}
         </section>
       );
     }
@@ -520,7 +521,7 @@ export function PublicSiteShell({
       <section className="rounded-[var(--is-radius,10px)] border border-border bg-card p-6">
         <form className="space-y-4" onSubmit={(e) => void handleApplySubmit(e)}>
           <div className="space-y-1">
-            <h2 className="text-xl font-semibold text-foreground">{ownerTest ? 'Test the access application' : 'Submit an access application'}</h2>
+            <h2 className="text-xl font-semibold text-foreground">{ownerTest ? 'Test the access application' : effectiveStatus === 'denied' || effectiveStatus === 'revoked' ? 'Reapply for access' : 'Submit an access application'}</h2>
             <p className="text-xs leading-relaxed text-muted-foreground">{ownerTest ? 'Owner-only test. Checks the form without CAPTCHA, saving an application, or sending a Discord message.' : block.disclosureCopy}</p>
           </div>
 

@@ -116,6 +116,7 @@ import {
   handleAdminListServers,
   handleAdminListUsers,
   handleAdminRedactApplicationSnapshot,
+  handleAdminDeleteApplication,
   handleAdminRetryApplicationNotify,
   handleAdminRevokeUser,
   handleAdminSendTestNotification,
@@ -245,6 +246,10 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       }
       if (pathname === '/api/admin/access/applications' && request.method === 'GET') {
         return handleAdminListApplications(request, env);
+      }
+      const adminAppDelete = /^\/api\/admin\/access\/applications\/([^/]+)$/.exec(pathname);
+      if (adminAppDelete && request.method === 'DELETE') {
+        return handleAdminDeleteApplication(request, env, decodeURIComponent(adminAppDelete[1]), fetcher);
       }
       const adminAppDecide = /^\/api\/admin\/access\/applications\/([^/]+)\/decide$/.exec(pathname);
       if (adminAppDecide && request.method === 'POST') {

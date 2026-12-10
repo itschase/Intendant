@@ -753,6 +753,14 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     };
   }
 
+  async deleteAdminApplication(applicationId: string, expectedRevision: number): Promise<{ ok: boolean }> {
+    this.assertMasterAdmin();
+    const app = this.siteApplications.find(item => item.id === applicationId && item.revision === expectedRevision);
+    if (!app) throw new AdapterError(409, 'REVISION_CONFLICT', 'The application changed. Refresh and retry.');
+    this.siteApplications = this.siteApplications.filter(item => item.id !== app.id);
+    return { ok: true };
+  }
+
   async redactAdminApplicationSnapshot(
     applicationId: string,
   ): Promise<{ ok: boolean; application: SiteAccessApplicationRecord | null }> {

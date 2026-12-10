@@ -100,6 +100,8 @@ export function SiteAdminView({
   const [appSearch, setAppSearch] = useState('');
   const [applications, setApplications] = useState<SiteAccessApplicationRecord[]>([]);
   const [appCounts, setAppCounts] = useState<Record<string, number>>({});
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; revision: number } | null>(null);
+  const [deletingApplication, setDeletingApplication] = useState(false);
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [reviewDraft, setReviewDraft] = useState<{ id: string; internalNote?: string; publicReason?: string; allowReapply?: boolean } | null>(null);
   const [deciding, setDeciding] = useState(false);
@@ -693,6 +695,8 @@ export function SiteAdminView({
                         <Button type="button" size="sm" variant="destructive" disabled={deciding || selectedApp.status !== 'approved'} onClick={() => void handleDecision('revoke')}>
                           Revoke access
                         </Button>
+                        <Button type="button" size="sm" variant="outline" disabled={deciding || deletingApplication}
+                          onClick={() => setDeleteTarget({ id: selectedApp.id, revision: selectedApp.revision })}>Delete application</Button>
                       </div>
                     </div>
 
@@ -716,7 +720,8 @@ export function SiteAdminView({
                                 if (res.application) {
                                   setApplications((prev) => prev.map((a) => (a.id === res.application!.id ? res.application! : a)));
                                 }
-                                toast.success(`Delivery status: ${res.deliveryStatus}`);
+                                if (res.ok) toast.success('Discord review card updated');
+                                else toast.error('Discord review card not updated', { description: res.error ?? res.deliveryStatus });
                               }).catch(err => toast.error(err instanceof Error ? err.message : 'Could not retry Discord delivery.'));
                             }}
                           >
@@ -732,7 +737,8 @@ export function SiteAdminView({
                                   if (res.application) {
                                     setApplications((prev) => prev.map((a) => (a.id === res.application!.id ? res.application! : a)));
                                   }
-                                  toast.success(`Delivery status: ${res.deliveryStatus}`);
+                                  if (res.ok) toast.success('Discord review card updated');
+                                else toast.error('Discord review card not updated', { description: res.error ?? res.deliveryStatus });
                                 }).catch(err => toast.error(err instanceof Error ? err.message : 'Could not reconcile Discord delivery.'));
                               }}
                             >
@@ -1124,6 +1130,32 @@ export function SiteAdminView({
         )}
       </main>
 
+      <AlertDialog open={deleteTarget !== null} onOpenChange={open => { if (!open && !deletingApplication) setDeleteTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this application?</AlertDialogTitle>
+            <AlertDialogDescription>This permanently removes the application, its history, and its linked Discord review card. Existing access and saved reapplication permissions stay unchanged.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingApplication}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={deletingApplication} onClick={event => {
+              event.preventDefault();
+              if (!deleteTarget) return;
+              setDeletingApplication(true);
+              void adapter.deleteAdminApplication(deleteTarget.id, deleteTarget.revision).then(() => {
+                setApplications(prev => prev.filter(app => app.id !== deleteTarget.id));
+                setSelectedAppId(null);
+                setDeleteTarget(null);
+                toast.success('Application deleted');
+                void onRefreshSession({ includePendingCount: true });
+                void loadApplications();
+              }).catch(err => {
+                toast.error('Application not deleted', { description: err instanceof Error ? err.message : 'Try again.' });
+              }).finally(() => setDeletingApplication(false));
+            }}>{deletingApplication ? 'Deleting...' : 'Delete permanently'}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={confirmCutoverTarget !== null} onOpenChange={(o) => { if (!o) setConfirmCutoverTarget(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>

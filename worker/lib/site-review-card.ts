@@ -377,6 +377,14 @@ export async function dispatchOrUpdateApplicationReviewCard(params: {
     .bind(applicationId)
     .first<SiteAccessNotificationDeliveryRow>();
 
+  if (existingDelivery?.status === 'queued' && !existingDelivery.discord_message_id &&
+      Date.parse(existingDelivery.updated_at) <= Date.now() - 90000) {
+    await env.DB.prepare(`UPDATE site_access_notification_deliveries SET status = 'ambiguous', error_message = ?, updated_at = ?
+      WHERE id = ? AND status = 'queued' AND updated_at = ? AND discord_message_id IS NULL`)
+      .bind('The prior send did not complete. Check Discord before reconciling.', nowIso, existingDelivery.id, existingDelivery.updated_at).run();
+    return { ok: false, status: 'ambiguous', messageId: null, error: 'The prior send did not complete. Check Discord before reconciling.' };
+  }
+
   // Conservative handling of ambiguous prior sends: do not silently repost without explicit admin retry
   if (existingDelivery?.status === 'ambiguous' && !existingDelivery.discord_message_id && !allowRetryAmbiguous) {
     return {
@@ -396,14 +404,23 @@ export async function dispatchOrUpdateApplicationReviewCard(params: {
 
   const deliveryId = existingDelivery?.id ?? `san_${crypto.randomUUID()}`;
   if (!existingDelivery) {
-    await env.DB.prepare(
+    const inserted = await env.DB.prepare(
       `INSERT OR IGNORE INTO site_access_notification_deliveries (
          id, application_id, guild_id, channel_id, discord_message_id, discord_message_url,
          is_synthetic_test, status, synced_status, error_message, attempt_count, last_attempt_at, created_at, updated_at
-       ) VALUES (?, ?, ?, ?, NULL, NULL, 0, 'queued', NULL, NULL, 0, NULL, ?, ?)`,
+       ) SELECT ?, ?, ?, ?, NULL, NULL, 0, 'queued', NULL, NULL, 0, NULL, ?, ?
+         WHERE EXISTS (SELECT 1 FROM site_access_applications WHERE id = ?)
+           AND NOT EXISTS (SELECT 1 FROM site_access_application_deletion_claims WHERE application_id = ?)`,
     )
-      .bind(deliveryId, applicationId, targetGuildId, targetChannelId, nowIso, nowIso)
+      .bind(deliveryId, applicationId, targetGuildId, targetChannelId, nowIso, nowIso, applicationId, applicationId)
       .run();
+    if (inserted.meta.changes !== 1) return { ok: false, status: 'queued', messageId: null, error: 'Review card delivery is already in progress or the application was removed.' };
+  } else if (!existingDelivery.discord_message_id) {
+    const reserved = await env.DB.prepare(`UPDATE site_access_notification_deliveries SET status = 'queued', updated_at = ?
+      WHERE id = ? AND status <> 'queued' AND discord_message_id IS NULL
+        AND NOT EXISTS (SELECT 1 FROM site_access_application_deletion_claims WHERE application_id = ?)`)
+      .bind(nowIso, deliveryId, applicationId).run();
+    if (reserved.meta.changes !== 1) return { ok: false, status: 'queued', messageId: null, error: 'Review card delivery is already in progress or the application was removed.' };
   }
 
   const payload = buildReviewCardV2Payload({
@@ -434,20 +451,22 @@ export async function dispatchOrUpdateApplicationReviewCard(params: {
     if (resp.ok) {
       const json = (await resp.json().catch(() => null)) as { id?: string } | null;
       const msgId = json?.id ?? existingMsgId;
+      const acceptedStatus = msgId ? 'sent' : 'ambiguous';
+      const warning = msgId ? null : 'Discord accepted the request without a message reference. Verify the review channel before retrying.';
       const msgUrl = msgId
         ? `https://discord.com/channels/${targetGuildId}/${targetChannelId}/${msgId}`
         : existingDelivery?.discord_message_url ?? null;
       const attemptNow = new Date().toISOString();
       await env.DB.prepare(
         `UPDATE site_access_notification_deliveries
-         SET status = 'sent', discord_message_id = ?, discord_message_url = ?,
-             synced_status = ?, error_message = NULL,
+         SET status = ?, discord_message_id = ?, discord_message_url = ?,
+             synced_status = ?, error_message = ?,
              attempt_count = attempt_count + 1, last_attempt_at = ?, updated_at = ?
          WHERE id = ?`,
       )
-        .bind(msgId, msgUrl, application.status, attemptNow, attemptNow, deliveryId)
+        .bind(acceptedStatus, msgId, msgUrl, application.status, warning, attemptNow, attemptNow, deliveryId)
         .run();
-      return { ok: true, status: 'sent', messageId: msgId ?? null, error: null };
+      return { ok: Boolean(msgId), status: acceptedStatus, messageId: msgId ?? null, error: warning };
     }
 
     const errJson = (await resp.json().catch(() => null)) as { code?: number; message?: string } | null;

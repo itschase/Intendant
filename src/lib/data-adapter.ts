@@ -177,6 +177,7 @@ export interface IntendantAdapter {
     error: string | null;
     application: SiteAccessApplicationRecord | null;
   }>;
+  deleteAdminApplication(applicationId: string, expectedRevision: number): Promise<{ ok: boolean }>;
   redactAdminApplicationSnapshot(
     applicationId: string,
   ): Promise<{ ok: boolean; application: SiteAccessApplicationRecord | null }>;

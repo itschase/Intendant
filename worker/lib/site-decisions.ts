@@ -102,7 +102,8 @@ export async function decideSiteApplication(
   const statements = [env.DB.prepare(`UPDATE site_access_applications SET status = ?, revision = revision + 1,
     internal_note = COALESCE(?, internal_note), public_reason = ?, can_reapply = ?, cooldown_until = ?,
     decided_by_user_id = ?, decided_source = ?, decided_at = ?, updated_at = ?
-    WHERE id = ? AND revision = ? AND status = ?`)
+    WHERE id = ? AND revision = ? AND status = ?
+      AND NOT EXISTS (SELECT 1 FROM site_access_application_deletion_claims WHERE application_id = site_access_applications.id)`)
     .bind(newStatus, note, action === 'reopen' ? current.public_reason : reason, reapply, cooldown,
       actorUserId, actorSource, now, now, applicationId, current.revision, current.status)];
   if (action === 'approve' || action === 'revoke') {

@@ -3,7 +3,7 @@ import { sqliteD1 } from './sqlite-d1';
 import { deriveCsrfToken } from '../worker/routes/auth';
 import { encryptString, sha256Hex } from '../worker/lib/crypto';
 import { authorizeProtectedSiteRequest, resolveUserSiteAccessSnapshot } from '../worker/lib/site-access';
-import { handleAdminCutover, handleAdminUpdateOwnerProfile, handleGetAccessStatus, handleSubmitAccessApplication } from '../worker/routes/site-access';
+import { handleAdminCutover, handleAdminDeleteApplication, handleAdminUpdateOwnerProfile, handleGetAccessStatus, handleSubmitAccessApplication } from '../worker/routes/site-access';
 import { handleAdminUpdatePage } from '../worker/routes/site-pages';
 import { ensureDefaultSiteInitialized } from '../worker/lib/site-publishing';
 import type { Env } from '../worker/types';
@@ -126,4 +126,31 @@ it('returns public history only for the authenticated applicant without fetching
   expect(body).toMatchObject({ history: [{ id: 'own', status: 'denied', publicReason: 'Public reason' }] });
   expect(JSON.stringify(body)).not.toContain('Reviewer private note');
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('deletes only the chosen application and its verified Discord card, keeping revoked access and reapplication', async () => {
+  const f = await sessionFixture(true);
+  const applicant = '900000000000000005';
+  const cardId = '900000000000000007';
+  const channelId = '900000000000000008';
+  const revoked = '2026-01-01T00:00:00.000Z';
+  f.env.DISCORD_BOT_TOKEN = 'synthetic-bot-token';
+  f.sqlite.prepare(`INSERT INTO site_access_applications (id,user_id,status,username,purpose,submitted_at,created_at,updated_at,can_reapply)
+    VALUES ('delete-me',?,'revoked','sample','Sample purpose',?,?,?,1)`).run(applicant, revoked, revoked, revoked);
+  f.sqlite.prepare(`INSERT INTO site_access_grants (user_id,status,source,application_id,granted_by_user_id,granted_at,revoked_at,updated_at)
+    VALUES (?,'revoked','application','delete-me','owner',?,?,?)`).run(applicant, revoked, revoked, revoked);
+  f.sqlite.prepare(`INSERT INTO site_access_notification_deliveries (id,application_id,guild_id,channel_id,discord_message_id,status,created_at,updated_at)
+    VALUES ('delivery','delete-me','900000000000000006',?,?,'sent',?,?)`).run(channelId, cardId, revoked, revoked);
+  const request = () => {
+    const post = f.request('/api/admin/access/applications/delete-me', { expectedRevision: 1 });
+    return new Request(post.url, { method: 'DELETE', headers: post.headers, body: JSON.stringify({ expectedRevision: 1 }) });
+  };
+  const refused = vi.fn(async () => new Response(null, { status: 403 }));
+  expect((await handleAdminDeleteApplication(request(), f.env, 'delete-me', refused)).status).toBe(502);
+  expect(f.sqlite.prepare("SELECT id FROM site_access_applications WHERE id='delete-me'").get()?.id).toBe('delete-me');
+  const deletion = vi.fn(async () => new Response(null, { status: 204 }));
+  expect((await handleAdminDeleteApplication(request(), f.env, 'delete-me', deletion)).status).toBe(200);
+  expect(deletion).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/channels/' + channelId + '/messages/' + cardId), expect.objectContaining({ method: 'DELETE' }));
+  expect(f.sqlite.prepare("SELECT id FROM site_access_applications WHERE id='delete-me'").get()).toBeUndefined();
+  expect(await resolveUserSiteAccessSnapshot(f.env, applicant)).toMatchObject({ status: 'revoked', allowed: false, canApply: true });
 });

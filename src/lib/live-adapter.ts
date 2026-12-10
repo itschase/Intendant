@@ -318,6 +318,14 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     };
   }
 
+  async deleteAdminApplication(applicationId: string, expectedRevision: number): Promise<{ ok: boolean }> {
+    const resp = await fetch(`/api/admin/access/applications/${encodeURIComponent(applicationId)}`, {
+      method: 'DELETE', credentials: 'same-origin', headers: this.jsonHeaders(true), body: JSON.stringify({ expectedRevision }),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean };
+  }
+
   async redactAdminApplicationSnapshot(
     applicationId: string,
   ): Promise<{ ok: boolean; application: SiteAccessApplicationRecord | null }> {
