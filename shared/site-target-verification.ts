@@ -64,21 +64,24 @@ export async function verifyStaticTarget(params: {
       if (!/\bimmutable\b/i.test(cache) || !/\bmax-age=31536000\b/i.test(cache) || /\bmax-age=0\b/i.test(cache)) throw new Error(`Incorrect immutable asset caching at ${probe.path}.`);
     }
     const expected = params.files.get(probe.artifact!)!;
+    const mismatch = (detail: string) => probe.artifact === 'release-manifest.json'
+      ? 'This host is not serving the prepared release. Deploy the matching package to both static hosts before activation.'
+      : detail;
     const reader = response.body?.getReader();
     if (!reader) throw new Error(`Missing response body at ${probe.path}.`);
     const chunks: Uint8Array[] = []; let size = 0;
     while (true) {
       const part = await reader.read(); if (part.done) break;
       size += part.value.length;
-      if (size > expected.length) { await reader.cancel(); throw new Error(`Oversized response at ${probe.path}.`); }
+      if (size > expected.length) { await reader.cancel(); throw new Error(mismatch(`Oversized response at ${probe.path}.`)); }
       chunks.push(part.value);
     }
     const actual = new Uint8Array(size); let offset = 0;
     for (const chunk of chunks) { actual.set(chunk, offset); offset += chunk.length; }
-    if (size !== expected.length) throw new Error(`Artifact size mismatch at ${probe.path}.`);
+    if (size !== expected.length) throw new Error(mismatch(`Artifact size mismatch at ${probe.path}.`));
     const hash = async (bytes: Uint8Array) => new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes).buffer));
     const [a, b] = await Promise.all([hash(actual), hash(expected)]);
-    if (!a.every((value, index) => value === b[index])) throw new Error(`Artifact digest mismatch at ${probe.path}.`);
+    if (!a.every((value, index) => value === b[index])) throw new Error(mismatch(`Artifact digest mismatch at ${probe.path}.`));
   }
   return { origin: origin.origin, revisionTag: params.manifest.revisionTag, contentHash: params.manifest.contentHash, probes: end - start, verifiedAt: new Date().toISOString(), next: end, total: probes.length };
 }

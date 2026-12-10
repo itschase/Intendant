@@ -1,3 +1,4 @@
+import { runEditorPublishStep } from '../lib/site-editor-publication';
 import {
   collectReferencedMediaIds,
   createStarterPageDocument,
@@ -127,6 +128,10 @@ export async function handleAdminGetPagesWorkspace(request: Request, env: Env): 
     site: siteState.site,
     siteDraftRevision: siteState.draftRevision,
     liveReleaseId: siteState.liveReleaseId,
+    directPublishingAvailable: Boolean(env.SITE_RELEASE_PUBLISHER && siteState.liveReleaseId),
+    pendingEditorReleaseId: env.SITE_RELEASE_PUBLISHER ? (await env.DB.prepare(
+      "SELECT d.promotion_release_id AS id FROM site_documents d JOIN site_editor_publication p ON p.release_id=d.promotion_release_id WHERE d.id='default'"
+    ).first<{id:string}>())?.id ?? null : null,
     pages,
     redirects,
     media,
@@ -561,6 +566,7 @@ export async function handleAdminPublishRelease(
     expectedParentReleaseId: typeof body?.expectedParentReleaseId === 'string' || body?.expectedParentReleaseId === null
       ? body.expectedParentReleaseId
       : undefined,
+    expectedPageDraftRevision: typeof body?.expectedPageDraftRevision === 'number' ? body.expectedPageDraftRevision : undefined,
     appOrigin: resolveOrigin(request, env),
     fetcher,
   });
@@ -618,9 +624,26 @@ export async function handleAdminActivateRelease(request: Request, env: Env, rel
   if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, admin.auth.session.csrf_token_hash))) {
     return errorResponse(403, 'Request verification failed.', 'CSRF_INVALID');
   }
+  if (env.SITE_RELEASE_PUBLISHER && await env.DB.prepare('SELECT 1 FROM site_editor_publication WHERE release_id=?').bind(releaseId).first()) {
+    return errorResponse(409, 'Resume Publish from the editor rather than manually activating this release.', 'EDITOR_PUBLISH_IN_PROGRESS');
+  }
   const result = await activatePreparedSiteRelease({ env, releaseId, actorUserId: admin.auth.session.user_id, fetcher });
   if (!result.ok) return errorResponse(result.httpStatus, result.error, 'ACTIVATION_NOT_VERIFIED');
   return jsonResponse({ ok: true, pending: result.pending ?? false, release: result.release, releases: await loadSiteReleases(env.DB) }, { status: result.pending ? 202 : 200 });
+}
+
+export async function handleAdminEditorPublishStep(request: Request, env: Env, releaseId: string, fetcher: FetchLike = fetch,
+  ctx?: { waitUntil(promise: Promise<unknown>): void }): Promise<Response> {
+  const admin = await authorizeMasterAdminRequest(request, env);
+  if (!admin.ok) return admin.response;
+  if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, admin.auth.session.csrf_token_hash))) {
+    return errorResponse(403, 'Request verification failed.', 'CSRF_INVALID');
+  }
+  const step = runEditorPublishStep(env, releaseId, admin.auth.session.user_id, fetcher);
+  ctx?.waitUntil(step.catch(() => undefined));
+  const result = await step;
+  if (!result.ok) return errorResponse(result.status, result.message, 'EDITOR_PUBLISH_PAUSED');
+  return jsonResponse(result, { status: result.pending ? 202 : 200 });
 }
 
 export async function handleAdminExportSiteArchive(request: Request, env: Env): Promise<Response> {

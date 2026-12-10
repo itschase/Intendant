@@ -27,7 +27,7 @@ it('sends the Worker draft contract and does not mark a prepared release as acti
   expect(update.mock.calls[0][1]).toMatchObject({ doc: expect.any(Object), expectedDraftRevision: 1, recordRevision: true });
   expect(update.mock.calls[0][1]).not.toHaveProperty('expectedRevision');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save draft' })).toBeEnabled());
-  fireEvent.click(screen.getByRole('button', { name: 'Prepare release' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Prepare page release' }));
   await waitFor(() => expect(publish).toHaveBeenCalled());
   await publish.mock.results[0].value;
   const ws = await adapter.getAdminPagesWorkspace();
@@ -42,10 +42,27 @@ it('stops release preparation after a failed draft save and preserves the local 
   render(<SitePagesEditor {...props(adapter)} />);
   await screen.findByRole('button', { name: 'Save draft' });
   fireEvent.click(screen.getAllByRole('button', { name: 'Move block down' })[0]);
-  fireEvent.click(screen.getByRole('button', { name: 'Prepare release' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Prepare page release' }));
   expect(await screen.findByText('Synthetic save outage')).toBeInTheDocument();
   expect(publish).not.toHaveBeenCalled();
   expect(localStorage.getItem('intendant:site-page-draft:fixture:owner-a:default:pg_sys_home')).toContain('blocks');
+});
+
+it('publishes the exact saved page from the editor when the publisher is configured', async () => {
+  const adapter = new FixturePreviewAdapter('master_admin', 'normal');
+  const getWorkspace = adapter.getAdminPagesWorkspace.bind(adapter);
+  vi.spyOn(adapter, 'getAdminPagesWorkspace').mockImplementation(async () => ({ ...await getWorkspace(), directPublishingAvailable: true }));
+  const publish = vi.spyOn(adapter, 'publishAdminRelease');
+  const step = vi.fn().mockResolvedValueOnce({ pending: true, phase: 'preview' })
+    .mockResolvedValueOnce({ pending: false, phase: 'live' });
+  Object.assign(adapter, { publishAdminPageStep: step });
+  render(<SitePagesEditor {...props(adapter)} />);
+  await screen.findByRole('button', { name: 'Publish page' });
+  fireEvent.click(screen.getAllByRole('button', { name: 'Move block down' })[0]);
+  fireEvent.click(screen.getByRole('button', { name: 'Publish page' }));
+  await waitFor(() => expect(step).toHaveBeenCalledTimes(2));
+  expect(publish).toHaveBeenCalledWith(expect.objectContaining({ pageIds: ['pg_sys_home'], expectedPageDraftRevision: 2 }));
+  expect(step.mock.calls[0]).toEqual(step.mock.calls[1]);
 });
 
 it('uses the shared keyboard select to create a draft page without publishing it', async () => {

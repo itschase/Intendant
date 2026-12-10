@@ -405,6 +405,9 @@ export function SitePagesEditor({
   const [localRecoveryDoc, setLocalRecoveryDoc] = useState<PageDocument | null>(null);
   const [localRecoveryRevision, setLocalRecoveryRevision] = useState<number | null>(null);
   const [publishing, setPublishing] = useState(false);
+  const [publishPhase, setPublishPhase] = useState<string | null>(null);
+  const [directPublishingAvailable, setDirectPublishingAvailable] = useState(false);
+  const [pendingEditorReleaseId, setPendingEditorReleaseId] = useState<string | null>(null);
   const [savingLayout, setSavingLayout] = useState(false);
   const [activationTarget, setActivationTarget] = useState<SiteReleaseRecord | null>(null);
   const [activating, setActivating] = useState(false);
@@ -433,6 +436,8 @@ export function SitePagesEditor({
       setMedia(ws.media);
       setReleases(ws.releases);
       setLiveReleaseId(ws.liveReleaseId);
+      setDirectPublishingAvailable(ws.directPublishingAvailable === true);
+      setPendingEditorReleaseId(ws.pendingEditorReleaseId ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load site pages workspace.');
     } finally {
@@ -551,7 +556,7 @@ export function SitePagesEditor({
       }
       if (res.revisions) setRevisions(res.revisions);
       setPages(res.pages);
-      const savedCurrent = savingVersion === mutationVersion.current;
+      const savedCurrent = Boolean(res.page) && savingVersion === mutationVersion.current;
       setDirty(!savedCurrent);
       setSaveState(savedCurrent ? 'saved' : 'unsaved');
       setConflictServerPage(null);
@@ -561,7 +566,7 @@ export function SitePagesEditor({
         // Ignore storage error
       }
       if (notify) toast.success('Page draft saved.');
-      return savedCurrent;
+      return savedCurrent && res.page ? res.page.draftRevision : false;
     } catch (err) {
       if (err instanceof AdapterError && err.status === 409) {
         setSaveState('conflict');
@@ -587,13 +592,46 @@ export function SitePagesEditor({
     return () => window.clearTimeout(timer);
   }, [dirty, draftDoc, saveState, localRecoveryDoc]);
 
-  const handlePublishRelease = async () => {
-    if (dirty && activePage?.id === selectedPageId && draftDoc && !(await handleSaveDraft())) return;
+  const continueDirectPublish = async (id: string) => {
+    if (!adapter.publishAdminPageStep) return;
+    setPendingEditorReleaseId(id);
+    const phases: Record<string, string> = { stage: 'Staging your page', preview: 'Checking the previews',
+      promote: 'Publishing to both hosts', activate: 'Verifying the public pages', propagating: 'Waiting for Pages' };
+    for (let step = 0; step < 24; step++) {
+      const result = await adapter.publishAdminPageStep(id);
+      if (!result.pending) {
+        setPendingEditorReleaseId(null);
+        setLiveReleaseId(id);
+        const ws = await adapter.getAdminPagesWorkspace();
+        setReleases(ws.releases);
+        setPages(ws.pages);
+        toast.success('Page published to both sites.');
+        return;
+      }
+      setPublishPhase(phases[result.phase] ?? 'Preparing publication');
+      if (result.phase === 'propagating') await new Promise(resolve => window.setTimeout(resolve, 1500));
+    }
+    toast.info('Pages is still publishing. Resume publication to finish.');
+  };
+
+  const handlePublishRelease = async (fromEditor = false, resumeId?: string) => {
+    if (publishing || saveState === 'saving') return;
+    const page = fromEditor ? activePage : null;
+    if (fromEditor && (!page || page.id !== selectedPageId || localRecoveryDoc || saveState === 'conflict')) return;
     setPublishing(true);
     setError(null);
     try {
+      if (resumeId) { await continueDirectPublish(resumeId); return; }
+      let revision = page?.draftRevision;
+      if (dirty && activePage?.id === selectedPageId && draftDoc) {
+        const saved = await handleSaveDraft(false);
+        if (saved === false) return;
+        if (page) revision = saved;
+      }
+      setPublishPhase(fromEditor ? 'Preparing your page' : null);
       const res = await adapter.publishAdminRelease({
-        idempotencyKey: `pub_${Date.now().toString(36)}`,
+        idempotencyKey: 'pub_' + crypto.randomUUID(),
+        ...(page ? { pageIds: [page.id], expectedPageDraftRevision: revision } : {}),
         expectedParentReleaseId: liveReleaseId,
       });
       setReleases(res.releases);
@@ -603,10 +641,19 @@ export function SitePagesEditor({
         const refreshed = res.pages.find((p) => p.id === activePage.id);
         if (refreshed) setActivePage(refreshed);
       }
+      if (page && directPublishingAvailable && adapter.publishAdminPageStep && res.release.status !== 'live') {
+        await continueDirectPublish(res.release.id);
+        return;
+      }
       toast.success(res.release.status === 'live' ? `Release ${res.release.revisionTag} is live.` : `Release ${res.release.revisionTag} prepared. Download and deploy it before activation.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to publish release.');
+      const message = err instanceof Error ? err.message : 'Failed to publish release.';
+      setError(message);
+      toast.error(message);
+      const ws = await adapter.getAdminPagesWorkspace().catch(() => null);
+      if (ws) setPendingEditorReleaseId(ws.pendingEditorReleaseId ?? null);
     } finally {
+      setPublishPhase(null);
       setPublishing(false);
     }
   };
@@ -927,11 +974,11 @@ export function SitePagesEditor({
             <Button
               type="button"
               size="sm"
-              disabled={publishing || blockingErrors.length > 0}
-              onClick={() => void handlePublishRelease()}
+              disabled={publishing || (!pendingEditorReleaseId && (blockingErrors.length > 0 || saveState === 'saving' || saveState === 'conflict' || !!localRecoveryDoc))}
+              onClick={() => void handlePublishRelease(true, pendingEditorReleaseId ?? undefined)}
             >
               <Rocket className="size-3.5" aria-hidden="true" />
-              <span>{publishing ? 'Preparing...' : 'Prepare release'}</span>
+              <span>{publishing ? (publishPhase ?? 'Preparing…') : pendingEditorReleaseId ? 'Resume publication' : directPublishingAvailable ? 'Publish page' : 'Prepare page release'}</span>
             </Button>
           </div>
         </div>
@@ -2125,7 +2172,7 @@ export function SitePagesEditor({
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" size="sm" variant="outline" onClick={() => void handleExportArchive(rel.id)}>Download release</Button>
                     {!isLive && (rel.status === 'prepared' || rel.status === 'partial' || rel.status === 'publishing') ? (
-                      <Button type="button" size="sm" onClick={() => setActivationTarget(rel)}>Verify and activate</Button>
+                      <Button type="button" size="sm" disabled={publishing} onClick={() => rel.id === pendingEditorReleaseId ? void handlePublishRelease(false, rel.id) : setActivationTarget(rel)}>{rel.id === pendingEditorReleaseId ? 'Resume publication' : 'Verify and activate'}</Button>
                     ) : null}
                   {!isLive && rel.publishedAt ? (
                     <Button
@@ -2172,6 +2219,7 @@ export function SitePagesEditor({
                 toast.success('Both static sites verified. Release activated.');
               }).catch(error => {
                 const message = error instanceof Error ? error.message : 'Release could not be verified.';
+                toast.error(message);
                 setActivationTarget(previous => previous ? { ...previous, errorMessage: message } : null);
               }).finally(() => setActivating(false));
             }}>{activating ? 'Verifying both sites...' : 'Verify and activate'}</Button>
