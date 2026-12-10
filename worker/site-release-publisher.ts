@@ -51,7 +51,11 @@ function fileMime(path: string) {
   return 'text/plain';
 }
 
-async function accountApi<T>(path: string, token: string, body?: object | FormData): Promise<T> {
+type AssetAcknowledgement = '/pages/assets/upload' | '/pages/assets/upsert-hashes';
+
+function accountApi(path: AssetAcknowledgement, token: string, body: object, response: 'ack'): Promise<void>;
+function accountApi<T>(path: string, token: string, body?: object | FormData): Promise<T>;
+async function accountApi<T>(path: string, token: string, body?: object | FormData, response: 'result' | 'ack' = 'result'): Promise<T | void> {
   const headers = new Headers({ Authorization: 'Bearer ' + token });
   if (body && !(body instanceof FormData)) headers.set('Content-Type', 'application/json');
   const res = await fetch(apiRoot + path, {
@@ -61,7 +65,10 @@ async function accountApi<T>(path: string, token: string, body?: object | FormDa
   });
   if (!res.ok) throw new Error('Pages returned HTTP ' + res.status + '.');
   const data = await res.json() as { success: boolean; result?: T };
-  if (!data.success || data.result === undefined) throw new Error('Pages did not confirm the request.');
+  if (data.success !== true) throw new Error('Pages did not confirm the request.');
+  // Pages asset upload and hash registration acknowledge success without a result.
+  if (response === 'ack') return;
+  if (data.result == null) throw new Error('Pages did not return the requested data.');
   return data.result;
 }
 
@@ -94,8 +101,8 @@ async function upload(projectApi: string, env: PublisherEnv, input: PublicationR
   const hashes = [...blobs.keys()];
   const missing = await accountApi<string[]>('/pages/assets/check-missing', jwt, { hashes });
   if (!Array.isArray(missing) || missing.some(id => !blobs.has(id))) throw new Error('Pages returned an invalid asset inventory.');
-  if (missing.length) await accountApi('/pages/assets/upload', jwt, missing.map(id => blobs.get(id)!));
-  await accountApi('/pages/assets/upsert-hashes', jwt, { hashes });
+  if (missing.length) await accountApi('/pages/assets/upload', jwt, missing.map(id => blobs.get(id)!), 'ack');
+  await accountApi('/pages/assets/upsert-hashes', jwt, { hashes }, 'ack');
   form.set('manifest', JSON.stringify(manifest));
   form.set('branch', branch);
   form.set('commit_hash', input.digest.slice(0, 40));
