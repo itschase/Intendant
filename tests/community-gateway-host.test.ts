@@ -2,9 +2,28 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createHostAnnouncementCoordinator, openSingleHostState, readCommunityHostConfig } from '../scripts/community-gateway-host';
+import { createAnnouncementDirectoryRefresh, createHostAnnouncementCoordinator, openSingleHostState, readCommunityHostConfig } from '../scripts/community-gateway-host';
 
 afterEach(() => { vi.useRealTimers(); });
+
+it('refreshes a paired directory without restart and keeps the last verified keys after a failed check', async () => {
+  const first = '100000000000000001', second = '100000000000000002';
+  const config = { keys: new Map([[first, new ArrayBuffer(32)]]), announcementGuilds: new Set([first]) };
+  const discover = vi.fn<() => Promise<string[]>>().mockResolvedValueOnce([first, second])
+    .mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce([second]);
+  let at = 1;
+  const refresh = createAnnouncementDirectoryRefresh(config, discover, async () => new ArrayBuffer(32), () => at);
+  await Promise.all([refresh(), refresh()]);
+  expect(discover).toHaveBeenCalledTimes(1);
+  expect([...config.keys.keys()]).toEqual([first, second]);
+  at += 20_001;
+  await expect(refresh()).rejects.toThrow('unavailable');
+  expect([...config.announcementGuilds]).toEqual([first, second]);
+  at += 20_001;
+  await refresh();
+  expect([...config.keys.keys()]).toEqual([second]);
+  expect([...config.announcementGuilds]).toEqual([second]);
+});
 
 it('validates explicitly scoped keys without network access', () => {
   const env = {

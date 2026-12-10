@@ -181,6 +181,36 @@ describe('member announcements from durable Gateway intake to mocked Discord', (
     expect(await db.prepare('SELECT COUNT(*) AS total FROM community_event_inbox').first('total')).toBe(0);
   });
 
+  it('enrolls installed servers with live announcements without a hard-coded server ID', async () => {
+    const hostKey = 'ab'.repeat(32);
+    const settings = { ...env, GATEWAY_TOKEN: hostKey, COMMUNITY_GATEWAY_GUILD_ID: foreignGuild,
+      COMMUNITY_GATEWAY_SCOPE: 'installed' };
+    await db.prepare('UPDATE guilds SET installed_at = ? WHERE id = ?').bind(rootTime, guild).run();
+    await db.prepare('DELETE FROM community_event_intake WHERE guild_id = ?').bind(guild).run();
+    const enrollment = await readFile(new NodeURL('../migrations/0038_announcement_installed_servers.sql', import.meta.url), 'utf8');
+    await db.prepare(enrollment).run();
+    const directory = await handleReceiverPairing(new Request('https://fixture.example/api/internal/community/receiver', {
+      method: 'POST', headers: await signReceiverDiscovery(hostKey, start),
+    }), settings, start);
+    expect(await directory.json()).toEqual({ version: 1, guildIds: [guild] });
+    const pending: Promise<unknown>[] = [];
+    async function join(id: string, n: number) {
+      const event = normalizeCommunityDispatch({
+        op: 0, t: 'GUILD_MEMBER_ADD', s: n,
+        d: { guild_id: id, user: { id: member(n), username: 'FixtureMember' + n }, joined_at: rootTime, pending: false },
+      }, 'installed-scope', start)!;
+      const key = await deriveCommunityGuildKey(hostKey, id);
+      return handleCommunityIngest(new Request('https://fixture.example/api/internal/community/events', {
+        method: 'POST', ...await signCommunityEvent(event, key, start),
+      }), settings, start, { fetcher, waitUntil: p => pending.push(p) });
+    }
+    await join(foreignGuild, 91);
+    expect(await db.prepare('SELECT COUNT(*) AS count FROM community_event_inbox WHERE guild_id=?').bind(foreignGuild).first('count')).toBe(0);
+    expect((await join(guild, 92)).status).toBe(204);
+    await Promise.all(pending);
+    expect(posts).toEqual([expect.objectContaining({ channel: welcomeChannel, content: 'join: FixtureMember92' })]);
+  });
+
   async function frame(
     type: string, sequence: number, n: number, at: number,
     fields: Record<string, unknown> = {}, scope = guild, session = 'fixture-gateway', replayed = false,

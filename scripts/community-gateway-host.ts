@@ -21,12 +21,12 @@ const guildReactionsIntent = 1 << 10;
 const guildVoiceStatesIntent = 1 << 7;
 type HostsEnv = Record<string, string | undefined>;
 
-function decodeScopedKeys(raw: string) {
+function decodeScopedKeys(raw: string, allowEmpty = false) {
   let input: unknown;
   try { input = JSON.parse(raw); } catch { throw new Error('Invalid guild key configuration.'); }
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid guild key configuration.');
   const pairs = Object.entries(input as Record<string, unknown>);
-  if (!pairs.length || pairs.length > 100) throw new Error('Provide between 1 and 100 explicitly scoped guild keys.');
+  if (!allowEmpty && (!pairs.length || pairs.length > 100)) throw new Error('Provide between 1 and 100 explicitly scoped guild keys.');
   return new Map(pairs.map(([id, value]) => {
     if (!/^\d{17,20}$/.test(id) || typeof value !== 'string' || !/^[0-9a-f]{64}$/i.test(value)) {
       throw new Error('Each guild requires its own 32-byte hex key.');
@@ -41,7 +41,7 @@ export function createHostAnnouncementCoordinator(
   signal: AbortSignal,
   now = Date.now,
 ) {
-  const scopedGuilds = new Set(guildIds);
+  const scopedGuilds = guildIds instanceof Set ? guildIds : new Set(guildIds);
   const pendingGuilds = new Set<string>();
   let inflight: Promise<void> | undefined;
   let nextResumeWakeAt = 0;
@@ -87,14 +87,14 @@ export function createHostAnnouncementCoordinator(
   };
 }
 
-export function readCommunityHostConfig(env: HostsEnv) {
+export function readCommunityHostConfig(env: HostsEnv, allowEmpty = false) {
   const url = new URL(env.INTENDANT_COMMUNITY_ENDPOINT ?? '');
   if (url.protocol !== 'https:' || url.pathname !== communityIntakePath || url.username || url.password || url.search || url.hash) {
     throw new Error('Set an explicit HTTPS Intendant event intake URL.');
   }
   const storage = env.INTENDANT_GATEWAY_STATE_DIR?.trim();
   if (!storage) throw new Error('Set a persistent checkpoint directory.');
-  const keys = decodeScopedKeys(env.INTENDANT_COMMUNITY_GUILD_KEYS ?? '');
+  const keys = decodeScopedKeys(env.INTENDANT_COMMUNITY_GUILD_KEYS ?? '', allowEmpty);
   function statsScope(raw: string) {
     const selected = new Set(raw.split(/[,\s]+/).filter(Boolean));
     if ([...selected].some(id => !keys.has(id))) throw new Error('Activity stats guilds must also have scoped intake keys.');
@@ -203,10 +203,36 @@ async function discoverPairedGuilds(endpoint: string, root: string) {
   });
   if (response.status !== 200) throw new GatewayDeliveryError(response.status);
   const data = await response.json() as { version?: number; guildIds?: unknown[] };
-  if (data.version !== 1 || !Array.isArray(data.guildIds) || data.guildIds.length > 100 ||
+  if (data.version !== 1 || !Array.isArray(data.guildIds) ||
       !data.guildIds.every((id): id is string => typeof id === 'string' && /^\d{17,20}$/.test(id))) throw new Error('Invalid Intendant receiver directory.');
-  if (!data.guildIds.length) throw new GatewayDeliveryError(409);
   return [...new Set(data.guildIds)];
+}
+
+export function createAnnouncementDirectoryRefresh(
+  config: Pick<ReturnType<typeof readCommunityHostConfig>, 'keys' | 'announcementGuilds'>,
+  discover: () => Promise<string[]>,
+  derive: (id: string) => Promise<ArrayBuffer>,
+  now = Date.now,
+) {
+  let nextAttemptAt = 0;
+  let inflight: Promise<void> | undefined;
+  return function refresh(): Promise<void> {
+    if (inflight) return inflight;
+    if (now() < nextAttemptAt) return Promise.resolve();
+    nextAttemptAt = now() + 20_000;
+    inflight = (async () => {
+      const ids = await discover();
+      const next = await Promise.all(ids.map(async id => [id, config.keys.get(id) ?? await derive(id)] as const));
+      // A failed refresh leaves the last authenticated directory in place.
+      config.keys.clear();
+      config.announcementGuilds.clear();
+      for (const [id, key] of next) {
+        config.keys.set(id, key);
+        config.announcementGuilds.add(id);
+      }
+    })().finally(() => { inflight = undefined; });
+    return inflight;
+  };
 }
 
 async function main() {
@@ -229,7 +255,7 @@ async function main() {
         INTENDANT_COMMUNITY_GUILD_KEYS: JSON.stringify(Object.fromEntries(keys)),
         INTENDANT_ANNOUNCEMENT_WAKE_GUILDS: guilds.join(','),
         INTENDANT_REACTION_ROLE_GUILDS: '', INTENDANT_VOICE_STATS_GUILDS: '', INTENDANT_MESSAGE_STATS_GUILDS: '',
-      });
+      }, true);
     } catch (error) {
       const detail = error instanceof GatewayDeliveryError ? String(error.status) : 'network';
       if (process.argv[2] === '--pairing-check') console.log('PAIRING_STATUS ' + detail);
@@ -277,6 +303,13 @@ async function main() {
       throw error;
     }
   }, controller.signal);
+  const refresh = hostKey ? createAnnouncementDirectoryRefresh(
+    config, () => discoverPairedGuilds(config.endpoint, hostKey), id => deriveCommunityGuildKey(hostKey, id),
+  ) : undefined;
+  const refreshSafely = () => refresh?.().catch(() => {
+    if (!controller.signal.aborted) reportTray('directory_refresh_failed', 'network');
+  });
+  const refreshTimer = refresh && setInterval(() => { void refreshSafely(); }, 120_000);
   const activity = [
     ...(config.messageStats.size ? [createGatewayMessageMinutes(config.messageStats)] : []),
     ...(config.voiceStats.size ? [createGatewayVoiceMinutes(config.voiceStats)] : []),
@@ -325,7 +358,8 @@ async function main() {
       },
       loadCheckpoint: () => state.load(), saveCheckpoint: checkpoint => state.save(checkpoint),
       deliver: async (event, signal) => {
-        if (!config.keys.has(event.guildId)) return;
+        if (!config.keys.has(event.guildId)) await refreshSafely();
+        if (!config.keys.has(event.guildId) || signal.aborted) return;
         try { await deliver(event, signal); }
         catch (error) {
           if (!signal.aborted) reportTray('intake_failed', error instanceof GatewayDeliveryError ? String(error.status) : 'network');
@@ -348,6 +382,7 @@ async function main() {
     }, controller.signal);
   } finally {
     if (timer) clearInterval(timer);
+    if (refreshTimer) clearInterval(refreshTimer);
     controller.abort();
     await announcements.drainWakes();
     process.off('SIGINT', stop); process.off('SIGTERM', stop);
