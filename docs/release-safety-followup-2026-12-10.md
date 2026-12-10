@@ -14,6 +14,8 @@ This follow-up starts at recovered commit `2a09a99715ec358f58bf980015d38d0977664
 
 `_headers` and `_redirects` remain validated export inputs; they are not fetched as public resources. Provider-shaped fixtures implement canonical routing and evaluate the exported header rules separately from the verification plan.
 
+Package verification also rejects executable/private build artifacts, including `_worker.js`, `_worker.bundle`, Functions directories, JavaScript, source maps and Wasm, even if an unsigned inventory is recomputed. Artifact paths cannot traverse symbolic links. This prevents the operator runner from silently converting the intended static deployment into a runtime deployment.
+
 The original `_headers` had overlapping global and asset cache instructions. Pages combines matching rules, so assets could inherit both a one-year lifetime and `max-age=0`. Global security headers are now separate from asset/page cache rules.
 
 ### Bounded activation
@@ -62,7 +64,8 @@ The combined account/subscription read required a reconnection. After the accept
 - **12 Node tests** passed for publication-adapter mocks and the existing quota/budget guards. The publisher adapter tests are included in CI and the local release verifier; no existing verification stage was removed.
 - Direct Vite production Worker/dashboard build passed. At that checkpoint the Worker JS was 7,083.69 kB / 4,526.63 kB gzip. These figures are not deployment acceptance or the complete provider upload size.
 - Dashboard budget passed at 625,978 bytes / 184,215 gzip bytes initial JS. Cloudflare quota guard and npm manifest/lock comparison passed. Dependency manifests, both lockfiles, runtime pin, Wrangler configuration and CI workflows were not changed.
-- Local Node is 26.13.1; pinned release CI requires 26.15.0. Full pinned CI and clean install verification have not run on this follow-up.
+- Local Node is 26.13.1; pinned release CI requires 26.15.0. Local dependency reuse is not clean-install evidence; the PR's pinned gate provides that separate check.
+- Draft PR #68 requests the pinned gate. Its first run (`48643228529`) passed installs, typecheck, guards and lint, then reported 1,165 passing tests and one sign-in test failure caused by querying a header before the asynchronous public shell existed. The test now waits for the visible banner before checking sign-in routing; this does not change the expected link or weaken the assertion. Check the PR's latest pinned run for the final result.
 - The fixture server started, but the connected browser timed out reaching `127.0.0.1:3013`. No authenticated rendered browser walkthrough is claimed.
 - No two isolated HTTPS deployments were created or verified. All new promotion/rollback evidence is mocked. No production-host outage proof exists.
 

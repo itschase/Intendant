@@ -8,7 +8,7 @@
  *   node scripts/site-release.mjs restore --dir ./dist-public --out ./restored-site-bundle.json
  */
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { registerHooks } from 'node:module';
@@ -48,6 +48,11 @@ function artifactPath(root, path) {
   const full = resolve(root, path);
   const rel = relative(root, full);
   if (rel.startsWith('..') || isAbsolute(rel)) throw new Error('Artifact escapes output directory.');
+  let cursor = root;
+  for (const part of ['', ...path.split('/')]) {
+    if (part) cursor = join(cursor, part);
+    if (existsSync(cursor) && lstatSync(cursor).isSymbolicLink()) throw new Error('Artifact paths cannot contain symbolic links.');
+  }
   return full;
 }
 
@@ -114,6 +119,9 @@ export function verifyStaticOutputDirectory(dir) {
   if (inventory.revisionTag !== manifest.revisionTag || !Array.isArray(inventory.files) || !inventory.files.length) throw new Error('Invalid artifact integrity inventory.');
   const expectedPaths = new Set(['artifact-integrity.json']);
   for (const item of inventory.files) {
+    if (/(?:^|\/)(?:functions(?:\/|$)|_worker(?:\.|$)|_routes\.json(?:\/|$))/i.test(item.path) || /\.(?:[cm]?js|map|wasm)$/i.test(item.path)) {
+      errors.push(`Executable or private build artifact is forbidden in the static package: ${item.path}`);
+    }
     const file = artifactPath(absDir, item.path);
     if (expectedPaths.has(item.path)) throw new Error('Duplicate artifact integrity path.');
     expectedPaths.add(item.path);
@@ -124,6 +132,7 @@ export function verifyStaticOutputDirectory(dir) {
   const inspectFiles = (cur) => {
     for (const name of readdirSync(cur)) {
       const full = join(cur, name);
+      if (lstatSync(full).isSymbolicLink()) { errors.push(`Symbolic link is forbidden in the static package: ${name}`); continue; }
       if (statSync(full).isDirectory()) inspectFiles(full);
       else if (!expectedPaths.has(relative(absDir, full).replaceAll('\\', '/'))) errors.push(`Unlisted artifact: ${relative(absDir, full)}`);
     }

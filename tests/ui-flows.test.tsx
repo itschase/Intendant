@@ -1248,7 +1248,8 @@ describe('Intendant UI flows and state isolation', () => {
     });
 
     const { unmount } = render(<App adapter={unauthAdapter} />);
-    const signInLink = await within(document.querySelector('header')!).findByRole('link', { name: 'Sign in with Discord' });
+    const publicHeader = await screen.findByRole('banner');
+    const signInLink = await within(publicHeader).findByRole('link', { name: 'Sign in with Discord' });
     expect(signInLink).toHaveAttribute('href', '/api/auth/login?returnTo=%2Fapply');
     expect(document.documentElement).toHaveClass('dark');
     unmount();

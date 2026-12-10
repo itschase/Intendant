@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, expect, it } from 'vitest';
@@ -43,6 +44,20 @@ it('exports with native Node, restores and re-exports exact media, theme, routes
   expect(readFileSync(join(reexport, 'release-manifest.json'), 'utf8')).toBe(readFileSync(join(output, 'release-manifest.json'), 'utf8'));
   const mediaPath = built.manifest.assets[0].publicPath.slice(1);
   expect(readFileSync(join(reexport, mediaPath))).toEqual(bytes);
+  // An attacker recomputing the unsigned inventory still cannot turn a static
+  // archive into a Pages Functions deployment through the publication runner.
+  const worker = Buffer.from('export default { fetch() { return new Response("unexpected runtime") } }');
+  writeFileSync(join(reexport, '_worker.js'), worker);
+  const inventoryPath = join(reexport, 'artifact-integrity.json');
+  const inventory = JSON.parse(readFileSync(inventoryPath, 'utf8'));
+  inventory.files.push({ path: '_worker.js', byteSize: worker.length, sha256: createHash('sha256').update(worker).digest('hex') });
+  writeFileSync(inventoryPath, JSON.stringify(inventory));
+  expect(() => run('verify', '--dir', reexport)).toThrow();
+  unlinkSync(join(reexport, '_worker.js')); inventory.files.pop();
+  writeFileSync(join(reexport, '_worker.bundle'), worker);
+  inventory.files.push({ path: '_worker.bundle', byteSize: worker.length, sha256: createHash('sha256').update(worker).digest('hex') });
+  writeFileSync(inventoryPath, JSON.stringify(inventory));
+  expect(() => run('verify', '--dir', reexport)).toThrow();
   writeFileSync(join(output, '_redirects'), '/old /evil 301\n');
   expect(() => run('verify', '--dir', output)).toThrow();
 });
