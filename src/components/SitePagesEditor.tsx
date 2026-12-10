@@ -422,21 +422,13 @@ export function SitePagesEditor({
   }, [adapter]);
 
   useEffect(() => {
-    void loadWorkspace();
+    const request = window.setTimeout(() => { void loadWorkspace(); }, 0);
+    return () => window.clearTimeout(request);
   }, [loadWorkspace]);
 
   // Load selected page detail when editing
   useEffect(() => {
-    if (!selectedPageId) {
-      setActivePage(null);
-      setDraftDoc(null);
-      setRevisions([]);
-      setDirty(false);
-      setSaveState('saved');
-      setConflictServerPage(null);
-      setLocalRecoveryDoc(null);
-      return;
-    }
+    if (!selectedPageId) return;
 
     let cancelled = false;
     void adapter
@@ -452,6 +444,7 @@ export function SitePagesEditor({
         setDirty(false);
         setSaveState('saved');
         setConflictServerPage(null);
+        setLocalRecoveryDoc(null);
 
         try {
           const cached = window.localStorage.getItem(`intendant:site-page-draft:${res.page.id}`);
@@ -520,7 +513,7 @@ export function SitePagesEditor({
   };
 
   const handleSaveDraft = async (forceOverwrite = false) => {
-    if (!activePage || !draftDoc) return;
+    if (!activePage || !draftDoc) return false;
     setSaveState('saving');
     setError(null);
     try {
@@ -545,6 +538,7 @@ export function SitePagesEditor({
         // Ignore storage error
       }
       toast.success('Page draft saved.');
+      return true;
     } catch (err) {
       if (err instanceof AdapterError && err.status === 409) {
         setSaveState('conflict');
@@ -559,13 +553,12 @@ export function SitePagesEditor({
         setSaveState('unsaved');
         setError(err instanceof Error ? err.message : 'Failed to save draft.');
       }
+      return false;
     }
   };
 
   const handlePublishRelease = async () => {
-    if (dirty && activePage && draftDoc) {
-      await handleSaveDraft(false);
-    }
+    if (dirty && activePage?.id === selectedPageId && draftDoc && !(await handleSaveDraft(false))) return;
     setPublishing(true);
     setError(null);
     try {
@@ -725,7 +718,7 @@ export function SitePagesEditor({
   }
 
   // ROUTE EDITOR VIEW
-  if (selectedPageId && activePage && draftDoc && site) {
+  if (selectedPageId && activePage?.id === selectedPageId && draftDoc && site) {
     const selectedBlock = findBlockById(draftDoc.blocks, selectedBlockId);
     const canvasWidthCls =
       devicePreview === 'mobile'
