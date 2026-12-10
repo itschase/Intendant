@@ -1,3 +1,4 @@
+import { administratorRequiredCopy, hasServerAdministrator } from '../../shared/server-permission-lock';
 import { workspaceTasks } from '@/lib/workspace-tasks';
 import type { RouteQueryState } from '@/lib/routing';
 import {
@@ -98,6 +99,7 @@ export function OverviewView({
   onSelectAudit,
   onInviteBot,
 }: OverviewViewProps) {
+  const recoveryOnly = !hasServerAdministrator(detail.botAccess);
   const installInfo = installationBadge(detail.botAccess.installationStatus);
   const recentAudit = detail.auditEvents.filter(record => record.guildId === detail.guild.id).slice(0, 4);
   const openIssues = (detail.issues ?? []).filter(issue => issue.guildId === detail.guild.id &&
@@ -252,7 +254,15 @@ export function OverviewView({
         </section>
       )}
 
-      {detail.userAuthority.authorized && <section aria-labelledby="overview-shortcuts" className="space-y-2">
+      {recoveryOnly && installation === 'installed' && (
+        <Alert className="bg-card">
+          <AlertTitle>Features paused for this server</AlertTitle>
+          <AlertDescription className="text-muted-foreground">
+            {detail.botAccess.hasAdministratorGrant === false ? administratorRequiredCopy : 'Intendant could not verify Administrator. Recheck in Setup.'}
+          </AlertDescription>
+        </Alert>
+      )}
+      {!recoveryOnly && detail.userAuthority.authorized && <section aria-labelledby="overview-shortcuts" className="space-y-2">
         <h2 id="overview-shortcuts" className="text-base font-semibold">Quick actions</h2>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => onNavigate(workspaceTasks.compose.tab, workspaceTasks.compose.query)}>Build a message</Button>
@@ -317,7 +327,7 @@ export function OverviewView({
             />
           </div>
 
-          <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+          {!recoveryOnly && <div className="flex flex-col gap-2 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 space-y-0.5">
               <p className="text-sm font-medium text-foreground">Roles &amp; hierarchy</p>
               <p className="text-sm font-normal leading-relaxed text-muted-foreground">
@@ -333,11 +343,11 @@ export function OverviewView({
               <span>Inspect roles</span>
               <ArrowRight className="size-3.5" aria-hidden="true" />
             </Button>
-          </div>
+          </div>}
         </div>
       </section>
 
-      <section aria-label="Manager workspaces" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      {!recoveryOnly && <section aria-label="Manager workspaces" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <button
           type="button"
           onClick={() => onNavigate('notifications')}
@@ -386,9 +396,9 @@ export function OverviewView({
             View server assets and style this workspace without altering Discord.
           </p>
         </button>
-      </section>
+      </section>}
 
-      <section aria-labelledby="recent-activity-heading" className="rounded-lg border border-border bg-card">
+      {!recoveryOnly && <section aria-labelledby="recent-activity-heading" className="rounded-lg border border-border bg-card">
         <div className="flex items-center justify-between gap-4 px-5 py-3.5">
           <h2 id="recent-activity-heading" className="text-[17px] sm:text-[18px] leading-[1.35] font-semibold text-foreground">
             {isFixture ? 'Example recent activity' : 'Recent activity'}
@@ -443,7 +453,7 @@ export function OverviewView({
             ))}
           </ul>
         )}
-      </section>
+      </section>}
     </div>
   );
 }

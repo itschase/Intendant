@@ -1997,7 +1997,7 @@ export default function App({
     if (recoveryOnly && !isRecoveryTab(activeTab) && !scopedDetail) {
       return <DashboardLoadingSkeleton label="Checking server access" />;
     }
-    if (scopedDetail && recoveryOnly && activeTab !== 'setup' && activeTab !== 'issues') {
+    if (scopedDetail && recoveryOnly && !isRecoveryTab(activeTab)) {
       if (!scopedDetail.userAuthority.authorized) {
         return <AccessDeniedState serverLabel={scopedDetail.guild.name} message="You need permission to manage this server." />;
       }

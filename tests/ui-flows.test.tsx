@@ -475,15 +475,19 @@ describe('Intendant UI flows and state isolation', () => {
     expect(await screen.findByRole('heading', { name: 'Birch Workshop' })).toBeInTheDocument();
     expect(screen.getByText(/Bot channel access could not be verified/i)).toBeInTheDocument();
 
-    // Navigate to Activity and filter by outcome
+    // Birch is locked. Switch back to Alder to exercise Activity filtering.
+    expect(screen.queryByRole('button', { name: /^Activity$/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Server'));
+    fireEvent.click(await screen.findByRole('option', { name: /Alder Community/i }));
+    await screen.findByRole('heading', { name: 'Alder Community' });
     fireEvent.click(screen.getByRole('button', { name: /^Activity$/i }));
     expect(await screen.findByRole('heading', { name: 'Example Activity' })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /^Passed$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Missing permissions$/i }));
     expect(await screen.findByText(/No matching activity/i)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /Clear filters/i }));
     const activityMatches = await screen.findAllByText(
-      /Birch Administrator permission is missing/i,
+      /Alder Administrator permissions verified/i,
     );
     expect(activityMatches.length).toBeGreaterThan(0);
   });
@@ -516,8 +520,8 @@ describe('Intendant UI flows and state isolation', () => {
     expect(screen.queryByRole('heading', { name: /Move Intendant to the top/i })).not.toBeInTheDocument();
     expect(screen.getByText(/Restore Administrator for Intendant in Birch Workshop/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'View audit activity' }));
-    expect(await screen.findByRole('heading', { name: 'Example Activity' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View audit activity' })).not.toBeInTheDocument();
+    expect(screen.getByText('Features paused for this server')).toBeInTheDocument();
   });
 
   it('shows Setup actionable checklist, invite-to-recheck flow, and missing-permission remediation', async () => {
@@ -982,8 +986,8 @@ describe('Intendant UI flows and state isolation', () => {
     // Switch to Birch Workshop (lacks Manage Roles & View Channel)
     fireEvent.click(screen.getByLabelText('Server'));
     fireEvent.click(await screen.findByRole('option', { name: /Birch Workshop/i }));
-    expect((await screen.findAllByText(/Intendant \(Limited\)/i)).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Needs Manage Roles/i).length).toBeGreaterThan(0);
+    expect(await screen.findByRole('heading', { name: 'Administrator permission required' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Example Roles & Permissions' })).not.toBeInTheDocument();
 
     // Exercise Large roles (59 roles) + Search + Filter
     fireEvent.click(screen.getByRole('button', { name: /Large roles/i }));
@@ -1000,11 +1004,11 @@ describe('Intendant UI flows and state isolation', () => {
     fireEvent.click(within(filterGroup).getByRole('button', { name: /Above bot/i }));
     expect(await screen.findByText(/Showing 1 of 59/i)).toBeInTheDocument();
 
-    // Exercise Bot missing + Unavailable states on Roles & Permissions
+    // Exercise Bot missing + Unavailable recovery navigation
     fireEvent.click(screen.getByRole('button', { name: /Bot missing/i }));
     expect(await screen.findByRole('heading', { name: 'Alder Community' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: /Roles & Permissions/i }));
-    expect(await screen.findByText(/Intendant is not installed on/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Roles & Permissions/i })).not.toBeInTheDocument();
+    expect((await screen.findAllByText(/Intendant is not installed on this server/i)).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('button', { name: /Unavailable/i }));
     expect(await screen.findByText(/Server verification unavailable/i)).toBeInTheDocument();
@@ -1095,7 +1099,7 @@ describe('Intendant UI flows and state isolation', () => {
       userAuthority: { authorized: true, reason: g.authorityReason, checkedAt: '2026-12-04T20:00:00Z' },
       botAccess: {
         installationStatus: 'installed',
-        hasAdministratorGrant: false,
+        hasAdministratorGrant: true,
         checkedAt: '2026-12-04T20:00:00Z',
         lastSuccessfulCheckAt: '2026-12-04T20:00:00Z',
         summary: `Summary for ${g.name}`,
@@ -1271,7 +1275,7 @@ describe('Intendant UI flows and state isolation', () => {
       userAuthority: { authorized: true, reason: 'owner', checkedAt: '2026-12-04T20:00:00Z' },
       botAccess: {
         installationStatus: 'installed',
-        hasAdministratorGrant: false,
+        hasAdministratorGrant: true,
         checkedAt: '2026-12-04T20:00:00Z',
         lastSuccessfulCheckAt: '2026-12-04T20:00:00Z',
         summary: 'Minimal permissions verified.',
