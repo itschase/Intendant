@@ -121,7 +121,7 @@ export function PublicSiteShell({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
 
-  const turnstileRef = useRef<HTMLDivElement | null>(null);
+  const [turnstileTarget, setTurnstileTarget] = useState<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
 
 
@@ -173,11 +173,11 @@ export function PublicSiteShell({
       Boolean(session?.authenticated) &&
       (accessState?.canApply ?? false);
 
-    if (!shouldRenderWidget || !turnstileSiteKey || !turnstileRef.current) return;
+    if (!shouldRenderWidget || !turnstileSiteKey || !turnstileTarget) return;
 
     let cancelled = false;
     const mountWidget = () => {
-      if (cancelled || !turnstileRef.current || !window.turnstile) return;
+      if (cancelled || !turnstileTarget || !window.turnstile) return;
       if (turnstileWidgetIdRef.current && window.turnstile.remove) {
         try {
           window.turnstile.remove(turnstileWidgetIdRef.current);
@@ -185,7 +185,7 @@ export function PublicSiteShell({
           // Ignore stale widget cleanup error
         }
       }
-      turnstileWidgetIdRef.current = window.turnstile.render(turnstileRef.current, {
+      turnstileWidgetIdRef.current = window.turnstile.render(turnstileTarget, {
         sitekey: turnstileSiteKey,
         action: 'site_access_apply',
         theme: theme === 'dark' ? 'dark' : 'light',
@@ -222,7 +222,7 @@ export function PublicSiteShell({
     return () => {
       cancelled = true;
     };
-  }, [slug, isFixture, turnstileSiteKey, session?.authenticated, accessState?.canApply, theme]);
+  }, [slug, isFixture, turnstileSiteKey, session?.authenticated, accessState?.canApply, theme, turnstileTarget]);
 
   const effectiveProjection = projection ?? buildFallbackProjection();
 
@@ -387,7 +387,8 @@ export function PublicSiteShell({
     }
 
     const ownerTest = accessState?.isMaster === true;
-    if (!ownerTest && (accessState?.allowed || effectiveStatus === 'approved')) {
+    // Staged dashboard access does not mean the account has been approved.
+    if (!ownerTest && effectiveStatus === 'approved') {
       return (
         <section className="rounded-[var(--is-radius,10px)] border border-border bg-card p-6 space-y-4">
           <div className="flex items-start gap-3">
@@ -587,7 +588,7 @@ export function PublicSiteShell({
           ) : turnstileSiteKey ? (
             <div className="space-y-1.5">
               <span className="text-xs font-medium text-muted-foreground">Human verification</span>
-              <div ref={turnstileRef} />
+              <div ref={setTurnstileTarget} />
             </div>
           ) : null}
 

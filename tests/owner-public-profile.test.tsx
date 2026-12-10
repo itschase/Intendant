@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { defaultOwnerPublicProfile } from '../shared/site-access';
 import { OwnerProfileCard } from '../src/components/OwnerProfileCard';
 import { PublicSiteShell } from '../src/components/PublicSiteShell';
 import { FixturePreviewAdapter } from '../src/fixture/fixture-adapter';
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 it('opens the owner profile with an accessible control and shows only validated social links', async () => {
   render(<OwnerProfileCard profile={{ ...defaultOwnerPublicProfile(), displayName: 'Example Owner',
     bannerUrl: 'https://cdn.discordapp.com/banners/example/banner.webp',
@@ -32,4 +32,21 @@ it('lets the signed-in owner test the actual form without creating a pending app
   fireEvent.click(form);
   expect(await screen.findByText(/Test passed/)).toBeInTheDocument();
   expect((await adapter.getAccessStatus()).access.isMaster).toBe(true);
+});
+
+it('mounts Turnstile for an unapproved account while dashboard enforcement is off', async () => {
+  const adapter = new FixturePreviewAdapter('dual_operator', 'normal');
+  const baseSession = await adapter.getSession();
+  const existing = await adapter.getAccessStatus();
+  const access = { ...existing.access, status: 'unapplied' as const, allowed: true, gateEnabled: false, canApply: true, isMaster: false };
+  const session = { ...baseSession, access, turnstileSiteKey: 'fixture-site-key' };
+  vi.spyOn(adapter, 'getAccessStatus').mockResolvedValue({ ...existing, access });
+  const renderWidget = vi.fn(() => 'fixture-widget');
+  vi.stubGlobal('turnstile', { render: renderWidget, remove: vi.fn() });
+
+  render(<PublicSiteShell adapter={adapter} slug="/apply" session={session} theme="dark" isFixture={false}
+    onNavigate={vi.fn()} onRefreshSession={async () => session} onToggleTheme={vi.fn()} onSignOut={vi.fn()} />);
+  expect(await screen.findByRole('button', { name: 'Submit application' })).toBeInTheDocument();
+  await waitFor(() => expect(renderWidget).toHaveBeenCalledWith(expect.any(HTMLDivElement),
+    expect.objectContaining({ sitekey: 'fixture-site-key', action: 'site_access_apply' })));
 });
