@@ -57,7 +57,7 @@ async function accountApi<T>(path: string, token: string, body?: object | FormDa
   const res = await fetch(apiRoot + path, {
     headers, method: body === undefined ? 'GET' : 'POST',
     body: body instanceof FormData ? body : body && JSON.stringify(body),
-    redirect: 'error', signal: AbortSignal.timeout(12_000),
+    redirect: 'manual', signal: AbortSignal.timeout(12_000),
   });
   if (!res.ok) throw new Error('Pages returned HTTP ' + res.status + '.');
   const data = await res.json() as { success: boolean; result?: T };

@@ -25,6 +25,33 @@ export type EditorPublishStep = { ok: true; pending: boolean; phase: string }
 const releaseIdPattern = /^srel_[a-f0-9-]{36}$/;
 const providerIdPattern = /^[a-f0-9-]{36}$/i;
 
+export async function checkEditorPublisher(env: Env, fetcher: FetchLike): Promise<boolean> {
+  if (!env.SITE_RELEASE_PUBLISHER) return false;
+  const [settings, row] = await Promise.all([
+    readSiteAccessSettings(env.DB),
+    env.DB.prepare("SELECT r.revision_tag,r.manifest_json FROM site_documents d JOIN site_releases r ON r.id=d.live_release_id WHERE d.id='default' AND r.status='live'")
+      .first<{ revision_tag: string; manifest_json: string }>(),
+  ]);
+  if (!row) return false;
+  const manifest = JSON.parse(row.manifest_json) as SiteReleaseManifest;
+  const origins = [settings.publicPrimaryOrigin ?? env.SITE_PRIMARY_ORIGIN, settings.publicFallbackOrigin ?? env.SITE_FALLBACK_ORIGIN];
+  if (origins[0] === origins[1]) return false;
+  return (await Promise.all(origins.map(async origin => {
+    if (!origin || !/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin)) return false;
+    const [publisher, publicRead] = await Promise.all([
+      env.SITE_RELEASE_PUBLISHER!.fetch('https://site-release-publisher.internal/publish', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ operation: 'current', origin, revision: row.revision_tag, digest: manifest.contentHash }),
+      }),
+      fetcher(origin + '/release-manifest.json', { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(8000) }),
+    ]);
+    if (!publisher.ok || !publicRead.ok) return false;
+    const id = (await publisher.json() as Receipt).id;
+    const deployed = await publicRead.json() as SiteReleaseManifest;
+    return providerIdPattern.test(id ?? '') && deployed.revisionTag === row.revision_tag && deployed.contentHash === manifest.contentHash;
+  }))).every(Boolean);
+}
+
 function encode(bytes: Uint8Array) {
   let text = '';
   for (let start = 0; start < bytes.length; start += 8192) text += String.fromCharCode(...bytes.subarray(start, start + 8192));
@@ -85,7 +112,7 @@ export async function runEditorPublishStep(env: Env, releaseId: string, actorUse
     return reply;
   };
   const assertLiveTag = async (index: number, expected: SiteReleaseManifest) => {
-    const res = await fetcher(origins[index] + '/release-manifest.json', { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    const res = await fetcher(origins[index] + '/release-manifest.json', { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(8000) });
     const body = res.ok ? await res.json() as SiteReleaseManifest : null;
     if (body?.contentHash !== expected.contentHash || body?.revisionTag !== expected.revisionTag) {
       throw new Error('A public Pages host does not match the last verified release. Reconcile it before publishing.');

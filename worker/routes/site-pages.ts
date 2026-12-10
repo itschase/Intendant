@@ -1,4 +1,4 @@
-import { runEditorPublishStep } from '../lib/site-editor-publication';
+import { checkEditorPublisher, runEditorPublishStep } from '../lib/site-editor-publication';
 import {
   collectReferencedMediaIds,
   createStarterPageDocument,
@@ -630,6 +630,13 @@ export async function handleAdminActivateRelease(request: Request, env: Env, rel
   const result = await activatePreparedSiteRelease({ env, releaseId, actorUserId: admin.auth.session.user_id, fetcher });
   if (!result.ok) return errorResponse(result.httpStatus, result.error, 'ACTIVATION_NOT_VERIFIED');
   return jsonResponse({ ok: true, pending: result.pending ?? false, release: result.release, releases: await loadSiteReleases(env.DB) }, { status: result.pending ? 202 : 200 });
+}
+
+export async function handleAdminEditorPublisherStatus(request: Request, env: Env, fetcher: FetchLike = fetch): Promise<Response> {
+  const admin = await authorizeMasterAdminRequest(request, env);
+  if (!admin.ok) return admin.response;
+  const ready = await checkEditorPublisher(env, fetcher).catch(() => false);
+  return jsonResponse({ ready }, { status: ready ? 200 : 503 });
 }
 
 export async function handleAdminEditorPublishStep(request: Request, env: Env, releaseId: string, fetcher: FetchLike = fetch,

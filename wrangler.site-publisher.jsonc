@@ -5,5 +5,10 @@
   "compatibility_date": "2026-10-01",
   "workers_dev": false,
   "preview_urls": false,
-  "keep_vars": true
+  "keep_vars": true,
+  "vars": {
+    "PAGES_ACCOUNT_ID": "24ba6c6588b024862dbc2a592f545037",
+    "PAGES_PRIMARY_PROJECT": "intendant-public",
+    "PAGES_FALLBACK_PROJECT": "intendant-public-fallback"
+  }
 }
