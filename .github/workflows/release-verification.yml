@@ -21,14 +21,20 @@ jobs:
           cache: npm
       - name: Check both lockfiles against the manifest
         run: npm run check:release-lockfiles
-      - run: npm ci
+      - name: Install locked dependencies
+        run: npm ci --include=dev
+      - name: Typecheck application, fixtures, and Worker before testing
+        run: npm run typecheck
       - name: Test quota and bundle safeguards
         run: node --test scripts/check-cloudflare-quota.test.mjs scripts/check-dashboard-budget.test.mjs scripts/verify-development.test.mjs
       - name: Lint application and Worker
         run: npm run lint -- --max-warnings=0
       - name: Test application and Worker
         run: npm test
-      - name: Typecheck and build the deployable Worker and dashboard
+      - name: Build the deployable Worker and dashboard
         run: npm run build
       - name: Build the external Gateway companion without starting it
         run: npm run build:community-gateway
+      - name: Verify checks did not change manifests or lockfiles
+        if: always()
+        run: git diff --exit-code -- package.json package-lock.json bun.lock .node-version

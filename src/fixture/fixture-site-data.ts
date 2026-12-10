@@ -18,7 +18,6 @@ import {
   type SiteRedirectRecord,
   type SiteReleaseRecord,
 } from '../../shared/site-pages';
-import { buildStaticSiteArtifacts } from '../../shared/site-static-build';
 
 export function buildFixtureOwnerProfile(): SiteOwnerPublicProfile {
   return {
@@ -358,53 +357,6 @@ export function buildFixtureSiteWorkspace(): {
     ];
   }
 
-  const artifacts = buildStaticSiteArtifacts({
-    revisionTag: 'rel_fixture_initial',
-    site,
-    pages: pages.map((p) => ({
-      id: p.id,
-      slug: p.slug,
-      revisionNumber: 1,
-      systemKey: p.systemKey,
-      doc: p.draftDoc,
-    })),
-    redirects: [],
-    media: [],
-    primaryOrigin: 'https://intendant.example',
-    fallbackOrigin: 'https://pages.intendant.example',
-    createdAt: nowIso,
-  });
-
-  const initialRelease: SiteReleaseRecord = {
-    id: 'rel_fixture_1',
-    revisionTag: 'rel_fixture_initial',
-    status: 'prepared',
-    parentReleaseId: null,
-    manifest: artifacts.manifest,
-    targetReceipts: [
-      {
-        target: 'local_bundle',
-        status: 'prepared',
-        url: null,
-        deploymentId: 'rel_fixture_initial',
-        verifiedAt: nowIso,
-        errorMessage: null,
-      },
-      {
-        target: 'cloudflare_pages',
-        status: 'not_configured',
-        url: null,
-        deploymentId: null,
-        verifiedAt: null,
-        errorMessage: 'Cloudflare Pages Direct Upload is disabled in fixture preview.',
-      },
-    ],
-    errorMessage: null,
-    createdByUserId: '900000000000000099',
-    createdAt: nowIso,
-    publishedAt: nowIso,
-  };
-
   return {
     site,
     siteDraftRevision: 1,
@@ -412,8 +364,8 @@ export function buildFixtureSiteWorkspace(): {
     revisionsByPage,
     redirects: [],
     media: [],
-    releases: [initialRelease],
-    liveReleaseId: initialRelease.id,
+    releases: [],
+    liveReleaseId: null,
     readiness: {
       gateEnabled: true,
       masterConfigured: true,
@@ -426,7 +378,7 @@ export function buildFixtureSiteWorkspace(): {
       pendingCount: 1,
       staticPrimaryOrigin: 'https://intendant.example',
       staticFallbackOrigin: 'https://pages.intendant.example',
-      liveReleaseTag: 'rel_fixture_initial',
+      liveReleaseTag: null,
       cutoverEnabledAt: '2026-12-08T18:00:00.000Z',
     },
   };

@@ -106,9 +106,9 @@ export function DiscordAccountMenu({
         <Button
           type="button"
           variant="ghost"
-          size="sm"
+          size="default"
           aria-label={`Account menu for ${user.globalName ?? user.username}`}
-          className="h-8 max-w-36 border border-border/60 bg-card/70 px-1.5 transition-colors hover:bg-accent sm:max-w-48"
+          className="h-9 min-w-9 max-w-36 border border-border/60 bg-card/70 px-2 transition-colors hover:bg-accent sm:max-w-48"
         >
           <DiscordAccountAvatar user={user} />
           <span className="sr-only sm:not-sr-only sm:truncate">

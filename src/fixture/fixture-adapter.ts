@@ -1302,24 +1302,22 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     }
 
     const pubPages = this.siteWorkspace.pages.filter((p) => p.status === 'published');
-    const artifacts = buildStaticSiteArtifacts({
+    const artifacts = await buildStaticSiteArtifacts({
       revisionTag: relTag,
       site: this.siteWorkspace.site,
       pages: pubPages.map((p) => ({
         id: p.id,
         slug: p.slug,
-        revisionNumber: p.draftRevision,
+        status: p.status,
+        draftRevision: p.draftRevision,
+        publishedRevisionNumber: p.publishedRevisionNumber,
         systemKey: p.systemKey,
         doc: p.draftDoc,
       })),
       redirects: this.siteWorkspace.redirects,
-      media: this.siteWorkspace.media.map((m) => ({
-        id: m.id,
-        filename: m.filename,
-        contentType: m.contentType,
-        byteSize: m.byteSize,
-        sha256: m.sha256,
-        dataBase64: '',
+      media: this.siteWorkspace.media.map((asset) => ({
+        asset,
+        bytes: Uint8Array.from(atob(asset.previewUrl.split(',')[1] ?? ''), (c) => c.charCodeAt(0)),
       })),
       createdAt: nowIso,
     });

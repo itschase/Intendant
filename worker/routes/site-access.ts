@@ -289,7 +289,7 @@ export async function handleSubmitAccessApplication(
     }
   }
 
-  let guildSnapshot: ReturnType<typeof summarizeApplicantGuilds> = { snapshot: [], partial: false };
+  let guildSnapshot: ReturnType<typeof summarizeApplicantGuilds>;
   let guildSnapshotAt: string | null = null;
   try {
     const liveGuilds = await fetchUserGuildsLive(auth.accessToken, fetcher);

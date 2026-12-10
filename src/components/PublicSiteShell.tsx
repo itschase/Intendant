@@ -100,8 +100,19 @@ export function PublicSiteShell({
   const [projection, setProjection] = useState<SitePublicProjection | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const sessionUserId = session?.user?.id;
+  const sessionAccess = session?.access;
+  const sessionAuthenticated = Boolean(session?.authenticated);
+
   // Access portal state
-  const [accessState, setAccessState] = useState<SiteAccessStatusSnapshot | null>(session?.access ?? null);
+  const [accessUpdate, setAccessUpdate] = useState<{
+    userId: string;
+    baseline: SiteAccessStatusSnapshot | undefined;
+    access: SiteAccessStatusSnapshot;
+  } | null>(null);
+  const accessState = accessUpdate && accessUpdate.userId === sessionUserId && accessUpdate.baseline === sessionAccess
+    ? accessUpdate.access
+    : sessionAccess ?? null;
   const [guildOptions, setGuildOptions] = useState<Array<{ id: string; name: string; authority: string }>>([]);
   const [loadingStatus, setLoadingStatus] = useState(false);
   const [purpose, setPurpose] = useState('');
@@ -116,9 +127,6 @@ export function PublicSiteShell({
   const turnstileRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    setAccessState(session?.access ?? null);
-  }, [session?.access]);
 
   useEffect(() => {
     let active = true;
@@ -136,27 +144,24 @@ export function PublicSiteShell({
   }, [adapter]);
 
   const loadAccessStatus = useCallback(async () => {
-    if (!session?.authenticated) {
-      setAccessState(session?.access ?? null);
-      setGuildOptions([]);
-      return;
-    }
+    if (!sessionAuthenticated || !sessionUserId) return;
     setLoadingStatus(true);
     try {
       const res = await adapter.getAccessStatus({ includeGuilds: true });
-      setAccessState(res.access);
+      if (sessionUserId) setAccessUpdate({ userId: sessionUserId, baseline: sessionAccess, access: res.access });
       if (res.guildOptions) setGuildOptions(res.guildOptions);
     } catch {
       // Fall back to session access snapshot
     } finally {
       setLoadingStatus(false);
     }
-  }, [adapter, session?.authenticated, session?.access]);
+  }, [adapter, sessionAuthenticated, sessionAccess, sessionUserId]);
 
   useEffect(() => {
     const clean = normalizePublicSlug(slug) ?? '/';
     if (clean === '/apply' && session?.authenticated) {
-      void loadAccessStatus();
+      const request = window.setTimeout(() => { void loadAccessStatus(); }, 0);
+      return () => window.clearTimeout(request);
     }
   }, [slug, session?.authenticated, loadAccessStatus]);
 
@@ -301,7 +306,7 @@ export function PublicSiteShell({
         notes: notes.trim() || null,
         turnstileToken: tokenToSend,
       });
-      setAccessState(res.access);
+      if (sessionUserId) setAccessUpdate({ userId: sessionUserId, baseline: sessionAccess, access: res.access });
       setSubmitSuccess(
         res.deduplicated
           ? 'Your pending application is already saved.'
@@ -663,9 +668,9 @@ export function PublicSiteShell({
               {canOpenDashboard ? (
                 <Button
                   type="button"
-                  size="sm"
+                  size="default"
                   variant="outline"
-                  className="hidden sm:inline-flex"
+                  className="hidden h-9 sm:inline-flex"
                   onClick={() => onNavigate('/app')}
                 >
                   <LayoutDashboard className="size-3.5" aria-hidden="true" />
@@ -700,7 +705,7 @@ export function PublicSiteShell({
                 />
               ) : layout.showHeaderSignInAction && !isFixture ? (
                 <Button asChild size="sm" variant="outline">
-                  <a href={adapter.buildSignInUrl('/apply') ?? '/api/auth/login?returnTo=/apply'}>
+                  <a aria-label="Sign in with Discord" href={adapter.buildSignInUrl('/apply') ?? '/api/auth/login?returnTo=/apply'}>
                     <LogIn className="size-3.5" aria-hidden="true" />
                     <span className="hidden sm:inline">Sign in</span>
                   </a>

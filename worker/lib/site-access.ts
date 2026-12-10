@@ -491,7 +491,7 @@ export async function authorizeProtectedSiteRequest(
   | { ok: false; response: Response }
 > {
   // Pre-auth fast check for cutover status if unauthenticated so pre-cutover staged behavior stays explicit
-  let auth: AuthenticatedContext | null = null;
+  let auth: AuthenticatedContext | null;
   try {
     auth = await resolveAuthenticatedSession(request, env);
   } catch {
@@ -542,7 +542,7 @@ export async function authorizeMasterAdminRequest(
   request: Request,
   env: Env,
 ): Promise<{ ok: true; auth: AuthenticatedContext } | { ok: false; response: Response }> {
-  let auth: AuthenticatedContext | null = null;
+  let auth: AuthenticatedContext | null;
   try {
     auth = await resolveAuthenticatedSession(request, env);
   } catch {
