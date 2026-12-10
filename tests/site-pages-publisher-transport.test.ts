@@ -23,8 +23,8 @@ it('stages an immutable candidate and separates Pages asset credentials from pro
     expect(auth).toBe(path.includes('/pages/assets/') ? 'Bearer short-lived-jwt' : 'Bearer mock-publisher-token');
     if (path.endsWith('/upload-token')) return result({ jwt: 'short-lived-jwt' });
     if (path.endsWith('/check-missing')) return result(JSON.parse(String(init?.body)).hashes);
-    if (path.endsWith('/upload')) { uploaded = JSON.parse(String(init?.body)); return result(null); }
-    if (path.endsWith('/upsert-hashes')) return result(null);
+    if (path.endsWith('/upload')) { uploaded = JSON.parse(String(init?.body)); return Response.json({ success: true, errors: [], messages: [] }); }
+    if (path.endsWith('/upsert-hashes')) return Response.json({ success: true, errors: [], messages: [] });
     if (path.endsWith('/deployments')) {
       deploymentForm = init?.body as FormData;
       return result({ id: candidate, environment: 'preview', url: 'https://12345678.project-a.pages.dev' });
@@ -53,4 +53,26 @@ it('does not promote over a newer production deployment', async () => {
   const result = await publisher.fetch(req({ ...envelope, operation: 'promote' }), environment);
   expect(result.status).toBe(409);
   expect(mock).toHaveBeenCalledTimes(1);
+});
+
+it('rejects an unsuccessful acknowledgement and never asks Pages to deploy', async () => {
+  const mock = vi.fn<typeof fetch>(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    if (path.endsWith('/upload-token')) return Response.json({ success: true, result: { jwt: 'short-lived-jwt' } });
+    if (path.endsWith('/check-missing')) return Response.json({ success: true, result: JSON.parse(String(init?.body)).hashes });
+    if (path.endsWith('/upload')) return Response.json({ success: true, errors: [], messages: [] });
+    if (path.endsWith('/upsert-hashes')) return Response.json({ success: false, errors: [{ code: 1000 }], messages: [] });
+    return Response.json({ success: true, result: { production_branch: 'main', canonical_deployment: { id: current } } });
+  });
+  vi.stubGlobal('fetch', mock);
+  const result = await publisher.fetch(req(envelope), environment);
+  expect(result.status).toBe(409);
+  expect(mock.mock.calls.some(([input]) => String(input).endsWith('/deployments'))).toBe(false);
+});
+
+it('still rejects a project lookup with no data', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ success: true, errors: [], messages: [] })));
+  const result = await publisher.fetch(req(envelope), environment);
+  expect(result.status).toBe(409);
+  expect(await result.json()).toEqual({ error: 'Pages did not return the requested data.' });
 });
