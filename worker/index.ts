@@ -190,6 +190,12 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const url = new URL(request.url);
       const { pathname } = url;
 
+      if (pathname === '/.well-known/discord' && (request.method === 'GET' || request.method === 'HEAD')) {
+        return new Response(request.method === 'HEAD' ? null : 'dh=96c01a04dd8781af9dcb5d73b26b3b2a9fef128a', {
+          headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+        });
+      }
+
       // URL preserves malformed percent sequences. Reject them before any
       // route decodes an ID or token, without changing valid route matching.
       if (pathname.startsWith('/api/') && pathname.includes('%')) {
