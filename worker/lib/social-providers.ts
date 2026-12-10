@@ -1,3 +1,4 @@
+import { createServerPermissionCheck } from './server-permission-lock';
 import { isStudioScheduleDeliveryEnabled } from './studio-schedule-delivery';
 import { resolveWideYouTubeThumbnail, youtubeThumbnailUrl } from './youtube-thumbnail';
 import { resolveYouTubeChannel, safeYouTubeChannelAvatar } from './youtube-channel';
@@ -940,6 +941,7 @@ export async function dispatchNormalizedSocialEvent(params: {
 
   const results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string; deduplicated?: boolean }> = [];
 
+  const checkServerPermission = createServerPermissionCheck(env, fetcher);
   for (const rule of rulesRes.results) {
     const ruleDedupeKey = isTest
       ? `test:${rule.id}:${providerEventId}`
@@ -957,6 +959,12 @@ export async function dispatchNormalizedSocialEvent(params: {
       }
     }
 
+    const permission = await checkServerPermission(rule.guild_id);
+    if (permission !== 'ready') {
+      results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'blocked_permissions',
+        error: permission === 'unverified' ? 'BOT_PERMISSIONS_UNVERIFIED' : 'BOT_ADMINISTRATOR_REQUIRED' });
+      continue;
+    }
     if (automated) await env.DB.prepare(
       `UPDATE social_alert_rules SET last_received_at = ? WHERE id = ?`,
     )
@@ -1421,10 +1429,11 @@ export async function runScheduledTasks(
      FROM scheduled_publications j
      LEFT JOIN guilds g ON g.id = j.guild_id
      WHERE j.status = 'scheduled' AND j.next_run_at <= ?
+       AND (j.last_error IS NULL OR j.last_error NOT IN ('BOT_ADMINISTRATOR_REQUIRED', 'BOT_PERMISSIONS_UNVERIFIED') OR j.updated_at <= ?)
      ORDER BY j.next_run_at ASC
      LIMIT 20`,
   )
-    .bind(nowIso)
+    .bind(nowIso, new Date(Date.parse(nowIso) - 15 * 60_000).toISOString())
     .all<{
       id: string;
       guild_id: string;
@@ -1442,7 +1451,14 @@ export async function runScheduledTasks(
       actor_user_id: string;
     }>() : { results: [] };
 
+  const checkScheduledPermission = createServerPermissionCheck(env, fetcher);
   for (const job of dueJobs.results) {
+    const permission = await checkScheduledPermission(job.guild_id);
+    if (permission !== 'ready') {
+      await env.DB.prepare("UPDATE scheduled_publications SET last_error=?, updated_at=? WHERE id=? AND guild_id=? AND next_run_at=? AND status='scheduled'")
+        .bind(permission === 'unverified' ? 'BOT_PERMISSIONS_UNVERIFIED' : 'BOT_ADMINISTRATOR_REQUIRED', nowIso, job.id, job.guild_id, job.next_run_at).run();
+      continue;
+    }
     const out = await publishTemplateRevisionToDiscord({
       env,
       fetcher,

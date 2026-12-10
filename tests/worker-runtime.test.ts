@@ -638,6 +638,43 @@ describe('Worker runtime integration with D1 (Miniflare)', () => {
     };
   }
 
+  it('keeps recovery open, blocks features, and unlocks after Discord restores Administrator', async () => {
+    const signIn = await signInUser('code-user-a');
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const call = (tail: string) => handler.fetch(new Request(
+      'https://staging.example.workers.dev/api/guilds/' + ALDER_ID + tail,
+      { headers: { Cookie: signIn.sessionCookie } },
+    ), { ...env, REQUIRE_BOT_ADMINISTRATOR: 'true' });
+    botHasAdmin = false;
+    for (const tail of ['', '/issues']) expect((await call(tail)).status).toBe(200);
+    for (const tail of ['/roles', '/announcements', '/creator-hub']) {
+      const denied = await call(tail);
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toMatchObject({ code: 'BOT_ADMINISTRATOR_REQUIRED' });
+    }
+
+    const unauthorized = await handler.fetch(new Request(
+      'https://staging.example.workers.dev/api/guilds/' + FORGED_ID + '/announcements',
+      { headers: { Cookie: signIn.sessionCookie } },
+    ), { ...env, REQUIRE_BOT_ADMINISTRATOR: 'true' });
+    expect(unauthorized.status).toBe(403);
+    expect(await unauthorized.json()).toMatchObject({ code: 'GUILD_ACCESS_DENIED' });
+    botHasAdmin = true;
+    expect((await call('/roles')).status).toBe(200);
+  });
+
+  it('answers signed /setup privately without requiring the bot to be Administrator', async () => {
+    const handler = createWorkerHandler({ fetcher: mockFetcher, nowMs });
+    const timestamp = String(Math.floor(nowMs / 1000));
+    const body = JSON.stringify({ type: 2, guild_id: ALDER_ID, app_permissions: '16',
+      data: { name: 'setup' }, member: { permissions: '32' } });
+    const signature = await signDiscordRequest(privateKey, timestamp, body);
+    const result = await handler.fetch(new Request('https://staging.example.workers.dev/interactions', {
+      method: 'POST', headers: { 'x-signature-ed25519': signature, 'x-signature-timestamp': timestamp }, body,
+    }), env);
+    expect(await result.json()).toMatchObject({ type: 4, data: { flags: 64, content: expect.stringContaining('turn on Administrator') } });
+  });
+
   beforeAll(async () => {
     const kp = await generateEd25519Keypair();
     publicKeyHex = kp.publicKeyHex;

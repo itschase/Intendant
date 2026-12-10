@@ -2,6 +2,7 @@ import type { AnnouncementGateway } from './lib/announcement-gateway';
 
 export interface Env {
   GATEWAY_TOKEN?: string;
+  REQUIRE_BOT_ADMINISTRATOR?: string;
   ANNOUNCEMENT_GATEWAY?: DurableObjectNamespace<AnnouncementGateway>;
   COMMUNITY_GATEWAY_SCOPE?: string;
   COMMUNITY_GATEWAY_GUILD_ID?: string;

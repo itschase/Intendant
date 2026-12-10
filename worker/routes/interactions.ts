@@ -1,3 +1,4 @@
+import { createServerPermissionCheck, serverPermissionMessage } from '../lib/server-permission-lock';
 import type { AuditOutcome } from '../../shared/types';
 import {
   getAuditEventByInteraction,
@@ -36,6 +37,7 @@ interface DiscordInteractionPayload {
   id?: string;
   type?: number;
   guild_id?: string;
+  app_permissions?: string;
   channel_id?: string;
   channel?: { id?: string };
   message?: { id?: string; flags?: number };
@@ -127,9 +129,23 @@ export async function handleDiscordInteraction(
     return jsonResponse({ type: INTERACTION_RESPONSE_PONG });
   }
 
+  // This bitfield is signed by Discord, not supplied by the operator.
+  const featurePermission = async (forceCheck = false) => {
+    if (!forceCheck && env.REQUIRE_BOT_ADMINISTRATOR !== 'true') return 'ready';
+    if (!payload.guild_id || !isValidSnowflake(payload.guild_id)) return 'not_installed';
+    if (typeof payload.app_permissions === 'string' && /^\d+$/.test(payload.app_permissions)) {
+      return (BigInt(payload.app_permissions) & DISCORD_PERMISSIONS.ADMINISTRATOR) !== 0n ? 'ready' : 'missing';
+    }
+    return createServerPermissionCheck(env, options.fetcher ?? fetch, 1000, forceCheck)(payload.guild_id);
+  };
+
   if (payload.type === 3 && typeof payload.data?.custom_id === 'string') {
     if (payload.data.custom_id.startsWith('isa:')) {
       return handleSiteAccessReviewInteraction(payload, env, options.fetcher ?? fetch, options.context);
+    }
+    if (/^(ich|irp|icr|icp):/.test(payload.data.custom_id)) {
+      const state = await featurePermission();
+      if (state !== 'ready') return ephemeralMessage(serverPermissionMessage(state));
     }
     if (payload.data.custom_id.startsWith('ich:')) return handleCreatorDirectory(payload, env);
     if (payload.data.custom_id.startsWith('irp:')) {
@@ -153,6 +169,16 @@ export async function handleDiscordInteraction(
   const commandName = payload.data?.name;
   const subcommandOption = payload.data?.options?.[0];
   const subcommand = subcommandOption?.name;
+
+  if (commandName === 'setup' || (commandName === 'intendant' && subcommand === 'setup')) {
+    if (!payload.guild_id || !isValidSnowflake(payload.guild_id) || !hasActorManagementPermission(payload.member?.permissions)) {
+      return ephemeralMessage('Run this in a Discord server you have permission to manage.');
+    }
+    const state = await featurePermission(true);
+    return ephemeralMessage(state === 'ready'
+      ? 'Intendant has Administrator in this server. Open its dashboard and choose Setup to verify the rest of your settings.'
+      : serverPermissionMessage(state));
+  }
   if (commandName !== 'intendant' || (subcommand !== 'check' && subcommand !== 'preview')) {
     return ephemeralMessage(
       'Supported commands: `/intendant check` and `/intendant preview`.',
@@ -220,6 +246,8 @@ export async function handleDiscordInteraction(
   }
 
   if (subcommand === 'preview') {
+    const state = await featurePermission();
+    if (state !== 'ready') return ephemeralMessage(serverPermissionMessage(state));
     const rawEvent = subcommandOption?.options?.find((opt) => opt.name === 'event')?.value ?? 'join';
     const eventKind = isBannerEvent(rawEvent) ? rawEvent : 'join';
     const ruleId = 'announcement-' + eventKind;

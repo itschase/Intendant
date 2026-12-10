@@ -1,3 +1,4 @@
+import { createServerPermissionCheck } from './server-permission-lock';
 import type { Env } from '../types';
 import type { FetchLike } from './discord-api';
 import { createAutoRoleDiscord } from './community-auto-role-discord';
@@ -29,7 +30,9 @@ export async function runReactionRoleTick(env: Env, fetcher: FetchLike = fetch, 
     ORDER BY w.observed_at,w.guild_id,w.event_key LIMIT 4`)
     .bind(now - reactionRoleWindowMs, now - 5000).all<Candidate>();
   let processed = 0;
+  const checkServerPermission = createServerPermissionCheck(env, fetcher);
   for (const row of results) {
+    if (await checkServerPermission(row.guild_id) !== 'ready') continue;
     if (guard.stopped() || await guard.backedOff()) break;
     const key = [row.guild_id, row.event_key];
     const claim = await db.prepare("UPDATE reaction_role_work SET status='claimed' WHERE guild_id=? AND event_key=? AND status='pending' AND cancelled_at IS NULL")

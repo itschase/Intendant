@@ -32,7 +32,7 @@ import { runCommunityMaintenance } from './lib/community-maintenance';
 import { handleAnnouncements } from './routes/announcements';
 import { runAnnouncementTick } from './lib/announcement-tick';
 import type { FetchLike } from './lib/discord-api';
-import { errorResponse } from './lib/http';
+import { errorResponse, isValidSnowflake } from './lib/http';
 import { handleModeration } from './routes/moderation';
 import { runScheduledTasks } from './lib/social-providers';
 import {
@@ -61,6 +61,7 @@ import {
   handleUpdateEmbedTemplate,
 } from './routes/embeds';
 import {
+  authorizeGuildLive,
   handleAcknowledgeGuildIssue,
   handleGetAuditEventDetail,
   handleGetDiscordNativeAuditLog,
@@ -142,6 +143,7 @@ import {
   handlePublicSiteProjection,
   handleServeSiteMedia,
 } from './routes/site-pages';
+import { createServerPermissionCheck, isServerRecoveryRequest, serverPermissionResponse } from './lib/server-permission-lock';
 import { authorizeProtectedSiteRequest } from './lib/site-access';
 import type { Env } from './types';
 
@@ -155,10 +157,11 @@ export interface WorkerHandlerDeps {
 }
 
 export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
-  const fetcher = deps.fetcher ?? fetch;
+  const baseFetcher = deps.fetcher ?? fetch;
 
   return {
     async scheduled(event: Pick<ScheduledController, 'cron'> & Partial<Pick<ScheduledController, 'scheduledTime'>>, env: Env): Promise<void> {
+      const fetcher = baseFetcher;
       if (event.cron === youtubeAlertCron) {
         await runYouTubeAlerts(env, fetcher, deps.nowMs ?? Date.now());
         return;
@@ -189,6 +192,28 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
     ): Promise<Response> {
       const url = new URL(request.url);
       const { pathname } = url;
+      // The permission lock and feature handler both verify the operator. Share
+      // only the successful, identical Discord guild-list read within this request.
+      const guildLists = new Map<string, Promise<Response>>();
+      const fetcher: FetchLike = async (input, init) => {
+        if (typeof input !== 'string' || input !== 'https://discord.com/api/v10/users/@me/guilds?with_counts=false'
+          || (init?.method && init.method !== 'GET')) return baseFetcher(input, init);
+        const authorization = new Headers(init?.headers).get('Authorization');
+        if (!authorization?.startsWith('Bearer ')) return baseFetcher(input, init);
+        let pending = guildLists.get(authorization);
+        if (!pending) {
+          pending = baseFetcher(input, init);
+          guildLists.set(authorization, pending);
+        }
+        try {
+          const response = await pending;
+          if (!response.ok) guildLists.delete(authorization);
+          return response.ok ? response.clone() : response;
+        } catch (error) {
+          guildLists.delete(authorization);
+          throw error;
+        }
+      };
 
       if (pathname === '/.well-known/discord' && (request.method === 'GET' || request.method === 'HEAD')) {
         return new Response(request.method === 'HEAD' ? null : 'dh=96c01a04dd8781af9dcb5d73b26b3b2a9fef128a', {
@@ -342,6 +367,17 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         if (!isMemberPerkClaim && !isMemberCreatorTeamPortal) {
           const siteAuth = await authorizeProtectedSiteRequest(request, env);
           if (!siteAuth.ok) return siteAuth.response;
+          const guildPath = /^\/api\/guilds\/([^/]+)(\/.*)?$/.exec(pathname);
+          if (env.REQUIRE_BOT_ADMINISTRATOR === 'true' && guildPath && !isServerRecoveryRequest(request.method, guildPath[2] ?? '')) {
+            const guildId = guildPath[1];
+            if (!isValidSnowflake(guildId)) return errorResponse(400, 'Invalid server ID.', 'INVALID_GUILD_ID');
+            const auth = siteAuth.auth;
+            if (!auth) return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
+            const authority = await authorizeGuildLive(auth, env, guildId, fetcher, { recoverWhenGuildListUnavailable: true });
+            if (!authority.ok) return authority.response;
+            const blocked = serverPermissionResponse(await createServerPermissionCheck(env, fetcher)(guildId));
+            if (blocked) return blocked;
+          }
         }
       }
 

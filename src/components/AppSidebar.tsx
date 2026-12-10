@@ -3,6 +3,7 @@ import { useId, useState, type MouseEvent } from 'react';
 import { workspaceTabs } from '@/lib/workspace-categories';
 import { useWorkspaceLayout, visibleWorkspaceGroups } from '@/lib/workspace-layout';
 import { WorkspaceOrganizer } from '@/components/WorkspaceOrganizer';
+import { isRecoveryTab } from '../../shared/server-permission-lock';
 import type { GuildSummary, NavTab } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { Button } from '@/components/ui/button';
@@ -35,6 +36,7 @@ interface AppSidebarProps {
   guilds: GuildSummary[];
   selectedGuildId: string | null;
   activeTab: NavTab;
+  recoveryOnly?: boolean;
   accountId?: string;
   isFixture: boolean;
   isRefreshingServers: boolean;
@@ -66,6 +68,7 @@ export function AppSidebar({
   guilds,
   selectedGuildId,
   activeTab,
+  recoveryOnly = false,
   accountId,
   isFixture,
   isRefreshingServers,
@@ -82,8 +85,8 @@ export function AppSidebar({
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const groupId = useId();
   const layout = useWorkspaceLayout({ accountId, guildId: selectedGuildId, fixture: isFixture });
-  const groups = visibleWorkspaceGroups(layout, activeTab);
-  const pinned = layout.pinned.flatMap(tab => workspaceTabs.filter(item => item.id === tab));
+  const groups = recoveryOnly ? [{ label: 'Server', items: workspaceTabs.filter(item => isRecoveryTab(item.id)) }] : visibleWorkspaceGroups(layout, activeTab);
+  const pinned = recoveryOnly ? [] : layout.pinned.flatMap(tab => workspaceTabs.filter(item => item.id === tab));
 
   function renderWorkspace(item: typeof workspaceTabs[number]) {
     const Icon = item.icon;
@@ -256,7 +259,7 @@ export function AppSidebar({
 
       {selectedGuild ? (
         <SidebarFooter className="border-t border-sidebar-border px-4 py-3">
-          {layout.key && <WorkspaceOrganizer key={layout.key} storageKey={layout.key} preferences={layout} />}
+          {!recoveryOnly && layout.key && <WorkspaceOrganizer key={layout.key} storageKey={layout.key} preferences={layout} />}
           <div className="space-y-1 text-sm text-muted-foreground">
             <p className="truncate font-medium text-sidebar-foreground">
               {selectedGuild.name}

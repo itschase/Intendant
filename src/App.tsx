@@ -1,3 +1,4 @@
+import { administratorRequiredCopy, hasServerAdministrator, isRecoveryTab } from '../shared/server-permission-lock';
 import type { EmbedMessageDraft } from '../shared/types';
 import type { ContentBundleDraft } from '../shared/content-bundles';
 import { workspaceLabels as SECTION_LABELS } from '@/lib/workspace-categories';
@@ -826,7 +827,8 @@ export default function App({
       setGuildDetail(detail);
       setGuilds((prev) => mergeGuildSummary(prev, detail.guild));
       const current = routeStateRef.current;
-      if (!options?.preserveScopedBuffers && current.guildId === guildId) {
+      if (current.guildId === guildId && (hasServerAdministrator(detail.botAccess) || isRecoveryTab(current.tab)) &&
+        (!options?.preserveScopedBuffers || (guildDetail?.guild.id === guildId && !hasServerAdministrator(guildDetail.botAccess)))) {
         ensureTabDataLoaded(guildId, current.tab, current.query);
       }
     } catch (err) {
@@ -968,7 +970,9 @@ export default function App({
       setGuilds((prev) => mergeGuildSummary(prev, detail.guild));
       if (activeRoute.guildId === nextId) {
         setGuildDetail(detail);
-        ensureTabDataLoaded(nextId, activeRoute.tab, activeRoute.query);
+        if (hasServerAdministrator(detail.botAccess) || isRecoveryTab(activeRoute.tab)) {
+          ensureTabDataLoaded(nextId, activeRoute.tab, activeRoute.query);
+        }
       }
 
       if (options?.fromInviteReturn) {
@@ -1084,7 +1088,7 @@ export default function App({
         void refreshServersAndSelection({ preferredGuildId: targetGuildId });
       } else if (guildChanged || guildDetail?.guild.id !== targetGuildId) {
         void loadGuildDetail(targetGuildId);
-      } else {
+      } else if (hasServerAdministrator(guildDetail.botAccess) || isRecoveryTab(parsed.tab)) {
         ensureTabDataLoaded(targetGuildId, parsed.tab, parsed.query);
       }
     }
@@ -1247,7 +1251,7 @@ export default function App({
       setGuilds((prev) => mergeGuildSummary(prev, detail.guild));
       setLoadingDetail(false);
 
-      if (bootRoute.kind === 'server') {
+      if (bootRoute.kind === 'server' && (hasServerAdministrator(detail.botAccess) || isRecoveryTab(bootRoute.tab))) {
         ensureTabDataLoaded(nextId, bootRoute.tab, bootRoute.query);
       }
     } catch (err) {
@@ -1810,6 +1814,34 @@ export default function App({
 
   const selectedGuildSummary =
     guilds.find((g) => g.id === selectedGuildId) ?? null;
+  const scopedDetail = selectedGuildId && guildDetail?.guild.id === selectedGuildId ? guildDetail : null;
+  const recoveryOnly = Boolean(selectedGuildId && (!scopedDetail || !hasServerAdministrator(scopedDetail.botAccess)));
+  const refreshPermissionsOnFocus = useEffectEvent((guildId: string) => {
+    void loadGuildDetail(guildId, { preserveScopedBuffers: true });
+  });
+  useEffect(() => {
+    if (!selectedGuildId || isFixture) return;
+    let checked = Date.now();
+    const recheck = () => {
+      if (document.visibilityState !== 'visible' || Date.now() - checked < 15_000) return;
+      checked = Date.now();
+      refreshPermissionsOnFocus(selectedGuildId);
+    };
+    let rejected = 0;
+    const recheckDenied = (event: Event) => {
+      if (!(event instanceof CustomEvent) || event.detail !== selectedGuildId || Date.now() - rejected < 5_000) return;
+      checked = rejected = Date.now();
+      refreshPermissionsOnFocus(selectedGuildId);
+    };
+    window.addEventListener('intendant:server-permissions', recheckDenied);
+    window.addEventListener('focus', recheck);
+    document.addEventListener('visibilitychange', recheck);
+    return () => {
+      window.removeEventListener('intendant:server-permissions', recheckDenied);
+      window.removeEventListener('focus', recheck);
+      document.removeEventListener('visibilitychange', recheck);
+    };
+  }, [selectedGuildId, isFixture]);
   const currentIssueCount =
     !viewError && guildDetail?.guild.id === selectedGuildId
       ? guildDetail?.attention.length ?? 0
@@ -1959,6 +1991,34 @@ export default function App({
             })
           }
         />
+      );
+    }
+
+    if (recoveryOnly && !isRecoveryTab(activeTab) && !scopedDetail) {
+      return <DashboardLoadingSkeleton label="Checking server access" />;
+    }
+    if (scopedDetail && recoveryOnly && activeTab !== 'setup' && activeTab !== 'issues') {
+      if (!scopedDetail.userAuthority.authorized) {
+        return <AccessDeniedState serverLabel={scopedDetail.guild.name} message="You need permission to manage this server." />;
+      }
+      const missing = scopedDetail.botAccess.hasAdministratorGrant === false;
+      const uninstalled = scopedDetail.botAccess.installationStatus === 'not_installed';
+      return (
+        <section className="mx-auto w-full max-w-3xl space-y-3 rounded-lg border bg-card p-4 sm:p-6" aria-labelledby="server-permissions-heading">
+          <p className="text-sm font-medium text-muted-foreground">{scopedDetail.guild.name}</p>
+          <h1 className="text-lg font-semibold" id="server-permissions-heading">
+            {missing ? 'Administrator permission required' : uninstalled ? 'Intendant is not installed' : 'Bot permissions not verified'}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {missing ? administratorRequiredCopy : uninstalled ? 'Reconnect Intendant with Administrator from Setup.' :
+              'Intendant could not verify its permissions with Discord. Recheck in Setup.'}
+          </p>
+          <p className="text-sm text-muted-foreground">Features are paused for this server. Your settings are unchanged.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => requestStudioNavigation({ kind: 'tab', tab: 'setup' })}>Open Setup</Button>
+            <Button variant="outline" onClick={() => requestStudioNavigation({ kind: 'tab', tab: 'issues' })}>View Issues</Button>
+          </div>
+        </section>
       );
     }
 
@@ -3206,6 +3266,7 @@ export default function App({
             guilds={guilds}
             accountId={guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.authorized ? session?.user?.id : undefined}
             selectedGuildId={selectedGuildId}
+            recoveryOnly={recoveryOnly}
             activeTab={activeTab}
             isFixture={isFixture}
             isRefreshingServers={refreshingServers}
@@ -3274,12 +3335,12 @@ export default function App({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
-                <WorkspaceFinder labels={SECTION_LABELS} guilds={guilds} guildId={selectedGuildId} activeTab={activeTab}
+                {!recoveryOnly && <WorkspaceFinder labels={SECTION_LABELS} guilds={guilds} guildId={selectedGuildId} activeTab={activeTab}
                   accountId={session?.user?.id} fixture={isFixture}
                   onSelectTab={(tab, trigger) => requestStudioNavigation({ kind: 'tab', tab }, trigger)}
                   onSelectTask={(tab, query, trigger) => requestStudioNavigation({ kind: 'tab', tab, studio: query.studio, query }, trigger)}
-                  onSelectGuild={(guildId, trigger) => requestStudioNavigation({ kind: 'guild', guildId }, trigger)} />
-                {selectedGuildId && guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.authorized &&
+                  onSelectGuild={(guildId, trigger) => requestStudioNavigation({ kind: 'guild', guildId }, trigger)} />}
+                {!recoveryOnly && selectedGuildId && guildDetail?.guild.id === selectedGuildId && guildDetail.userAuthority.authorized &&
                   <RelatedWorkspaces guildId={selectedGuildId} tab={activeTab} labels={SECTION_LABELS}
                     onNavigate={(tab, trigger, query) => requestStudioNavigation({ kind: 'tab', tab, query }, trigger)} />}
                 {selectedGuildSummary && (

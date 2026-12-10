@@ -1,3 +1,4 @@
+import { createServerPermissionCheck, serverPermissionResponse } from '../lib/server-permission-lock';
 import { networkRoleHistoryLimit, networkRoleHistoryWindowMs, type NetworkRoleChange, type NetworkRoleHistory, type NetworkRoleHistoryStatus, type NetworkRoleMapping, type NetworkRoleSyncResult } from '../../shared/network-role-sync';
 import { evaluateCommunityRoleChange } from '../lib/community-role-policy';
 import { fetchDiscordGuildLiveContext, fetchDiscordGuildMemberById, type FetchLike } from '../lib/discord-api';
@@ -90,6 +91,8 @@ async function sync(env: Env, guildId: string, userId: string, input: Extract<Ne
   const row = await env.DB.prepare(`SELECT * FROM network_role_mappings WHERE id = ? AND target_guild_id = ?
     AND target_owner_id = ? AND ${active}`).bind(input.mappingId, guildId, userId).first<Mapping>();
   if (!row) return errorResponse(409, 'This role mapping needs approval from both current owners.', 'MAPPING_NOT_READY');
+  const blocked = serverPermissionResponse(await createServerPermissionCheck(env, fetcher)(row.source_guild_id));
+  if (blocked) return blocked;
   if (!isConfiguredValue(env.DISCORD_BOT_TOKEN)) return errorResponse(503, 'Discord connection unavailable.', 'DISCORD_NOT_CONFIGURED');
 
   // A claim precedes Discord reads and writes, so unsuccessful probes also count toward the cap.

@@ -1,3 +1,4 @@
+import { hasServerAdministrator } from '../../shared/server-permission-lock';
 import { useId, useRef, useState } from 'react';
 import {
   IconCircleCheck as CheckCircle2,
@@ -544,7 +545,7 @@ export function SetupView({
                 id="diagnostics-toggle"
                 aria-describedby="diagnostics-toggle-description"
                 checked={detail.module.enabled}
-                disabled={isToggling || isRefreshing || isFixture || !hasAuthority || cannotEnableDiagnostics}
+                disabled={isToggling || isRefreshing || isFixture || !hasAuthority || !hasServerAdministrator(detail.botAccess) || cannotEnableDiagnostics}
                 onCheckedChange={(checked) => onToggleDiagnostics(checked)}
               />
             </div>
@@ -552,7 +553,7 @@ export function SetupView({
         </ol>
       </section>
 
-      {hasAuthority && detail.userAuthority.reason === 'owner' ? (
+      {hasAuthority && hasServerAdministrator(detail.botAccess) && detail.userAuthority.reason === 'owner' ? (
         <section
           aria-labelledby="announcement-delivery-heading"
           className="flex flex-col gap-3 rounded-lg border border-border bg-card px-5 py-4 sm:flex-row sm:items-center sm:justify-between"
@@ -588,13 +589,13 @@ export function SetupView({
             <p className="text-sm leading-relaxed text-muted-foreground">
               Setup checks the bot’s server-level permissions. It does not verify channel overwrites or confirm that the bot can post in a particular channel.
             </p>
-            {hasAuthority && isInstalled ? (
+            {hasAuthority && hasServerAdministrator(detail.botAccess) ? (
               <p className="text-sm leading-relaxed text-muted-foreground">
                 Roles &amp; Permissions shows role overwrites only for channels you can view. It does not determine a specific member’s effective access.
               </p>
             ) : null}
           </div>
-          {hasAuthority && isInstalled ? (
+          {hasAuthority && hasServerAdministrator(detail.botAccess) ? (
             <Button variant="outline" size="sm" className="w-fit shrink-0" asChild>
               <a href={buildDashboardPath({ guildId: detail.guild.id, tab: 'roles' })}>
                 Open Roles &amp; Permissions
@@ -754,7 +755,7 @@ function SetupGoalChecklist({
       )}
       {storageError && <p role="alert" className="text-sm text-destructive">Couldn’t update saved progress. Browser storage may be blocked.</p>}
       <div className="flex flex-wrap items-center gap-2">
-        {canOpenGoal && <Button size="sm" asChild>
+        {canOpenGoal && planEvidence.administrator === true && <Button size="sm" asChild>
           <a href={buildDashboardPath({ guildId, tab: goal.tab })}>{goal.action}</a>
         </Button>}
         {hasAuthority && (

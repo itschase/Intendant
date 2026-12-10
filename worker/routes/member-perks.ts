@@ -1,3 +1,4 @@
+import { createServerPermissionCheck, serverPermissionResponse } from '../lib/server-permission-lock';
 import { memberPerkGuildId, memberPerkId, memberPerkLimit, parseMemberPerkSettings, safeRewardUrl } from '../../shared/member-perks';
 import { fetchDiscordGuildMemberById, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
@@ -126,6 +127,8 @@ export async function handleMemberPerkClaim(request: Request, env: Env, guildId:
   const member = await fetchDiscordGuildMemberById(env, guildId, memberId, fetcher);
   if (member?.user?.id !== memberId || member.user.bot || member.pending || !Array.isArray(member.roles)) return notFound();
   if (row.required_role_id && !member.roles.includes(row.required_role_id)) return notFound();
+  const blocked = serverPermissionResponse(await createServerPermissionCheck(env, fetcher)(guildId));
+  if (blocked) return blocked;
   const preview = previewMemberPerk(row, true);
   if (request.method === 'GET') return jsonResponse({ perk: preview, csrfToken: auth.csrfToken });
   if (preview.status === 'closed' || (preview.status === 'full' && !preview.claimed)) {
