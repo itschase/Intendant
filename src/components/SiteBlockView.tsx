@@ -1,4 +1,5 @@
-import { useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
+import { OwnerProfileCard } from './OwnerProfileCard';
+import { useState, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell,
   IconCheck,
@@ -13,7 +14,6 @@ import {
   IconUsers,
 } from '@tabler/icons-react';
 import {
-  normalizeHexColor,
   sanitizePublicHref,
   type SiteBlock,
   type SiteBlockStyle,
@@ -847,54 +847,7 @@ export function SiteBlockView({
           case 'service_admin_card': {
             const p = site.ownerProfile;
             if (!p.enabled && !onSelectBlock) return null;
-            const initials = (p.displayName || p.username).slice(0, 2).toUpperCase();
-            const accentHex = p.accentColorHex ? normalizeHexColor(p.accentColorHex, '#27272a') : '#27272a';
-            const bannerStyle: CSSProperties = { backgroundColor: accentHex };
-            const safeProfile = p.profileUrl ? sanitizePublicHref(p.profileUrl) : null;
-
-            return wrapBlock(
-              block,
-              <section className={cn('overflow-hidden rounded-[var(--is-radius,10px)] border border-border bg-card', !p.enabled && 'opacity-50')}>
-                {!block.compact ? (
-                  <div className="relative h-16 w-full border-b border-border bg-popover" style={bannerStyle}>
-                    {p.bannerUrl ? (
-                      <img src={p.bannerUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                    ) : null}
-                  </div>
-                ) : null}
-                <div className="flex flex-wrap items-center gap-4 px-5 py-4">
-                  <div className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-popover text-sm font-semibold text-foreground">
-                    {p.avatarUrl ? (
-                      <img src={p.avatarUrl} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />
-                    ) : (
-                      initials
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold text-foreground">{p.displayName}</span>
-                      <span className="rounded-md border border-border bg-popover px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-                        {block.headingOverride ?? p.roleLabel}
-                      </span>
-                    </div>
-                    <p className="font-mono text-xs text-muted-foreground">@{p.username}</p>
-                    {(block.descriptionOverride ?? p.bio) ? (
-                      <p className="pt-1 text-sm text-muted-foreground">{block.descriptionOverride ?? p.bio}</p>
-                    ) : null}
-                  </div>
-                  {safeProfile ? (
-                    <a
-                      href={safeProfile}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center rounded-[var(--is-radius,10px)] border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-popover"
-                    >
-                      Profile
-                    </a>
-                  ) : null}
-                </div>
-              </section>,
-            );
+            return wrapBlock(block, <OwnerProfileCard profile={p} roleLabel={block.headingOverride ?? p.roleLabel} bio={block.descriptionOverride ?? p.bio} />);
           }
 
           case 'apply_portal': {

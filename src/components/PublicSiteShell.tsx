@@ -281,8 +281,9 @@ export function PublicSiteShell({
     setSubmitError(null);
     setSubmitSuccess(null);
 
-    if (purpose.trim().length < 5) {
-      setSubmitError('Describe how you plan to use Intendant (at least 5 characters).');
+    const ownerTest = accessState?.isMaster === true;
+    if (purpose.trim().length < 10) {
+      setSubmitError('Describe how you plan to use Intendant (at least 10 characters).');
       return;
     }
 
@@ -294,7 +295,7 @@ export function PublicSiteShell({
         ? turnstileToken
           : '';
 
-    if (!tokenToSend) {
+    if (!ownerTest && !tokenToSend) {
       setSubmitError('Complete the verification check before submitting.');
       return;
     }
@@ -305,8 +306,12 @@ export function PublicSiteShell({
         purpose: purpose.trim(),
         selectedGuildId: selectedGuildId || null,
         notes: notes.trim() || null,
-        turnstileToken: tokenToSend,
+        ...(ownerTest ? { ownerTest: true } : { turnstileToken: tokenToSend }),
       });
+      if (ownerTest) {
+        setSubmitSuccess('Test passed. No application was saved and no Discord message was sent.');
+        return;
+      }
       if (sessionUserId) setAccessUpdate({ userId: sessionUserId, baseline: sessionAccess, access: res.access });
       setSubmitSuccess(
         res.deduplicated
@@ -381,7 +386,8 @@ export function PublicSiteShell({
       );
     }
 
-    if (accessState?.allowed || effectiveStatus === 'approved') {
+    const ownerTest = accessState?.isMaster === true;
+    if (!ownerTest && (accessState?.allowed || effectiveStatus === 'approved')) {
       return (
         <section className="rounded-[var(--is-radius,10px)] border border-border bg-card p-6 space-y-4">
           <div className="flex items-start gap-3">
@@ -503,8 +509,8 @@ export function PublicSiteShell({
       <section className="rounded-[var(--is-radius,10px)] border border-border bg-card p-6">
         <form className="space-y-4" onSubmit={(e) => void handleApplySubmit(e)}>
           <div className="space-y-1">
-            <h2 className="text-xl font-semibold text-foreground">Submit an access application</h2>
-            <p className="text-xs leading-relaxed text-muted-foreground">{block.disclosureCopy}</p>
+            <h2 className="text-xl font-semibold text-foreground">{ownerTest ? 'Test the access application' : 'Submit an access application'}</h2>
+            <p className="text-xs leading-relaxed text-muted-foreground">{ownerTest ? 'Owner-only test. Checks the form without CAPTCHA, saving an application, or sending a Discord message.' : block.disclosureCopy}</p>
           </div>
 
           <div className="space-y-1.5">
@@ -517,7 +523,7 @@ export function PublicSiteShell({
               onChange={(e) => setPurpose(e.target.value)}
               placeholder={block.purposePlaceholder}
               rows={4}
-              maxLength={1200}
+              maxLength={600}
               required
             />
           </div>
@@ -563,12 +569,12 @@ export function PublicSiteShell({
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder={block.notesPlaceholder}
                 rows={2}
-                maxLength={1000}
+                maxLength={500}
               />
             </div>
           ) : null}
 
-          {isFixture ? (
+          {ownerTest ? null : isFixture ? (
             <label className="flex items-center gap-2.5 rounded-md border border-border bg-popover/60 px-3.5 py-2.5 text-sm text-foreground cursor-pointer">
               <input
                 type="checkbox"
@@ -599,7 +605,7 @@ export function PublicSiteShell({
 
           <div className="flex flex-wrap items-center gap-3 pt-1">
             <Button type="submit" disabled={submitting}>
-              {submitting ? 'Submitting...' : block.submitButtonLabel}
+              {submitting ? 'Submitting...' : ownerTest ? 'Submit test application' : block.submitButtonLabel}
             </Button>
           </div>
         </form>

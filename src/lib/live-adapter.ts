@@ -137,6 +137,7 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     selectedGuildId?: string | null;
     notes?: string | null;
     turnstileToken?: string;
+    ownerTest?: boolean;
   }): Promise<{ ok: boolean; deduplicated?: boolean; access: SiteAccessStatusSnapshot }> {
     const resp = await fetch('/api/access/apply', {
       method: 'POST',

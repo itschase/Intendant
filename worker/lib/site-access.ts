@@ -10,6 +10,9 @@ import {
   type SiteAdminCutoverReadiness,
   type SiteApplicationStatus,
   type SiteOwnerPublicProfile,
+  normalizeOwnerLinks,
+  ownerDecorationUrl,
+  safeOwnerHttps,
 } from '../../shared/site-access';
 import { constantTimeEqual } from './crypto';
 import { errorResponse, isConfiguredValue, isValidSnowflake } from './http';
@@ -131,8 +134,10 @@ export function parseOwnerPublicProfile(rawJson: string | null | undefined): Sit
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : fallback.enabled,
       displayName: typeof parsed.displayName === 'string' && parsed.displayName.trim() ? parsed.displayName.trim().slice(0, 64) : fallback.displayName,
       username: typeof parsed.username === 'string' && parsed.username.trim() ? parsed.username.trim().slice(0, 64) : fallback.username,
-      avatarUrl: typeof parsed.avatarUrl === 'string' && parsed.avatarUrl.trim() ? parsed.avatarUrl.trim().slice(0, 300) : null,
-      bannerUrl: typeof parsed.bannerUrl === 'string' && parsed.bannerUrl.trim() ? parsed.bannerUrl.trim().slice(0, 300) : null,
+      avatarUrl: safeOwnerHttps(parsed.avatarUrl),
+      bannerUrl: safeOwnerHttps(parsed.bannerUrl),
+      avatarDecorationAsset: ownerDecorationUrl(parsed.avatarDecorationAsset) ? parsed.avatarDecorationAsset : null,
+      socialLinks: normalizeOwnerLinks(parsed.socialLinks),
       accentColorHex: typeof parsed.accentColorHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.accentColorHex.trim()) ? parsed.accentColorHex.trim().toLowerCase() : fallback.accentColorHex,
       bio: typeof parsed.bio === 'string' ? parsed.bio.trim().slice(0, 240) || null : fallback.bio,
       profileUrl: typeof parsed.profileUrl === 'string' && /^https:\/\//.test(parsed.profileUrl.trim()) ? parsed.profileUrl.trim().slice(0, 300) : null,
@@ -568,7 +573,9 @@ export async function authorizeMasterAdminRequest(
 
 export async function getCutoverReadiness(env: Env): Promise<SiteAdminCutoverReadiness> {
   const settings = await readSiteAccessSettings(env.DB);
-  const [notifRow, approvedRow, pendingRow, liveReleaseRow] = await Promise.all([
+  const staticPrimaryOrigin = settings.publicPrimaryOrigin ?? (isConfiguredValue(env.SITE_PRIMARY_ORIGIN) ? env.SITE_PRIMARY_ORIGIN! : null);
+  const staticFallbackOrigin = settings.publicFallbackOrigin ?? (isConfiguredValue(env.SITE_FALLBACK_ORIGIN) ? env.SITE_FALLBACK_ORIGIN! : null);
+  const [notifRow, approvedRow, pendingRow, liveReleaseRow, schema] = await Promise.all([
     env.DB.prepare(
       `SELECT guild_id, channel_id, privacy_verified, privacy_acknowledged
        FROM site_access_notification_config WHERE id = 'default'`,
@@ -580,22 +587,34 @@ export async function getCutoverReadiness(env: Env): Promise<SiteAdminCutoverRea
     }>(),
     env.DB.prepare(`SELECT COUNT(*) AS n FROM site_access_grants WHERE status = 'approved'`).first<{ n: number }>(),
     env.DB.prepare(`SELECT COUNT(*) AS n FROM site_access_applications WHERE status = 'pending'`).first<{ n: number }>(),
-      env.DB.prepare(`SELECT r.revision_tag FROM site_releases r JOIN site_documents d ON d.live_release_id = r.id WHERE d.id = 'default' AND r.status = 'live'`).first<{ revision_tag: string }>(),
+      env.DB.prepare(`SELECT r.revision_tag, r.target_receipts_json FROM site_releases r JOIN site_documents d ON d.live_release_id = r.id WHERE d.id = 'default' AND r.status = 'live'`).first<{ revision_tag: string; target_receipts_json: string }>(),
+    env.DB.prepare(`SELECT COUNT(*) AS n FROM sqlite_master WHERE name IN ('site_release_verification') AND type = 'table'`).first<{ n: number }>(),
   ]);
+
+  let liveReleaseTag: string | null = null;
+  if (liveReleaseRow && staticPrimaryOrigin && staticFallbackOrigin && staticPrimaryOrigin !== staticFallbackOrigin) {
+    try {
+      const receipts = JSON.parse(liveReleaseRow.target_receipts_json) as Array<{ url?: string; status?: string; verifiedAt?: string }>;
+      if (Array.isArray(receipts) && [staticPrimaryOrigin, staticFallbackOrigin].every(origin =>
+        receipts.some(receipt => receipt?.url === origin && receipt.status === 'live' && receipt.verifiedAt))) {
+        liveReleaseTag = liveReleaseRow.revision_tag;
+      }
+    } catch { /* No verified release for the current origins. */ }
+  }
 
   return {
     gateEnabled: env.SITE_ACCESS_ENFORCEMENT === 'enforced' || settings.gateEnabled,
     masterConfigured: getMasterAdministratorId(env) !== null,
-    migrationReady: true,
+    migrationReady: schema?.n === 1,
     notificationConfigured: Boolean(notifRow?.guild_id && notifRow?.channel_id),
     notificationPrivacyReady: Boolean(notifRow?.privacy_verified === 1 || notifRow?.privacy_acknowledged === 1),
     captchaConfigured: isConfiguredValue(env.TURNSTILE_SECRET_KEY) && isConfiguredValue(env.TURNSTILE_SITE_KEY),
     turnstileSiteKeyConfigured: isConfiguredValue(env.TURNSTILE_SITE_KEY),
     approvedUserCount: Number(approvedRow?.n ?? 0),
     pendingCount: Number(pendingRow?.n ?? 0),
-    staticPrimaryOrigin: settings.publicPrimaryOrigin ?? (isConfiguredValue(env.SITE_PRIMARY_ORIGIN) ? env.SITE_PRIMARY_ORIGIN! : null),
-    staticFallbackOrigin: settings.publicFallbackOrigin ?? (isConfiguredValue(env.SITE_FALLBACK_ORIGIN) ? env.SITE_FALLBACK_ORIGIN! : null),
-    liveReleaseTag: liveReleaseRow?.revision_tag ?? null,
+    staticPrimaryOrigin,
+    staticFallbackOrigin,
+    liveReleaseTag,
     cutoverEnabledAt: settings.cutoverEnabledAt,
   };
 }

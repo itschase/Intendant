@@ -1,6 +1,8 @@
 import {
   buildDefaultReviewCardTemplate,
   defaultOwnerPublicProfile,
+  normalizeOwnerLinks,
+  ownerDecorationUrl,
   type SiteAccessApplicationRecord,
   type SiteAccessGrantRecord,
   type SiteAdminServerRow,
@@ -9,6 +11,7 @@ import {
 import {
   DiscordApiError,
   fetchDiscordReadWithRetry,
+  fetchDiscordCurrentUser,
   fetchUserGuildsLive,
   inspectBotInstallation,
   type FetchLike,
@@ -216,14 +219,14 @@ export async function handleSubmitAccessApplication(
     return errorResponse(403, 'Request verification failed.', 'CSRF_INVALID');
   }
 
-  if (isMasterAdministrator(auth.session.user_id, env)) {
-    return errorResponse(400, 'The service administrator account already has full access.', 'MASTER_BYPASS');
-  }
-
+  const master = isMasterAdministrator(auth.session.user_id, env);
   const body = await readBoundedJson(request, 8192);
   if (!body) {
     return errorResponse(400, 'Invalid or oversized application payload.', 'INVALID_APPLICATION_PAYLOAD');
   }
+
+  if (body.ownerTest === true && !master) return errorResponse(403, 'Only the service administrator can test this form.', 'OWNER_TEST_FORBIDDEN');
+  if (master && body.ownerTest !== true) return errorResponse(400, 'Use the test form for the service administrator account.', 'MASTER_BYPASS');
 
   const purpose = typeof body.purpose === 'string' ? body.purpose.trim() : '';
   if (purpose.length < 10 || purpose.length > 600) {
@@ -244,6 +247,8 @@ export async function handleSubmitAccessApplication(
   if (currentSnapshot.status === 'unavailable') {
     return errorResponse(503, 'Access store unavailable.', 'SITE_ACCESS_UNAVAILABLE');
   }
+
+  if (body.ownerTest === true) return jsonResponse({ ok: true, test: true, access: currentSnapshot }, { headers: { 'Cache-Control': 'no-store' } });
 
   // Idempotent retry if pending already exists
   if (currentSnapshot.status === 'pending' && currentSnapshot.application) {
@@ -477,7 +482,7 @@ export async function handleAdminCutover(request: Request, env: Env): Promise<Re
   return jsonResponse({ readiness: await getCutoverReadiness(env) });
 }
 
-export async function handleAdminUpdateOwnerProfile(request: Request, env: Env): Promise<Response> {
+export async function handleAdminUpdateOwnerProfile(request: Request, env: Env, fetcher: FetchLike = fetch): Promise<Response> {
   const admin = await authorizeMasterAdminRequest(request, env);
   if (!admin.ok) return admin.response;
   if (!verifySameOrigin(request, env) || !(await verifyCsrfHeader(request, admin.auth.session.csrf_token_hash))) {
@@ -489,6 +494,9 @@ export async function handleAdminUpdateOwnerProfile(request: Request, env: Env):
 
   const existing = await readSiteAccessSettings(env.DB);
   const current = existing.ownerProfile ?? defaultOwnerPublicProfile();
+  if (body.socialLinks !== undefined && (!Array.isArray(body.socialLinks) || body.socialLinks.length > 12 || normalizeOwnerLinks(body.socialLinks).length !== body.socialLinks.length)) {
+    return errorResponse(400, 'Choose a platform and enter a valid HTTPS URL for each link (up to 12).', 'INVALID_OWNER_LINKS');
+  }
   const next: SiteOwnerPublicProfile = parseOwnerPublicProfile(
     JSON.stringify({
       enabled: typeof body.enabled === 'boolean' ? body.enabled : current.enabled,
@@ -496,6 +504,8 @@ export async function handleAdminUpdateOwnerProfile(request: Request, env: Env):
       username: typeof body.username === 'string' ? body.username : current.username,
       avatarUrl: body.avatarUrl !== undefined ? body.avatarUrl : current.avatarUrl,
       bannerUrl: body.bannerUrl !== undefined ? body.bannerUrl : current.bannerUrl,
+      avatarDecorationAsset: current.avatarDecorationAsset,
+      socialLinks: body.socialLinks ?? current.socialLinks,
       accentColorHex: typeof body.accentColorHex === 'string' ? body.accentColorHex : current.accentColorHex,
       bio: body.bio !== undefined ? body.bio : current.bio,
       profileUrl: body.profileUrl !== undefined ? body.profileUrl : current.profileUrl,
@@ -506,11 +516,23 @@ export async function handleAdminUpdateOwnerProfile(request: Request, env: Env):
   );
 
   if (body.syncFromSession === true) {
-    next.displayName = (admin.auth.session.global_name || admin.auth.session.username).slice(0, 64);
-    next.username = admin.auth.session.username.slice(0, 64);
-    next.avatarUrl = admin.auth.session.avatar_hash
-      ? `https://cdn.discordapp.com/avatars/${admin.auth.session.user_id}/${admin.auth.session.avatar_hash}.png?size=128`
-      : null;
+    const profile = await fetchDiscordCurrentUser(admin.auth.accessToken, fetcher, 4000).catch(() => null);
+    if (!profile || profile.id !== admin.auth.session.user_id) {
+      return errorResponse(503, 'Discord did not return your profile. Your saved card is unchanged. Try syncing again.', 'DISCORD_PROFILE_UNAVAILABLE');
+    }
+    const image = (directory: 'avatars' | 'banners', hash: string | null | undefined, size: number) =>
+      hash && /^(?:a_)?[a-f0-9]{32}$/i.test(hash)
+        ? 'https://cdn.discordapp.com/' + directory + '/' + profile.id + '/' + hash + (hash.startsWith('a_') ? '.gif' : '.webp') + '?size=' + size
+        : null;
+    next.displayName = (profile.global_name || profile.username).slice(0, 64);
+    next.username = profile.username.slice(0, 64);
+    next.avatarUrl = image('avatars', profile.avatar, 128);
+    next.bannerUrl = image('banners', profile.banner, 512);
+    const decoration = profile.avatar_decoration_data?.asset;
+    next.avatarDecorationAsset = ownerDecorationUrl(decoration) ? decoration : null;
+    const accent = profile.accent_color;
+    next.accentColorHex = typeof accent === 'number' && Number.isInteger(accent) && accent >= 0 && accent <= 0xffffff
+      ? '#' + accent.toString(16).padStart(6, '0') : '#27272a';
     next.source = 'cached_projection';
   }
 

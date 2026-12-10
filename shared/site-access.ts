@@ -45,12 +45,45 @@ export interface SiteAccessStatusSnapshot {
   pendingCount?: number;
 }
 
+export const OWNER_LINK_PLATFORMS = ['GitHub', 'Discord', 'YouTube', 'Twitch', 'Kick', 'Instagram', 'TikTok', 'X', 'Bluesky', 'Facebook', 'Snapchat', 'Website'] as const;
+export type OwnerLinkPlatform = typeof OWNER_LINK_PLATFORMS[number];
+export type SiteOwnerLink = { platform: OwnerLinkPlatform; label: string; href: string };
+
+export function safeOwnerHttps(value: unknown): string | null {
+  if (typeof value !== 'string' || value.length > 300) return null;
+  try {
+    const url = new URL(value.trim());
+    return url.protocol === 'https:' && !url.username && !url.password && url.href.length <= 300 ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeOwnerLinks(value: unknown): SiteOwnerLink[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 12).flatMap((item: Partial<SiteOwnerLink> | null) => {
+    if (!item || !item.platform || !OWNER_LINK_PLATFORMS.includes(item.platform)) return [];
+    const href = safeOwnerHttps(item.href);
+    if (!href) return [];
+    const label = typeof item.label === 'string' ? item.label.trim().slice(0, 48) : '';
+    return [{ platform: item.platform, label: label || item.platform, href }];
+  });
+}
+
+export function ownerDecorationUrl(asset?: string | null): string | undefined {
+  return typeof asset === 'string' && /^a_[a-f0-9]{32}$/i.test(asset)
+    ? 'https://cdn.discordapp.com/avatar-decoration-presets/' + asset + '.png?size=160'
+    : undefined;
+}
+
 export interface SiteOwnerPublicProfile {
   enabled: boolean;
   displayName: string;
   username: string;
   avatarUrl: string | null;
   bannerUrl: string | null;
+  avatarDecorationAsset?: string | null;
+  socialLinks?: SiteOwnerLink[];
   accentColorHex: string | null;
   bio: string | null;
   profileUrl: string | null;
