@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { hasNeutralAutoRolePermissions } from '../../shared/auto-role-permissions';
 import { reactionEmojiKey } from '../../shared/reaction-role-events';
+import { filterRoleChoices } from '@/lib/picker-filters';
 import type { AutoRoleOption } from './AutoRolesCard';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -24,6 +26,7 @@ export function ReactionRolesCard({ guildId, roles, csrfToken, fixture }: Props)
   const [target, setTarget] = useState('');
   const [emoji, setEmoji] = useState('');
   const [roleId, setRoleId] = useState('');
+  const [roleQuery, setRoleQuery] = useState('');
   const [cursor, setCursor] = useState('');
   const [reload, setReload] = useState(0);
   const [data, setData] = useState<Data>();
@@ -35,6 +38,7 @@ export function ReactionRolesCard({ guildId, roles, csrfToken, fixture }: Props)
   const baseline = roles.find(role => role.isEveryone)?.rawPermissions ?? '0';
   const options = roles.filter(role => role.manageability === 'manageable' && !role.hasAdministrator &&
     hasNeutralAutoRolePermissions(role.rawPermissions, baseline) && role.channelOverwrites.length === 0);
+  const visibleOptions = filterRoleChoices(options, roleQuery);
 
   useEffect(() => {
     let current = true;
@@ -72,9 +76,14 @@ export function ReactionRolesCard({ guildId, roles, csrfToken, fixture }: Props)
         }
       }
       setCursor(''); setReload(value => value + 1);
-      setNotice(forget ? 'Setting removed. Existing roles were not changed.' : 'Reaction setting saved. It applies to new reactions only.');
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Reaction Roles request failed.'); }
-    finally { setBusy(false); }
+      const nextNotice = forget ? 'Setting removed. Existing roles were not changed.' : 'Reaction setting saved. It applies to new reactions only.';
+      setNotice(nextNotice);
+      toast.success(forget ? 'Reaction setting removed.' : 'Reaction setting saved.');
+    } catch (failure) {
+      const msg = failure instanceof Error ? failure.message : 'Reaction Roles request failed.';
+      setError(msg);
+      toast.error(msg);
+    } finally { setBusy(false); }
   }
 
   return <Card className="mt-4">
@@ -97,13 +106,19 @@ export function ReactionRolesCard({ guildId, roles, csrfToken, fixture }: Props)
           <label className="grid min-w-0 gap-1 text-sm">Emoji or custom emoji ID
             <Input value={emoji} maxLength={80} disabled={busy} onChange={e => setEmoji(e.target.value)} />
           </label>
-          <label className="grid min-w-0 gap-1 text-sm">Role to grant
-            <select className="w-full min-w-0 rounded-md border bg-background px-2 py-1.5" value={roleId} disabled={busy}
-              onChange={e => setRoleId(e.target.value)}>
-              <option value="">Select a role</option>
-              {options.map(role => <option key={role.id} value={role.id}>{role.name}</option>)}
-            </select>
-          </label>
+          <div className="grid min-w-0 gap-1.5 text-sm">
+            {options.length > 5 && (
+              <Input type="search" aria-label="Filter grant roles" placeholder="Filter eligible roles..."
+                value={roleQuery} onChange={e => setRoleQuery(e.target.value)} className="h-8 text-xs" />
+            )}
+            <label className="grid min-w-0 gap-1 text-sm">Role to grant
+              <select className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-xs" value={roleId} disabled={busy}
+                onChange={e => setRoleId(e.target.value)}>
+                <option value="">Select a role</option>
+                {visibleOptions.map(role => <option key={role.id} value={role.id}>{role.name}</option>)}
+              </select>
+            </label>
+          </div>
         </div>
         <Button className="justify-self-start" disabled={busy || !location || !parsed || !options.some(role => role.id === roleId)}
           onClick={() => location && parsed && void save({ channel_id: location.channelId,

@@ -8,6 +8,7 @@ import { clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-s
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
 import { fixtureHubs, sampleHub } from '@/lib/creator-hub-fixture';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import {
   createCreatorHubCompanionDraft, createCreatorHubDraft, creatorEditorialCards, creatorSectionHeading, defaultCreatorProfileLabel, emptyCreatorCard, emptyCreatorSection, MAX_CREATOR_CARDS,
   MAX_CREATOR_PINS, MAX_CREATOR_PROFILE_LINKS, moveCreatorItem, validateCreatorHub,
@@ -333,8 +334,14 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     try {
       if (isFixture) setRefresh({ enabled, cadenceDays: cadenceDays ?? refresh?.cadenceDays, status: 'pending', publicationId: null, lastCheckedAt: null, lastSuccessAt: null, nextCheckAt: null });
       else setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'set-refresh', enabled, cadenceDays })).refresh);
-      setStatus(enabled ? 'Refresh settings saved.' : 'Refresh paused. Existing posts stay visible.');
-    } catch (reason) { setError(getError(reason)); }
+      const msg = enabled ? 'Refresh settings saved.' : 'Refresh paused. Existing posts stay visible.';
+      setStatus(msg);
+      toast.success(msg);
+    } catch (reason) {
+      const msg = getError(reason);
+      setError(msg);
+      toast.error(msg);
+    }
     finally { setBusy(false); }
   }
 
@@ -350,8 +357,15 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       setVersion(result.version);
       setRefresh(result.refresh ?? null);
       const failed = result.refresh?.sources?.some(source => source.status !== 'current') || result.refresh?.status === 'source_unavailable';
-      setStatus(failed ? 'Some feeds did not refresh. Their saved posts were kept.' : 'Source check finished.');
-    } catch (reason) { setError(getError(reason)); }
+      const msg = failed ? 'Some feeds did not refresh. Their saved posts were kept.' : 'Source check finished.';
+      setStatus(msg);
+      if (failed) toast.warning(msg);
+      else toast.success(msg);
+    } catch (reason) {
+      const msg = getError(reason);
+      setError(msg);
+      toast.error(msg);
+    }
     finally { setBusy(false); }
   }
 
@@ -362,8 +376,14 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     setStatus('');
     try {
       setRefresh((await hubAction<{ refresh: CreatorHubRefreshState }>({ action: 'update-publication', version })).refresh);
-      setStatus(refresh?.companionMessageUrl ? 'Updated both linked Discord messages. Nothing was reposted.' : 'Updated the linked Discord message. Nothing was reposted.');
-    } catch (reason) { setError(getError(reason)); }
+      const msg = refresh?.companionMessageUrl ? 'Updated both linked Discord messages. Nothing was reposted.' : 'Updated the linked Discord message. Nothing was reposted.';
+      setStatus(msg);
+      toast.success(msg);
+    } catch (reason) {
+      const msg = getError(reason);
+      setError(msg);
+      toast.error(msg);
+    }
     finally { setBusy(false); }
   }
 
@@ -380,9 +400,15 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       });
       setRefresh(result.refresh);
       setShowPublish(false);
-      setStatus(result.cleanupPending ? 'Replacement posted. The previous message is still there.'
-        : result.retired ? 'Replacement posted. Previous message removed.' : 'Creator Hub published to Discord.');
-    } catch (reason) { setError(getError(reason)); }
+      const msg = result.cleanupPending ? 'Replacement posted. The previous message is still there.'
+        : result.retired ? 'Replacement posted. Previous message removed.' : 'Creator Hub published to Discord.';
+      setStatus(msg);
+      toast.success(msg);
+    } catch (reason) {
+      const msg = getError(reason);
+      setError(msg);
+      toast.error(msg);
+    }
     finally { setBusy(false); }
   }
 
@@ -394,8 +420,14 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     try {
       const result = await hubAction<{ refresh: CreatorHubRefreshState; mainUpdated?: boolean }>({ action: 'publish-companion', version, expectedPublicationId: refresh.publicationId });
       setRefresh(result.refresh);
-      setStatus(result.mainUpdated === false ? 'Profile cards posted. Use Update Discord message to finish the original post.' : 'Profile cards posted after the original Hub.');
-    } catch (reason) { setError(getError(reason)); }
+      const msg = result.mainUpdated === false ? 'Profile cards posted. Use Update Discord message to finish the original post.' : 'Profile cards posted after the original Hub.';
+      setStatus(msg);
+      toast.success(msg);
+    } catch (reason) {
+      const msg = getError(reason);
+      setError(msg);
+      toast.error(msg);
+    }
     finally { setBusy(false); }
   }
 
@@ -407,10 +439,14 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
     try {
       const result = await hubAction<{ refresh: CreatorHubRefreshState; retired: boolean; restored?: true }>({ action: 'retry-retirement' });
       setRefresh(result.refresh);
-      if (result.retired) setStatus('Previous Discord message removed.');
-      else if (result.restored) setStatus('The replacement was removed. The previous message is linked again.');
-      else setError('Could not remove the previous message. Check the bot’s channel and pin permissions, then retry.');
-    } catch (reason) { setError(getError(reason)); }
+      if (result.retired) { setStatus('Previous Discord message removed.'); toast.success('Previous Discord message removed.'); }
+      else if (result.restored) { setStatus('The replacement was removed. The previous message is linked again.'); toast.info('The previous message is linked again.'); }
+      else { const msg = 'Could not remove the previous message. Check the bot’s channel and pin permissions, then retry.'; setError(msg); toast.error(msg); }
+    } catch (reason) {
+      const msg = getError(reason);
+      setError(msg);
+      toast.error(msg);
+    }
     finally { setBusy(false); }
   }
 
@@ -432,6 +468,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
           setVersion(version + 1);
           setRefresh(nextRefresh);
           setStatus('Fixture saved locally.');
+          toast.success('Fixture saved locally.');
         }
         return;
       }
@@ -450,6 +487,7 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
       if (!response.ok) throw await parseError(response);
       if (copy) {
         setStatus('Unpublished draft copied to Embed Studio.');
+        toast.success('Unpublished draft copied to Embed Studio.');
         const result = await response.json() as { template: { id: string } };
         setCopiedTemplateId(result.template.id);
       } else {
@@ -458,9 +496,15 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
         setSaved(result.hub);
         setVersion(result.version);
         setRefresh(result.refresh ?? null);
-        setStatus(result.artworkPending ? 'Hub saved. The logo could not be applied yet; the original thumbnail is still in use.' : 'Creator Hub saved.');
+        const msg = result.artworkPending ? 'Hub saved. The logo could not be applied yet; the original thumbnail is still in use.' : 'Creator Hub saved.';
+        setStatus(msg);
+        toast.success(msg);
       }
-    } catch (reason) { setError(getError(reason)); }
+    } catch (reason) {
+      const msg = getError(reason);
+      setError(msg);
+      toast.error(msg);
+    }
     finally { setBusy(false); }
   }
 
@@ -592,10 +636,25 @@ function CreatorHubWorkspace({ guildId, accountId, csrfToken, isFixture, onOpenB
             {refresh?.status === 'delivery_failed' && <p className="text-sm text-muted-foreground">Discord could not update the linked message. Check its channel and permissions.</p>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <label className="text-sm">Refresh frequency <select className="rounded-md border bg-background p-1.5" aria-label="Refresh frequency" value={refresh?.cadenceDays ?? 1}
-              onChange={event => { const next = Number(event.target.value); if (next === 1 || next === 3 || next === 7) void setRefreshSettings(!!refresh?.enabled, next); }}>
-              <option value={1}>Daily</option><option value={3}>Every 3 days</option><option value={7}>Weekly</option>
-            </select></label>
+            <div className="flex items-center gap-2">
+              <Label htmlFor="creator-refresh-cadence">Refresh frequency</Label>
+              <Select
+                value={String(refresh?.cadenceDays ?? 1)}
+                onValueChange={(val) => {
+                  const next = Number(val);
+                  if (next === 1 || next === 3 || next === 7) void setRefreshSettings(!!refresh?.enabled, next);
+                }}
+              >
+                <SelectTrigger id="creator-refresh-cadence" aria-label="Refresh frequency" size="sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">Daily</SelectItem>
+                  <SelectItem value="3">Every 3 days</SelectItem>
+                  <SelectItem value="7">Weekly</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
             <Button variant="outline" onClick={() => void setRefreshSettings(!refresh?.enabled)}>{refresh?.enabled ? 'Pause updates' : 'Resume updates'}</Button>
             <Button variant="outline" disabled={dirty || !csrfToken || isFixture} onClick={() => void refreshNow()}>Refresh now</Button>
             {refresh?.nextCheckAt && <span className="text-xs text-muted-foreground">Next check {new Date(refresh.nextCheckAt).toLocaleString()}</span>}
@@ -914,8 +973,15 @@ function CreatorEditorialControls({ section, busy, onSectionChange, onOverride }
             <Field label={'Post ' + (i + 1) + ' thumbnail URL override'} value={change?.imageUrl ?? ''} max={500}
               onChange={imageUrl => onOverride(card.url, { imageUrl })} />
             <div className="flex flex-wrap items-center gap-2">
-              <label className="flex flex-1 items-center gap-2 text-sm"><input type="checkbox" checked={change?.hidden ?? false}
-                onChange={event => onOverride(card.url, { hidden: event.target.checked })} /> Hide this post</label>
+              <label className="flex flex-1 cursor-pointer items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="size-4 rounded border border-input accent-primary"
+                  checked={change?.hidden ?? false}
+                  onChange={event => onOverride(card.url, { hidden: event.target.checked })}
+                />
+                <span>Hide this post</span>
+              </label>
               {change && <Button size="sm" variant="ghost"
                 onClick={() => onOverride(card.url, { title: '', description: '', imageUrl: '', hidden: false })}>Reset display</Button>}
             </div>

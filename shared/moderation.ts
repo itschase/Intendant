@@ -51,6 +51,7 @@ export interface ModerationChannelOption {
   id: string;
   name: string;
   type: number;
+  categoryName?: string | null;
 }
 
 export interface ModerationMemberOption {

@@ -197,6 +197,11 @@ export async function handleModeration(
     const viewerBits = parseRawBits(authz.guild.permissions);
     const availableChannels: ModerationChannelOption[] = [];
     if (context.status === 'ok' && context.guild && context.channels) {
+      const categoriesById = new Map(
+        context.channels
+          .filter((ch) => ch.type === 4 && ch.name)
+          .map((ch) => [ch.id, ch.name as string]),
+      );
       for (const ch of context.channels) {
         if (
           canBotSendToModChannel(context.guild, context.botMember, ch) &&
@@ -209,7 +214,12 @@ export async function handleModeration(
             viewerGuildPermsFromOAuth: viewerBits,
           })
         ) {
-          availableChannels.push({ id: ch.id, name: ch.name ?? ch.id, type: ch.type });
+          availableChannels.push({
+            id: ch.id,
+            name: ch.name ?? ch.id,
+            type: ch.type,
+            categoryName: ch.parent_id ? (categoriesById.get(ch.parent_id) ?? null) : null,
+          });
         }
       }
       availableChannels.sort((a, b) => a.name.localeCompare(b.name));

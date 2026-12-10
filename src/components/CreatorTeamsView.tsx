@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { creatorTeamMemberId, creatorTeamPortalPath, creatorTeamsApiPath, type CreatorTeam, type CreatorTeamDraft, type CreatorTeamWorkspace } from '../../shared/creator-teams';
 import { parseCreatorFeedSource } from '../../shared/creator-feed-sources';
 import { CONTENT_BUNDLE_PLATFORM_LABELS, parseContentBundleLink, type ContentBundlePlatform } from '../../shared/content-bundles';
@@ -76,7 +77,11 @@ function CreatorTeamsWorkspace({ guildId, csrfToken, fixture }: Props) {
       const data = fixture ? simulate() : await requestJson<T>(api, { method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken ?? '' }, body: JSON.stringify(payload) });
       update(data);
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save this change.'); }
+    } catch (failure) {
+      const msg = failure instanceof Error ? failure.message : 'Could not save this change.';
+      setError(msg);
+      toast.error(msg);
+    }
     finally { setBusy(false); }
   }
   function selectTeam(id: string) {
@@ -88,7 +93,10 @@ function CreatorTeamsWorkspace({ guildId, csrfToken, fixture }: Props) {
     void mutate({ action, teamId: active.id, memberId: id }, () => ({ memberId: id }), () => {
       setTeams(current => current?.map(team => team.id !== active.id ? team : { ...team,
         contributorIds: action === 'add' ? Array.from(new Set([...team.contributorIds, id])) : team.contributorIds.filter(member => member !== id) }));
-      setMemberId(''); setNotice(action === 'add' ? 'Contributor added.' : 'Contributor access removed.');
+      setMemberId('');
+      const msg = action === 'add' ? 'Contributor added.' : 'Contributor access removed.';
+      setNotice(msg);
+      toast.success(msg);
     });
   }
   function review(draft: CreatorTeamDraft, status: 'approved' | 'returned') {
@@ -98,7 +106,9 @@ function CreatorTeamsWorkspace({ guildId, csrfToken, fixture }: Props) {
       const apply = (current: CreatorTeamDraft[]) => current.map(item => item.id === draft.id ? { ...item, status, note } : item);
       if (fixture) setFixtureDrafts(apply);
       else setDrafts(current => current && apply(current));
-      setNotice(status === 'approved' ? 'Draft approved. Nothing was published.' : 'Draft returned with feedback.');
+      const msg = status === 'approved' ? 'Draft approved. Nothing was published.' : 'Draft returned with feedback.';
+      setNotice(msg);
+      toast.success(msg);
     });
   }
 
@@ -163,7 +173,7 @@ function CreatorTeamsWorkspace({ guildId, csrfToken, fixture }: Props) {
           <Button variant="outline" onClick={() => {
             if (fixture) { setNotice('Fixture link. No live team was created.'); return; }
             void navigator.clipboard.writeText(window.location.origin + creatorTeamPortalPath(guildId, active.id))
-              .then(() => setNotice('Contributor link copied.'), () => setError('Could not copy the link.'));
+              .then(() => { setNotice('Contributor link copied.'); toast.success('Contributor link copied.'); }, () => { setError('Could not copy the link.'); toast.error('Could not copy the link.'); });
           }}>Copy contributor link</Button>
           {!fixture && <a className="ml-3 text-sm underline" href={creatorTeamPortalPath(guildId, active.id)} target="_blank" rel="noreferrer">Open contributor page</a>}
         </CardContent></Card>

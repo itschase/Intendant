@@ -406,6 +406,7 @@ export interface NotificationDeliveryRecord {
 export interface StaffChannelOption {
   id: string;
   name: string;
+  categoryName?: string | null;
   botCanSend: boolean;
 }
 
@@ -812,6 +813,7 @@ export interface DestinationChannelOption {
   name: string;
   type: number;
   parentId?: string | null;
+  categoryName?: string | null;
   isThread: boolean;
   botCanSend: boolean;
   botCanEmbed: boolean;

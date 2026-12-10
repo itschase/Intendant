@@ -95,9 +95,11 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
       ]);
       const {guild,channels,botMember}=context;
       if (guild && guild.owner_id!==auth.session.user_id) return errorResponse(403,'Announcement settings require the server owner.','OWNER_REQUIRED');
+      const categoriesById = new Map((channels ?? []).filter(c => c.type === 4 && c.name).map(c => [c.id, c.name as string]));
       const availableChannels=(guild&&channels&&botMember ? channels.filter(c=>c.type===0||c.type===5).map(channel=>{
         const permissions=computeBotChannelCapabilities({channel,guild,botMember});
-        return {id:channel.id,name:channel.name??channel.id,type:channel.type,parentId:channel.parent_id??null,isThread:false,botCanSend:permissions.canSend,
+        return {id:channel.id,name:channel.name??channel.id,type:channel.type,parentId:channel.parent_id??null,
+          categoryName:channel.parent_id?(categoriesById.get(channel.parent_id)??null):null,isThread:false,botCanSend:permissions.canSend,
           botCanAttach:permissions.canAttach,botCanEmbed:permissions.canEmbed,botCanManageWebhooks:permissions.canManageWebhooks,
           privateForEveryone:explicitlyHidesChannelFromEveryone(channel,guildId)};
       }) : []).sort((a,b)=>a.name.localeCompare(b.name));
@@ -107,7 +109,8 @@ export async function handleAnnouncements(request: Request, env: Env, guildId: s
         isValidSnowflake(channel.id)).map(channel=>{
         const canView=defaultMemberCanViewChannel(guild,channel);
         const restricted=canView===false || (canView===undefined && explicitlyHidesChannelFromEveryone(channel,guildId));
-        return {id:channel.id,name:channel.name??channel.id,...(restricted?{detail:'Needs a role',defaultMemberRestricted:true}:{})};
+        const categoryName=channel.parent_id?(categoriesById.get(channel.parent_id)??null):null;
+        return {id:channel.id,name:channel.name??channel.id,...(categoryName?{categoryName}:{}),...(restricted?{detail:'Needs a role',defaultMemberRestricted:true}:{})};
       }) : []).sort((a,b)=>a.name.localeCompare(b.name));
       return jsonResponse({guild:{id:guildId,name:guild?.name??authorization.guild.name},mediaAssets,availableChannels,linkChannels,
         channelsStatus:guild&&channels&&botMember?'available':context.status==='not_installed'?'not_installed':'unavailable',

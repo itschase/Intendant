@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
+import { toast } from 'sonner';
 import {
   IconAlertTriangle as AlertTriangle,
   IconGavel as Gavel,
@@ -15,6 +16,8 @@ import {
   type ModerationDmStatus,
   type ModerationWorkspaceResponse,
 } from '../../shared/moderation';
+import { DiscordChannelPicker } from '@/components/DiscordChannelPicker';
+import { SearchableOptionPicker } from '@/components/DiscordRolePicker';
 import { StatusBadge, type StatusTone } from '@/components/StatusBadge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
@@ -226,14 +229,16 @@ function ModerationWorkspace({
       });
       setReason('');
       setConfirmDestructiveOpen(false);
-      setStatusMessage(
-        res.escalatedCase
-          ? `Recorded Case #${res.caseRecord.caseNumber} and triggered automatic timeout Case #${res.escalatedCase.caseNumber}.`
-          : `Recorded Case #${res.caseRecord.caseNumber} (${moderationActionLabel(res.caseRecord.action)}).`,
-      );
+      const nextMsg = res.escalatedCase
+        ? `Recorded Case #${res.caseRecord.caseNumber} and triggered automatic timeout Case #${res.escalatedCase.caseNumber}.`
+        : `Recorded Case #${res.caseRecord.caseNumber} (${moderationActionLabel(res.caseRecord.action)}).`;
+      setStatusMessage(nextMsg);
+      toast.success(nextMsg);
       setRevision((r) => r + 1);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not complete moderation action.');
+      const msg = err instanceof Error ? err.message : 'Could not complete moderation action.';
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setBusyAction(null);
     }
@@ -256,9 +261,12 @@ function ModerationWorkspace({
         warnAutoTimeoutMinutes: Number.isFinite(minutes) ? minutes : 60,
       });
       setStatusMessage('Moderation settings saved.');
+      toast.success('Moderation settings saved.');
       setRevision((r) => r + 1);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not save moderation settings.');
+      const msg = err instanceof Error ? err.message : 'Could not save moderation settings.';
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setBusyAction(null);
     }
@@ -275,16 +283,18 @@ function ModerationWorkspace({
         revokeTarget.id,
         revokeReason.trim() || undefined,
       );
-      setStatusMessage(
-        res.followUpCase
-          ? `Resolved Case #${revokeTarget.caseNumber} and recorded Case #${res.followUpCase.caseNumber}.`
-          : `Resolved Case #${revokeTarget.caseNumber}.`,
-      );
+      const nextMsg = res.followUpCase
+        ? `Resolved Case #${revokeTarget.caseNumber} and recorded Case #${res.followUpCase.caseNumber}.`
+        : `Resolved Case #${revokeTarget.caseNumber}.`;
+      setStatusMessage(nextMsg);
+      toast.success(nextMsg);
       setRevokeTarget(null);
       setRevokeReason('');
       setRevision((r) => r + 1);
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Could not update moderation case.');
+      const msg = err instanceof Error ? err.message : 'Could not update moderation case.';
+      setActionError(msg);
+      toast.error(msg);
     } finally {
       setBusyAction(null);
     }
@@ -382,27 +392,27 @@ function ModerationWorkspace({
           <CardContent className="space-y-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="min-w-0 space-y-1.5">
-                <Label htmlFor={`${uid}-member-select`}>Member</Label>
                 {workspace.members.length > 0 ? (
-                  <Select
+                  <SearchableOptionPicker
+                    id={`${uid}-member-select`}
+                    label="Member"
+                    placeholder="Choose member or paste ID"
+                    searchPlaceholder="Search members by name or @handle..."
+                    choices={[
+                      ...workspace.members.map((m) => ({
+                        id: m.userId,
+                        name: `${m.displayName} (@${m.username})`,
+                      })),
+                      { id: 'custom', name: 'Enter Discord user ID manually' },
+                    ]}
                     value={workspace.members.some((m) => m.userId === targetUserId) ? targetUserId : 'custom'}
-                    onValueChange={(val) => {
+                    onChange={(val) => {
                       if (val !== 'custom') setTargetUserId(val);
                     }}
-                  >
-                    <SelectTrigger id={`${uid}-member-select`} className="w-full">
-                      <SelectValue placeholder="Choose member or paste ID" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {workspace.members.map((m) => (
-                        <SelectItem key={m.userId} value={m.userId}>
-                          {m.displayName} (@{m.username})
-                        </SelectItem>
-                      ))}
-                      <SelectItem value="custom">Enter Discord user ID manually</SelectItem>
-                    </SelectContent>
-                  </Select>
-                ) : null}
+                  />
+                ) : (
+                  <Label htmlFor={`${uid}-member-select`}>Member</Label>
+                )}
                 <Input
                   aria-label="Member Discord ID"
                   placeholder="Member Discord user ID (17-20 digits)"
@@ -497,22 +507,14 @@ function ModerationWorkspace({
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor={`${uid}-log-channel`}>Moderation log channel</Label>
-              <Select value={logChannelId} onValueChange={setLogChannelId}>
-                <SelectTrigger id={`${uid}-log-channel`} className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Do not post to a channel</SelectItem>
-                  {workspace.availableChannels.map((ch) => (
-                    <SelectItem key={ch.id} value={ch.id}>
-                      #{ch.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <DiscordChannelPicker
+              id={`${uid}-log-channel`}
+              label="Moderation log channel"
+              value={logChannelId}
+              emptyOption={{ value: 'none', label: 'Do not post to a channel' }}
+              choices={workspace.availableChannels}
+              onChange={setLogChannelId}
+            />
 
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
@@ -637,9 +639,9 @@ function ModerationWorkspace({
               No moderation cases match the current filters.
             </p>
           ) : (
-            <div className="overflow-x-auto">
-              <Table>
-                <TableHeader>
+            <div className="rounded-md border border-border">
+              <Table className="max-md:block">
+                <TableHeader className="max-md:sr-only">
                   <TableRow>
                     <TableHead>Case</TableHead>
                     <TableHead>Action</TableHead>
@@ -650,7 +652,7 @@ function ModerationWorkspace({
                     <TableHead className="text-right">Manage</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="max-md:block max-md:divide-y max-md:divide-border">
                   {filteredCases.map((item) => {
                     const canRevoke = item.active && ['warn', 'timeout', 'ban'].includes(item.action);
                     const revokeLabel =
@@ -660,11 +662,11 @@ function ModerationWorkspace({
                           ? 'Lift timeout'
                           : 'Unban';
                     return (
-                      <TableRow key={item.id}>
-                        <TableCell className="font-mono text-sm tabular-nums">
+                      <TableRow key={item.id} className="max-md:block max-md:border-0 max-md:p-3">
+                        <TableCell className="font-mono text-sm tabular-nums max-md:inline-block max-md:px-0 max-md:py-1 max-md:pr-2">
                           #{item.caseNumber}
                         </TableCell>
-                        <TableCell>
+                        <TableCell className="max-md:inline-block max-md:px-0 max-md:py-1">
                           <div className="space-y-1">
                             <StatusBadge
                               tone={actionTone(item.action, item.active)}
@@ -675,13 +677,13 @@ function ModerationWorkspace({
                             ) : null}
                           </div>
                         </TableCell>
-                        <TableCell className="min-w-[140px]">
+                        <TableCell className="min-w-[140px] whitespace-normal max-md:block max-md:min-w-0 max-md:px-0 max-md:py-1">
                           <p className="font-medium break-words">{item.targetUsername}</p>
                           <p className="font-mono text-xs text-muted-foreground tabular-nums">
                             {item.targetUserId}
                           </p>
                         </TableCell>
-                        <TableCell className="min-w-[220px]">
+                        <TableCell className="min-w-[220px] whitespace-normal max-md:block max-md:min-w-0 max-md:px-0 max-md:py-1">
                           <p className="text-sm break-words">{item.reason}</p>
                           <p className="mt-0.5 text-xs text-muted-foreground">
                             {item.durationMinutes ? `${formatModerationDuration(item.durationMinutes)} · ` : ''}
@@ -694,11 +696,11 @@ function ModerationWorkspace({
                             </p>
                           ) : null}
                         </TableCell>
-                        <TableCell className="text-sm">{item.actorLabel}</TableCell>
-                        <TableCell className="text-sm tabular-nums whitespace-nowrap">
+                        <TableCell className="text-sm max-md:inline-block max-md:px-0 max-md:py-1 max-md:pr-2 max-md:text-xs max-md:text-muted-foreground">{item.actorLabel}</TableCell>
+                        <TableCell className="text-sm tabular-nums whitespace-nowrap max-md:inline-block max-md:px-0 max-md:py-1 max-md:text-xs max-md:text-muted-foreground">
                           {formatLocalTime(item.createdAt)}
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="text-right max-md:block max-md:px-0 max-md:pt-2 max-md:pb-0 max-md:text-left">
                           {canRevoke ? (
                             <Button
                               type="button"
@@ -713,7 +715,7 @@ function ModerationWorkspace({
                               {revokeLabel}
                             </Button>
                           ) : (
-                            <span className="text-xs text-muted-foreground">—</span>
+                            <span className="text-xs text-muted-foreground max-md:hidden">—</span>
                           )}
                         </TableCell>
                       </TableRow>

@@ -151,6 +151,11 @@ export async function handleGetNotifications(
       context.viewerMember !== null;
 
     if (canEval) {
+      const categoriesById = new Map(
+        context.channels
+          .filter((ch) => ch.type === 4 && ch.name)
+          .map((ch) => [ch.id, ch.name as string]),
+      );
       for (const ch of context.channels) {
         if (ch.type !== 0 && ch.type !== 5) continue;
         const viewerVisible = canViewerSeeChannel({
@@ -165,6 +170,7 @@ export async function handleGetNotifications(
         availableChannels.push({
           id: ch.id,
           name: ch.name ?? `channel-${ch.id}`,
+          categoryName: ch.parent_id ? (categoriesById.get(ch.parent_id) ?? null) : null,
           botCanSend: canBotSendToChannel({
             guild: context.guild,
             botMember: context.botMember,

@@ -1,9 +1,11 @@
 import { buildDashboardPath } from '@/lib/routing';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
+import { DiscordMultiRolePicker, DiscordRolePicker, SearchableOptionPicker } from './DiscordRolePicker';
 import { RolePanelRehearsal } from './RolePanelRehearsal';
 import { RolePanelPublicationReview } from './RolePanelPublicationReview';
 import { ColorRolesView } from './ColorRolesView';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { parseRolePanelSettings, type RolePanel, type RolePanelSettings } from '../../shared/role-panels';
 import type { AutoRoleOption } from './AutoRolesCard';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -12,7 +14,6 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -44,21 +45,6 @@ const blank = (purpose?: 'fan-subscriptions'): RolePanelSettings => ({
   options: [{ roleId: '', label: '' }],
 });
 const newKey = () => crypto.randomUUID().replaceAll('-', '');
-
-function PanelSelect({ id, label, value, choices, onChange, disabled, className }: {
-  id: string; label: string; value: string; choices: Choice[]; onChange: (value: string) => void; disabled?: boolean; className?: string;
-}) {
-  return <div className={className ?? 'space-y-1.5'}>
-    <Label htmlFor={id}>{label}</Label>
-    <Select value={value} onValueChange={onChange} disabled={disabled || !choices.length}>
-      <SelectTrigger id={id} className="w-full"><SelectValue placeholder={choices.length ? 'Choose…' : 'None available'} /></SelectTrigger>
-      <SelectContent>
-        {value && !choices.some(choice => choice.id === value) && <SelectItem value={value} disabled>Unavailable ({value})</SelectItem>}
-        {choices.map(choice => <SelectItem key={choice.id} value={choice.id}>{choice.name}</SelectItem>)}
-      </SelectContent>
-    </Select>
-  </div>;
-}
 
 export function RolePanelsView(props: Props) {
   const [localTab, setLocalTab] = useState<'role-panels' | 'color-roles'>(props.panelTab ?? 'role-panels');
@@ -101,6 +87,8 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
   const [state, setState] = useState<State>();
   const [selected, setSelected] = useState<RolePanel | null>(null);
   const [draft, setDraft] = useState(() => blank(purpose));
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkIds, setBulkIds] = useState<string[]>([]);
   const [refresh, setRefresh] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -132,6 +120,8 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
   function open(panel: RolePanel | null) {
     setSelected(panel);
     setDraft(panel ?? blank(purpose));
+    setBulkOpen(false);
+    setBulkIds([]);
     setError('');
     setNotice('');
   }
@@ -165,12 +155,16 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
       open(panel);
       setState(previous => previous ? { ...previous, panels: [...previous.panels.filter(item => item.id !== panel.id), panel]
         .sort((a, b) => a.title.localeCompare(b.title)) } : previous);
-      setNotice(action === 'save' ? 'Draft saved.' : action === 'disable'
+      const nextNotice = action === 'save' ? 'Draft saved.' : action === 'disable'
         ? controlsRemoved ? 'Panel disabled. Existing roles were kept.' : 'Panel disabled. Discord controls could not be cleared.'
         : fixture ? 'Fixture preview updated. Nothing was posted to Discord.'
-          : selected?.messageId ? 'Discord message updated.' : 'Role panel posted.');
+          : selected?.messageId ? 'Discord message updated.' : 'Role panel posted.';
+      setNotice(nextNotice);
+      toast.success(nextNotice);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save this role panel.');
+      const msg = failure instanceof Error ? failure.message : 'Could not save this role panel.';
+      setError(msg);
+      toast.error(msg);
     } finally { setBusy(false); }
   }
 
@@ -185,6 +179,28 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
   const update = <K extends keyof RolePanelSettings>(key: K, value: RolePanelSettings[K]) =>
     setDraft(previous => ({ ...previous, [key]: value }));
   const visiblePanels = state?.panels.filter(panel => panel.purpose === purpose) ?? [];
+  const usedRoleIds = new Set(draft.options.map(opt => opt.roleId).filter(Boolean));
+  const bulkExcludedIds = new Set<string>([
+    ...usedRoleIds,
+    ...(draft.prerequisiteRoleId ? [draft.prerequisiteRoleId] : []),
+  ]);
+  const filledOptionCount = draft.options.filter(opt => opt.roleId || opt.label.trim()).length;
+  const remainingSlots = Math.max(0, max - filledOptionCount);
+
+  function applyBulkRoles() {
+    if (!bulkIds.length || !inventory || remainingSlots <= 0) return;
+    const roleMap = new Map(inventory.roles.map(role => [role.id, role.name]));
+    const additions = bulkIds
+      .filter(id => !bulkExcludedIds.has(id) && roleMap.has(id))
+      .slice(0, remainingSlots)
+      .map(id => ({ roleId: id, label: (roleMap.get(id) ?? '').slice(0, 80) }));
+    if (!additions.length) return;
+    const preserved = draft.options.filter(opt => opt.roleId || opt.label.trim());
+    update('options', [...preserved, ...additions].slice(0, max));
+    setBulkIds([]);
+    setBulkOpen(false);
+  }
+
   return <section className="space-y-4" aria-labelledby="role-panels-heading">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <h2 id="role-panels-heading" className="text-xl font-semibold">{purpose ? 'Fan Subscriptions' : 'Role Panels'}</h2>
@@ -226,22 +242,24 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
           <DiscordChannelPicker id="rp-channel" label="Channel" value={draft.channelId} choices={inventory?.channels ?? []}
             unavailableLabel="Previously selected channel (unavailable)" onChange={value => update('channelId', value)} disabled={!!selected?.messageId} />
           <div className="grid gap-3 sm:grid-cols-2">
-            <PanelSelect id="rp-layout" label="Layout" value={draft.layout}
+            <SearchableOptionPicker id="rp-layout" label="Layout" value={draft.layout}
               choices={[{ id: 'buttons', name: 'Buttons' }, { id: 'select', name: 'Dropdown' }]}
               onChange={value => update('layout', value as RolePanelSettings['layout'])} />
-            {!purpose && <PanelSelect id="rp-mode" label="Selection" value={draft.mode}
+            {!purpose && <SearchableOptionPicker id="rp-mode" label="Selection" value={draft.mode}
               choices={[{ id: 'one', name: 'Pick one' }, { id: 'many', name: 'Pick many' }]}
               onChange={value => update('mode', value as RolePanelSettings['mode'])} />}
           </div>
-          <PanelSelect id="rp-prerequisite" label="Required role" value={draft.prerequisiteRoleId ?? 'none'}
-            choices={[{ id: 'none', name: 'None' }, ...inventory?.prerequisites ?? []]} onChange={value => update('prerequisiteRoleId', value === 'none' ? null : value)} />
+          <DiscordRolePicker id="rp-prerequisite" label="Required role" value={draft.prerequisiteRoleId ?? 'none'}
+            allowNone noneValue="none" noneLabel="None"
+            roles={inventory?.prerequisites ?? []}
+            onChange={value => update('prerequisiteRoleId', value === 'none' ? null : value)} />
           <fieldset className="space-y-3"><legend className="text-sm font-medium">{purpose ? 'Subscription topics' : 'Role options'}</legend>
             {draft.options.length > max && <p className="text-sm text-muted-foreground">Buttons support up to {max} options.</p>}
             {draft.options.map((option, i) => {
               const patch = (partial: Partial<typeof option>) => update('options', draft.options.map((entry, n) => i === n ? { ...entry, ...partial } : entry));
               return <div key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                <PanelSelect id={'rp-role-' + i} label={(purpose ? 'Alert role ' : 'Role ') + (i + 1)} value={option.roleId}
-                  choices={(inventory?.roles ?? []).filter(role => role.id !== draft.prerequisiteRoleId
+                <DiscordRolePicker id={'rp-role-' + i} label={(purpose ? 'Alert role ' : 'Role ') + (i + 1)} value={option.roleId}
+                  roles={(inventory?.roles ?? []).filter(role => role.id !== draft.prerequisiteRoleId
                     && !draft.options.some((entry, n) => n !== i && entry.roleId === role.id))}
                   onChange={value => patch({ roleId: value, label: option.label || inventory?.roles.find(role => role.id === value)?.name.slice(0, 80) || '' })} />
                 <div className="space-y-1.5"><Label htmlFor={'rp-label-' + i}>Label {i + 1}</Label>
@@ -250,8 +268,35 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
                   onClick={() => update('options', draft.options.filter((_, n) => i !== n))}>Remove</Button>
               </div>;
             })}
-            <Button variant="outline" disabled={draft.options.length >= max}
-              onClick={() => update('options', [...draft.options, { roleId: '', label: '' }])}>{purpose ? 'Add topic' : 'Add role'}</Button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" disabled={draft.options.length >= max}
+                onClick={() => update('options', [...draft.options, { roleId: '', label: '' }])}>{purpose ? 'Add topic' : 'Add role'}</Button>
+              {remainingSlots > 0 && (inventory?.roles.length ?? 0) > 1 && (
+                <Button type="button" variant="outline"
+                  onClick={() => { setBulkOpen(v => !v); setBulkIds([]); }}>
+                  {bulkOpen ? 'Cancel bulk add' : 'Bulk add roles'}
+                </Button>
+              )}
+            </div>
+            {bulkOpen && remainingSlots > 0 && (
+              <div className="space-y-3 rounded-md border border-border bg-muted/20 p-3">
+                <DiscordMultiRolePicker
+                  label="Select roles to add"
+                  description={`Add up to ${remainingSlots} more role option${remainingSlots === 1 ? '' : 's'} using their role names as labels.`}
+                  roles={inventory?.roles ?? []}
+                  selectedIds={bulkIds}
+                  onChange={setBulkIds}
+                  maxSelected={remainingSlots}
+                  excludedIds={bulkExcludedIds}
+                  compact
+                />
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" size="sm" disabled={!bulkIds.length} onClick={applyBulkRoles}>
+                    Add {bulkIds.length ? `${bulkIds.length} selected role${bulkIds.length === 1 ? '' : 's'}` : 'selected roles'}
+                  </Button>
+                </div>
+              </div>
+            )}
           </fieldset>
           <div className="flex flex-wrap gap-2">
             {!selected?.messageId && <Button variant={selected ? 'outline' : 'default'} disabled={!canSave}

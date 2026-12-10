@@ -2,10 +2,13 @@ import { ReactionRolesCard } from './ReactionRolesCard';
 import { PersistentRolesCard } from './PersistentRolesCard';
 import { hasNeutralAutoRolePermissions } from '../../shared/auto-role-permissions';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import type { GuildRoleItem } from '../../shared/types';
+import { filterRoleChoices } from '@/lib/picker-filters';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 
 type Settings = { role_id: string; enabled: number };
@@ -26,6 +29,7 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
   const path = '/api/guilds/' + encodeURIComponent(guildId) + '/community/auto-roles';
   const [data, setData] = useState<Data>();
   const [role, setRole] = useState<string>();
+  const [roleQuery, setRoleQuery] = useState('');
   const [enabled, setEnabled] = useState<boolean>();
   const [member, setMember] = useState('');
   const [message, setMessage] = useState('');
@@ -39,6 +43,7 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
   const baseline = roles.find(item => item.isEveryone)?.rawPermissions ?? '0';
   const options = roles.filter(item => item.manageability === 'manageable' && !item.hasAdministrator &&
     hasNeutralAutoRolePermissions(item.rawPermissions, baseline) && item.channelOverwrites.length === 0);
+  const visibleOptions = filterRoleChoices(options, roleQuery);
   const selectionValid = options.some(item => item.id === selectedRole);
 
   useEffect(() => {
@@ -63,8 +68,10 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
           localStorage.setItem(storageKey, JSON.stringify(rules));
           setData({ ...empty, rules }); setRole(selectedRole); setEnabled(undefined);
           setMessage('Fixture settings saved. No roles changed.');
+          toast.success('Fixture settings saved.');
+        } else {
+          setMessage('Fixture preview. No roles changed.');
         }
-        else setMessage('Fixture preview. No roles changed.');
         return;
       }
       const result = mode === 'preview' ? await fetch(path + '?' + new URLSearchParams({ memberId: member, roleId: selectedRole }), { credentials: 'same-origin' })
@@ -77,9 +84,13 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
         const saved = payload.rules;
         setData(old => ({ ...(old ?? empty), rules: saved })); setRole(selectedRole); setEnabled(undefined);
         setMessage('Settings saved. Existing roles were not changed.');
+        toast.success('Auto Role setting saved.');
       } else setMessage(payload.explanation ?? 'No Discord roles changed.');
-    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Auto Roles request failed.'); }
-    finally { setBusy(false); }
+    } catch (failure) {
+      const msg = failure instanceof Error ? failure.message : 'Auto Roles request failed.';
+      setError(msg);
+      toast.error(msg);
+    } finally { setBusy(false); }
   }
 
   return <><Card className="mt-4">
@@ -94,18 +105,26 @@ export function AutoRolesCard({ guildId, roles, csrfToken, fixture }: {
       {!data && !error && <p role="status">Loading Auto Roles…</p>}
       {data && <>
         {!data.active && <p className="text-sm text-muted-foreground">Automatic role delivery is paused. You can configure settings without assigning any roles.</p>}
-        <label className="grid max-w-sm gap-1 text-sm">Participation role
-          <select className="w-full min-w-0 rounded-md border bg-background px-2 py-1.5" value={selectedRole}
-            disabled={busy} onChange={e => { setRole(e.target.value); setEnabled(undefined); setMessage(''); }}>
-            <option value="">Select a role</option>
-            {data.rules.filter(rule => !options.some(option => option.id === rule.role_id)).map(rule =>
-              <option key={rule.role_id} value={rule.role_id}>Unavailable role ({rule.role_id})</option>)}
-            {options.map(option => <option key={option.id} value={option.id}>{option.name}{data.rules.some(rule => rule.role_id === option.id && rule.enabled === 1) ? ' (enabled)' : ''}</option>)}
-          </select>
-        </label>
+        <div className="grid max-w-sm gap-1.5 text-sm">
+          {options.length > 5 && (
+            <Input type="search" aria-label="Filter participation roles" placeholder="Filter eligible roles..."
+              value={roleQuery} onChange={e => setRoleQuery(e.target.value)} className="h-8 text-xs" />
+          )}
+          <label className="grid gap-1 text-sm font-medium">Participation role
+            <select className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1.5 text-sm font-normal shadow-xs" value={selectedRole}
+              disabled={busy} onChange={e => { setRole(e.target.value); setEnabled(undefined); setMessage(''); }}>
+              <option value="">Select a role</option>
+              {data.rules.filter(rule => !options.some(option => option.id === rule.role_id)).map(rule =>
+                <option key={rule.role_id} value={rule.role_id}>Unavailable role ({rule.role_id})</option>)}
+              {visibleOptions.map(option => <option key={option.id} value={option.id}>{option.name}{data.rules.some(rule => rule.role_id === option.id && rule.enabled === 1) ? ' (enabled)' : ''}</option>)}
+            </select>
+          </label>
+        </div>
         <p className="text-xs text-muted-foreground">Only ordinary roles below the bot without special channel permissions can be automated.</p>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={activeDraft} disabled={busy}
-          onChange={e => setEnabled(e.target.checked)} />Enable for future joins</label>
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <Checkbox checked={activeDraft} disabled={busy} onCheckedChange={checked => setEnabled(checked === true)} />
+          <span>Enable for future joins</span>
+        </label>
         <Button className="justify-self-start" disabled={busy || !selectedRole || (activeDraft && !selectionValid)}
           onClick={() => void act('save')}>Save setting</Button>
         {!!data.rules.length && <ul aria-label="Saved Auto Roles" className="grid gap-1 text-sm">

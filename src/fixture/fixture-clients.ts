@@ -164,8 +164,8 @@ export function createFixtureModerationClient(): ModerationClient {
         cases: filtered,
         activeWarningsByUser: countWarnings(guildId),
         availableChannels: [
-          { id: '300000000000000003', name: 'mod-log', type: 0 },
-          { id: '300000000000000004', name: 'staff-updates', type: 0 },
+          { id: '300000000000000003', name: 'mod-log', type: 0, categoryName: 'Moderation' },
+          { id: '300000000000000004', name: 'staff-updates', type: 0, categoryName: 'Operations' },
         ],
         members: memberRows,
       };

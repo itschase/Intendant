@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { hasNeutralAutoRolePermissions } from '../../shared/auto-role-permissions';
+import { filterRoleChoices } from '@/lib/picker-filters';
 import type { AutoRoleOption } from './AutoRolesCard';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -24,6 +26,7 @@ export function PersistentRolesCard({ guildId, roles, csrfToken, fixture }: Prop
   const [busy, setBusy] = useState(false);
   const [memberId, setMemberId] = useState('');
   const [roleId, setRoleId] = useState('');
+  const [roleQuery, setRoleQuery] = useState('');
   const [days, setDays] = useState('30');
   const [checkedAt, setCheckedAt] = useState(0);
   const [message, setMessage] = useState('');
@@ -31,6 +34,7 @@ export function PersistentRolesCard({ guildId, roles, csrfToken, fixture }: Prop
   const baseline = roles.find(role => role.isEveryone)?.rawPermissions ?? '0';
   const options = roles.filter(role => role.manageability === 'manageable' && !role.hasAdministrator &&
     hasNeutralAutoRolePermissions(role.rawPermissions, baseline) && role.channelOverwrites.length === 0);
+  const visibleOptions = filterRoleChoices(options, roleQuery);
   const duration = Number(days);
   const valid = /^\d{17,20}$/.test(memberId) && options.some(role => role.id === roleId) &&
     Number.isInteger(duration) && duration >= 1 && duration <= (page?.maxDays ?? 90);
@@ -70,9 +74,13 @@ export function PersistentRolesCard({ guildId, roles, csrfToken, fixture }: Prop
         }
       }
       setCursor(''); setRevision(value => value + 1);
-      setMessage(forget ? 'Enrollment removed. No Discord roles were changed.' : 'Role remembered for a future screened rejoin. No Discord roles were changed.');
+      const nextMessage = forget ? 'Enrollment removed. No Discord roles were changed.' : 'Role remembered for a future screened rejoin. No Discord roles were changed.';
+      setMessage(nextMessage);
+      toast.success(forget ? 'Enrollment removed.' : 'Role enrollment saved.');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Persistent Roles request failed.');
+      const msg = failure instanceof Error ? failure.message : 'Persistent Roles request failed.';
+      setError(msg);
+      toast.error(msg);
     } finally { setBusy(false); }
   }
 
@@ -92,13 +100,19 @@ export function PersistentRolesCard({ guildId, roles, csrfToken, fixture }: Prop
           <label className="grid min-w-0 gap-1 text-sm">Discord member ID
             <Input inputMode="numeric" value={memberId} maxLength={20} disabled={busy} onChange={e => setMemberId(e.target.value.trim())} />
           </label>
-          <label className="grid min-w-0 gap-1 text-sm">Role to remember
-            <select className="w-full min-w-0 rounded-md border bg-background px-2 py-1.5" value={roleId}
-              disabled={busy} onChange={e => setRoleId(e.target.value)}>
-              <option value="">Select a role</option>
-              {options.map(role => <option key={role.id} value={role.id}>{role.name}</option>)}
-            </select>
-          </label>
+          <div className="grid min-w-0 gap-1.5 text-sm">
+            {options.length > 5 && (
+              <Input type="search" aria-label="Filter remembered roles" placeholder="Filter eligible roles..."
+                value={roleQuery} onChange={e => setRoleQuery(e.target.value)} className="h-8 text-xs" />
+            )}
+            <label className="grid min-w-0 gap-1 text-sm">Role to remember
+              <select className="h-9 w-full min-w-0 rounded-md border border-input bg-background px-3 py-1.5 text-sm shadow-xs" value={roleId}
+                disabled={busy} onChange={e => setRoleId(e.target.value)}>
+                <option value="">Select a role</option>
+                {visibleOptions.map(role => <option key={role.id} value={role.id}>{role.name}</option>)}
+              </select>
+            </label>
+          </div>
           <label className="grid min-w-0 gap-1 text-sm">Remember for (days)
             <Input type="number" min={1} max={page.maxDays} step={1} value={days} disabled={busy} onChange={e => setDays(e.target.value)} />
           </label>

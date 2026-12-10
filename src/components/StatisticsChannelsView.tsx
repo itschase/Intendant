@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import { toast } from 'sonner';
 import { counterIntervalMax, counterIntervalMin, statsCounterTemplateMax, type CounterPreview, type StatsCounterBinding } from '../../shared/community-stats';
 import type { CommunityStatsClient } from '@/lib/community-stats-client';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -48,11 +49,15 @@ function CounterWorkspace({ guildId, client }: Props) {
       if (dryRun) setPreview(await client.previewCounter(guildId, channelId.trim(), template));
       else if (preview) {
         await client.applyCounter(guildId, template, preview);
-        setStatus(preview.currentName === preview.proposedName ? 'Counter saved. The channel name already matches.' : 'Counter saved and renamed.');
+        const msg = preview.currentName === preview.proposedName ? 'Counter saved. The channel name already matches.' : 'Counter saved and renamed.';
+        setStatus(msg);
+        toast.success(msg);
         refresh((prior) => prior + 1);
       }
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Counter action failed.');
+      const msg = failure instanceof Error ? failure.message : 'Counter action failed.';
+      setError(msg);
+      toast.error(msg);
       if (!dryRun) refresh((prior) => prior + 1);
     } finally {
       if (!dryRun) setPreview(undefined);
@@ -67,9 +72,12 @@ function CounterWorkspace({ guildId, client }: Props) {
       if (channelId === id) { setChannel(undefined); setName(undefined); setPreview(undefined); }
       setDetaching(undefined);
       setStatus('Counter removed. The Discord channel is unchanged.');
+      toast.success('Counter removed.');
       refresh(prior => prior + 1);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not remove the counter.');
+      const msg = failure instanceof Error ? failure.message : 'Could not remove the counter.';
+      setError(msg);
+      toast.error(msg);
     } finally { setWorking(false); }
   }
 
@@ -78,11 +86,15 @@ function CounterWorkspace({ guildId, client }: Props) {
     try {
       await client.scheduleCounter(guildId, id, minutes);
       setScheduling(undefined);
-      setStatus(minutes === null ? 'Automatic refresh turned off. The Discord name is unchanged.' :
-        'Refresh schedule saved. No rename was sent.');
+      const msg = minutes === null ? 'Automatic refresh turned off. The Discord name is unchanged.' :
+        'Refresh schedule saved. No rename was sent.';
+      setStatus(msg);
+      toast.success(msg);
       refresh(value => value + 1);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save the schedule.');
+      const msg = failure instanceof Error ? failure.message : 'Could not save the schedule.';
+      setError(msg);
+      toast.error(msg);
     } finally { setWorking(false); }
   }
 

@@ -14,6 +14,8 @@ import type {
   GuildRolesResponse,
   MemberChannelAccessResponse,
 } from '../../shared/types';
+import { DiscordChannelPicker } from '@/components/DiscordChannelPicker';
+import { DiscordRolePicker } from '@/components/DiscordRolePicker';
 import { MemberRoleCohort } from '@/components/MemberRoleCohort';
 import { StatusBadge } from '@/components/StatusBadge';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
@@ -407,25 +409,20 @@ export function MembersView({
               </SelectContent>
             </Select>
 
-            <Select
+            <DiscordRolePicker
+              label="Filter by role"
+              hideLabel
+              className="min-w-[160px] sm:w-52"
+              roles={membersData.roles}
               value={roleFilter || '__all__'}
-              onValueChange={(value) => {
+              allowNone
+              noneValue="__all__"
+              noneLabel="All roles"
+              onChange={(value) => {
                 onRoleFilterChange(value === '__all__' ? '' : value);
                 onPageChange(1);
               }}
-            >
-              <SelectTrigger aria-label="Filter by role">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__all__">All roles</SelectItem>
-                {membersData.roles.map((role) => (
-                  <SelectItem key={role.id} value={role.id}>
-                    {role.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            />
           </div>
 
           {!loading && !error && membersData.guild.id === guildId && (
@@ -776,25 +773,16 @@ export function MembersView({
                         No visible text channels were returned for this server.
                       </p>
                     ) : (
-                      <div className="flex flex-wrap gap-2">
-                        <Select
+                      <div className="flex flex-wrap items-center gap-2">
+                        <DiscordChannelPicker
+                          label="Select channel to explain access"
+                          hideLabel
+                          className="min-w-[180px] flex-1"
+                          choices={visibleChannels}
                           value={effectiveChannelId}
-                          onValueChange={setSelectedChannelId}
-                        >
-                          <SelectTrigger
-                            aria-label="Select channel to explain access"
-                            className="flex-1 min-w-[180px]"
-                          >
-                            <SelectValue placeholder="Choose a channel" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {visibleChannels.map((ch) => (
-                              <SelectItem key={ch.id} value={ch.id}>
-                                #{ch.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                          placeholder="Choose a channel"
+                          onChange={setSelectedChannelId}
+                        />
                         <Button
                           type="button"
                           size="sm"

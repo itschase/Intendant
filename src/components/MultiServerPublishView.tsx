@@ -1,5 +1,6 @@
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { useEffect, useRef, useState } from 'react';
+import { toast } from 'sonner';
 import type { EmbedMessageDraft, EmbedPublicationRecord, EmbedsWorkspaceResponse } from '../../shared/types';
 import { DISCORD_LIMITS } from '../../shared/embed-validation';
 import { buildDashboardPath } from '@/lib/routing';
@@ -9,11 +10,10 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 
 type GuildChoice = { id: string; name: string };
-type ChannelChoice = { id: string; name: string };
+type ChannelChoice = { id: string; name: string; categoryName?: string | null };
 type Destination = {
   guildId: string;
   guildName: string;
@@ -112,7 +112,7 @@ function MultiServerPublishWorkspace({ guilds, isFixture, onLoadDestinations, on
   async function verifiedChannels(id: string) {
     const workspace = await onLoadDestinations(id);
     return workspace.guild.id === id && workspace.channelsStatus === 'available'
-      ? workspace.availableChannels.filter(channel => !channel.isThread && channel.botCanSend).map(({ id, name }) => ({ id, name })) : [];
+      ? workspace.availableChannels.filter(channel => !channel.isThread && channel.botCanSend).map(({ id, name, categoryName }) => ({ id, name, categoryName })) : [];
   }
 
   function writePlans(next: RolloutPlan[], notice: string) {
@@ -121,7 +121,11 @@ function MultiServerPublishWorkspace({ guilds, isFixture, onLoadDestinations, on
       localStorage.setItem(storageKey, JSON.stringify(next));
       setPlans(next);
       setPlanNotice(notice);
-    } catch { setPlanNotice('This browser could not update saved plans.'); }
+      toast.success(notice);
+    } catch {
+      setPlanNotice('This browser could not update saved plans.');
+      toast.error('This browser could not update saved plans.');
+    }
   }
 
   function savePlan() {
@@ -149,7 +153,9 @@ function MultiServerPublishWorkspace({ guilds, isFixture, onLoadDestinations, on
       setMessage(plan.message);
       setTargets(restored);
       const missing = plan.targets.length - restored.filter(target => target.channelId).length;
-      setPlanNotice(missing ? 'Draft restored. Some destinations are no longer available. Choose replacements before reviewing.' : 'Draft restored and destinations checked. Review before publishing.');
+      const msg = missing ? 'Draft restored. Some destinations are no longer available. Choose replacements before reviewing.' : 'Draft restored and destinations checked. Review before publishing.';
+      setPlanNotice(msg);
+      toast.info(msg);
     } finally {
       restoringRef.current = false;
       if (active.current) setRestoring(false);
@@ -217,6 +223,8 @@ function MultiServerPublishWorkspace({ guilds, isFixture, onLoadDestinations, on
         setReview(null);
         // A future send must be newly composed and reviewed, never a batch replay.
         setMessage('');
+        const sentCount = results.filter(r => r.status === 'sent').length;
+        toast.info(`Publishing complete: ${sentCount}/${results.length} confirmed sent.`);
       }
     } finally {
       runningRef.current = false;
@@ -265,13 +273,17 @@ function MultiServerPublishWorkspace({ guilds, isFixture, onLoadDestinations, on
         <CardHeader><CardTitle>Destinations ({count}/{MAX_TARGETS})</CardTitle></CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-end gap-2">
-            <div className="min-w-0 space-y-1">
-              <Label htmlFor="multi-server-guild">Server</Label>
-              <Select value={guildId} onValueChange={setGuildId} disabled={running || restoring || count >= MAX_TARGETS || !offered.length}>
-                <SelectTrigger id="multi-server-guild" className="max-w-full"><SelectValue placeholder="Choose a server" /></SelectTrigger>
-                <SelectContent>{offered.map(guild => <SelectItem key={guild.id} value={guild.id}>{guild.name}</SelectItem>)}</SelectContent>
-              </Select>
-            </div>
+            <DiscordChannelPicker
+              kind="server"
+              id="multi-server-guild"
+              label="Server"
+              className="min-w-52 flex-1 sm:max-w-sm"
+              value={guildId}
+              choices={offered}
+              disabled={running || restoring || count >= MAX_TARGETS || !offered.length}
+              placeholder="Choose a server"
+              onChange={setGuildId}
+            />
             <Button type="button" variant="outline" disabled={running || restoring || !guildId || count >= MAX_TARGETS} onClick={() => void addTarget()}>
               Add server
             </Button>

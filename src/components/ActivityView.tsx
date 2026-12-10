@@ -574,8 +574,8 @@ export function ActivityView({
             </Empty>
           ) : (
             <section aria-label="Discord native audit entries" className="rounded-lg border border-border bg-card">
-              <Table>
-                <TableHeader>
+              <Table className="max-md:block">
+                <TableHeader className="max-md:sr-only">
                   <TableRow>
                     <TableHead className="pl-5">Discord action</TableHead>
                     <TableHead>Actor</TableHead>
@@ -583,10 +583,10 @@ export function ActivityView({
                     <TableHead className="pr-5 text-right">Time</TableHead>
                   </TableRow>
                 </TableHeader>
-                <TableBody>
+                <TableBody className="max-md:block max-md:divide-y max-md:divide-border">
                   {filteredNative.map((entry) => (
-                    <TableRow key={entry.id}>
-                      <TableCell className="pl-5 whitespace-normal">
+                    <TableRow key={entry.id} className="max-md:block max-md:border-0 max-md:p-3">
+                      <TableCell className="pl-5 whitespace-normal max-md:block max-md:px-0 max-md:py-1">
                         <div className="font-medium text-foreground">{entry.actionLabel}</div>
                         <div className="text-[13px] text-muted-foreground wrap-anywhere">
                           {entry.targetId ? (
@@ -620,7 +620,7 @@ export function ActivityView({
                             </Fragment>
                           ) : null}
                       </TableCell>
-                      <TableCell className="text-sm text-foreground whitespace-normal">
+                      <TableCell className="text-sm text-foreground whitespace-normal max-md:block max-md:px-0 max-md:py-1">
                         <div>{entry.actorLabel}</div>
                         {entry.actorUserId ? (
                           <Button type="button" variant="link" size="sm" className="h-auto px-0 py-1 text-xs"
@@ -631,12 +631,12 @@ export function ActivityView({
                           </Button>
                         ) : null}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="max-md:inline-block max-md:px-0 max-md:py-1 max-md:pr-2">
                         <Badge variant="outline" className="font-mono text-[12px]">
                           discord_native
                         </Badge>
                       </TableCell>
-                      <TableCell className="pr-5 text-right text-sm tabular-nums text-muted-foreground">
+                      <TableCell className="pr-5 text-right text-sm tabular-nums text-muted-foreground max-md:inline-block max-md:px-0 max-md:py-1 max-md:text-left max-md:text-xs">
                         {formatLocalTime(entry.createdAt, isFixture)}
                       </TableCell>
                     </TableRow>

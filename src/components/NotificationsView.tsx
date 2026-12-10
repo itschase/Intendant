@@ -1,4 +1,5 @@
 import { DiscordChannelPicker } from './DiscordChannelPicker';
+import { DiscordMultiRolePicker } from './DiscordRolePicker';
 import { useState } from 'react';
 import {
   IconAlertTriangle as AlertTriangle,
@@ -293,14 +294,6 @@ function NotificationsViewBody({
     );
   };
 
-  const toggleAllowedRole = (roleId: string, checked: boolean) => {
-    setDraftAllowedRoles((prev) =>
-      checked
-        ? Array.from(new Set([...prev, roleId]))
-        : prev.filter((id) => id !== roleId),
-    );
-  };
-
   const canAttemptSend =
     prefs.staffChannelEnabled &&
     Boolean(prefs.staffChannelId) &&
@@ -542,40 +535,26 @@ function NotificationsViewBody({
                 ) : null}
               </div>
 
-              <div className="space-y-2">
-                <p className="text-sm font-medium text-foreground">
-                  Allowed role pings (optional)
-                </p>
-                <p className="text-sm text-muted-foreground">
-                  Broadcast mentions (<code className="font-mono text-[13px]">@everyone</code>, <code className="font-mono text-[13px]">@here</code>) and arbitrary user pings are always blocked via Discord <code className="font-mono text-[13px]">allowed_mentions</code>.
-                </p>
-                {selectableRoles.length > 0 ? (
-                  <div className="grid gap-2 pt-1 sm:grid-cols-2">
-                    {selectableRoles.map((role) => (
-                      <label
-                        key={role.id}
-                        className="flex items-center gap-2 rounded-md border border-border bg-background/50 px-3 py-2 text-sm cursor-pointer"
-                      >
-                        <Checkbox
-                          checked={draftAllowedRoles.includes(role.id)}
-                          onCheckedChange={(checked) =>
-                            toggleAllowedRole(role.id, checked === true)
-                          }
-                        />
-                        <span className="truncate font-medium text-foreground">
-                          {role.name}
-                        </span>
-                      </label>
-                    ))}
-                  </div>
-                ) : (
+              {selectableRoles.length > 0 ? (
+                <DiscordMultiRolePicker
+                  label="Allowed role pings (optional)"
+                  description="Broadcast mentions (@everyone, @here) and arbitrary user pings are always blocked via Discord allowed_mentions."
+                  roles={selectableRoles}
+                  selectedIds={draftAllowedRoles}
+                  onChange={setDraftAllowedRoles}
+                />
+              ) : (
+                <div className="space-y-1.5">
+                  <p className="text-sm font-medium text-foreground">
+                    Allowed role pings (optional)
+                  </p>
                   <p className="text-sm text-muted-foreground">
                     {draftAllowedRoles.length > 0
                       ? `${draftAllowedRoles.length} role(s) currently allowlisted.`
                       : 'No role mentions selected. Open Roles & Permissions to load server roles if needed.'}
                   </p>
-                )}
-              </div>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button
@@ -685,8 +664,8 @@ function NotificationsViewBody({
                 </p>
               ) : (
                 <div className="rounded-md border border-border">
-                  <Table>
-                    <TableHeader>
+                  <Table className="max-md:block">
+                    <TableHeader className="max-md:sr-only">
                       <TableRow>
                         <TableHead>Time</TableHead>
                         <TableHead>Type</TableHead>
@@ -695,29 +674,29 @@ function NotificationsViewBody({
                         <TableHead>Details</TableHead>
                       </TableRow>
                     </TableHeader>
-                    <TableBody>
+                    <TableBody className="max-md:block max-md:divide-y max-md:divide-border">
                       {workspace.deliveries.map((del) => {
                         const meta = deliveryStatusMeta(del.status);
                         return (
-                          <TableRow key={del.id}>
-                            <TableCell className="whitespace-nowrap text-sm tabular-nums text-muted-foreground">
+                          <TableRow key={del.id} className="max-md:block max-md:border-0 max-md:p-3">
+                            <TableCell className="whitespace-nowrap text-sm tabular-nums text-muted-foreground max-md:block max-md:px-0 max-md:py-0.5 max-md:text-xs">
                               {formatLocalTime(del.createdAt)}
                             </TableCell>
-                            <TableCell className="text-sm font-medium capitalize">
+                            <TableCell className="text-sm font-medium capitalize max-md:inline-block max-md:px-0 max-md:py-1 max-md:pr-2">
                               {del.category.replace('_', ' ')}
                             </TableCell>
-                            <TableCell className="text-sm text-muted-foreground">
+                            <TableCell className="text-sm text-muted-foreground max-md:inline-block max-md:px-0 max-md:py-1 max-md:pr-2 max-md:whitespace-normal">
                               {del.destinationLabel}
                             </TableCell>
-                            <TableCell>
+                            <TableCell className="max-md:inline-block max-md:px-0 max-md:py-1">
                               <StatusBadge tone={meta.tone} label={meta.label} />
                             </TableCell>
-                            <TableCell className="space-y-1.5 text-sm">
-                              <p className="text-muted-foreground">
+                            <TableCell className="space-y-1.5 text-sm whitespace-normal max-md:block max-md:px-0 max-md:pt-1.5 max-md:pb-0">
+                              <p className="break-words text-muted-foreground">
                                 {del.errorMessage ?? del.payloadSummary}
                               </p>
                               {del.providerMessageId ? (
-                                <p className="font-mono text-[13px] text-muted-foreground">
+                                <p className="font-mono text-[13px] break-all text-muted-foreground">
                                   Message {del.providerMessageId}
                                 </p>
                               ) : null}

@@ -2,6 +2,9 @@ import { ManagedMessages } from '@/components/ManagedMessages';
 import { buildContentBundleDraft, type ContentBundleDraft } from '../../shared/content-bundles';
 import { STUDIO_RECORD_ID, type StudioReceiptRecord } from '../../shared/studio-receipts';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
+import { DiscordMultiRolePicker, SearchableOptionPicker } from './DiscordRolePicker';
+import { filterThreadsForChannel, resolveSelectedThreadForChannel } from '@/lib/picker-filters';
+import { toast } from 'sonner';
 import { StudioDraftShelf } from '@/components/StudioDraftShelf';
 import { studioShelfHasContent, studioShelfKey, type StudioShelfDraft } from '@/lib/studio-draft-shelf';
 import { BrandKitApplyButton } from '@/components/BrandKitApplyButton';
@@ -1003,6 +1006,16 @@ function EmbedStudioBody({
     composing ? '' : primaryChannels[0]?.id ?? workspace.availableChannels[0]?.id ?? '',
   );
   const [selectedThreadId, setSelectedThreadId] = useState<string>('none');
+  const channelThreads = useMemo(
+    () => filterThreadsForChannel(workspace.availableChannels, selectedChannelId),
+    [workspace.availableChannels, selectedChannelId],
+  );
+  function handleChannelChange(nextChannelId: string) {
+    setSelectedChannelId(nextChannelId);
+    setSelectedThreadId((prev) =>
+      resolveSelectedThreadForChannel(workspace.availableChannels, nextChannelId, prev),
+    );
+  }
   const [senderMode, setSenderMode] = useState<PublishSenderMode>('bot');
   const [selectedWebhookId, setSelectedWebhookId] = useState<string>(
     workspace.webhooks[0]?.id ?? 'none',
@@ -1384,15 +1397,19 @@ function EmbedStudioBody({
           storeDirectAttempt(storageKey, null);
         }
         setSendFeedback({ isTest, target: review.destination, version: review.version, code: result.code, error: result.error });
+        toast.error(result.error ?? 'Discord send did not complete.');
       } else {
         if (direct) {
           rememberDirectSend(keyScope, null);
           storeDirectAttempt(storageKey, null);
         }
-        setSendSuccess({ message: isFixture ? 'Fixture send recorded.' : 'Discord send recorded.', next: 'sent' });
+        const okMsg = isFixture ? 'Fixture send recorded.' : 'Discord send recorded.';
+        setSendSuccess({ message: okMsg, next: 'sent' });
+        toast.success(okMsg);
       }
     } catch {
       setSendFeedback({ isTest, target: review.destination, version: review.version, error: 'The send result could not be checked.' });
+      toast.error('The send result could not be checked.');
     } finally {
       liveSendRequest.current = false;
       (isTest ? setSendingTest : setSendingLive)(false);
@@ -1582,13 +1599,16 @@ function EmbedStudioBody({
       draftPayload,
       draftSampleVars: sampleVars,
     });
+    toast.success('Template draft saved.');
   };
 
   const handlePublishRev = async () => {
     if (!activeTemplate) return;
     setLocalError(null);
     if (!previewValidation.valid) {
-      setLocalError(previewValidation.errors[0]?.message ?? 'Fix validation errors first.');
+      const msg = previewValidation.errors[0]?.message ?? 'Fix validation errors first.';
+      setLocalError(msg);
+      toast.error(msg);
       return;
     }
     await onPublishRevision(activeTemplate.id, {
@@ -1597,6 +1617,7 @@ function EmbedStudioBody({
       draftPayload: activePayload,
       draftSampleVars: sampleVars,
     });
+    toast.success('Revision published.');
   };
 
   const handleCreateTemplateSubmit = async () => {
@@ -1879,24 +1900,39 @@ function EmbedStudioBody({
       </Card>}
 
       {scheduling && !focusedSchedule && (workspace.templates.some(template => !template.archivedAt) ? (
-        <div className="max-w-sm space-y-1.5">
-          <Label htmlFor="schedule-template">Template</Label>
-          <Select value={activeTemplate?.id ?? ''} onValueChange={onSelectTemplate}>
-            <SelectTrigger id="schedule-template"><SelectValue placeholder="Choose a template" /></SelectTrigger>
-            <SelectContent>
-              {workspace.templates.filter(template => !template.archivedAt).map(template => (
-                <SelectItem key={template.id} value={template.id}>{template.name}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
+        <SearchableOptionPicker
+          id="schedule-template"
+          label="Template"
+          className="max-w-sm"
+          value={activeTemplate?.id ?? ''}
+          onChange={onSelectTemplate}
+          placeholder="Choose a template"
+          searchPlaceholder="Search templates..."
+          choices={workspace.templates
+            .filter((template) => !template.archivedAt)
+            .map((template) => ({
+              id: template.id,
+              name: template.name,
+              detail: template.publishedVersion > 0 ? `v${template.publishedVersion}` : 'Draft',
+            }))}
+        />
       ) : <p className="text-sm text-muted-foreground">Create and publish a template revision to schedule a message.</p>)}
 
       {(composing || editingTemplate || scheduling || section === 'sent') && (
         <div className={composing || editingTemplate || scheduling ? 'grid gap-6 xl:grid-cols-12' : 'max-w-4xl'}>
-          {showDestination && (composing || editingTemplate) && <div className="min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1 xl:row-span-2">
+          {showDestination && (composing || editingTemplate) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 xl:hidden">
+              <span className="text-xs font-medium text-muted-foreground">Live Discord preview</span>
+              <div className="flex items-center gap-2 text-xs">
+                <a href="#studio-editor" className="underline underline-offset-4">Jump to editor</a>
+                <span aria-hidden="true" className="text-muted-foreground">·</span>
+                <a href="#studio-destination" className="underline underline-offset-4">Send controls</a>
+              </div>
+            </div>
+          )}
+          {showDestination && (composing || editingTemplate) && <div id="studio-preview" className="min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1 xl:row-span-2">
             <Card className="xl:sticky xl:top-4">
-              <CardContent className="p-4 xl:max-h-[72dvh] xl:overflow-y-auto">
+              <CardContent className="max-h-72 overflow-y-auto p-4 xl:max-h-[72dvh]">
                 <EmbedPreview
                   messageMode={messageMode}
                   validation={previewValidation}
@@ -1910,7 +1946,7 @@ function EmbedStudioBody({
               </CardContent>
             </Card>
           </div>}
-          {(composing || editingTemplate) && <div className="min-w-0 space-y-6 xl:col-start-1 xl:col-span-7 xl:row-start-1">
+          {(composing || editingTemplate) && <div id="studio-editor" className="min-w-0 space-y-6 xl:col-start-1 xl:col-span-7 xl:row-start-1">
             <Card>
               <CardHeader>
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2717,7 +2753,7 @@ function EmbedStudioBody({
             </Card>
           </div>}
 
-          {showDestination && <div className={scheduling ? 'min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1' : 'min-w-0 space-y-6 xl:col-start-1 xl:col-span-7 xl:row-start-2'}>
+          {showDestination && <div id="studio-destination" className={scheduling ? 'min-w-0 xl:col-start-8 xl:col-span-5 xl:row-start-1' : 'min-w-0 space-y-6 xl:col-start-1 xl:col-span-7 xl:row-start-2'}>
 
 
             <Card>
@@ -2727,11 +2763,11 @@ function EmbedStudioBody({
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <DiscordChannelPicker label="Channel" id="pub-channel-select" value={selectedChannelId} onChange={setSelectedChannelId}
+                <DiscordChannelPicker label="Channel" id="pub-channel-select" value={selectedChannelId} onChange={handleChannelChange}
                   choices={primaryChannels.map(ch => ({ ...ch, detail: senderMode === 'bot' && !ch.botCanSend ? 'bot cannot send' : undefined }))}
                   unavailableLabel="Previously selected channel (unavailable)" />
 
-                {threads.length > 0 ? (
+                {channelThreads.length > 0 ? (
                   <div className="min-w-0 space-y-1.5">
                     <Label htmlFor="pub-thread-select">Optional active thread</Label>
                     <Select value={selectedThreadId} onValueChange={setSelectedThreadId}>
@@ -2740,7 +2776,7 @@ function EmbedStudioBody({
                       </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="none">Post directly to channel</SelectItem>
-                        {threads.map((th) => (
+                        {channelThreads.map((th) => (
                           <SelectItem key={th.id} value={th.id}>
                             Thread: {th.name}
                           </SelectItem>
@@ -2748,6 +2784,10 @@ function EmbedStudioBody({
                       </SelectContent>
                     </Select>
                   </div>
+                ) : selectedChannelId && threads.length > 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    No active threads in #{selectedChannelObj?.name ?? 'selected channel'}. Posts directly to the channel.
+                  </p>
                 ) : null}
 
                 <div className="min-w-0 space-y-1.5">
@@ -2795,39 +2835,38 @@ function EmbedStudioBody({
                         )}
                       </div>
                     </div>
-                    <Select value={selectedWebhookId} onValueChange={setSelectedWebhookId}>
-                      <SelectTrigger className="max-w-full" id="pub-webhook-select">
-                        <SelectValue placeholder="Choose webhook" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="none">None selected</SelectItem>
-                        {workspace.webhooks.map((wh) => (
-                          <SelectItem key={wh.id} value={wh.id}>
-                            {wh.name} (#{wh.channelName})
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    <SearchableOptionPicker
+                      id="pub-webhook-select"
+                      label="Verified webhook"
+                      hideLabel
+                      value={selectedWebhookId}
+                      onChange={setSelectedWebhookId}
+                      placeholder="Choose webhook"
+                      searchPlaceholder="Search webhooks..."
+                      choices={[
+                        { id: 'none', name: 'None selected' },
+                        ...workspace.webhooks.map((wh) => ({
+                          id: wh.id,
+                          name: `${wh.name} (#${wh.channelName})`,
+                        })),
+                      ]}
+                    />
 
-                    <div className="space-y-1">
-                      <Label htmlFor="pub-sender-profile">Saved sender profile</Label>
-                      <Select
-                        value={selectedSenderProfileId}
-                        onValueChange={setSelectedSenderProfileId}
-                      >
-                        <SelectTrigger className="max-w-full" id="pub-sender-profile">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="none">Webhook default</SelectItem>
-                          {workspace.senderProfiles.map((sp) => (
-                            <SelectItem key={sp.id} value={sp.id}>
-                              {sp.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
+                    <SearchableOptionPicker
+                      id="pub-sender-profile"
+                      label="Saved sender profile"
+                      value={selectedSenderProfileId}
+                      onChange={setSelectedSenderProfileId}
+                      placeholder="Webhook default"
+                      searchPlaceholder="Search sender profiles..."
+                      choices={[
+                        { id: 'none', name: 'Webhook default' },
+                        ...workspace.senderProfiles.map((sp) => ({
+                          id: sp.id,
+                          name: sp.name,
+                        })),
+                      ]}
+                    />
 
                     <div className="grid gap-2 sm:grid-cols-2">
                       <Input
@@ -2864,34 +2903,13 @@ function EmbedStudioBody({
                 </div>}
 
                 {workspace.roles.length > 0 ? (
-                  <div className="min-w-0 space-y-1.5">
-                    <p className="text-xs font-medium text-muted-foreground">
-                      Allowed role pings (@everyone and @here are blocked)
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {workspace.roles.map((role) => {
-                        const checked = allowedRoleIds.includes(role.id);
-                        return (
-                          <label
-                            key={role.id}
-                            className="inline-flex items-center gap-1.5 rounded border border-border px-2 py-1 text-xs cursor-pointer"
-                          >
-                            <Checkbox
-                              checked={checked}
-                              onCheckedChange={(c) =>
-                                setAllowedRoleIds((prev) =>
-                                  c === true
-                                    ? [...prev, role.id]
-                                    : prev.filter((id) => id !== role.id),
-                                )
-                              }
-                            />
-                            <span>@{role.name}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  <DiscordMultiRolePicker
+                    label="Allowed role pings (@everyone and @here are blocked)"
+                    roles={workspace.roles}
+                    selectedIds={allowedRoleIds}
+                    onChange={setAllowedRoleIds}
+                    compact
+                  />
                 ) : null}
 
                 {(!composing || (selectedChannelId && destinationIssues.length > 0)) && !scheduling && <section aria-label="Destination preflight" className="space-y-1.5 rounded-md border border-border px-3 py-2">

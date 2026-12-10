@@ -56,18 +56,24 @@ async function pick(label:string,option:string|RegExp) {
   fireEvent.keyDown(await screen.findByRole('option',{name:option}),{key:'Enter'});
 }
 
-it('checks the selected thread against its parent and uses published content for permission guidance',async()=>{
+it('scopes active threads to their parent channel, resets on channel switch, and uses published content for permission guidance',async()=>{
   const {box,fetcher,save,send}=await open();
   expect(box.getByRole('status')).toHaveTextContent('No destination blocker found');
   const draft=screen.getByRole('textbox',{name:'Message content above embeds'});
   fireEvent.change(draft,{target:{value:'Unsaved draft copy'}});
-  await pick('Optional active thread',/other thread/);
-  expect(box.getByText(/selected thread belongs to a different channel/)).toBeInTheDocument();
-  expect(box.queryByText(/Attach Files/)).not.toBeInTheDocument();
-  await pick('Optional active thread',/restricted thread/);
+  const threadField=screen.getByRole('combobox',{name:'Optional active thread'});
+  threadField.focus();
+  fireEvent.keyDown(threadField,{key:'ArrowDown'});
+  expect(screen.queryByRole('option',{name:/other thread/})).not.toBeInTheDocument();
+  fireEvent.keyDown(await screen.findByRole('option',{name:/restricted thread/}),{key:'Enter'});
   expect(box.getByText(/Send Messages in Threads/)).toBeInTheDocument();
   expect(box.getByText(/selected revision contains embeds.*Embed Links/)).toBeInTheDocument();
   expect(box.getByText(/selected revision contains attachments.*Attach Files/)).toBeInTheDocument();
+  await pick('Channel',/#updates/);
+  expect(box.getByRole('status')).toHaveTextContent('No destination blocker found');
+  await pick('Optional active thread',/other thread/);
+  await pick('Channel',/#general/);
+  expect(box.getByRole('status')).toHaveTextContent('No destination blocker found');
   expect(draft).toHaveValue('Unsaved draft copy');
   for (const call of [fetcher,save,send]) expect(call).not.toHaveBeenCalled();
 });

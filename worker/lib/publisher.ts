@@ -65,6 +65,11 @@ export function buildDestinationChannelsForViewer(params: {
 }): DestinationChannelOption[] {
   const viewerBits = parseRawBits(params.viewerGuild.permissions);
   const channelsById = new Map(params.channels.map((ch) => [ch.id, ch]));
+  const categoriesById = new Map(
+    params.channels
+      .filter((ch) => ch.type === 4 && ch.name)
+      .map((ch) => [ch.id, ch.name as string]),
+  );
   const out: DestinationChannelOption[] = [];
 
   for (const ch of params.channels) {
@@ -88,6 +93,7 @@ export function buildDestinationChannelsForViewer(params: {
       name: ch.name ?? `channel-${ch.id}`,
       type: ch.type,
       parentId: ch.parent_id ?? null,
+      categoryName: ch.parent_id ? (categoriesById.get(ch.parent_id) ?? null) : null,
       isThread: false,
       botCanSend: caps.canSend,
       botCanEmbed: caps.canEmbed,
@@ -120,6 +126,7 @@ export function buildDestinationChannelsForViewer(params: {
       name: `${parent.name ?? 'channel'} / ${th.name ?? 'thread'}`,
       type: th.type,
       parentId: parent.id,
+      categoryName: parent.parent_id ? (categoriesById.get(parent.parent_id) ?? null) : null,
       isThread: true,
       botCanSend: caps.canSend,
       botCanEmbed: caps.canEmbed,

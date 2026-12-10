@@ -3006,12 +3006,26 @@ export default function App({
 
           <SidebarInset className="min-w-0 peer-data-[state=collapsed]:[&_[data-header-wordmark]]:inline-flex">
             {fixtureBanner}
-            <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border bg-background/95 px-4 backdrop-blur supports-[backdrop-filter]:bg-background/85">
+            <header className="sticky top-0 z-20 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-border bg-background/95 px-3 backdrop-blur supports-[backdrop-filter]:bg-background/85 sm:px-4">
               <div className="flex min-w-0 select-none items-center gap-2">
                 <SidebarTrigger className="-ml-1 shrink-0" />
-                <a href="/app" data-header-wordmark aria-label="Intendant home" onClick={handleHomeLink}
-                  className="shrink-0 select-none text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/30 md:hidden">Intendant</a>
-                <Separator orientation="vertical" className="mr-1 h-4 shrink-0" />
+                <a
+                  href="/app"
+                  data-header-wordmark
+                  aria-label="Intendant home"
+                  onClick={handleHomeLink}
+                  className={
+                    selectedGuildSummary
+                      ? 'sr-only shrink-0 select-none text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/30 sm:not-sr-only md:hidden'
+                      : 'shrink-0 select-none text-sm font-semibold outline-none focus-visible:ring-3 focus-visible:ring-ring/30 md:hidden'
+                  }
+                >
+                  Intendant
+                </a>
+                <Separator
+                  orientation="vertical"
+                  className={selectedGuildSummary ? 'mr-1 hidden h-4 shrink-0 sm:block' : 'mr-1 h-4 shrink-0'}
+                />
                 {selectedGuildSummary ? (
                   <div className="flex min-w-0 items-center gap-2">
                     <GuildAvatar

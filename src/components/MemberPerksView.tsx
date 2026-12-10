@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import { memberPerkLimit, memberPerkPath, memberPerkStatus, memberPerksApiPath, parseMemberPerkSettings, type MemberPerk } from '../../shared/member-perks';
+import { DiscordRolePicker } from '@/components/DiscordRolePicker';
 import { MemberPerkCard } from '@/components/MemberPerkCard';
 import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogCancel } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
@@ -7,7 +9,6 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
@@ -139,10 +140,14 @@ function MemberPerksWorkspace({ guildId, csrfToken, fixture }: Props) {
         setArchiveRevision(value => value + 1);
       }
       setConfirmation(undefined);
-      setNotice(action === 'create' ? fixture ? 'Fixture perk created.' : 'Perk created.'
-        : action === 'close' ? 'Perk moved to the archive.' : 'Perk reopened with its original claim link and history.');
+      const nextNotice = action === 'create' ? fixture ? 'Fixture perk created.' : 'Perk created.'
+        : action === 'close' ? 'Perk moved to the archive.' : 'Perk reopened with its original claim link and history.';
+      setNotice(nextNotice);
+      toast.success(nextNotice);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not save the perk.');
+      const msg = failure instanceof Error ? failure.message : 'Could not save the perk.';
+      setError(msg);
+      toast.error(msg);
       setConfirmation(undefined);
     } finally { setBusy(false); }
   }
@@ -157,9 +162,9 @@ function MemberPerksWorkspace({ guildId, csrfToken, fixture }: Props) {
         <Button variant="outline" size="sm" aria-label={'Preview ' + perk.title} onClick={() => setPreview(perk)}>Preview</Button>
         {!archived && <Button variant="outline" size="sm" disabled={fixture} onClick={() => {
           setError('');
-          if (!navigator.clipboard) { setError('Clipboard access is unavailable.'); return; }
+          if (!navigator.clipboard) { setError('Clipboard access is unavailable.'); toast.error('Clipboard access is unavailable.'); return; }
           void navigator.clipboard.writeText(new URL(memberPerkPath(guildId, perk.id), window.location.origin).href)
-            .then(() => setNotice('Claim link copied.'), () => setError('Could not copy the claim link.'));
+            .then(() => { setNotice('Claim link copied.'); toast.success('Claim link copied.'); }, () => { setError('Could not copy the claim link.'); toast.error('Could not copy the claim link.'); });
         }}>Copy claim link</Button>}
         <Button variant="ghost" size="sm" aria-label={(archived ? 'Reopen ' : 'Close ') + perk.title}
           disabled={!editable || busy} onClick={() => setConfirmation({ action: archived ? 'restore' : 'close', perk })}>
@@ -192,14 +197,20 @@ function MemberPerksWorkspace({ guildId, csrfToken, fixture }: Props) {
                   <Input id="perk-link" type="url" autoComplete="off" placeholder="https://…" maxLength={1024} value={draft.rewardUrl}
                     onChange={event => setDraft({ ...draft, rewardUrl: event.target.value })} /></div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5"><Label htmlFor="perk-role">Required role</Label>
-                    <Select value={draft.requiredRoleId} onValueChange={value => setDraft({ ...draft, requiredRoleId: value })}>
-                      <SelectTrigger id="perk-role" className="w-full"><SelectValue /></SelectTrigger>
-                      <SelectContent><SelectItem value="none">Any member</SelectItem>
-                        {data.roles?.map(role => <SelectItem key={role.id} value={role.id}>{role.name}</SelectItem>)}</SelectContent>
-                    </Select>
+                  <div className="space-y-1.5">
+                    <DiscordRolePicker
+                      id="perk-role"
+                      label="Required role"
+                      allowNone
+                      noneValue="none"
+                      noneLabel="Any member"
+                      roles={data.roles ?? []}
+                      value={draft.requiredRoleId}
+                      onChange={value => setDraft({ ...draft, requiredRoleId: value })}
+                    />
                     {!data.roles && <p className="text-xs text-muted-foreground">Discord roles are unavailable.</p>}
-                    {roleUnverified && <p className="text-xs text-muted-foreground">Select a current role or Any member.</p>}</div>
+                    {roleUnverified && <p className="text-xs text-muted-foreground">Select a current role or Any member.</p>}
+                  </div>
                   <div className="space-y-1.5"><Label htmlFor="perk-cap">Claim limit</Label>
                     <Input id="perk-cap" type="number" min={1} max={10000} required value={draft.cap}
                       onChange={event => setDraft({ ...draft, cap: event.target.value })} /></div>

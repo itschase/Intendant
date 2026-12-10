@@ -1,5 +1,6 @@
 import { socialPlatformColor } from '../../shared/social-platform-colors';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
+import { DiscordMultiRolePicker } from './DiscordRolePicker';
 import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import { alertProviderForProfile, clearCreatorSourceDraft, readCreatorSourceDraft } from '@/lib/creator-sources';
 import { buildDashboardPath } from '@/lib/routing';
@@ -815,20 +816,15 @@ function AlertRolePicker({ roles, selected, onChange }: {
 }) {
   if (!roles.length) return null;
   return (
-    <fieldset className="min-w-0 space-y-2 rounded-md border border-border p-3">
-      <legend className="px-1 text-sm font-medium">Roles to ping</legend>
-      <p className="text-xs text-muted-foreground">Selected roles are mentioned above the card on live alerts. Tests do not ping. Up to 10 roles.</p>
-      <div className="flex flex-wrap gap-2">
-        {roles.map((role) => (
-          <label key={role.id} className="inline-flex max-w-full items-center gap-2 rounded border border-border px-2 py-1 text-xs">
-            <Checkbox checked={selected.includes(role.id)}
-              disabled={selected.length >= 10 && !selected.includes(role.id)}
-              onCheckedChange={(checked) => onChange(checked === true ? [...selected, role.id] : selected.filter((id) => id !== role.id))} />
-            <span className="min-w-0 break-words">@{role.name}</span>
-          </label>
-        ))}
-      </div>
-    </fieldset>
+    <DiscordMultiRolePicker
+      label="Roles to ping"
+      description="Selected roles are mentioned above the card on live alerts. Tests do not ping. Up to 10 roles."
+      roles={roles}
+      selectedIds={selected}
+      onChange={onChange}
+      maxSelected={10}
+      compact
+    />
   );
 }
 

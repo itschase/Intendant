@@ -40,6 +40,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { IconBan, IconBolt, IconDoorEnter, IconDoorExit } from '@tabler/icons-react';
+import { toast } from 'sonner';
 
 type SavedEvent = { id: string; name: string; kind: BannerEvent; enabled: number; channel_id: string; wait_for_screening: number; dm_enabled?: number; message?: AnnouncementMessage; inline_message?: string | null; artwork_json?: string | null; disabled_artwork?: AnnouncementArtworkSettings | null };
 type Delivery = { rule_id: string; event_key: string; channel_id: string; status: string; error_code: string | null; discord_message_id: string | null; queued_at: number; attempted_at?: number | null; attempt_count?: number; next_attempt_at?: number };
@@ -656,15 +657,20 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         if(!result?.deleted) throw new Error('Discord did not confirm deletion. Check the channel before retrying.');
         setTestPosts(posts=>({...posts,[kind]:undefined}));
         setTestResult({kind,notice:'Test deleted.'});
+        toast.success('Test post deleted.');
       } else {
         const url=result?.messageUrl, receipt=result?.testReceipt;
         if(!url||!receipt) throw new Error('Discord did not confirm a manageable test. Check the channel before retrying.');
         setTestPosts(posts=>({...posts,[kind]:{url,channelId:testChannelId,format:testFormat,receipt}}));
         previousTest.current=null;
-        setTestResult({kind,notice:result?.previousMessageUrl?'New test sent, but the previous test couldn’t be removed.':action==='replace'?'New test sent. Previous test removed.':'Test sent.',previousMessageUrl:result?.previousMessageUrl});
+        const testMsg = result?.previousMessageUrl?'New test sent, but the previous test couldn’t be removed.':action==='replace'?'New test sent. Previous test removed.':'Test sent.';
+        setTestResult({kind,notice:testMsg,previousMessageUrl:result?.previousMessageUrl});
+        toast.success(testMsg);
       }
     } catch (error) {
-      setTestResult({kind,error:error instanceof Error?error.message:'Could not send the test.'});
+      const msg = error instanceof Error?error.message:'Could not send the test.';
+      setTestResult({kind,error:msg});
+      toast.error(msg);
     } finally { testLock.current=false; setTesting(false); }
   }
   async function uploadBackground(blob: Blob, filename:string) {
@@ -779,8 +785,14 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
       if(adapter.mode==='fixture')localStorage.setItem(storageKey,JSON.stringify(next));
       setWorkspace(next);
       reset();
-      setNotice(name+' saved. No message was sent.');
-    }catch(err){setSaveError(err instanceof Error?err.message:'Could not save the announcement.');}finally{setWorking(false);}
+      const savedMessage = name+' saved. No message was sent.';
+      setNotice(savedMessage);
+      toast.success(savedMessage);
+    }catch(err){
+      const msg = err instanceof Error?err.message:'Could not save the announcement.';
+      setSaveError(msg);
+      toast.error(msg);
+    }finally{setWorking(false);}
   }
   const bgAsset=artworkDraft.backgroundImage;
   const bgImageUrl=bgAsset?(assetUrls[bgAsset.assetId]??resources?.mediaAssets.find(a=>a.id===bgAsset.assetId)?.previewUrl??
@@ -813,7 +825,7 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
     historySummary.current?.focus();
   }
   if (!owner) return <section className="p-6"><h1 className="text-2xl font-semibold">Announcements</h1><p className="mt-3">Only the server owner can manage announcements.</p></section>;
-  return <main className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 md:p-6 2xl:px-8">
+  return <div className="mx-auto flex w-full min-w-0 max-w-none flex-col gap-5 p-4 pb-24 sm:pb-6 md:p-6 2xl:px-8">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-2xl font-semibold tracking-tight">Announcements</h1>
       <a href={buildDashboardPath({guildId,tab:'issues'})+'#announcement-delivery'} target="_blank" rel="noreferrer"
@@ -1330,5 +1342,5 @@ function AnnouncementWorkspace({ guildId, adapter, owner, onAccessDenied }: Prop
         </div>}
       </CardContent>
     </Card>}
-  </main>;
+  </div>;
 }
