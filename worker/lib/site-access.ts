@@ -423,23 +423,30 @@ export async function resolveUserSiteAccessSnapshot(
       };
     }
 
-    if (grantRow?.status === 'revoked' || latestAppRow?.status === 'revoked') {
+    if (latestAppRow?.status === 'revoked' || (grantRow?.status === 'revoked' &&
+      (!latestAppRow || !grantRow.revoked_at || latestAppRow.created_at <= grantRow.revoked_at))) {
+      const currentRevocation = latestAppRow?.status === 'revoked' ? latestAppRow : null;
+      const priorPolicy = !currentRevocation && grantRow?.revoked_at ? await env.DB.prepare(`SELECT can_reapply, cooldown_until
+        FROM site_access_revoked_reapply WHERE user_id = ? AND revoked_at = ?`).bind(userId, grantRow.revoked_at)
+        .first<{ can_reapply: number; cooldown_until: string | null }>() : null;
+      const policy = currentRevocation ?? priorPolicy;
+      const cooldownUntil = policy?.cooldown_until ?? null;
       return {
         status: 'revoked',
         allowed: false,
         isMaster: false,
         gateEnabled,
-        canApply: Boolean(latestAppRow?.can_reapply === 1) && (!latestAppRow?.cooldown_until || Date.parse(latestAppRow.cooldown_until) <= nowMs),
-        application: appSummary,
-        publicReason: grantRow?.public_reason ?? latestAppRow?.public_reason ?? null,
-        cooldownUntil: latestAppRow?.cooldown_until ?? null,
+        canApply: policy?.can_reapply === 1 && (!cooldownUntil || Date.parse(cooldownUntil) <= nowMs),
+        application: currentRevocation ? appSummary : null,
+        publicReason: grantRow?.public_reason ?? currentRevocation?.public_reason ?? null,
+        cooldownUntil,
       };
     }
 
     if (latestAppRow?.status === 'pending') {
       return {
         status: 'pending',
-        allowed: !gateEnabled,
+        allowed: !gateEnabled && grantRow?.status !== 'revoked',
         isMaster: false,
         gateEnabled,
         canApply: false,
@@ -450,16 +457,19 @@ export async function resolveUserSiteAccessSnapshot(
     }
 
     if (latestAppRow?.status === 'denied') {
-      const cooldownPassed = !latestAppRow.cooldown_until || Date.parse(latestAppRow.cooldown_until) <= nowMs;
+      const deniedAt = Date.parse(latestAppRow.decided_at ?? latestAppRow.updated_at);
+      const hours = Math.max(0, Math.min(720, settings.reapplyCooldownHours));
+      const legacyCooldown = latestAppRow.can_reapply !== 1 && hours > 0 && Number.isFinite(deniedAt) ? new Date(deniedAt + hours * 3600000).toISOString() : null;
+      const cooldownUntil = latestAppRow.cooldown_until ?? legacyCooldown;
       return {
         status: 'denied',
-        allowed: !gateEnabled,
+        allowed: !gateEnabled && grantRow?.status !== 'revoked',
         isMaster: false,
         gateEnabled,
-        canApply: latestAppRow.can_reapply === 1 && cooldownPassed,
+        canApply: !cooldownUntil || Date.parse(cooldownUntil) <= nowMs,
         application: appSummary,
         publicReason: latestAppRow.public_reason ?? null,
-        cooldownUntil: latestAppRow.cooldown_until ?? null,
+        cooldownUntil,
       };
     }
 

@@ -100,6 +100,8 @@ export function SiteAdminView({
   const [appSearch, setAppSearch] = useState('');
   const [applications, setApplications] = useState<SiteAccessApplicationRecord[]>([]);
   const [appCounts, setAppCounts] = useState<Record<string, number>>({});
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; revision: number } | null>(null);
+  const [deletingApplication, setDeletingApplication] = useState(false);
   const [selectedAppId, setSelectedAppId] = useState<string | null>(null);
   const [reviewDraft, setReviewDraft] = useState<{ id: string; internalNote?: string; publicReason?: string; allowReapply?: boolean } | null>(null);
   const [deciding, setDeciding] = useState(false);
@@ -295,14 +297,20 @@ export function SiteAdminView({
       setApplications((prev) => prev.map((a) => (a.id === res.application.id ? res.application : a)));
       setReviewDraft((prev) => prev?.id === res.application.id ? null : prev);
       void onRefreshSession({ includePendingCount: true });
+      const result = {
+        approve: 'Application approved', deny: 'Application denied. They can reapply after the cooldown.',
+        revoke: 'Access revoked', reopen: 'Reapplication opened. They can apply again now.',
+      }[decision];
       if (res.discordSyncError) {
-        toast.warning(`Saved decision (${decision}), but Discord review card sync reported: ${res.discordSyncError}`);
+        toast.warning(result, { description: 'The Discord review card could not be updated. Retry it from this application.' });
       } else {
-        toast.success(`Application ${decision} saved.`);
+        toast.success(result);
       }
       void loadApplications();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Decision failed.');
+      const message = err instanceof Error ? err.message : 'Decision failed.';
+      setError(message);
+      toast.error('Decision not saved', { description: message });
     } finally {
       setDeciding(false);
     }
@@ -669,24 +677,26 @@ export function SiteAdminView({
                           <Textarea rows={2} value={publicReason} onChange={(e) => updateReviewDraft({ publicReason: e.target.value })} />
                         </div>
                       </div>
-                      <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                      {selectedApp.status === 'approved' && <label className="flex items-center gap-2 text-xs text-muted-foreground">
                         <input type="checkbox" checked={allowReapply} onChange={(e) => updateReviewDraft({ allowReapply: e.target.checked })} />
-                        <span>Allow applicant to submit a revised application after denial</span>
-                      </label>
+                        <span>Allow reapplication when revoking access</span>
+                      </label>}
                       <div className="flex flex-wrap gap-2">
                         <Button type="button" size="sm" disabled={deciding} onClick={() => void handleDecision('approve')}>
                           <Check className="size-3.5" aria-hidden="true" />
                           <span>Approve</span>
                         </Button>
-                        <Button type="button" size="sm" variant="outline" disabled={deciding} onClick={() => void handleDecision('deny')}>
+                        <Button type="button" size="sm" variant="outline" disabled={deciding || selectedApp.status !== 'pending'} onClick={() => void handleDecision('deny')}>
                           Deny
                         </Button>
-                        <Button type="button" size="sm" variant="outline" disabled={deciding} onClick={() => void handleDecision('reopen')}>
-                          Reopen
+                        <Button type="button" size="sm" variant="outline" disabled={deciding || (selectedApp.status !== 'revoked' && selectedApp.status !== 'denied')} onClick={() => void handleDecision('reopen')}>
+                          Allow reapplication now
                         </Button>
-                        <Button type="button" size="sm" variant="destructive" disabled={deciding} onClick={() => void handleDecision('revoke')}>
+                        <Button type="button" size="sm" variant="destructive" disabled={deciding || selectedApp.status !== 'approved'} onClick={() => void handleDecision('revoke')}>
                           Revoke access
                         </Button>
+                        <Button type="button" size="sm" variant="outline" disabled={deciding || deletingApplication}
+                          onClick={() => setDeleteTarget({ id: selectedApp.id, revision: selectedApp.revision })}>Delete application</Button>
                       </div>
                     </div>
 
@@ -710,8 +720,9 @@ export function SiteAdminView({
                                 if (res.application) {
                                   setApplications((prev) => prev.map((a) => (a.id === res.application!.id ? res.application! : a)));
                                 }
-                                toast.success(`Delivery status: ${res.deliveryStatus}`);
-                              });
+                                if (res.ok) toast.success('Discord review card updated');
+                                else toast.error('Discord review card not updated', { description: res.error ?? res.deliveryStatus });
+                              }).catch(err => toast.error(err instanceof Error ? err.message : 'Could not retry Discord delivery.'));
                             }}
                           >
                             Retry card
@@ -726,7 +737,9 @@ export function SiteAdminView({
                                   if (res.application) {
                                     setApplications((prev) => prev.map((a) => (a.id === res.application!.id ? res.application! : a)));
                                   }
-                                });
+                                  if (res.ok) toast.success('Discord review card updated');
+                                else toast.error('Discord review card not updated', { description: res.error ?? res.deliveryStatus });
+                                }).catch(err => toast.error(err instanceof Error ? err.message : 'Could not reconcile Discord delivery.'));
                               }}
                             >
                               Confirm reconcile
@@ -1117,6 +1130,32 @@ export function SiteAdminView({
         )}
       </main>
 
+      <AlertDialog open={deleteTarget !== null} onOpenChange={open => { if (!open && !deletingApplication) setDeleteTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this application?</AlertDialogTitle>
+            <AlertDialogDescription>This permanently removes the application, its history, and its linked Discord review card. Existing access and saved reapplication permissions stay unchanged.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingApplication}>Cancel</AlertDialogCancel>
+            <AlertDialogAction disabled={deletingApplication} onClick={event => {
+              event.preventDefault();
+              if (!deleteTarget) return;
+              setDeletingApplication(true);
+              void adapter.deleteAdminApplication(deleteTarget.id, deleteTarget.revision).then(() => {
+                setApplications(prev => prev.filter(app => app.id !== deleteTarget.id));
+                setSelectedAppId(null);
+                setDeleteTarget(null);
+                toast.success('Application deleted');
+                void onRefreshSession({ includePendingCount: true });
+                void loadApplications();
+              }).catch(err => {
+                toast.error('Application not deleted', { description: err instanceof Error ? err.message : 'Try again.' });
+              }).finally(() => setDeletingApplication(false));
+            }}>{deletingApplication ? 'Deleting...' : 'Delete permanently'}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <AlertDialog open={confirmCutoverTarget !== null} onOpenChange={(o) => { if (!o) setConfirmCutoverTarget(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>

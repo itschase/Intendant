@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { sqliteD1 } from './sqlite-d1';
 import { decideSiteApplication } from '../worker/lib/site-decisions';
 import { handleSiteAccessReviewInteraction } from '../worker/lib/site-interaction';
+import { resolveUserSiteAccessSnapshot } from '../worker/lib/site-access';
 import { buildReviewCustomId } from '../shared/site-access';
 import type { Env } from '../worker/types';
 
@@ -55,4 +56,18 @@ it('acknowledges a signed decision before background work and sends no real Disc
   expect(await response.json()).toEqual({ type: 5, data: { flags: 64 } });
   await Promise.all(work);
   expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it('lets a denied applicant reapply after cooldown without granting dashboard access', async () => {
+  const f = fixture();
+  f.env.SITE_ACCESS_ENFORCEMENT = 'enforced';
+  expect((await f.decide('deny')).ok).toBe(true);
+  const user = '900000000000000003';
+  const before = await resolveUserSiteAccessSnapshot(f.env, user);
+  expect(before).toMatchObject({ status: 'denied', allowed: false, canApply: false });
+  const after = await resolveUserSiteAccessSnapshot(f.env, user, { nowMs: Date.parse(before.cooldownUntil!) + 1 });
+  expect(after).toMatchObject({ status: 'denied', allowed: false, canApply: true });
+  f.sqlite.prepare("UPDATE site_access_applications SET can_reapply=0, cooldown_until=NULL WHERE id='application'").run();
+  expect(await resolveUserSiteAccessSnapshot(f.env, user, { nowMs: Date.parse(before.cooldownUntil!) + 1 }))
+    .toMatchObject({ allowed: false, canApply: true });
 });

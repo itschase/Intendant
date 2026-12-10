@@ -33,6 +33,9 @@ export interface SiteAccessApplicationSummary {
   decidedAt: string | null;
 }
 
+export type SiteApplicationHistoryEntry = Pick<SiteAccessApplicationSummary,
+  'id' | 'status' | 'purpose' | 'publicReason' | 'submittedAt' | 'decidedAt'>;
+
 export interface SiteAccessStatusSnapshot {
   status: SiteAccessState;
   allowed: boolean;

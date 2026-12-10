@@ -5,6 +5,7 @@ import type {
   SiteAccessGrantRecord,
   SiteAccessNotificationDeliveryRecord,
   SiteAccessStatusSnapshot,
+  SiteApplicationHistoryEntry,
   SiteAdminCutoverReadiness,
   SiteAdminServerRow,
   SiteNotificationConfig,
@@ -111,7 +112,8 @@ export interface IntendantAdapter {
   buildSignInUrl(returnTo?: string): string | null;
   getSession(options?: { includePendingCount?: boolean }): Promise<SessionResponse>;
   getPublicSite(): Promise<SitePublicProjection>;
-  getAccessStatus(options?: { includeGuilds?: boolean }): Promise<{
+  getAccessStatus(options?: { includeGuilds?: boolean; includeHistory?: boolean }): Promise<{
+    history?: SiteApplicationHistoryEntry[];
     access: SiteAccessStatusSnapshot;
     guildOptions?: Array<{ id: string; name: string; authority: string }>;
   }>;
@@ -175,6 +177,7 @@ export interface IntendantAdapter {
     error: string | null;
     application: SiteAccessApplicationRecord | null;
   }>;
+  deleteAdminApplication(applicationId: string, expectedRevision: number): Promise<{ ok: boolean }>;
   redactAdminApplicationSnapshot(
     applicationId: string,
   ): Promise<{ ok: boolean; application: SiteAccessApplicationRecord | null }>;

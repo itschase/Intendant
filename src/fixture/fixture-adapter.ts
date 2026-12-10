@@ -46,6 +46,7 @@ import type {
   SiteAccessGrantRecord,
   SiteAccessNotificationDeliveryRecord,
   SiteAccessStatusSnapshot,
+  SiteApplicationHistoryEntry,
   SiteAdminCutoverReadiness,
   SiteAdminServerRow,
   SiteNotificationConfig,
@@ -405,8 +406,9 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     };
   }
 
-  async getAccessStatus(options?: { includeGuilds?: boolean }): Promise<{
+  async getAccessStatus(options?: { includeGuilds?: boolean; includeHistory?: boolean }): Promise<{
     access: SiteAccessStatusSnapshot;
+    history?: SiteApplicationHistoryEntry[];
     guildOptions?: Array<{ id: string; name: string; authority: string }>;
   }> {
     if (this.personaId === 'signed_out') {
@@ -415,6 +417,9 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     const access = this.resolveFixtureAccessSnapshot(this.personaId === 'master_admin');
     return {
       access,
+      ...(options?.includeHistory ? { history: this.siteApplications
+        .filter(a => a.userId === FIXTURE_PERSONAS[this.personaId].user.id).slice(0, 20)
+        .map(({ id, status, purpose, publicReason, submittedAt, decidedAt }) => ({ id, status, purpose, publicReason, submittedAt, decidedAt })) } : {}),
       ...(options?.includeGuilds
         ? {
             guildOptions: FIXTURE_GUILDS.map((g) => ({
@@ -667,7 +672,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
           ? 'denied'
           : input.decision === 'revoke'
             ? 'revoked'
-            : 'pending';
+            : cur.status;
     const nowIso = new Date().toISOString();
     const updated: SiteAccessApplicationRecord = {
       ...cur,
@@ -675,7 +680,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       revision: cur.revision + 1,
       internalNote: input.internalNote !== undefined ? input.internalNote : cur.internalNote,
       publicReason: input.publicReason !== undefined ? input.publicReason : cur.publicReason,
-      canReapply: input.decision === 'deny' || input.decision === 'revoke' ? Boolean(input.allowReapply) : false,
+      canReapply: input.decision === 'deny' || input.decision === 'reopen' || (input.decision === 'revoke' && Boolean(input.allowReapply)),
       decidedByUserId: FIXTURE_PERSONAS.master_admin.user.id,
       decidedSource: 'web',
       decidedAt: nextStatus === 'pending' ? null : nowIso,
@@ -746,6 +751,14 @@ export class FixturePreviewAdapter implements IntendantAdapter {
       error: null,
       application: app ? deepClone(app) : null,
     };
+  }
+
+  async deleteAdminApplication(applicationId: string, expectedRevision: number): Promise<{ ok: boolean }> {
+    this.assertMasterAdmin();
+    const app = this.siteApplications.find(item => item.id === applicationId && item.revision === expectedRevision);
+    if (!app) throw new AdapterError(409, 'REVISION_CONFLICT', 'The application changed. Refresh and retry.');
+    this.siteApplications = this.siteApplications.filter(item => item.id !== app.id);
+    return { ok: true };
   }
 
   async redactAdminApplicationSnapshot(

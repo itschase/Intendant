@@ -1,3 +1,5 @@
+import { intendantBrandMark } from '../../shared/intendant-brand';
+import { toast } from 'sonner';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   IconCheck as Check,
@@ -12,6 +14,7 @@ import {
 import {
   defaultOwnerPublicProfile,
   type SiteAccessStatusSnapshot,
+  type SiteApplicationHistoryEntry,
 } from '../../shared/site-access';
 import {
   defaultSiteDocument,
@@ -112,6 +115,8 @@ export function PublicSiteShell({
     : sessionAccess ?? null;
   const [guildOptions, setGuildOptions] = useState<Array<{ id: string; name: string; authority: string }>>([]);
   const [loadingStatus, setLoadingStatus] = useState(false);
+  const [history, setHistory] = useState<{ userId: string; entries: SiteApplicationHistoryEntry[] } | null>(null);
+  const ownHistory = sessionAuthenticated && history?.userId === sessionUserId ? history?.entries : undefined;
   const [purpose, setPurpose] = useState('');
   const [selectedGuildId, setSelectedGuildId] = useState('');
   const [notes, setNotes] = useState('');
@@ -144,9 +149,10 @@ export function PublicSiteShell({
     if (!sessionAuthenticated || !sessionUserId) return;
     setLoadingStatus(true);
     try {
-      const res = await adapter.getAccessStatus({ includeGuilds: true });
+      const res = await adapter.getAccessStatus({ includeGuilds: true, includeHistory: true });
       if (sessionUserId) setAccessUpdate({ userId: sessionUserId, baseline: sessionAccess, access: res.access });
       if (res.guildOptions) setGuildOptions(res.guildOptions);
+      if (res.history && sessionUserId) setHistory({ userId: sessionUserId, entries: res.history });
     } catch {
       // Fall back to session access snapshot
     } finally {
@@ -282,8 +288,9 @@ export function PublicSiteShell({
     setSubmitSuccess(null);
 
     const ownerTest = accessState?.isMaster === true;
+    const failSubmission = (message: string) => { setSubmitError(message); toast.error(message); };
     if (purpose.trim().length < 10) {
-      setSubmitError('Describe how you plan to use Intendant (at least 10 characters).');
+      failSubmission('Describe how you plan to use Intendant (at least 10 characters).');
       return;
     }
 
@@ -296,7 +303,7 @@ export function PublicSiteShell({
           : '';
 
     if (!ownerTest && !tokenToSend) {
-      setSubmitError('Complete the verification check before submitting.');
+      failSubmission('Complete the verification check before submitting.');
       return;
     }
 
@@ -310,6 +317,7 @@ export function PublicSiteShell({
       });
       if (ownerTest) {
         setSubmitSuccess('Test passed. No application was saved and no Discord message was sent.');
+        toast.success('Test passed. Nothing was sent.');
         return;
       }
       if (sessionUserId) setAccessUpdate({ userId: sessionUserId, baseline: sessionAccess, access: res.access });
@@ -318,12 +326,14 @@ export function PublicSiteShell({
           ? 'Your pending application is already saved.'
           : 'Application submitted. Check back here or in Discord for review updates.',
       );
-      await onRefreshSession();
+      toast.success(res.deduplicated ? 'Your pending application is already saved.' : 'Application submitted');
+      void onRefreshSession().catch(() => undefined);
+      void loadAccessStatus();
     } catch (err) {
       if (err instanceof AdapterError) {
-        setSubmitError(err.message);
+        failSubmission(err.message);
       } else {
-        setSubmitError('Could not submit application right now.');
+        failSubmission('Could not submit application right now.');
       }
       if (turnstileWidgetIdRef.current && window.turnstile?.reset) {
         try {
@@ -466,7 +476,7 @@ export function PublicSiteShell({
       );
     }
 
-    if (effectiveStatus === 'revoked') {
+    if (effectiveStatus === 'revoked' && !accessState?.canApply) {
       return (
         <section className="rounded-[var(--is-radius,10px)] border border-border bg-card p-6 space-y-3">
           <h2 className="text-xl font-semibold text-foreground">{block.revokedHeading}</h2>
@@ -479,6 +489,7 @@ export function PublicSiteShell({
               </AlertDescription>
             </Alert>
           ) : null}
+          {accessState?.cooldownUntil && <p className="text-xs text-muted-foreground">You can reapply after {new Date(accessState.cooldownUntil).toLocaleString()}.</p>}
         </section>
       );
     }
@@ -510,7 +521,7 @@ export function PublicSiteShell({
       <section className="rounded-[var(--is-radius,10px)] border border-border bg-card p-6">
         <form className="space-y-4" onSubmit={(e) => void handleApplySubmit(e)}>
           <div className="space-y-1">
-            <h2 className="text-xl font-semibold text-foreground">{ownerTest ? 'Test the access application' : 'Submit an access application'}</h2>
+            <h2 className="text-xl font-semibold text-foreground">{ownerTest ? 'Test the access application' : effectiveStatus === 'denied' || effectiveStatus === 'revoked' ? 'Reapply for access' : 'Submit an access application'}</h2>
             <p className="text-xs leading-relaxed text-muted-foreground">{ownerTest ? 'Owner-only test. Checks the form without CAPTCHA, saving an application, or sending a Discord message.' : block.disclosureCopy}</p>
           </div>
 
@@ -645,9 +656,7 @@ export function PublicSiteShell({
                 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-foreground"
               >
                 {layout.logoVariant === 'mark' ? (
-                  <span className="flex size-7 items-center justify-center rounded-md border border-border bg-popover text-xs font-bold">
-                    {layout.brandName.slice(0, 1)}
-                  </span>
+                  <img src={intendantBrandMark} alt="" width={28} height={28} className="size-7 shrink-0 rounded-md" />
                 ) : null}
                 <span>{layout.brandName}</span>
               </a>
@@ -799,7 +808,24 @@ export function PublicSiteShell({
           site={effectiveProjection.site}
           media={effectiveProjection.media}
           onNavigate={(path) => onNavigate(path)}
-          renderApplyPortal={renderApplyPortal}
+          renderApplyPortal={block => <>
+            {renderApplyPortal(block)}
+            {ownHistory && ownHistory.length > 0 && (
+              <section className="mt-4 space-y-3 rounded-lg border border-border bg-card p-5" aria-label="Application history">
+                <h2 className="text-base font-semibold">Application history</h2>
+                <ul className="divide-y divide-border">
+                  {ownHistory.map(entry => <li key={entry.id} className="space-y-1 py-3 text-sm">
+                    <p className="font-medium capitalize">{entry.status}</p>
+                    <p className="break-words">{entry.purpose}</p>
+                    {entry.publicReason && <p className="break-words text-muted-foreground">{entry.publicReason}</p>}
+                    <p className="text-xs text-muted-foreground">Submitted {new Date(entry.submittedAt).toLocaleString()}
+                      {entry.decidedAt && <> · Decided {new Date(entry.decidedAt).toLocaleString()}</>}
+                    </p>
+                  </li>)}
+                </ul>
+              </section>
+            )}
+          </>}
         />
       </main>
 
