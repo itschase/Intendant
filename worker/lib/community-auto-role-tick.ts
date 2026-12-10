@@ -1,3 +1,4 @@
+import { createServerPermissionCheck } from './server-permission-lock';
 import { communityInboxRetentionMs } from '../../shared/community-ingest-auth';
 import type { CommunityEvent } from '../../shared/community-events';
 import type { Env } from '../types';
@@ -58,7 +59,9 @@ export async function runAutoRoleTick(env: Env, fetcher: FetchLike = fetch, now 
     .all<{ guild_id: string; subject_id: string; observed_at: number; member_json: string; ready_at: number; role_id: string; source: JoinRoleSource }>();
   const discord = { ...createAutoRoleDiscord(env, guardedFetch), backedOff };
   let processed = 0;
+  const checkServerPermission = createServerPermissionCheck(env, fetcher);
   for (const row of results) {
+    if (await checkServerPermission(row.guild_id) !== 'ready') continue;
     if (stopped() || await backedOff()) break;
     const member = JSON.parse(row.member_json) as CommunityEvent['member'];
     if (!member) continue;

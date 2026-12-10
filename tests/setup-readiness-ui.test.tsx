@@ -99,7 +99,7 @@ describe('Setup goals', () => {
     expect(goals.getByRole('link', { name: 'Open Role Panels' })).toHaveAttribute('href', '/app/servers/' + base.guild.id + '/role-panels');
   });
 
-  it('explains owner-only paths without blocking a manager from the Creator Hub draft', () => {
+  it('explains owner-only paths and keeps Creator Hub closed while installation cannot be verified', () => {
     const refresh = vi.fn();
     render(<SetupView {...props} onRefreshDiagnostics={refresh} detail={{ ...base,
       userAuthority: { ...base.userAuthority, authorized: true, reason: 'administrator' },
@@ -110,7 +110,7 @@ describe('Setup goals', () => {
     expect(goals.queryByRole('link', { name: 'Open Announcements' })).not.toBeInTheDocument();
     fireEvent.click(goals.getByRole('button', { name: 'Creator Hub' }));
     expect(goals.getByText(/need a verified installation/i)).toBeInTheDocument();
-    expect(goals.getByRole('link', { name: 'Open Creator Hub' })).toHaveAttribute('href', '/app/servers/' + base.guild.id + '/creator-hub');
+    expect(goals.queryByRole('link', { name: 'Open Creator Hub' })).not.toBeInTheDocument();
     expect(refresh).not.toHaveBeenCalled();
   });
 });

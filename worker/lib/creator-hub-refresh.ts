@@ -1,3 +1,4 @@
+import { createServerPermissionCheck } from './server-permission-lock';
 import { createCreatorHubDraft, createCreatorHubCompanionDraft, preserveExistingCreatorHubCards, hasCreatorRefreshSource, MAX_CREATOR_CARDS, validateCreatorHub, type CreatorHub, type CreatorHubSourceHealth, type CreatorSection } from '../../shared/creator-hub';
 import { validateAndRenderEmbedDraft } from '../../shared/embed-validation';
 import { editDiscordBotMessage, type FetchLike } from './discord-api';
@@ -326,7 +327,13 @@ export async function runCreatorHubRefresh(
     : env.DB.prepare(query + 'WHERE r.enabled = 1 AND r.companion_activation_pending = 0 AND r.next_check_ms <= ? AND r.lease_until_ms <= ? ORDER BY r.next_check_ms, r.guild_id LIMIT ?').bind(scheduledTime, now, hubLimit)
   ).all<RefreshRow & HubRow>();
 
+  const checkServerPermission = createServerPermissionCheck(env, fetcher);
   for (const row of rows.results) {
+    if (await checkServerPermission(row.guild_id) !== 'ready') {
+      if (!onlyGuild) await env.DB.prepare('UPDATE creator_hub_refresh SET next_check_ms=? WHERE guild_id=? AND enabled=1 AND next_check_ms=? AND lease_until_ms<=?')
+        .bind(now + 15 * 60_000, row.guild_id, row.next_check_ms, now).run();
+      continue;
+    }
     if (outbound >= outboundLimit) break;
     report.examined++;
     if (!onlyGuild && row.last_checked_ms !== null && row.last_success_ms === row.last_checked_ms && row.last_checked_ms >= scheduledTime - manualCooldownMs) {

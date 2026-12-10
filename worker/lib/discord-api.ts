@@ -607,6 +607,10 @@ export async function inspectBotInstallation(
     }
 
     const member = (await memberResp.json()) as DiscordMember;
+    if (env.REQUIRE_BOT_ADMINISTRATOR === 'true' &&
+        (guild.id !== guildId || (member.user?.id && member.user.id !== env.DISCORD_CLIENT_ID) || !Array.isArray(member.roles))) {
+      throw new Error('Discord returned mismatched bot membership.');
+    }
     let effectiveBits = 0n;
     const roleMap = new Map(guild.roles.map((r) => [r.id, r]));
     const everyoneRole = roleMap.get(guild.id);
@@ -632,6 +636,7 @@ export async function inspectBotInstallation(
     const highestBotRole = rankedRoles[highestBotRoleIndex] ?? everyoneRole;
     const highestServerRole = rankedRoles[0] ?? everyoneRole;
     const hasCompleteRoleList = member.roles.every((id) => roleMap.has(id));
+    const verificationIncomplete = env.REQUIRE_BOT_ADMINISTRATOR === 'true' && (!hasCompleteRoleList || !everyoneRole) && !evaluated.hasAdministrator;
     const roleHierarchy = hasCompleteRoleList && highestBotRole && highestServerRole
       ? {
           highestBotRoleName: highestBotRole.name,
@@ -641,9 +646,9 @@ export async function inspectBotInstallation(
       : undefined;
     return {
       installationStatus: 'installed',
-      diagnosticStatus: evaluated.diagnosticStatus,
-      hasAdministratorGrant: evaluated.hasAdministrator,
-      summary: evaluated.summary,
+      diagnosticStatus: verificationIncomplete ? 'unknown' : evaluated.diagnosticStatus,
+      hasAdministratorGrant: verificationIncomplete ? null : evaluated.hasAdministrator,
+      summary: verificationIncomplete ? 'Discord returned an incomplete role list. Recheck permissions.' : evaluated.summary,
       permissions: evaluated.permissions,
       roleHierarchy,
       ...(includeBotProfile ? { observedBotProfile: { nick: member.nick, bio: member.bio, avatar: member.avatar, banner: member.banner } } : {}),

@@ -1,3 +1,4 @@
+import { createServerPermissionCheck, serverPermissionResponse } from '../lib/server-permission-lock';
 import {
   creatorTeamId, creatorTeamMemberId, parseCreatorTeamDraft, type CreatorTeam, type CreatorTeamDraft,
 } from '../../shared/creator-teams';
@@ -59,6 +60,8 @@ export async function handleCreatorTeams(
       ON c.guild_id=t.guild_id AND c.team_id=t.id WHERE t.guild_id=? AND t.id=? AND c.member_id=?`)
       .bind(guildId, teamId, actor).first<{ name: string }>();
     if (!team || !(await liveMember(env, guildId, actor, fetcher))) return missing();
+    const blocked = serverPermissionResponse(await createServerPermissionCheck(env, fetcher)(guildId));
+    if (blocked) return blocked;
     if (request.method === 'GET') {
       const drafts = await env.DB.prepare(`SELECT ${columns} FROM creator_team_drafts
         WHERE guild_id=? AND team_id=? AND member_id=? AND EXISTS (SELECT 1 FROM creator_team_contributors

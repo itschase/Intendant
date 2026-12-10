@@ -1,3 +1,4 @@
+import { administratorRequiredCopy, hasServerAdministrator } from '../../shared/server-permission-lock';
 import { useMemo, useState } from 'react';
 import {
   IconBell as Bell,
@@ -235,9 +236,9 @@ export default function IssuesView({
         <div className="flex flex-wrap gap-2">
           {detail.userAuthority.authorized && <DiagnosticsHandoff key={String(accountId) + ':' + detail.guild.id + ':' + String(isFixture)}
             detail={detail} issues={filteredIssues} fixture={isFixture} refreshing={isRefreshing} checkFailed={!!actionError} />}
-          <Button variant="outline" size="sm" onClick={onOpenActivity}>
+          {hasServerAdministrator(detail.botAccess) && <Button variant="outline" size="sm" onClick={onOpenActivity}>
             View audit activity
-          </Button>
+          </Button>}
           {!isFixture && (
             <Button size="sm" onClick={onRefresh} disabled={isRefreshing}>
               <RefreshCw
@@ -249,8 +250,14 @@ export default function IssuesView({
           )}
         </div>
       </header>
+      {detail.botAccess.hasAdministratorGrant === false && (
+        <div className="rounded-md border border-border bg-card p-3 text-sm">
+          <p className="font-medium">Features paused for this server</p>
+          <p className="mt-1 text-muted-foreground">{administratorRequiredCopy}</p>
+        </div>
+      )}
 
-      <DeliveryDesk key={detail.guild.id} guildId={detail.guild.id} accountId={accountId} fixture={isFixture} />
+      {hasServerAdministrator(detail.botAccess) && <DeliveryDesk key={detail.guild.id} guildId={detail.guild.id} accountId={accountId} fixture={isFixture} />}
 
       {actionError && (
         <Alert variant="destructive">

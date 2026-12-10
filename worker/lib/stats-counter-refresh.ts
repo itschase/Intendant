@@ -1,3 +1,4 @@
+import { createServerPermissionCheck } from './server-permission-lock';
 import { counterIntervalMax, counterIntervalMin, type CounterPreview } from '../../shared/community-stats';
 import type { Env } from '../types';
 import type { FetchLike } from './discord-api';
@@ -33,8 +34,14 @@ export async function runStatsCounterRefresh(env: Env, fetcher: FetchLike = fetc
     WHERE refresh_due_at <= ? AND next_attempt_at <= ? AND refresh_owner_id IS NOT NULL AND refresh_interval_minutes IS NOT NULL
     ORDER BY refresh_due_at,guild_id,channel_id LIMIT 3`).bind(now, now).all<Binding>();
   let handled = 0;
+  const checkServerPermission = createServerPermissionCheck(env, fetcher);
   for (const row of results) {
     if (guard.stopped() || await guard.backedOff()) break;
+    if (await checkServerPermission(row.guild_id) !== 'ready') {
+      await db.prepare('UPDATE community_stats_counters SET next_attempt_at=? WHERE guild_id=? AND channel_id=? AND refresh_due_at=? AND next_attempt_at<=?')
+        .bind(now + 15 * 60_000, row.guild_id, row.channel_id, row.refresh_due_at, now).run();
+      continue;
+    }
     const key = [row.guild_id, row.channel_id];
     const revision = [row.refresh_due_at, row.refresh_owner_id, row.template, row.expected_name, row.outcome];
     const condition = 'guild_id=? AND channel_id=? AND refresh_due_at=? AND refresh_owner_id=? AND template=? AND expected_name=? AND outcome=?';

@@ -12,7 +12,8 @@
     "run_worker_first": ["/api/*", "/interactions", "/.well-known/discord"]
   },
   "vars": {
-    "COMMUNITY_GATEWAY_SCOPE": "installed"
+    "COMMUNITY_GATEWAY_SCOPE": "installed",
+    "REQUIRE_BOT_ADMINISTRATOR": "true"
   },
   "triggers": { "crons": ["25 6 * * *", "2,7,12,17,22,27,32,37,42,47,52,57 * * * *"] },
   "durable_objects": {

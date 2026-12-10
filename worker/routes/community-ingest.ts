@@ -1,3 +1,4 @@
+import { createServerPermissionCheck } from '../lib/server-permission-lock';
 import { isReactionRoleEvent } from '../../shared/reaction-role-events';
 import { applyReactionRoleEvent, reactionRoleWindowMs } from '../lib/reaction-roles';
 import { ownsColorRoleReactionMessage } from '../lib/color-roles';
@@ -106,6 +107,12 @@ export async function handleCommunityIngest(
     }
   }
   if (!verified) return new Response(null, { status: 401 });
+  const checkServerPermission = createServerPermissionCheck(env, options.fetcher ?? fetch);
+  const blockedEvent = async () => {
+    const state = await checkServerPermission(guild);
+    // Acknowledge confirmed blocked events without recording work to replay later.
+    return state === 'ready' ? null : new Response(null, { status: state === 'unverified' ? 503 : 204 });
+  };
 
   let event: unknown;
   try {
@@ -127,6 +134,8 @@ export async function handleCommunityIngest(
     if (!isReactionRoleEvent(event) || event.guildId !== guild ||
         event.observedAt > now + clockWindow) return new Response(null, { status: 400 });
     if (env.COMMUNITY_REACTION_ROLES_ENABLED === 'true' && event.observedAt > now - reactionRoleWindowMs) {
+      const blocked = await blockedEvent();
+      if (blocked) return blocked;
       if (!await ownsColorRoleReactionMessage(env.DB, event)) {
         await applyReactionRoleEvent(env.DB, event, now);
       }
@@ -140,6 +149,8 @@ export async function handleCommunityIngest(
     if (!('guildId' in event) || event.guildId !== guild || !('kind' in event) ||
         (event.kind !== 'messages' && event.kind !== 'voice') || !('minute' in event) ||
         !('channels' in event) || !validActivityMinute(event as ActivityMinute, now)) return new Response(null, { status: 400 });
+    const blocked = await blockedEvent();
+    if (blocked) return blocked;
     await ingestActivityMinute(env.DB, event as ActivityMinute, now);
     return new Response(null, { status: 204 });
   }
@@ -162,6 +173,8 @@ export async function handleCommunityIngest(
   if (!isCommunityEvent(event) || event.guildId !== guild || event.observedAt > now + clockWindow ||
       event.observedAt <= now - retention) return new Response(null, { status: 400 });
 
+  const blocked = await blockedEvent();
+  if (blocked) return blocked;
   const persisted = await persistCommunityMemberEvent(env, event, now, verifiedByReceiver);
   if (verifiedByReceiver && !persisted.inboxInserted) {
     // On the normal insert path the existing write proved that intake is enabled.
