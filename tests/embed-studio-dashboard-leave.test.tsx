@@ -129,7 +129,7 @@ it('does not route sign-out through the unsaved draft confirmation',async()=>{
   try {
     await open(adapter);
     await editDraft();
-    const account = screen.getByRole('button', { name: 'Example Operator' });
+    const account = screen.getByRole('button', { name: 'Account menu for Example Operator' });
     fireEvent.keyDown(account, { key: 'Enter' });
     fireEvent.click(await screen.findByRole('menuitem',{name:'Sign out or switch account'}));
     await waitFor(()=>expect(location.pathname).toBe('/'));

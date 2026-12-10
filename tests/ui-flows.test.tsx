@@ -707,7 +707,7 @@ describe('Intendant UI flows and state isolation', () => {
     });
 
     render(<App adapter={unauthAdapter} />);
-    const header = document.querySelector('header')!;
+    const header = await screen.findByRole('banner');
     const signInLink = await within(header).findByRole('link', { name: 'Sign in with Discord' });
     expect(signInLink).toHaveAttribute('href', '/api/auth/login?returnTo=%2Fapply');
     expect(screen.queryByRole('button', { name: /Add to Discord/i })).not.toBeInTheDocument();
