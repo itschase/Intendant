@@ -6,7 +6,6 @@ import { WorkspaceFinder } from '@/components/WorkspaceFinder';
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useRef, useMemo, useState, type MouseEvent, type ReactNode } from 'react';
 import {
   IconBell as Bell,
-  IconLogout as LogOut,
   IconMoon as Moon,
   IconSun as Sun,
   IconX as X,
@@ -35,7 +34,7 @@ import { createModerationClient } from '@/lib/moderation-client';
 import { AddToDiscordDialog } from '@/components/AddToDiscordDialog';
 import { AppSidebar, type NavTab } from '@/components/AppSidebar';
 import { AuditDetailDialog } from '@/components/AuditDetailDialog';
-import { DiscordAccountAvatar, DiscordAccountProfile } from '@/components/DiscordAccount';
+import { DiscordAccountMenu } from '@/components/DiscordAccount';
 import { ServerHome } from '@/components/ServerHome';
 import { DashboardRouteBoundary } from '@/components/DashboardRouteBoundary';
 import { loadDashboardModule } from '@/lib/dashboard-module';
@@ -51,14 +50,6 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
 import { Separator } from '@/components/ui/separator';
 import {
   SidebarInset,
@@ -77,8 +68,17 @@ import {
   buildDashboardPath,
   parseDashboardUrl,
   sanitizeAppReturnPath,
+  type AdminAccessTab,
+  type AdminSection,
   type RouteQueryState,
 } from '@/lib/routing';
+
+const PublicSiteShell = lazy(() =>
+  import('@/components/PublicSiteShell').then((m) => ({ default: m.PublicSiteShell })),
+);
+const SiteAdminView = lazy(() =>
+  import('@/components/SiteAdminView').then((m) => ({ default: m.SiteAdminView })),
+);
 
 interface AppProps {
   adapter: IntendantAdapter;
@@ -195,6 +195,12 @@ export default function App({
   );
 
   const [theme, setTheme] = useState<'dark' | 'light'>(getInitialTheme);
+  const [routeKind, setRouteKind] = useState<'public' | 'root' | 'server' | 'admin' | 'not_found'>(initialRoute.kind);
+  const [publicSlug, setPublicSlug] = useState<string>(initialRoute.publicSlug ?? '/');
+  const [adminSection, setAdminSection] = useState<AdminSection>(initialRoute.adminSection ?? 'access');
+  const [adminAccessTab, setAdminAccessTab] = useState<AdminAccessTab>(initialRoute.adminAccessTab ?? 'applications');
+  const [adminPageId, setAdminPageId] = useState<string | null>(initialRoute.adminPageId ?? null);
+  const [pendingReviewCount, setPendingReviewCount] = useState<number | null>(null);
   const [activeTab, setActiveTab] = useState<NavTab>(initialRoute.tab);
   const [routeQuery, setRouteQuery] = useState<RouteQueryState>(initialRoute.query);
   const [selectedIssueId, setSelectedIssueId] = useState<string | null>(initialRoute.issueId);
@@ -230,10 +236,15 @@ export default function App({
     initialRoute.kind === 'server' ? initialRoute.guildId : null,
   );
   useEffect(() => {
+    if (routeKind === 'public') return;
+    if (routeKind === 'admin') {
+      document.title = 'Intendant | Site administration';
+      return;
+    }
     const colorRoles = activeTab === 'role-panels' && routeQuery.panelTab === 'color-roles';
     const name = selectedGuildId ? colorRoles ? 'Color Roles' : SECTION_LABELS[activeTab] : undefined;
     document.title = name ? 'Intendant | ' + name : 'Intendant';
-  }, [activeTab, routeQuery.panelTab, selectedGuildId]);
+  }, [routeKind, activeTab, routeQuery.panelTab, selectedGuildId]);
   const [guildDetail, setGuildDetail] = useState<GuildDetail | null>(null);
   const [rolesData, setRolesData] = useState<GuildRolesResponse | null>(null);
   const [roleAuditTarget, setRoleAuditTarget] = useState<{ guildId:string; roleId:string } | null>(null);
@@ -394,6 +405,7 @@ export default function App({
       query: cleanQuery,
     };
     setNotFoundRoute(false);
+    setRouteKind('server');
     setSelectedGuildId(next.guildId);
     setActiveTab(next.tab);
     setSelectedIssueId(next.issueId ?? null);
@@ -473,7 +485,41 @@ export default function App({
     void loadInstallUrls(targetGuild?.id ?? null);
   };
 
+  const refreshSessionOnly = async (options?: { includePendingCount?: boolean }): Promise<SessionResponse | null> => {
+    try {
+      const next = await adapter.getSession(options);
+      setSession(next);
+      if (typeof next.access?.pendingCount === 'number') {
+        setPendingReviewCount(next.access.pendingCount);
+      }
+      return next;
+    } catch {
+      return null;
+    }
+  };
+
   const handleGuildAuthError = (err: unknown): boolean => {
+    if (
+      err instanceof AdapterError &&
+      (err.code === 'SITE_ACCESS_REQUIRED' ||
+        err.code === 'SITE_ACCESS_UNAVAILABLE')
+    ) {
+      setPendingStudioLeave(null);
+      setStudioDraftScope(null);
+      setCampaignDraftGuild(null);
+      setLaunchDraftGuild(null);
+      setGuildDetail(null);
+      resetGuildScopedBuffers();
+      if (err.code === 'SITE_ACCESS_REQUIRED') {
+        void refreshSessionOnly();
+        setRouteKind('public');
+        setPublicSlug('/apply');
+        writeBrowserUrl('/apply', true);
+      } else {
+        setViewError(err);
+      }
+      return true;
+    }
     if (
       err instanceof AdapterError &&
       (err.code === 'GUILD_ACCESS_DENIED' ||
@@ -820,6 +866,7 @@ export default function App({
     setSelectedTemplateId(null);
     setSelectedRuleId(null);
     setNotFoundRoute(false);
+    setRouteKind('root');
     setViewError(null);
     setActionError(null);
     setRefreshFeedback(null);
@@ -983,9 +1030,72 @@ export default function App({
     }
   };
 
+  const navigateToPath = async (rawPath: string, options?: { replace?: boolean; updateUrl?: boolean }) => {
+    setPendingStudioLeave(null);
+    const [pathnameOnly, queryPart] = rawPath.split('?');
+    const parsed = parseDashboardUrl(pathnameOnly || '/', queryPart ? `?${queryPart}` : '');
+    if (options?.updateUrl !== false) {
+      writeBrowserUrl(rawPath, Boolean(options?.replace));
+    }
+
+    if (parsed.kind === 'public') {
+      setNotFoundRoute(false);
+      setRouteKind('public');
+      setPublicSlug(parsed.publicSlug ?? '/');
+      return;
+    }
+
+    if (parsed.kind === 'admin') {
+      setNotFoundRoute(false);
+      setRouteKind('admin');
+      setAdminSection(parsed.adminSection ?? 'access');
+      setAdminAccessTab(parsed.adminAccessTab ?? 'applications');
+      setAdminPageId(parsed.adminPageId ?? null);
+      return;
+    }
+
+    if (parsed.kind === 'not_found') {
+      setRouteKind('not_found');
+      setNotFoundRoute(true);
+      return;
+    }
+
+    // Dashboard routes (/app or /app/servers/...)
+    if (session?.authenticated && session.access && !session.access.allowed && !session.access.isMaster) {
+      setRouteKind('public');
+      setPublicSlug('/apply');
+      writeBrowserUrl('/apply', true);
+      return;
+    }
+
+    if (parsed.kind === 'root') {
+      returnToServerHome(false);
+      if (session?.authenticated && guilds.length === 0 && !loadingGuilds && !isFixture) {
+        void refreshServersAndSelection();
+      }
+      return;
+    }
+
+    if (parsed.kind === 'server' && parsed.guildId) {
+      const targetGuildId = parsed.guildId;
+      const guildChanged = targetGuildId !== selectedGuildId;
+      navigateToRoute({ ...parsed, guildId: targetGuildId }, { updateUrl: false });
+      if (session?.authenticated && guilds.length === 0 && !loadingGuilds && !isFixture) {
+        void refreshServersAndSelection({ preferredGuildId: targetGuildId });
+      } else if (guildChanged || guildDetail?.guild.id !== targetGuildId) {
+        void loadGuildDetail(targetGuildId);
+      } else {
+        ensureTabDataLoaded(targetGuildId, parsed.tab, parsed.query);
+      }
+    }
+  };
+
   const onWindowReturnRef = useRef<() => void>(() => {});
   useEffect(() => {
     onWindowReturnRef.current = () => {
+      if (session?.authenticated && session.access && !session.access.allowed && !session.access.isMaster && !isFixture) {
+        void refreshSessionOnly();
+      }
       const pending = pendingInviteRef.current;
       const roleSetupGuildId = pendingRoleSetupGuildRef.current;
       pendingRoleSetupGuildRef.current = null;
@@ -1038,31 +1148,7 @@ export default function App({
   const popstateHandlerRef = useRef<() => void>(() => {});
   useEffect(() => {
     popstateHandlerRef.current = () => {
-      setPendingStudioLeave(null);
-      if (!session?.authenticated) return;
-      const parsed = parseDashboardUrl(
-        window.location.pathname,
-        window.location.search,
-      );
-      if (parsed.kind === 'not_found') {
-        setNotFoundRoute(true);
-        return;
-      }
-
-      if (parsed.kind === 'root') {
-        returnToServerHome(false);
-        return;
-      }
-      const targetGuildId = parsed.guildId;
-      if (!targetGuildId) return;
-      const guildChanged = targetGuildId !== selectedGuildId;
-      navigateToRoute({ ...parsed, guildId: targetGuildId }, { updateUrl: false });
-
-      if (guildChanged || guildDetail?.guild.id !== targetGuildId) {
-        void loadGuildDetail(targetGuildId);
-      } else {
-        ensureTabDataLoaded(targetGuildId, parsed.tab, parsed.query);
-      }
+      void navigateToPath(`${window.location.pathname}${window.location.search}`, { updateUrl: false });
     };
   });
 
@@ -1081,12 +1167,47 @@ export default function App({
       const nextSession = await adapter.getSession();
       if (!isCurrent()) return;
       setSession(nextSession);
+      if (typeof nextSession.access?.pendingCount === 'number') {
+        setPendingReviewCount(nextSession.access.pendingCount);
+      }
+
+      if (bootRoute.kind === 'public') {
+        setRouteKind('public');
+        setPublicSlug(bootRoute.publicSlug ?? '/');
+        setGuilds([]);
+        setSelectedGuildId(null);
+        setGuildDetail(null);
+        resetGuildScopedBuffers();
+        setLoadingSession(false);
+        return;
+      }
+
+      if (bootRoute.kind === 'admin') {
+        setRouteKind('admin');
+        setAdminSection(bootRoute.adminSection ?? 'access');
+        setAdminAccessTab(bootRoute.adminAccessTab ?? 'applications');
+        setAdminPageId(bootRoute.adminPageId ?? null);
+        setLoadingSession(false);
+        return;
+      }
 
       if (!nextSession.authenticated) {
         setGuilds([]);
         setSelectedGuildId(null);
         setGuildDetail(null);
         resetGuildScopedBuffers();
+        setLoadingSession(false);
+        return;
+      }
+
+      if (nextSession.access && !nextSession.access.allowed && !nextSession.access.isMaster) {
+        setGuilds([]);
+        setSelectedGuildId(null);
+        setGuildDetail(null);
+        resetGuildScopedBuffers();
+        setRouteKind('public');
+        setPublicSlug('/apply');
+        writeBrowserUrl('/apply', true);
         setLoadingSession(false);
         return;
       }
@@ -1102,6 +1223,7 @@ export default function App({
       setLoadingSession(false);
 
       if (bootRoute.kind === 'not_found') {
+        setRouteKind('not_found');
         setNotFoundRoute(true);
         return;
       }
@@ -1113,6 +1235,7 @@ export default function App({
       }
 
       const nextId = bootRoute.guildId;
+      setRouteKind('server');
       setSelectedGuildId(nextId);
       setLoadingDetail(true);
       const detail = await adapter.getGuildDetail(nextId);
@@ -1134,6 +1257,12 @@ export default function App({
       setLoadingSession(false);
       setLoadingGuilds(false);
       setLoadingDetail(false);
+      if (err instanceof AdapterError && err.code === 'SITE_ACCESS_REQUIRED') {
+        setRouteKind('public');
+        setPublicSlug('/apply');
+        writeBrowserUrl('/apply', true);
+        return;
+      }
       if (err instanceof AdapterError) {
         setViewError(err);
       } else {
@@ -1655,6 +1784,7 @@ export default function App({
       user: null,
       csrfToken: null,
     });
+    setPendingReviewCount(null);
     setGuilds([]);
     setSelectedGuildId(null);
     setGuildDetail(null);
@@ -1665,6 +1795,8 @@ export default function App({
     setActionFeedback(null);
     setInstallReturnNotice(null);
     setAwaitingInviteReturn(false);
+    setRouteKind('public');
+    setPublicSlug('/');
     writeBrowserUrl('/', true);
   };
 
@@ -2929,6 +3061,83 @@ export default function App({
     );
   };
 
+  if (routeKind === 'public') {
+    return (
+      <TooltipProvider>
+        <Suspense fallback={<div className="min-h-svh bg-background p-6"><DashboardLoadingSkeleton label="Loading public website" /></div>}>
+          <PublicSiteShell
+            adapter={adapter}
+            slug={publicSlug}
+            session={session}
+            pendingReviewCount={pendingReviewCount}
+            theme={theme}
+            isFixture={isFixture}
+            onNavigate={(path, options) => void navigateToPath(path, options)}
+            onRefreshSession={refreshSessionOnly}
+            onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            onSignOut={() => void handleSignOut()}
+            fixtureBanner={fixtureBanner}
+            fixtureToolbar={fixtureToolbar}
+          />
+        </Suspense>
+        <Toaster theme={theme} />
+      </TooltipProvider>
+    );
+  }
+
+  if (routeKind === 'admin') {
+    if (!loadingSession && session && !session.authenticated) {
+      return (
+        <TooltipProvider>
+          <div className="min-h-svh bg-background text-foreground flex flex-col">
+            {fixtureBanner}
+            <header className="border-b border-border bg-background">
+              <div className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4 sm:px-6">
+                <a href="/" onClick={(e) => { e.preventDefault(); void navigateToPath('/'); }} className="select-none text-lg font-semibold text-foreground">
+                  Intendant
+                </a>
+                {themeToggleButton}
+              </div>
+            </header>
+            <main id="main-content" tabIndex={-1} className="mx-auto w-full max-w-5xl flex-1 px-4 sm:px-6">
+              <LiveSignInScreen
+                configured={session.configured}
+                signInUrl={effectiveSignInUrl}
+                onOpenAddToDiscord={() => openAddToDiscord(null)}
+              />
+            </main>
+            {installDialog}
+            <Toaster theme={theme} />
+          </div>
+        </TooltipProvider>
+      );
+    }
+
+    return (
+      <TooltipProvider>
+        <Suspense fallback={<div className="min-h-svh bg-background p-6"><DashboardLoadingSkeleton label="Loading site administration" /></div>}>
+          <SiteAdminView
+            adapter={adapter}
+            session={session}
+            section={adminSection}
+            accessTab={adminAccessTab}
+            pageId={adminPageId}
+            pendingReviewCount={pendingReviewCount}
+            theme={theme}
+            isFixture={isFixture}
+            onNavigate={(path) => void navigateToPath(path)}
+            onRefreshSession={refreshSessionOnly}
+            onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            onSignOut={() => void handleSignOut()}
+            fixtureBanner={fixtureBanner}
+            fixtureToolbar={fixtureToolbar}
+          />
+        </Suspense>
+        <Toaster theme={theme} />
+      </TooltipProvider>
+    );
+  }
+
   // Unauthenticated live sign-in shell (no empty sidebar chrome)
   if (!loadingSession && session && !session.authenticated) {
     return (
@@ -3096,42 +3305,21 @@ export default function App({
                 {themeToggleButton}
 
                 {session?.authenticated && session.user ? (
-                  <DropdownMenu modal={false}>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 max-w-36 border-0 px-1.5 transition-none sm:max-w-44"
-                      >
-                        <DiscordAccountAvatar user={session.user} />
-                        <span className="sr-only sm:not-sr-only sm:truncate">
-                          {session.user.globalName ?? session.user.username}
-                        </span>
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      align="end"
-                      sideOffset={8}
-                      collisionPadding={8}
-                      className="w-64 max-w-[calc(100vw-1rem)] border-0 bg-popover p-0 shadow-lg ring-0 transition-none before:hidden dark:ring-0"
-                    >
-                      <DropdownMenuLabel className="p-0 font-normal">
-                        <DiscordAccountProfile user={session.user} />
-                      </DropdownMenuLabel>
-                      <DropdownMenuSeparator className="mx-0 my-0" />
-                      {isFixture ? (
-                        <DropdownMenuItem className="m-1" disabled>
-                          Sign out (disabled in demo)
-                        </DropdownMenuItem>
-                      ) : (
-                        <DropdownMenuItem className="m-1" onSelect={() => void handleSignOut()}>
-                          <LogOut className="size-4" aria-hidden="true" />
-                          <span>Sign out or switch account</span>
-                        </DropdownMenuItem>
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <DiscordAccountMenu
+                    user={session.user}
+                    access={session.access}
+                    pendingReviewCount={pendingReviewCount}
+                    theme={theme}
+                    isFixture={isFixture}
+                    onMenuOpen={() => {
+                      if (session.access?.isMaster) {
+                        void refreshSessionOnly({ includePendingCount: true });
+                      }
+                    }}
+                    onNavigate={(path) => void navigateToPath(path)}
+                    onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                    onSignOut={() => void handleSignOut()}
+                  />
                 ) : null}
               </div>
             </header>

@@ -20,7 +20,13 @@ export function FixtureAppRoot() {
 
   const handleChangePersona = (nextPersona: FixturePersonaId) => {
     try {
-      window.history.replaceState(null, '', '/');
+      const nextPath =
+        nextPersona === 'signed_out'
+          ? '/'
+          : nextPersona === 'pending_applicant' || nextPersona === 'denied_applicant' || nextPersona === 'revoked_operator'
+            ? '/apply'
+            : '/app';
+      window.history.replaceState(null, '', nextPath);
     } catch {
       // Ignore
     }

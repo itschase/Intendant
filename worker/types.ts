@@ -37,6 +37,15 @@ export interface Env {
   KICK_CLIENT_ID?: string;
   KICK_CLIENT_SECRET?: string;
   KICK_WEBHOOK_PUBLIC_KEY?: string;
+  MASTER_ADMINISTRATOR?: string;
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
+  SITE_ACCESS_ENFORCEMENT?: string;
+  SITE_PRIMARY_ORIGIN?: string;
+  SITE_FALLBACK_ORIGIN?: string;
+  CF_PAGES_ACCOUNT_ID?: string;
+  CF_PAGES_PROJECT_NAME?: string;
+  CF_PAGES_DEPLOY_TOKEN?: string;
 }
 
 export interface DiscordUser {

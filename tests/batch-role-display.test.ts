@@ -8,6 +8,14 @@ import type { FetchLike } from '../worker/lib/discord-api';
 import type { Env } from '../worker/types';
 
 vi.mock('../worker/routes/auth', () => ({ resolveAuthenticatedSession: vi.fn() }));
+vi.mock('../worker/lib/site-access', () => ({
+  authorizeProtectedSiteRequest: vi.fn(async () => ({
+    ok: true,
+    access: { status: 'approved', allowed: true, isMaster: false, gateEnabled: false, canApply: false, application: null, publicReason: null, cooldownUntil: null },
+    auth: null,
+  })),
+  readSiteAccessSettings: vi.fn(async () => ({ gateEnabled: false })),
+}));
 vi.mock('../worker/lib/embeds-store', () => ({ ensureGuildParentRow: vi.fn() }));
 vi.mock('../worker/lib/db', () => ({ insertAuditEventIdempotent: vi.fn() }));
 

@@ -54,6 +54,7 @@ import {
   recordInAppTransitions,
 } from '../lib/notifications';
 import { canViewerSeeChannel, parseRawBits } from '../lib/roles';
+import { authorizeProtectedSiteRequest, readSiteAccessSettings } from '../lib/site-access';
 import type { DiscordPartialGuild, Env } from '../types';
 import { resolveAuthenticatedSession, type AuthenticatedContext } from './auth';
 
@@ -829,6 +830,23 @@ export async function handleGetInstallUrl(
   const rawMode = url.searchParams.get('mode');
   if (rawMode && rawMode !== 'admin') {
     return errorResponse(400, 'Intendant requires Administrator.', 'INVALID_INSTALL_MODE');
+  }
+
+  let gateEnabled = env.SITE_ACCESS_ENFORCEMENT === 'enforced';
+  if (!gateEnabled) {
+    try {
+      const settings = await readSiteAccessSettings(env.DB);
+      gateEnabled = settings.gateEnabled;
+    } catch {
+      return errorResponse(503, 'Site access verification is temporarily unavailable.', 'SITE_ACCESS_UNAVAILABLE');
+    }
+  }
+
+  if (gateEnabled || guildId !== null) {
+    const siteAuth = await authorizeProtectedSiteRequest(request, env);
+    if (!siteAuth.ok && (gateEnabled || siteAuth.response.status !== 401 || guildId !== null)) {
+      return siteAuth.response;
+    }
   }
 
   if (guildId !== null) {

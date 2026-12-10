@@ -1,6 +1,26 @@
 import type { StudioPublishInput } from '../../shared/types';
 import type { SocialAlertMessage, SocialDeliveryMessageDetails, SocialDeliveryPage, SocialDeliveryRefreshResult, SocialDeliveryRemoveResult, YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
 import type {
+  SiteAccessApplicationRecord,
+  SiteAccessGrantRecord,
+  SiteAccessNotificationDeliveryRecord,
+  SiteAccessStatusSnapshot,
+  SiteAdminCutoverReadiness,
+  SiteAdminServerRow,
+  SiteNotificationConfig,
+  SiteOwnerPublicProfile,
+  SiteReviewCardTemplate,
+} from '../../shared/site-access';
+import type {
+  SiteDocument,
+  SiteMediaAsset,
+  SitePageRecord,
+  SitePageRevisionRecord,
+  SitePublicProjection,
+  SiteRedirectRecord,
+  SiteReleaseRecord,
+} from '../../shared/site-pages';
+import type {
   AuditRecord,
   DiscordNativeAuditResponse,
   EmbedMessageDraft,
@@ -35,7 +55,7 @@ import type {
   SocialWorkspaceResponse,
   TemplateSampleVariables,
 } from '../../shared/types';
-import type { IntendantAdapter } from './data-adapter';
+import { AdapterError, type IntendantAdapter } from './data-adapter';
 import { parseError, readGuildWithRetry } from './guild-read-retry';
 import { sanitizeAppReturnPath } from './routing';
 
@@ -71,9 +91,11 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     return `/api/auth/login?returnTo=${encodeURIComponent(safe)}`;
   }
 
-  async getSession(): Promise<SessionResponse> {
-    const resp = await fetch('/api/auth/session', {
+  async getSession(options?: { includePendingCount?: boolean }): Promise<SessionResponse> {
+    const query = options?.includePendingCount ? '?includePendingCount=1' : '';
+    const resp = await fetch(`/api/auth/session${query}`, {
       credentials: 'same-origin',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
     });
     if (!resp.ok) {
@@ -82,6 +104,586 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     const data = (await resp.json()) as SessionResponse;
     this.csrfToken = data.csrfToken;
     return data;
+  }
+
+  async getPublicSite(): Promise<SitePublicProjection> {
+    const resp = await fetch('/api/site/public', {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as SitePublicProjection;
+  }
+
+  async getAccessStatus(options?: { includeGuilds?: boolean }): Promise<{
+    access: SiteAccessStatusSnapshot;
+    guildOptions?: Array<{ id: string; name: string; authority: string }>;
+  }> {
+    const query = options?.includeGuilds ? '?includeGuilds=1' : '';
+    const resp = await fetch(`/api/access/status${query}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      access: SiteAccessStatusSnapshot;
+      guildOptions?: Array<{ id: string; name: string; authority: string }>;
+    };
+  }
+
+  async submitAccessApplication(input: {
+    purpose: string;
+    selectedGuildId?: string | null;
+    notes?: string | null;
+    turnstileToken?: string;
+  }): Promise<{ ok: boolean; deduplicated?: boolean; access: SiteAccessStatusSnapshot }> {
+    const resp = await fetch('/api/access/apply', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(input),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean; deduplicated?: boolean; access: SiteAccessStatusSnapshot };
+  }
+
+  async getAdminOverview(): Promise<{
+    readiness: SiteAdminCutoverReadiness;
+    ownerProfile: SiteOwnerPublicProfile;
+    reapplyCooldownHours: number;
+  }> {
+    const resp = await fetch('/api/admin/overview', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      readiness: SiteAdminCutoverReadiness;
+      ownerProfile: SiteOwnerPublicProfile;
+      reapplyCooldownHours: number;
+    };
+  }
+
+  async updateAdminCutover(gateEnabled: boolean): Promise<{ readiness: SiteAdminCutoverReadiness }> {
+    const resp = await fetch('/api/admin/access/cutover', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify({ gateEnabled }),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { readiness: SiteAdminCutoverReadiness };
+  }
+
+  async updateAdminOwnerProfile(
+    patch: Partial<SiteOwnerPublicProfile> & { syncFromSession?: boolean },
+  ): Promise<{ ownerProfile: SiteOwnerPublicProfile }> {
+    const resp = await fetch('/api/admin/owner-profile', {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(patch),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ownerProfile: SiteOwnerPublicProfile };
+  }
+
+  async listAdminServers(options?: { q?: string; page?: number }): Promise<{
+    servers: SiteAdminServerRow[];
+    total: number;
+    page: number;
+    pageSize: number;
+    complete: boolean;
+    rateLimited: boolean;
+    error: string | null;
+  }> {
+    const qs = new URLSearchParams();
+    if (options?.q) qs.set('q', options.q);
+    if (options?.page && options.page > 1) qs.set('page', String(options.page));
+    const query = qs.toString();
+    const resp = await fetch(`/api/admin/servers${query ? `?${query}` : ''}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      servers: SiteAdminServerRow[];
+      total: number;
+      page: number;
+      pageSize: number;
+      complete: boolean;
+      rateLimited: boolean;
+      error: string | null;
+    };
+  }
+
+  async inspectAdminServer(guildId: string): Promise<{
+    server: SiteAdminServerRow;
+    summary: string;
+    roleHierarchy: { highestBotRoleName: string | null; highestServerRoleName: string | null; rolesAboveBot: number } | null;
+    permissions: unknown;
+  }> {
+    const resp = await fetch(`/api/admin/servers/${encodeURIComponent(guildId)}/inspect`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      server: SiteAdminServerRow;
+      summary: string;
+      roleHierarchy: { highestBotRoleName: string | null; highestServerRoleName: string | null; rolesAboveBot: number } | null;
+      permissions: unknown;
+    };
+  }
+
+  async listAdminApplications(options?: { status?: string; q?: string; page?: number }): Promise<{
+    applications: SiteAccessApplicationRecord[];
+    counts: Record<string, number>;
+    total: number;
+    page: number;
+    pageSize: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (options?.status && options.status !== 'all') qs.set('status', options.status);
+    if (options?.q) qs.set('q', options.q);
+    if (options?.page && options.page > 1) qs.set('page', String(options.page));
+    const query = qs.toString();
+    const resp = await fetch(`/api/admin/access/applications${query ? `?${query}` : ''}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      applications: SiteAccessApplicationRecord[];
+      counts: Record<string, number>;
+      total: number;
+      page: number;
+      pageSize: number;
+    };
+  }
+
+  async decideAdminApplication(
+    applicationId: string,
+    input: {
+      decision: 'approve' | 'deny' | 'revoke' | 'reopen';
+      expectedRevision?: number;
+      internalNote?: string | null;
+      publicReason?: string | null;
+      allowReapply?: boolean;
+      cooldownHours?: number;
+    },
+  ): Promise<{ ok: boolean; application: SiteAccessApplicationRecord; discordSyncError: string | null }> {
+    const resp = await fetch(`/api/admin/access/applications/${encodeURIComponent(applicationId)}/decide`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(input),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean; application: SiteAccessApplicationRecord; discordSyncError: string | null };
+  }
+
+  async retryAdminApplicationNotify(
+    applicationId: string,
+    reconcileConfirm = false,
+  ): Promise<{
+    ok: boolean;
+    deliveryStatus: string;
+    error: string | null;
+    application: SiteAccessApplicationRecord | null;
+  }> {
+    const resp = await fetch(`/api/admin/access/applications/${encodeURIComponent(applicationId)}/retry-notify`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify({ reconcileConfirm }),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      ok: boolean;
+      deliveryStatus: string;
+      error: string | null;
+      application: SiteAccessApplicationRecord | null;
+    };
+  }
+
+  async redactAdminApplicationSnapshot(
+    applicationId: string,
+  ): Promise<{ ok: boolean; application: SiteAccessApplicationRecord | null }> {
+    const resp = await fetch(`/api/admin/access/applications/${encodeURIComponent(applicationId)}/redact-snapshot`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean; application: SiteAccessApplicationRecord | null };
+  }
+
+  async listAdminUsers(options?: { status?: string; q?: string }): Promise<{ users: SiteAccessGrantRecord[] }> {
+    const qs = new URLSearchParams();
+    if (options?.status && options.status !== 'all') qs.set('status', options.status);
+    if (options?.q) qs.set('q', options.q);
+    const query = qs.toString();
+    const resp = await fetch(`/api/admin/access/users${query ? `?${query}` : ''}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { users: SiteAccessGrantRecord[] };
+  }
+
+  async allowlistAdminUser(input: {
+    userId: string;
+    internalNote?: string | null;
+  }): Promise<{ ok: boolean; discordReadbackVerified: boolean; user: SiteAccessGrantRecord }> {
+    const resp = await fetch('/api/admin/access/users', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(input),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean; discordReadbackVerified: boolean; user: SiteAccessGrantRecord };
+  }
+
+  async revokeAdminUser(
+    userId: string,
+    input?: { internalNote?: string | null; publicReason?: string | null },
+  ): Promise<{ ok: boolean; user: SiteAccessGrantRecord; discordSyncError: string | null }> {
+    const resp = await fetch(`/api/admin/access/users/${encodeURIComponent(userId)}/revoke`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(input ?? {}),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean; user: SiteAccessGrantRecord; discordSyncError: string | null };
+  }
+
+  async getAdminNotificationChannels(guildId: string): Promise<{
+    channels: Array<{
+      id: string;
+      name: string;
+      type: number;
+      parentId: string | null;
+      privacyStatus: 'private' | 'public_warning';
+    }>;
+  }> {
+    const resp = await fetch(`/api/admin/access/notifications/channels?guildId=${encodeURIComponent(guildId)}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      channels: Array<{
+        id: string;
+        name: string;
+        type: number;
+        parentId: string | null;
+        privacyStatus: 'private' | 'public_warning';
+      }>;
+    };
+  }
+
+  async getAdminNotifications(): Promise<{
+    config: SiteNotificationConfig;
+    recentDeliveries: SiteAccessNotificationDeliveryRecord[];
+  }> {
+    const resp = await fetch('/api/admin/access/notifications', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      config: SiteNotificationConfig;
+      recentDeliveries: SiteAccessNotificationDeliveryRecord[];
+    };
+  }
+
+  async updateAdminNotifications(input: {
+    guildId: string;
+    guildName?: string | null;
+    channelId: string;
+    channelName?: string | null;
+    privacyAcknowledged?: boolean;
+    template?: SiteReviewCardTemplate;
+  }): Promise<{ ok: boolean; config: SiteNotificationConfig }> {
+    const resp = await fetch('/api/admin/access/notifications', {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(input),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean; config: SiteNotificationConfig };
+  }
+
+  async sendAdminTestNotification(): Promise<{
+    ok: boolean;
+    messageId: string | null;
+    messageUrl: string | null;
+  }> {
+    const resp = await fetch('/api/admin/access/notifications/test', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      ok: boolean;
+      messageId: string | null;
+      messageUrl: string | null;
+    };
+  }
+
+  async getAdminPagesWorkspace(): Promise<{
+    site: SiteDocument;
+    siteDraftRevision: number;
+    liveReleaseId: string | null;
+    pages: SitePageRecord[];
+    redirects: SiteRedirectRecord[];
+    media: SiteMediaAsset[];
+    releases: SiteReleaseRecord[];
+  }> {
+    const resp = await fetch('/api/admin/pages', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      site: SiteDocument;
+      siteDraftRevision: number;
+      liveReleaseId: string | null;
+      pages: SitePageRecord[];
+      redirects: SiteRedirectRecord[];
+      media: SiteMediaAsset[];
+      releases: SiteReleaseRecord[];
+    };
+  }
+
+  async createAdminPage(input: {
+    slug: string;
+    title?: string;
+    navLabel?: string;
+    template?: 'blank' | 'features' | 'apply';
+  }): Promise<{
+    page: SitePageRecord;
+    revisions: SitePageRevisionRecord[];
+    pages: SitePageRecord[];
+  }> {
+    const resp = await fetch('/api/admin/pages', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(input),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      page: SitePageRecord;
+      revisions: SitePageRevisionRecord[];
+      pages: SitePageRecord[];
+    };
+  }
+
+  async getAdminPageDetail(pageId: string): Promise<{
+    page: SitePageRecord;
+    revisions: SitePageRevisionRecord[];
+  }> {
+    const resp = await fetch(`/api/admin/pages/${encodeURIComponent(pageId)}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { page: SitePageRecord; revisions: SitePageRevisionRecord[] };
+  }
+
+  async updateAdminPage(
+    pageId: string,
+    payload: Record<string, unknown>,
+  ): Promise<{
+    page?: SitePageRecord;
+    revisions?: SitePageRevisionRecord[];
+    pages: SitePageRecord[];
+    redirects?: SiteRedirectRecord[];
+  }> {
+    const resp = await fetch(`/api/admin/pages/${encodeURIComponent(pageId)}`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(payload),
+    });
+    if (resp.status === 409) {
+      const errJson = (await resp.json().catch(() => null)) as { error?: string; code?: string } | null;
+      throw new AdapterError(409, 'REVISION_CONFLICT', errJson?.error ?? 'Page modified elsewhere.');
+    }
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      page?: SitePageRecord;
+      revisions?: SitePageRevisionRecord[];
+      pages: SitePageRecord[];
+      redirects?: SiteRedirectRecord[];
+    };
+  }
+
+  async deleteAdminPage(pageId: string): Promise<{ ok: boolean; pages: SitePageRecord[] }> {
+    const resp = await fetch(`/api/admin/pages/${encodeURIComponent(pageId)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean; pages: SitePageRecord[] };
+  }
+
+  async updateAdminSiteLayout(patch: {
+    theme?: Partial<SiteDocument['theme']>;
+    layout?: Partial<SiteDocument['layout']>;
+    sharedSections?: SiteDocument['sharedSections'];
+  }): Promise<{ site: SiteDocument; siteDraftRevision: number }> {
+    const resp = await fetch('/api/admin/pages/site', {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(patch),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { site: SiteDocument; siteDraftRevision: number };
+  }
+
+  async upsertAdminRedirect(input: {
+    fromPath: string;
+    toPath: string;
+    statusCode?: 301 | 302;
+  }): Promise<{ redirects: SiteRedirectRecord[] }> {
+    const resp = await fetch('/api/admin/pages/redirects', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(input),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { redirects: SiteRedirectRecord[] };
+  }
+
+  async deleteAdminRedirect(fromPath: string): Promise<{ redirects: SiteRedirectRecord[] }> {
+    const resp = await fetch('/api/admin/pages/redirects', {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify({ fromPath }),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { redirects: SiteRedirectRecord[] };
+  }
+
+  async uploadAdminSiteMedia(input: {
+    name: string;
+    filename: string;
+    dataUri: string;
+    altDefault?: string;
+    decorative?: boolean;
+  }): Promise<{ asset: SiteMediaAsset; media: SiteMediaAsset[] }> {
+    const resp = await fetch('/api/admin/pages/media', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(input),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { asset: SiteMediaAsset; media: SiteMediaAsset[] };
+  }
+
+  async deleteAdminSiteMedia(mediaId: string): Promise<{ ok: boolean; media: SiteMediaAsset[] }> {
+    const resp = await fetch(`/api/admin/pages/media/${encodeURIComponent(mediaId)}`, {
+      method: 'DELETE',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean; media: SiteMediaAsset[] };
+  }
+
+  async publishAdminRelease(input?: {
+    pageIds?: string[];
+    idempotencyKey?: string;
+    expectedParentReleaseId?: string | null;
+  }): Promise<{
+    ok: boolean;
+    deduplicated?: boolean;
+    release: SiteReleaseRecord;
+    releases: SiteReleaseRecord[];
+    pages: SitePageRecord[];
+  }> {
+    const resp = await fetch('/api/admin/pages/releases', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(input ?? {}),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      ok: boolean;
+      deduplicated?: boolean;
+      release: SiteReleaseRecord;
+      releases: SiteReleaseRecord[];
+      pages: SitePageRecord[];
+    };
+  }
+
+  async rollbackAdminRelease(releaseId: string): Promise<{
+    ok: boolean;
+    release: SiteReleaseRecord;
+    releases: SiteReleaseRecord[];
+    pages: SitePageRecord[];
+  }> {
+    const resp = await fetch(`/api/admin/pages/releases/${encodeURIComponent(releaseId)}/rollback`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as {
+      ok: boolean;
+      release: SiteReleaseRecord;
+      releases: SiteReleaseRecord[];
+      pages: SitePageRecord[];
+    };
+  }
+
+  async exportAdminSiteArchive(releaseId?: string): Promise<Record<string, unknown>> {
+    const query = releaseId ? `?releaseId=${encodeURIComponent(releaseId)}` : '';
+    const resp = await fetch(`/api/admin/pages/export${query}`, {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as Record<string, unknown>;
+  }
+
+  async importAdminSiteArchive(archive: Record<string, unknown>): Promise<{
+    ok: boolean;
+    pages: SitePageRecord[];
+    site: SiteDocument;
+  }> {
+    const resp = await fetch('/api/admin/pages/import', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: this.jsonHeaders(true),
+      body: JSON.stringify(archive),
+    });
+    if (!resp.ok) throw await parseError(resp);
+    return (await resp.json()) as { ok: boolean; pages: SitePageRecord[]; site: SiteDocument };
   }
 
   async getInstallUrls(guildId?: string): Promise<InstallUrlsResponse> {

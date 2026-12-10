@@ -1,5 +1,23 @@
+import {
+  IconGlobe as Globe,
+  IconLayoutDashboard as LayoutDashboard,
+  IconLogout as LogOut,
+  IconMoon as Moon,
+  IconShieldCheck as ShieldCheck,
+  IconSun as Sun,
+} from '@tabler/icons-react';
+import type { SiteAccessStatusSnapshot } from '../../shared/site-access';
 import type { SessionUser } from '../../shared/types';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+import { Button } from '@/components/ui/button';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 
 const safeId = /^\d{17,20}$/;
 const safeHash = /^(?:a_)?[a-f0-9]{16,64}$/i;
@@ -52,5 +70,112 @@ export function DiscordAccountProfile({ user }: { user: SessionUser }) {
         </div>
       </div>
     </div>
+  );
+}
+
+export interface DiscordAccountMenuProps {
+  user: SessionUser;
+  access?: SiteAccessStatusSnapshot | null;
+  pendingReviewCount?: number | null;
+  theme?: 'dark' | 'light';
+  isFixture?: boolean;
+  onMenuOpen?: () => void;
+  onNavigate?: (path: string) => void;
+  onToggleTheme?: () => void;
+  onSignOut?: () => void;
+}
+
+export function DiscordAccountMenu({
+  user,
+  access,
+  pendingReviewCount,
+  theme,
+  isFixture,
+  onMenuOpen,
+  onNavigate,
+  onToggleTheme,
+  onSignOut,
+}: DiscordAccountMenuProps) {
+  const isMaster = Boolean(access?.isMaster);
+  const canOpenDashboard = isMaster || access?.allowed !== false;
+  const resolvedPending = pendingReviewCount ?? access?.pendingCount ?? 0;
+
+  return (
+    <DropdownMenu modal={false} onOpenChange={(open) => { if (open) onMenuOpen?.(); }}>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-label={`Account menu for ${user.globalName ?? user.username}`}
+          className="h-8 max-w-36 border border-border/60 bg-card/70 px-1.5 transition-colors hover:bg-accent sm:max-w-48"
+        >
+          <DiscordAccountAvatar user={user} />
+          <span className="sr-only sm:not-sr-only sm:truncate">
+            {user.globalName ?? user.username}
+          </span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="end"
+        sideOffset={8}
+        collisionPadding={8}
+        className="w-72 max-w-[calc(100vw-1rem)] border border-border bg-popover p-0 shadow-xl ring-0"
+      >
+        <DropdownMenuLabel className="p-0 font-normal">
+          <DiscordAccountProfile user={user} />
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator className="mx-0 my-0" />
+        <div className="p-1.5 space-y-0.5">
+          {onNavigate && canOpenDashboard ? (
+            <DropdownMenuItem onSelect={() => onNavigate('/app')}>
+              <LayoutDashboard className="size-4" aria-hidden="true" />
+              <span>Dashboard</span>
+            </DropdownMenuItem>
+          ) : null}
+          {onNavigate ? (
+            <DropdownMenuItem onSelect={() => onNavigate('/')}>
+              <Globe className="size-4" aria-hidden="true" />
+              <span>Public website</span>
+            </DropdownMenuItem>
+          ) : null}
+          {isMaster && onNavigate ? (
+            <DropdownMenuItem
+              onSelect={() => onNavigate('/admin/access/applications')}
+              className="justify-between"
+            >
+              <span className="flex items-center gap-2">
+                <ShieldCheck className="size-4 text-emerald-400" aria-hidden="true" />
+                <span>Site administration</span>
+              </span>
+              {resolvedPending > 0 ? (
+                <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[11px] font-medium text-zinc-100 tabular-nums">
+                  {resolvedPending}
+                </span>
+              ) : null}
+            </DropdownMenuItem>
+          ) : null}
+          {onToggleTheme && theme ? (
+            <DropdownMenuItem onSelect={() => onToggleTheme()}>
+              {theme === 'dark' ? <Sun className="size-4" aria-hidden="true" /> : <Moon className="size-4" aria-hidden="true" />}
+              <span>{theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}</span>
+            </DropdownMenuItem>
+          ) : null}
+        </div>
+        <DropdownMenuSeparator className="mx-0 my-0" />
+        <div className="p-1.5">
+          {isFixture ? (
+            <DropdownMenuItem disabled>
+              Sign out (disabled in demo)
+            </DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem onSelect={() => onSignOut?.()}>
+              <LogOut className="size-4" aria-hidden="true" />
+              <span>Sign out or switch account</span>
+            </DropdownMenuItem>
+          )}
+        </div>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

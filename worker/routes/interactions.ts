@@ -25,6 +25,7 @@ import { syncGuildIssuesFromCheck } from '../lib/issues';
 import { handleCreatorDirectory } from '../lib/creator-directory-interaction';
 import { handleRolePanelComponent } from '../lib/role-panels';
 import { handleColorRoleComponent } from '../lib/color-roles';
+import { handleSiteAccessReviewInteraction } from '../lib/site-interaction';
 import type { Env } from '../types';
 
 const INTERACTION_RESPONSE_PONG = 1;
@@ -41,6 +42,10 @@ interface DiscordInteractionPayload {
   data?: {
     custom_id?: string;
     name?: string;
+    components?: Array<{
+      type?: number;
+      components?: Array<{ custom_id?: string; value?: string }>;
+    }>;
     options?: Array<{
       name?: string;
       type?: number;
@@ -123,12 +128,21 @@ export async function handleDiscordInteraction(
   }
 
   if (payload.type === 3 && typeof payload.data?.custom_id === 'string') {
+    if (payload.data.custom_id.startsWith('isa:')) {
+      return handleSiteAccessReviewInteraction(payload, env, options.fetcher ?? fetch);
+    }
     if (payload.data.custom_id.startsWith('ich:')) return handleCreatorDirectory(payload, env);
     if (payload.data.custom_id.startsWith('irp:')) {
       return handleRolePanelComponent(payload, env, options.fetcher ?? fetch, options.context);
     }
     if (payload.data.custom_id.startsWith('icr:') || payload.data.custom_id.startsWith('icp:')) {
       return handleColorRoleComponent(payload, env, options.fetcher ?? fetch, options.context);
+    }
+  }
+
+  if (payload.type === 5 && typeof payload.data?.custom_id === 'string') {
+    if (payload.data.custom_id.startsWith('isa_modal:')) {
+      return handleSiteAccessReviewInteraction(payload, env, options.fetcher ?? fetch);
     }
   }
 

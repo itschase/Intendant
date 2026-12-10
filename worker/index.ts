@@ -104,6 +104,43 @@ import {
   handleUpdateOrDeleteWebhook,
   handleVerifyExistingWebhook,
 } from './routes/webhooks';
+import {
+  handleAdminAllowlistUser,
+  handleAdminCutover,
+  handleAdminDecideApplication,
+  handleAdminGetNotificationChannels,
+  handleAdminGetOrUpdateNotifications,
+  handleAdminGetOverview,
+  handleAdminInspectServer,
+  handleAdminListApplications,
+  handleAdminListServers,
+  handleAdminListUsers,
+  handleAdminRedactApplicationSnapshot,
+  handleAdminRetryApplicationNotify,
+  handleAdminRevokeUser,
+  handleAdminSendTestNotification,
+  handleAdminUpdateOwnerProfile,
+  handleGetAccessStatus,
+  handleSubmitAccessApplication,
+} from './routes/site-access';
+import {
+  handleAdminCreatePage,
+  handleAdminDeletePage,
+  handleAdminDeleteSiteMedia,
+  handleAdminExportSiteArchive,
+  handleAdminGetPageDetail,
+  handleAdminGetPagesWorkspace,
+  handleAdminImportSiteArchive,
+  handleAdminPublishRelease,
+  handleAdminRedirects,
+  handleAdminRollbackRelease,
+  handleAdminUpdatePage,
+  handleAdminUpdateSiteLayout,
+  handleAdminUploadSiteMedia,
+  handlePublicSiteProjection,
+  handleServeSiteMedia,
+} from './routes/site-pages';
+import { authorizeProtectedSiteRequest } from './lib/site-access';
 import type { Env } from './types';
 
 export const communityAnnouncementCron = '* * * * *';
@@ -169,6 +206,127 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
           waitUntil: ctx?.waitUntil ? (promise) => ctx.waitUntil(promise) : undefined,
           fetcher,
         });
+      }
+
+      // --- Public Website Projection & Safe Site Media ---
+      if (pathname === '/api/site/public' && request.method === 'GET') {
+        return handlePublicSiteProjection(request, env);
+      }
+      const siteMediaMatch = /^\/api\/site\/media\/([^/]+)$/.exec(pathname);
+      if (siteMediaMatch && request.method === 'GET') {
+        return handleServeSiteMedia(request, env, decodeURIComponent(siteMediaMatch[1]));
+      }
+
+      // --- Site Access Application & Status (authenticated non-admin users) ---
+      if (pathname === '/api/access/status' && request.method === 'GET') {
+        return handleGetAccessStatus(request, env, fetcher);
+      }
+      if (pathname === '/api/access/apply' && request.method === 'POST') {
+        return handleSubmitAccessApplication(request, env, fetcher, ctx);
+      }
+
+      // --- Owner-Only Site Administration & Page Builder ---
+      if (pathname === '/api/admin/overview' && request.method === 'GET') {
+        return handleAdminGetOverview(request, env);
+      }
+      if (pathname === '/api/admin/access/cutover' && request.method === 'POST') {
+        return handleAdminCutover(request, env);
+      }
+      if (pathname === '/api/admin/owner-profile' && request.method === 'PATCH') {
+        return handleAdminUpdateOwnerProfile(request, env);
+      }
+      if (pathname === '/api/admin/servers' && request.method === 'GET') {
+        return handleAdminListServers(request, env, fetcher);
+      }
+      const adminServerInspect = /^\/api\/admin\/servers\/([^/]+)\/inspect$/.exec(pathname);
+      if (adminServerInspect && request.method === 'GET') {
+        return handleAdminInspectServer(request, env, adminServerInspect[1], fetcher);
+      }
+      if (pathname === '/api/admin/access/applications' && request.method === 'GET') {
+        return handleAdminListApplications(request, env);
+      }
+      const adminAppDecide = /^\/api\/admin\/access\/applications\/([^/]+)\/decide$/.exec(pathname);
+      if (adminAppDecide && request.method === 'POST') {
+        return handleAdminDecideApplication(request, env, decodeURIComponent(adminAppDecide[1]), fetcher);
+      }
+      const adminAppRetry = /^\/api\/admin\/access\/applications\/([^/]+)\/retry-notify$/.exec(pathname);
+      if (adminAppRetry && request.method === 'POST') {
+        return handleAdminRetryApplicationNotify(request, env, decodeURIComponent(adminAppRetry[1]), fetcher);
+      }
+      const adminAppRedact = /^\/api\/admin\/access\/applications\/([^/]+)\/redact-snapshot$/.exec(pathname);
+      if (adminAppRedact && request.method === 'POST') {
+        return handleAdminRedactApplicationSnapshot(request, env, decodeURIComponent(adminAppRedact[1]));
+      }
+      if (pathname === '/api/admin/access/users' && request.method === 'GET') {
+        return handleAdminListUsers(request, env);
+      }
+      if (pathname === '/api/admin/access/users' && request.method === 'POST') {
+        return handleAdminAllowlistUser(request, env, fetcher);
+      }
+      const adminUserRevoke = /^\/api\/admin\/access\/users\/([^/]+)\/revoke$/.exec(pathname);
+      if (adminUserRevoke && request.method === 'POST') {
+        return handleAdminRevokeUser(request, env, adminUserRevoke[1], fetcher);
+      }
+      if (pathname === '/api/admin/access/notifications/channels' && request.method === 'GET') {
+        return handleAdminGetNotificationChannels(request, env, fetcher);
+      }
+      if (pathname === '/api/admin/access/notifications' && (request.method === 'GET' || request.method === 'PATCH')) {
+        return handleAdminGetOrUpdateNotifications(request, env, fetcher);
+      }
+      if (pathname === '/api/admin/access/notifications/test' && request.method === 'POST') {
+        return handleAdminSendTestNotification(request, env, fetcher);
+      }
+
+      if (pathname === '/api/admin/pages' && request.method === 'GET') {
+        return handleAdminGetPagesWorkspace(request, env);
+      }
+      if (pathname === '/api/admin/pages' && request.method === 'POST') {
+        return handleAdminCreatePage(request, env);
+      }
+      if (pathname === '/api/admin/pages/site' && request.method === 'PATCH') {
+        return handleAdminUpdateSiteLayout(request, env);
+      }
+      if (pathname === '/api/admin/pages/redirects' && (request.method === 'POST' || request.method === 'DELETE')) {
+        return handleAdminRedirects(request, env);
+      }
+      if (pathname === '/api/admin/pages/media' && request.method === 'POST') {
+        return handleAdminUploadSiteMedia(request, env);
+      }
+      const adminMediaDelete = /^\/api\/admin\/pages\/media\/([^/]+)$/.exec(pathname);
+      if (adminMediaDelete && request.method === 'DELETE') {
+        return handleAdminDeleteSiteMedia(request, env, decodeURIComponent(adminMediaDelete[1]));
+      }
+      if (pathname === '/api/admin/pages/releases' && request.method === 'POST') {
+        return handleAdminPublishRelease(request, env, fetcher);
+      }
+      const adminReleaseRollback = /^\/api\/admin\/pages\/releases\/([^/]+)\/rollback$/.exec(pathname);
+      if (adminReleaseRollback && request.method === 'POST') {
+        return handleAdminRollbackRelease(request, env, decodeURIComponent(adminReleaseRollback[1]), fetcher);
+      }
+      if (pathname === '/api/admin/pages/export' && request.method === 'GET') {
+        return handleAdminExportSiteArchive(request, env);
+      }
+      if (pathname === '/api/admin/pages/import' && request.method === 'POST') {
+        return handleAdminImportSiteArchive(request, env);
+      }
+      const adminPageDetail = /^\/api\/admin\/pages\/([^/]+)$/.exec(pathname);
+      if (adminPageDetail) {
+        const pid = decodeURIComponent(adminPageDetail[1]);
+        if (request.method === 'GET') return handleAdminGetPageDetail(request, env, pid);
+        if (request.method === 'PATCH') return handleAdminUpdatePage(request, env, pid);
+        if (request.method === 'DELETE') return handleAdminDeletePage(request, env, pid);
+      }
+
+      // Centralized default-deny site access gate on all operator /api/guilds* routes.
+      // Preserves member-facing claim portals (/member-perks/:perkId, /creator-teams/:teamId)
+      // and /api/media/public/* / interactions / webhooks / gateway intake outside /api/guilds*.
+      if (pathname === '/api/guilds' || pathname.startsWith('/api/guilds/')) {
+        const isMemberPerkClaim = /^\/api\/guilds\/[^/]+\/community\/member-perks\/[^/]+$/.test(pathname);
+        const isMemberCreatorTeamPortal = /^\/api\/guilds\/[^/]+\/creator-teams\/[^/]+$/.test(pathname);
+        if (!isMemberPerkClaim && !isMemberCreatorTeamPortal) {
+          const siteAuth = await authorizeProtectedSiteRequest(request, env);
+          if (!siteAuth.ok) return siteAuth.response;
+        }
       }
 
       const discordDestinations = /^\/api\/guilds\/([^/]+)\/discord-destinations$/.exec(pathname);

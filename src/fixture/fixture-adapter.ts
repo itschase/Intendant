@@ -41,6 +41,34 @@ import {
   isValidSafeExternalUrl,
   validateAndRenderEmbedDraft,
 } from '../../shared/embed-validation';
+import type {
+  SiteAccessApplicationRecord,
+  SiteAccessGrantRecord,
+  SiteAccessNotificationDeliveryRecord,
+  SiteAccessStatusSnapshot,
+  SiteAdminCutoverReadiness,
+  SiteAdminServerRow,
+  SiteNotificationConfig,
+  SiteOwnerPublicProfile,
+  SiteReviewCardTemplate,
+} from '../../shared/site-access';
+import {
+  collectReferencedMediaIds,
+  createStarterPageDocument,
+  detectRedirectCycle,
+  isReservedSiteSlug,
+  normalizePublicSlug,
+  validatePageForPublish,
+  type PageDocument,
+  type SiteDocument,
+  type SiteMediaAsset,
+  type SitePageRecord,
+  type SitePageRevisionRecord,
+  type SitePublicProjection,
+  type SiteRedirectRecord,
+  type SiteReleaseRecord,
+} from '../../shared/site-pages';
+import { buildStaticSiteArtifacts } from '../../shared/site-static-build';
 import { AdapterError, type IntendantAdapter } from '@/lib/data-adapter';
 import { createFixtureCommunityStatsClient, createFixtureModerationClient } from './fixture-clients';
 import {
@@ -59,6 +87,13 @@ import {
   type FixturePersonaId,
   type FixtureReviewState,
 } from './fixture-data';
+import {
+  buildFixtureAdminServers,
+  buildFixtureApplications,
+  buildFixtureGrants,
+  buildFixtureNotificationConfig,
+  buildFixtureSiteWorkspace,
+} from './fixture-site-data';
 
 function deepClone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -89,6 +124,16 @@ export class FixturePreviewAdapter implements IntendantAdapter {
   private embedsByGuild: Record<string, EmbedsWorkspaceResponse>;
   private socialByGuild: Record<string, SocialWorkspaceResponse>;
   private readonly fixtureMessageSnapshots = new Map<string, SocialDeliveryMessageDetails>();
+  private siteApplications: SiteAccessApplicationRecord[];
+  private siteGrants: SiteAccessGrantRecord[];
+  private siteAdminServers: SiteAdminServerRow[];
+  private siteNotifState: {
+    config: SiteNotificationConfig;
+    recentDeliveries: SiteAccessNotificationDeliveryRecord[];
+  };
+  private siteWorkspace: ReturnType<typeof buildFixtureSiteWorkspace>;
+  private publishedPublicPages: SitePublicProjection['pages'];
+  private publishedSiteDoc: SiteDocument;
 
   constructor(
     personaId: FixturePersonaId = 'dual_operator',
@@ -101,6 +146,21 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     this.appearanceByGuild = deepClone(FIXTURE_APPEARANCE);
     this.embedsByGuild = deepClone(FIXTURE_EMBEDS_WORKSPACES);
     this.socialByGuild = deepClone(FIXTURE_SOCIAL_WORKSPACES);
+    this.siteApplications = buildFixtureApplications();
+    this.siteGrants = buildFixtureGrants();
+    this.siteAdminServers = buildFixtureAdminServers();
+    this.siteNotifState = buildFixtureNotificationConfig();
+    this.siteWorkspace = buildFixtureSiteWorkspace();
+    this.publishedSiteDoc = deepClone(this.siteWorkspace.site);
+    this.publishedPublicPages = this.siteWorkspace.pages
+      .filter((p) => p.status === 'published')
+      .map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        systemKey: p.systemKey,
+        doc: deepClone(p.draftDoc),
+        updatedAt: p.updatedAt,
+      }));
     for (const workspace of Object.values(this.socialByGuild)) {
       for (const delivery of workspace.deliveries) {
         const rule = workspace.rules.find((item) => item.id === delivery.ruleId);
@@ -115,7 +175,156 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     return null;
   }
 
+  private resolveFixtureAccessSnapshot(includePendingCount = false): SiteAccessStatusSnapshot {
+    const persona = FIXTURE_PERSONAS[this.personaId];
+    const gateEnabled = this.siteWorkspace.readiness.gateEnabled;
+    if (this.personaId === 'signed_out') {
+      return {
+        status: 'signed_out',
+        allowed: false,
+        isMaster: false,
+        gateEnabled,
+        canApply: false,
+        application: null,
+        publicReason: null,
+        cooldownUntil: null,
+      };
+    }
+    const isMaster = this.personaId === 'master_admin';
+    if (isMaster) {
+      const pendingCount = this.siteApplications.filter((a) => a.status === 'pending').length;
+      return {
+        status: 'approved',
+        allowed: true,
+        isMaster: true,
+        gateEnabled,
+        canApply: false,
+        application: null,
+        publicReason: null,
+        cooldownUntil: null,
+        ...(includePendingCount ? { pendingCount } : {}),
+      };
+    }
+
+    const grant = this.siteGrants.find((g) => g.userId === persona.user.id);
+    const app = this.siteApplications.find((a) => a.userId === persona.user.id) ?? null;
+
+    if (grant?.status === 'approved' || this.personaId === 'birch_manager') {
+      return {
+        status: 'approved',
+        allowed: true,
+        isMaster: false,
+        gateEnabled,
+        canApply: false,
+        application: app
+          ? {
+              id: app.id,
+              userId: app.userId,
+              status: app.status,
+              revision: app.revision,
+              purpose: app.purpose,
+              selectedGuildId: app.selectedGuildId,
+              selectedGuildName: app.selectedGuildName,
+              notes: app.notes,
+              publicReason: app.publicReason,
+              canReapply: app.canReapply,
+              cooldownUntil: app.cooldownUntil,
+              submittedAt: app.submittedAt,
+              decidedAt: app.decidedAt,
+            }
+          : null,
+        publicReason: null,
+        cooldownUntil: null,
+      };
+    }
+
+    if (grant?.status === 'revoked' || app?.status === 'revoked') {
+      return {
+        status: 'revoked',
+        allowed: !gateEnabled,
+        isMaster: false,
+        gateEnabled,
+        canApply: Boolean(app?.canReapply),
+        application: app
+          ? {
+              id: app.id,
+              userId: app.userId,
+              status: 'revoked',
+              revision: app.revision,
+              purpose: app.purpose,
+              selectedGuildId: app.selectedGuildId,
+              selectedGuildName: app.selectedGuildName,
+              notes: app.notes,
+              publicReason: app.publicReason ?? grant?.publicReason ?? null,
+              canReapply: app.canReapply,
+              cooldownUntil: app.cooldownUntil,
+              submittedAt: app.submittedAt,
+              decidedAt: app.decidedAt,
+            }
+          : null,
+        publicReason: app?.publicReason ?? grant?.publicReason ?? null,
+        cooldownUntil: app?.cooldownUntil ?? null,
+      };
+    }
+
+    if (app) {
+      return {
+        status: app.status,
+        allowed: app.status === 'approved' || !gateEnabled,
+        isMaster: false,
+        gateEnabled,
+        canApply: app.status === 'denied' ? app.canReapply : false,
+        application: {
+          id: app.id,
+          userId: app.userId,
+          status: app.status,
+          revision: app.revision,
+          purpose: app.purpose,
+          selectedGuildId: app.selectedGuildId,
+          selectedGuildName: app.selectedGuildName,
+          notes: app.notes,
+          publicReason: app.publicReason,
+          canReapply: app.canReapply,
+          cooldownUntil: app.cooldownUntil,
+          submittedAt: app.submittedAt,
+          decidedAt: app.decidedAt,
+        },
+        publicReason: app.publicReason,
+        cooldownUntil: app.cooldownUntil,
+      };
+    }
+
+    return {
+      status: 'unapplied',
+      allowed: !gateEnabled,
+      isMaster: false,
+      gateEnabled,
+      canApply: true,
+      application: null,
+      publicReason: null,
+      cooldownUntil: null,
+    };
+  }
+
+  private assertSiteAccess(): void {
+    const snap = this.resolveFixtureAccessSnapshot();
+    if (!snap.allowed) {
+      throw new AdapterError(
+        403,
+        'SITE_ACCESS_REQUIRED',
+        'Dashboard access requires administrator approval. Apply or check your status at /apply.',
+      );
+    }
+  }
+
+  private assertMasterAdmin(): void {
+    if (this.personaId !== 'master_admin') {
+      throw new AdapterError(403, 'MASTER_ADMIN_REQUIRED', 'Site administration is restricted to the service administrator.');
+    }
+  }
+
   private assertGuildAllowed(guildId: string): void {
+    this.assertSiteAccess();
     if (this.reviewState === 'denied') {
       throw new AdapterError(
         403,
@@ -148,16 +357,1083 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     }
   }
 
-  async getSession(): Promise<SessionResponse> {
+  async getSession(options?: { includePendingCount?: boolean }): Promise<SessionResponse> {
     if (this.reviewState === 'loading') {
       await new Promise(() => {});
+    }
+    if (this.personaId === 'signed_out') {
+      return {
+        authenticated: false,
+        configured: true,
+        user: null,
+        csrfToken: null,
+        access: this.resolveFixtureAccessSnapshot(false),
+        turnstileSiteKey: null,
+      };
     }
     const persona = FIXTURE_PERSONAS[this.personaId];
     return {
       authenticated: true,
-      configured: false,
+      configured: true,
       user: persona.user,
       csrfToken: null,
+      access: this.resolveFixtureAccessSnapshot(Boolean(options?.includePendingCount)),
+      turnstileSiteKey: null,
+    };
+  }
+
+  async getPublicSite(): Promise<SitePublicProjection> {
+    return {
+      site: deepClone(this.publishedSiteDoc),
+      pages: deepClone(this.publishedPublicPages),
+      redirects: deepClone(this.siteWorkspace.redirects),
+      media: this.siteWorkspace.media.map((m) => ({
+        id: m.id,
+        filename: m.filename,
+        contentType: m.contentType,
+        width: m.width,
+        height: m.height,
+        altDefault: m.altDefault,
+        decorative: m.decorative,
+        previewUrl: m.previewUrl,
+        sha256: m.sha256,
+      })),
+      liveReleaseTag: this.siteWorkspace.readiness.liveReleaseTag,
+      primaryOrigin: this.siteWorkspace.readiness.staticPrimaryOrigin,
+      fallbackOrigin: this.siteWorkspace.readiness.staticFallbackOrigin,
+    };
+  }
+
+  async getAccessStatus(options?: { includeGuilds?: boolean }): Promise<{
+    access: SiteAccessStatusSnapshot;
+    guildOptions?: Array<{ id: string; name: string; authority: string }>;
+  }> {
+    if (this.personaId === 'signed_out') {
+      throw new AdapterError(401, 'UNAUTHENTICATED', 'Sign in with Discord to view your application status.');
+    }
+    const access = this.resolveFixtureAccessSnapshot(this.personaId === 'master_admin');
+    return {
+      access,
+      ...(options?.includeGuilds
+        ? {
+            guildOptions: FIXTURE_GUILDS.map((g) => ({
+              id: g.id,
+              name: g.name,
+              authority: g.authorityReason === 'owner' ? 'owner' : 'manage_guild',
+            })),
+          }
+        : {}),
+    };
+  }
+
+  async submitAccessApplication(input: {
+    purpose: string;
+    selectedGuildId?: string | null;
+    notes?: string | null;
+  }): Promise<{ ok: boolean; deduplicated?: boolean; access: SiteAccessStatusSnapshot }> {
+    if (this.personaId === 'signed_out') {
+      throw new AdapterError(401, 'UNAUTHENTICATED', 'Sign in before applying.');
+    }
+    const current = this.resolveFixtureAccessSnapshot();
+    if (current.status === 'pending') {
+      return { ok: true, deduplicated: true, access: current };
+    }
+    const persona = FIXTURE_PERSONAS[this.personaId];
+    const nowIso = new Date().toISOString();
+    const guild = input.selectedGuildId ? FIXTURE_GUILDS.find((g) => g.id === input.selectedGuildId) : null;
+    const record: SiteAccessApplicationRecord = {
+      id: `sapp_fix_${Date.now()}`,
+      userId: persona.user.id,
+      status: 'pending',
+      revision: 1,
+      username: persona.user.username,
+      globalName: persona.user.globalName,
+      avatarHash: persona.user.avatarHash,
+      purpose: input.purpose.trim(),
+      selectedGuildId: guild?.id ?? null,
+      selectedGuildName: guild?.name ?? null,
+      notes: input.notes?.trim() || null,
+      guildSnapshot: FIXTURE_GUILDS.map((g) => ({
+        id: g.id,
+        name: g.name,
+        iconHash: g.iconHash,
+        authority: g.authorityReason === 'owner' ? 'owner' : 'manage_guild',
+        permissions: '8',
+      })),
+      guildSnapshotPartial: false,
+      guildSnapshotAt: nowIso,
+      snapshotRedactedAt: null,
+      internalNote: null,
+      publicReason: null,
+      canReapply: false,
+      cooldownUntil: null,
+      decidedByUserId: null,
+      decidedSource: null,
+      decidedAt: null,
+      submittedAt: nowIso,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      delivery: null,
+      events: [
+        {
+          id: `sae_${Date.now()}`,
+          applicationId: null,
+          targetUserId: persona.user.id,
+          actorUserId: persona.user.id,
+          actorSource: 'web',
+          action: 'application.submitted',
+          priorStatus: current.status,
+          newStatus: 'pending',
+          internalNote: null,
+          publicReason: null,
+          createdAt: nowIso,
+        },
+      ],
+    };
+    this.siteApplications.unshift(record);
+    return { ok: true, deduplicated: false, access: this.resolveFixtureAccessSnapshot() };
+  }
+
+  async getAdminOverview(): Promise<{
+    readiness: SiteAdminCutoverReadiness;
+    ownerProfile: SiteOwnerPublicProfile;
+    reapplyCooldownHours: number;
+  }> {
+    this.assertMasterAdmin();
+    this.siteWorkspace.readiness.pendingCount = this.siteApplications.filter((a) => a.status === 'pending').length;
+    this.siteWorkspace.readiness.approvedUserCount = this.siteGrants.filter((g) => g.status === 'approved').length;
+    return {
+      readiness: deepClone(this.siteWorkspace.readiness),
+      ownerProfile: deepClone(this.siteWorkspace.site.ownerProfile),
+      reapplyCooldownHours: 24,
+    };
+  }
+
+  async updateAdminCutover(gateEnabled: boolean): Promise<{ readiness: SiteAdminCutoverReadiness }> {
+    this.assertMasterAdmin();
+    this.siteWorkspace.readiness.gateEnabled = gateEnabled;
+    if (gateEnabled && !this.siteWorkspace.readiness.cutoverEnabledAt) {
+      this.siteWorkspace.readiness.cutoverEnabledAt = new Date().toISOString();
+    }
+    return { readiness: deepClone(this.siteWorkspace.readiness) };
+  }
+
+  async updateAdminOwnerProfile(
+    patch: Partial<SiteOwnerPublicProfile> & { syncFromSession?: boolean },
+  ): Promise<{ ownerProfile: SiteOwnerPublicProfile }> {
+    this.assertMasterAdmin();
+    const cur = this.siteWorkspace.site.ownerProfile;
+    const next: SiteOwnerPublicProfile = {
+      ...cur,
+      ...patch,
+      updatedAt: new Date().toISOString(),
+    };
+    if (patch.syncFromSession) {
+      const owner = FIXTURE_PERSONAS.master_admin.user;
+      next.displayName = owner.globalName ?? owner.username;
+      next.username = owner.username;
+      next.source = 'cached_projection';
+    }
+    this.siteWorkspace.site.ownerProfile = next;
+    this.publishedSiteDoc.ownerProfile = deepClone(next);
+    return { ownerProfile: deepClone(next) };
+  }
+
+  async listAdminServers(options?: { q?: string; page?: number }): Promise<{
+    servers: SiteAdminServerRow[];
+    total: number;
+    page: number;
+    pageSize: number;
+    complete: boolean;
+    rateLimited: boolean;
+    error: string | null;
+  }> {
+    this.assertMasterAdmin();
+    const q = (options?.q ?? '').trim().toLowerCase();
+    const filtered = q
+      ? this.siteAdminServers.filter((s) => s.name.toLowerCase().includes(q) || s.id.includes(q))
+      : this.siteAdminServers;
+    const page = options?.page ?? 1;
+    const pageSize = 25;
+    return {
+      servers: deepClone(filtered.slice((page - 1) * pageSize, page * pageSize)),
+      total: filtered.length,
+      page,
+      pageSize,
+      complete: true,
+      rateLimited: false,
+      error: null,
+    };
+  }
+
+  async inspectAdminServer(guildId: string): Promise<{
+    server: SiteAdminServerRow;
+    summary: string;
+    roleHierarchy: { highestBotRoleName: string | null; highestServerRoleName: string | null; rolesAboveBot: number } | null;
+    permissions: unknown;
+  }> {
+    this.assertMasterAdmin();
+    const row = this.siteAdminServers.find((s) => s.id === guildId);
+    if (!row) throw new AdapterError(404, 'UNKNOWN', 'Server not found in fixture inventory.');
+    const live: SiteAdminServerRow = {
+      ...row,
+      freshness: 'live',
+      lastCheckedAt: new Date().toISOString(),
+    };
+    return {
+      server: live,
+      summary: live.hasAdministrator
+        ? 'Live inspect verified Administrator permission on this fixture server.'
+        : 'Live inspect found Administrator missing from Intendant role.',
+      roleHierarchy: {
+        highestBotRoleName: 'Intendant',
+        highestServerRoleName: 'Community Admin',
+        rolesAboveBot: live.hasAdministrator ? 1 : 3,
+      },
+      permissions: [],
+    };
+  }
+
+  async listAdminApplications(options?: { status?: string; q?: string; page?: number }): Promise<{
+    applications: SiteAccessApplicationRecord[];
+    counts: Record<string, number>;
+    total: number;
+    page: number;
+    pageSize: number;
+  }> {
+    this.assertMasterAdmin();
+    const counts: Record<string, number> = {
+      all: this.siteApplications.length,
+      pending: 0,
+      approved: 0,
+      denied: 0,
+      revoked: 0,
+    };
+    for (const a of this.siteApplications) counts[a.status] = (counts[a.status] ?? 0) + 1;
+
+    const q = (options?.q ?? '').trim().toLowerCase();
+    const status = options?.status && options.status !== 'all' ? options.status : null;
+    const filtered = this.siteApplications
+      .filter((a) => (!status ? true : a.status === status))
+      .filter((a) =>
+        q
+          ? a.username.toLowerCase().includes(q) ||
+            (a.globalName ?? '').toLowerCase().includes(q) ||
+            a.userId.includes(q)
+          : true,
+      );
+    const page = options?.page ?? 1;
+    const pageSize = 20;
+    return {
+      applications: deepClone(filtered.slice((page - 1) * pageSize, page * pageSize)),
+      counts,
+      total: filtered.length,
+      page,
+      pageSize,
+    };
+  }
+
+  async decideAdminApplication(
+    applicationId: string,
+    input: {
+      decision: 'approve' | 'deny' | 'revoke' | 'reopen';
+      expectedRevision?: number;
+      internalNote?: string | null;
+      publicReason?: string | null;
+      allowReapply?: boolean;
+      cooldownHours?: number;
+    },
+  ): Promise<{ ok: boolean; application: SiteAccessApplicationRecord; discordSyncError: string | null }> {
+    this.assertMasterAdmin();
+    const idx = this.siteApplications.findIndex((a) => a.id === applicationId);
+    if (idx < 0) throw new AdapterError(404, 'UNKNOWN', 'Application not found.');
+    const cur = this.siteApplications[idx];
+    if (input.expectedRevision !== undefined && input.expectedRevision !== cur.revision) {
+      throw new AdapterError(409, 'REVISION_CONFLICT', 'Application was already decided elsewhere.');
+    }
+    const nextStatus =
+      input.decision === 'approve'
+        ? 'approved'
+        : input.decision === 'deny'
+          ? 'denied'
+          : input.decision === 'revoke'
+            ? 'revoked'
+            : 'pending';
+    const nowIso = new Date().toISOString();
+    const updated: SiteAccessApplicationRecord = {
+      ...cur,
+      status: nextStatus,
+      revision: cur.revision + 1,
+      internalNote: input.internalNote !== undefined ? input.internalNote : cur.internalNote,
+      publicReason: input.publicReason !== undefined ? input.publicReason : cur.publicReason,
+      canReapply: input.decision === 'deny' || input.decision === 'revoke' ? Boolean(input.allowReapply) : false,
+      decidedByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+      decidedSource: 'web',
+      decidedAt: nextStatus === 'pending' ? null : nowIso,
+      updatedAt: nowIso,
+      events: [
+        {
+          id: `sae_${Date.now()}`,
+          applicationId: cur.id,
+          targetUserId: cur.userId,
+          actorUserId: FIXTURE_PERSONAS.master_admin.user.id,
+          actorSource: 'web',
+          action: `application.${input.decision}`,
+          priorStatus: cur.status,
+          newStatus: nextStatus,
+          internalNote: input.internalNote ?? null,
+          publicReason: input.publicReason ?? null,
+          createdAt: nowIso,
+        },
+        ...cur.events,
+      ],
+    };
+    this.siteApplications[idx] = updated;
+
+    const existingGrantIdx = this.siteGrants.findIndex((g) => g.userId === cur.userId);
+    if (nextStatus === 'approved') {
+      const grant: SiteAccessGrantRecord = {
+        userId: cur.userId,
+        status: 'approved',
+        source: 'application',
+        applicationId: cur.id,
+        username: cur.username,
+        globalName: cur.globalName,
+        avatarHash: cur.avatarHash,
+        internalNote: updated.internalNote,
+        publicReason: null,
+        grantedByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+        grantedAt: nowIso,
+        revokedByUserId: null,
+        revokedAt: null,
+        updatedAt: nowIso,
+      };
+      if (existingGrantIdx >= 0) this.siteGrants[existingGrantIdx] = grant;
+      else this.siteGrants.unshift(grant);
+    } else if (nextStatus === 'revoked' && existingGrantIdx >= 0) {
+      this.siteGrants[existingGrantIdx] = {
+        ...this.siteGrants[existingGrantIdx],
+        status: 'revoked',
+        revokedByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+        revokedAt: nowIso,
+        updatedAt: nowIso,
+      };
+    }
+
+    return { ok: true, application: deepClone(updated), discordSyncError: null };
+  }
+
+  async retryAdminApplicationNotify(applicationId: string): Promise<{
+    ok: boolean;
+    deliveryStatus: string;
+    error: string | null;
+    application: SiteAccessApplicationRecord | null;
+  }> {
+    this.assertMasterAdmin();
+    const app = this.siteApplications.find((a) => a.id === applicationId) ?? null;
+    return {
+      ok: true,
+      deliveryStatus: 'sent',
+      error: null,
+      application: app ? deepClone(app) : null,
+    };
+  }
+
+  async redactAdminApplicationSnapshot(
+    applicationId: string,
+  ): Promise<{ ok: boolean; application: SiteAccessApplicationRecord | null }> {
+    this.assertMasterAdmin();
+    const app = this.siteApplications.find((a) => a.id === applicationId);
+    if (!app) throw new AdapterError(404, 'UNKNOWN', 'Application not found.');
+    app.guildSnapshot = [];
+    app.guildSnapshotPartial = false;
+    app.snapshotRedactedAt = new Date().toISOString();
+    return { ok: true, application: deepClone(app) };
+  }
+
+  async listAdminUsers(options?: { status?: string; q?: string }): Promise<{ users: SiteAccessGrantRecord[] }> {
+    this.assertMasterAdmin();
+    const q = (options?.q ?? '').trim().toLowerCase();
+    const status = options?.status && options.status !== 'all' ? options.status : null;
+    const filtered = this.siteGrants
+      .filter((u) => (!status ? true : u.status === status))
+      .filter((u) =>
+        q
+          ? u.userId.includes(q) ||
+            (u.username ?? '').toLowerCase().includes(q) ||
+            (u.globalName ?? '').toLowerCase().includes(q)
+          : true,
+      );
+    return { users: deepClone(filtered) };
+  }
+
+  async allowlistAdminUser(input: {
+    userId: string;
+    internalNote?: string | null;
+  }): Promise<{ ok: boolean; discordReadbackVerified: boolean; user: SiteAccessGrantRecord }> {
+    this.assertMasterAdmin();
+    const uid = input.userId.trim();
+    if (!/^\d{17,20}$/.test(uid)) {
+      throw new AdapterError(400, 'UNKNOWN', 'Enter a valid 17-20 digit Discord user ID.');
+    }
+    const nowIso = new Date().toISOString();
+    const grant: SiteAccessGrantRecord = {
+      userId: uid,
+      status: 'approved',
+      source: 'manual_id',
+      applicationId: null,
+      username: `user_${uid.slice(-4)}`,
+      globalName: `Allowlisted ${uid.slice(-4)}`,
+      avatarHash: null,
+      internalNote: input.internalNote?.trim() || null,
+      publicReason: null,
+      grantedByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+      grantedAt: nowIso,
+      revokedByUserId: null,
+      revokedAt: null,
+      updatedAt: nowIso,
+    };
+    const idx = this.siteGrants.findIndex((g) => g.userId === uid);
+    if (idx >= 0) this.siteGrants[idx] = grant;
+    else this.siteGrants.unshift(grant);
+    return { ok: true, discordReadbackVerified: true, user: deepClone(grant) };
+  }
+
+  async revokeAdminUser(
+    userId: string,
+    input?: { internalNote?: string | null; publicReason?: string | null },
+  ): Promise<{ ok: boolean; user: SiteAccessGrantRecord; discordSyncError: string | null }> {
+    this.assertMasterAdmin();
+    const idx = this.siteGrants.findIndex((g) => g.userId === userId);
+    if (idx < 0) throw new AdapterError(404, 'UNKNOWN', 'Grant not found.');
+    const nowIso = new Date().toISOString();
+    this.siteGrants[idx] = {
+      ...this.siteGrants[idx],
+      status: 'revoked',
+      internalNote: input?.internalNote ?? this.siteGrants[idx].internalNote,
+      publicReason: input?.publicReason ?? null,
+      revokedByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+      revokedAt: nowIso,
+      updatedAt: nowIso,
+    };
+    return { ok: true, user: deepClone(this.siteGrants[idx]), discordSyncError: null };
+  }
+
+  async getAdminNotificationChannels(guildId: string): Promise<{
+    channels: Array<{
+      id: string;
+      name: string;
+      type: number;
+      parentId: string | null;
+      privacyStatus: 'private' | 'public_warning';
+    }>;
+  }> {
+    this.assertMasterAdmin();
+    if (guildId === '200000000000000002') {
+      return {
+        channels: [
+          { id: '200000000000000901', name: 'workshop-ops', type: 0, parentId: null, privacyStatus: 'private' },
+          { id: '200000000000000902', name: 'public-lobby', type: 0, parentId: null, privacyStatus: 'public_warning' },
+        ],
+      };
+    }
+    return {
+      channels: [
+        { id: '100000000000000902', name: 'owner-access-review', type: 0, parentId: null, privacyStatus: 'private' },
+        { id: '100000000000000901', name: 'general', type: 0, parentId: null, privacyStatus: 'public_warning' },
+      ],
+    };
+  }
+
+  async getAdminNotifications(): Promise<{
+    config: SiteNotificationConfig;
+    recentDeliveries: SiteAccessNotificationDeliveryRecord[];
+  }> {
+    this.assertMasterAdmin();
+    return deepClone(this.siteNotifState);
+  }
+
+  async updateAdminNotifications(input: {
+    guildId: string;
+    guildName?: string | null;
+    channelId: string;
+    channelName?: string | null;
+    privacyAcknowledged?: boolean;
+    template?: SiteReviewCardTemplate;
+  }): Promise<{ ok: boolean; config: SiteNotificationConfig }> {
+    this.assertMasterAdmin();
+    const channels = await this.getAdminNotificationChannels(input.guildId);
+    const matched = channels.channels.find((c) => c.id === input.channelId);
+    const isPrivate = matched ? matched.privacyStatus === 'private' : false;
+    if (!isPrivate && !input.privacyAcknowledged) {
+      throw new AdapterError(
+        409,
+        'UNKNOWN',
+        'This channel appears visible to @everyone. Choose a private channel or confirm privacy acknowledgement.',
+      );
+    }
+    this.siteNotifState.config = {
+      guildId: input.guildId,
+      guildName: input.guildName ?? this.siteAdminServers.find((s) => s.id === input.guildId)?.name ?? input.guildId,
+      channelId: input.channelId,
+      channelName: input.channelName ?? matched?.name ?? input.channelId,
+      privacyVerified: isPrivate,
+      privacyAcknowledged: Boolean(input.privacyAcknowledged),
+      privacyNote: isPrivate ? '@everyone is denied View Channel on this destination.' : 'Owner confirmed channel privacy.',
+      template: input.template ?? this.siteNotifState.config.template,
+      updatedAt: new Date().toISOString(),
+    };
+    return { ok: true, config: deepClone(this.siteNotifState.config) };
+  }
+
+  async sendAdminTestNotification(): Promise<{
+    ok: boolean;
+    messageId: string | null;
+    messageUrl: string | null;
+  }> {
+    this.assertMasterAdmin();
+    const nowIso = new Date().toISOString();
+    const msgId = `88890000000${Date.now() % 10000}`;
+    const msgUrl = `https://discord.com/channels/${this.siteNotifState.config.guildId}/${this.siteNotifState.config.channelId}/${msgId}`;
+    this.siteNotifState.recentDeliveries.unshift({
+      id: `sand_test_${Date.now()}`,
+      applicationId: 'synthetic_test',
+      guildId: this.siteNotifState.config.guildId ?? '100000000000000001',
+      channelId: this.siteNotifState.config.channelId ?? '100000000000000902',
+      discordMessageId: msgId,
+      discordMessageUrl: msgUrl,
+      isSyntheticTest: true,
+      status: 'sent',
+      syncedStatus: 'pending',
+      errorMessage: null,
+      attemptCount: 1,
+      lastAttemptAt: nowIso,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    return { ok: true, messageId: msgId, messageUrl: msgUrl };
+  }
+
+  async getAdminPagesWorkspace(): Promise<{
+    site: SiteDocument;
+    siteDraftRevision: number;
+    liveReleaseId: string | null;
+    pages: SitePageRecord[];
+    redirects: SiteRedirectRecord[];
+    media: SiteMediaAsset[];
+    releases: SiteReleaseRecord[];
+  }> {
+    this.assertMasterAdmin();
+    return {
+      site: deepClone(this.siteWorkspace.site),
+      siteDraftRevision: this.siteWorkspace.siteDraftRevision,
+      liveReleaseId: this.siteWorkspace.liveReleaseId,
+      pages: deepClone(this.siteWorkspace.pages),
+      redirects: deepClone(this.siteWorkspace.redirects),
+      media: deepClone(this.siteWorkspace.media),
+      releases: deepClone(this.siteWorkspace.releases),
+    };
+  }
+
+  async createAdminPage(input: {
+    slug: string;
+    title?: string;
+    navLabel?: string;
+    template?: 'blank' | 'features' | 'apply';
+  }): Promise<{
+    page: SitePageRecord;
+    revisions: SitePageRevisionRecord[];
+    pages: SitePageRecord[];
+  }> {
+    this.assertMasterAdmin();
+    const norm = normalizePublicSlug(input.slug);
+    if (!norm || isReservedSiteSlug(norm)) {
+      throw new AdapterError(400, 'UNKNOWN', 'Invalid or reserved page route.');
+    }
+    if (this.siteWorkspace.pages.some((p) => p.slug === norm)) {
+      throw new AdapterError(400, 'UNKNOWN', `A page already exists at "${norm}".`);
+    }
+    const starter = createStarterPageDocument(input.template ?? 'blank', norm);
+    const title = input.title?.trim() || starter.title;
+    const navLabel = input.navLabel?.trim() || title;
+    const doc: PageDocument = { ...starter, title, navLabel, canonicalPath: norm };
+    const id = `pg_${Date.now()}`;
+    const nowIso = new Date().toISOString();
+    const page: SitePageRecord = {
+      id,
+      slug: norm,
+      title,
+      status: 'draft',
+      isSystem: false,
+      systemKey: null,
+      draftDoc: doc,
+      draftRevision: 1,
+      publishedRevisionId: null,
+      publishedRevisionNumber: null,
+      hasPendingChanges: true,
+      lastEditorUserId: FIXTURE_PERSONAS.master_admin.user.id,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    const rev: SitePageRevisionRecord = {
+      id: `rev_${id}_1`,
+      pageId: id,
+      revisionNumber: 1,
+      doc: deepClone(doc),
+      summary: 'Created page',
+      createdByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+      createdAt: nowIso,
+    };
+    this.siteWorkspace.pages.push(page);
+    this.siteWorkspace.revisionsByPage[id] = [rev];
+    return {
+      page: deepClone(page),
+      revisions: [deepClone(rev)],
+      pages: deepClone(this.siteWorkspace.pages),
+    };
+  }
+
+  async getAdminPageDetail(pageId: string): Promise<{
+    page: SitePageRecord;
+    revisions: SitePageRevisionRecord[];
+  }> {
+    this.assertMasterAdmin();
+    const page = this.siteWorkspace.pages.find((p) => p.id === pageId);
+    if (!page) throw new AdapterError(404, 'UNKNOWN', 'Page not found.');
+    return {
+      page: deepClone(page),
+      revisions: deepClone(this.siteWorkspace.revisionsByPage[pageId] ?? []),
+    };
+  }
+
+  async updateAdminPage(
+    pageId: string,
+    payload: Record<string, unknown>,
+  ): Promise<{
+    page?: SitePageRecord;
+    revisions?: SitePageRevisionRecord[];
+    pages: SitePageRecord[];
+    redirects?: SiteRedirectRecord[];
+  }> {
+    this.assertMasterAdmin();
+    const idx = this.siteWorkspace.pages.findIndex((p) => p.id === pageId);
+    if (idx < 0) throw new AdapterError(404, 'UNKNOWN', 'Page not found.');
+    const cur = this.siteWorkspace.pages[idx];
+    const nowIso = new Date().toISOString();
+
+    if (payload.action === 'duplicate') {
+      const targetSlug = normalizePublicSlug(
+        typeof payload.slug === 'string' ? payload.slug : `${cur.slug === '/' ? '/home' : cur.slug}-copy`,
+      );
+      if (!targetSlug || isReservedSiteSlug(targetSlug) || this.siteWorkspace.pages.some((p) => p.slug === targetSlug)) {
+        throw new AdapterError(400, 'UNKNOWN', 'Choose an unused non-reserved slug for the copy.');
+      }
+      return this.createAdminPage({ slug: targetSlug, title: `${cur.title} (Copy)`, template: 'blank' });
+    }
+
+    if (payload.action === 'restore_revision' && typeof payload.revisionId === 'string') {
+      const revs = this.siteWorkspace.revisionsByPage[pageId] ?? [];
+      const found = revs.find((r) => r.id === payload.revisionId);
+      if (!found) throw new AdapterError(404, 'UNKNOWN', 'Revision not found.');
+      cur.draftDoc = deepClone(found.doc);
+      cur.draftRevision += 1;
+      cur.title = found.doc.title;
+      cur.hasPendingChanges = true;
+      cur.updatedAt = nowIso;
+      revs.unshift({
+        id: `rev_${pageId}_${cur.draftRevision}`,
+        pageId,
+        revisionNumber: cur.draftRevision,
+        doc: deepClone(cur.draftDoc),
+        summary: `Restored revision #${found.revisionNumber}`,
+        createdByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+        createdAt: nowIso,
+      });
+      return {
+        page: deepClone(cur),
+        revisions: deepClone(revs),
+        pages: deepClone(this.siteWorkspace.pages),
+      };
+    }
+
+    if (payload.action === 'unpublish' || payload.action === 'archive' || payload.action === 'restore_draft') {
+      if (cur.isSystem && payload.action !== 'restore_draft') {
+        throw new AdapterError(400, 'UNKNOWN', 'System pages cannot be unpublished or archived.');
+      }
+      cur.status = payload.action === 'archive' ? 'archived' : payload.action === 'unpublish' ? 'unpublished' : 'draft';
+      cur.updatedAt = nowIso;
+      this.publishedPublicPages = this.publishedPublicPages.filter((p) => p.id !== cur.id || cur.status === 'published');
+      return {
+        page: deepClone(cur),
+        revisions: deepClone(this.siteWorkspace.revisionsByPage[pageId] ?? []),
+        pages: deepClone(this.siteWorkspace.pages),
+      };
+    }
+
+    if (typeof payload.newSlug === 'string' && payload.newSlug.trim()) {
+      const nextSlug = normalizePublicSlug(payload.newSlug);
+      if (!nextSlug || isReservedSiteSlug(nextSlug) || cur.isSystem) {
+        throw new AdapterError(400, 'UNKNOWN', 'Cannot rename to that slug.');
+      }
+      const oldSlug = cur.slug;
+      cur.slug = nextSlug;
+      cur.draftDoc.canonicalPath = nextSlug;
+      cur.draftRevision += 1;
+      cur.hasPendingChanges = true;
+      cur.updatedAt = nowIso;
+      if (payload.createRedirect === true && oldSlug !== nextSlug) {
+        this.siteWorkspace.redirects.push({
+          fromPath: oldSlug,
+          toPath: nextSlug,
+          statusCode: 301,
+          createdByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+          createdAt: nowIso,
+        });
+      }
+      return {
+        page: deepClone(cur),
+        revisions: deepClone(this.siteWorkspace.revisionsByPage[pageId] ?? []),
+        pages: deepClone(this.siteWorkspace.pages),
+        redirects: deepClone(this.siteWorkspace.redirects),
+      };
+    }
+
+    if (typeof payload.expectedDraftRevision === 'number' && payload.expectedDraftRevision !== cur.draftRevision) {
+      throw new AdapterError(
+        409,
+        'REVISION_CONFLICT',
+        `Page was modified elsewhere (yours #${payload.expectedDraftRevision}, current #${cur.draftRevision}).`,
+      );
+    }
+
+    const doc = payload.doc as PageDocument;
+    cur.draftDoc = deepClone(doc);
+    cur.title = doc.title;
+    cur.draftRevision += 1;
+    cur.hasPendingChanges = true;
+    cur.updatedAt = nowIso;
+    const revs = (this.siteWorkspace.revisionsByPage[pageId] ??= []);
+    if (payload.recordRevision === true || cur.draftRevision % 3 === 0) {
+      revs.unshift({
+        id: `rev_${pageId}_${cur.draftRevision}`,
+        pageId,
+        revisionNumber: cur.draftRevision,
+        doc: deepClone(doc),
+        summary: typeof payload.summary === 'string' ? payload.summary : 'Saved draft checkpoint',
+        createdByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+        createdAt: nowIso,
+      });
+    }
+    return {
+      page: deepClone(cur),
+      revisions: deepClone(revs),
+      pages: deepClone(this.siteWorkspace.pages),
+    };
+  }
+
+  async deleteAdminPage(pageId: string): Promise<{ ok: boolean; pages: SitePageRecord[] }> {
+    this.assertMasterAdmin();
+    const cur = this.siteWorkspace.pages.find((p) => p.id === pageId);
+    if (!cur) throw new AdapterError(404, 'UNKNOWN', 'Page not found.');
+    if (cur.isSystem || cur.status === 'published') {
+      throw new AdapterError(409, 'UNKNOWN', 'Unpublish non-system pages before deleting.');
+    }
+    this.siteWorkspace.pages = this.siteWorkspace.pages.filter((p) => p.id !== pageId);
+    return { ok: true, pages: deepClone(this.siteWorkspace.pages) };
+  }
+
+  async updateAdminSiteLayout(patch: {
+    theme?: Partial<SiteDocument['theme']>;
+    layout?: Partial<SiteDocument['layout']>;
+    sharedSections?: SiteDocument['sharedSections'];
+  }): Promise<{ site: SiteDocument; siteDraftRevision: number }> {
+    this.assertMasterAdmin();
+    this.siteWorkspace.site = {
+      ...this.siteWorkspace.site,
+      theme: patch.theme ? { ...this.siteWorkspace.site.theme, ...patch.theme } : this.siteWorkspace.site.theme,
+      layout: patch.layout ? { ...this.siteWorkspace.site.layout, ...patch.layout } : this.siteWorkspace.site.layout,
+      sharedSections: patch.sharedSections ?? this.siteWorkspace.site.sharedSections,
+    };
+    this.siteWorkspace.siteDraftRevision += 1;
+    return {
+      site: deepClone(this.siteWorkspace.site),
+      siteDraftRevision: this.siteWorkspace.siteDraftRevision,
+    };
+  }
+
+  async upsertAdminRedirect(input: {
+    fromPath: string;
+    toPath: string;
+    statusCode?: 301 | 302;
+  }): Promise<{ redirects: SiteRedirectRecord[] }> {
+    this.assertMasterAdmin();
+    const fromNorm = normalizePublicSlug(input.fromPath);
+    const toNorm = normalizePublicSlug(input.toPath);
+    if (!fromNorm || !toNorm || isReservedSiteSlug(fromNorm) || isReservedSiteSlug(toNorm) || fromNorm === toNorm) {
+      throw new AdapterError(400, 'UNKNOWN', 'Invalid redirect source or destination.');
+    }
+    const nextList = [
+      ...this.siteWorkspace.redirects.filter((r) => r.fromPath !== fromNorm),
+      {
+        fromPath: fromNorm,
+        toPath: toNorm,
+        statusCode: input.statusCode ?? 301,
+        createdByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+        createdAt: new Date().toISOString(),
+      },
+    ];
+    if (detectRedirectCycle(nextList)) {
+      throw new AdapterError(400, 'UNKNOWN', 'Redirect loop detected.');
+    }
+    this.siteWorkspace.redirects = nextList;
+    return { redirects: deepClone(this.siteWorkspace.redirects) };
+  }
+
+  async deleteAdminRedirect(fromPath: string): Promise<{ redirects: SiteRedirectRecord[] }> {
+    this.assertMasterAdmin();
+    this.siteWorkspace.redirects = this.siteWorkspace.redirects.filter((r) => r.fromPath !== fromPath);
+    return { redirects: deepClone(this.siteWorkspace.redirects) };
+  }
+
+  async uploadAdminSiteMedia(input: {
+    name: string;
+    filename: string;
+    dataUri: string;
+    altDefault?: string;
+    decorative?: boolean;
+  }): Promise<{ asset: SiteMediaAsset; media: SiteMediaAsset[] }> {
+    this.assertMasterAdmin();
+    if (!input.dataUri.startsWith('data:image/') || input.dataUri.startsWith('data:image/svg')) {
+      throw new AdapterError(400, 'UNKNOWN', 'Only raster PNG, JPEG, GIF, and WEBP uploads are allowed.');
+    }
+    const contentType = input.dataUri.startsWith('data:image/jpeg')
+      ? 'image/jpeg'
+      : input.dataUri.startsWith('data:image/webp')
+        ? 'image/webp'
+        : input.dataUri.startsWith('data:image/gif')
+          ? 'image/gif'
+          : 'image/png';
+    const asset: SiteMediaAsset = {
+      id: `smed_${Date.now()}`,
+      name: input.name || input.filename,
+      filename: input.filename,
+      contentType,
+      byteSize: Math.round((input.dataUri.length * 3) / 4),
+      width: 1200,
+      height: 675,
+      sha256: `fixture_${Date.now()}`,
+      altDefault: input.altDefault ?? '',
+      decorative: Boolean(input.decorative),
+      previewUrl: input.dataUri,
+      createdAt: new Date().toISOString(),
+    };
+    this.siteWorkspace.media.unshift(asset);
+    return { asset: deepClone(asset), media: deepClone(this.siteWorkspace.media) };
+  }
+
+  async deleteAdminSiteMedia(mediaId: string): Promise<{ ok: boolean; media: SiteMediaAsset[] }> {
+    this.assertMasterAdmin();
+    const refs = collectReferencedMediaIds(
+      this.siteWorkspace.site,
+      this.siteWorkspace.pages.map((p) => ({ doc: p.draftDoc })),
+    );
+    if (refs.has(mediaId)) {
+      throw new AdapterError(409, 'UNKNOWN', 'Image is still referenced on a page. Remove references before deleting.');
+    }
+    this.siteWorkspace.media = this.siteWorkspace.media.filter((m) => m.id !== mediaId);
+    return { ok: true, media: deepClone(this.siteWorkspace.media) };
+  }
+
+  async publishAdminRelease(input?: {
+    pageIds?: string[];
+    expectedParentReleaseId?: string | null;
+  }): Promise<{
+    ok: boolean;
+    deduplicated?: boolean;
+    release: SiteReleaseRecord;
+    releases: SiteReleaseRecord[];
+    pages: SitePageRecord[];
+  }> {
+    this.assertMasterAdmin();
+    if (
+      input?.expectedParentReleaseId !== undefined &&
+      input.expectedParentReleaseId !== this.siteWorkspace.liveReleaseId
+    ) {
+      throw new AdapterError(409, 'REVISION_CONFLICT', 'A newer site release was published elsewhere.');
+    }
+
+    const mediaIds = new Set(this.siteWorkspace.media.map((m) => m.id));
+    const knownSlugs = new Set(this.siteWorkspace.pages.map((p) => p.slug));
+    for (const p of this.siteWorkspace.pages) {
+      if (p.status === 'archived') continue;
+      const issues = validatePageForPublish({
+        page: { slug: p.slug, systemKey: p.systemKey, doc: p.draftDoc },
+        site: this.siteWorkspace.site,
+        mediaIds,
+        knownPublishedSlugs: knownSlugs,
+      }).filter((i) => i.severity === 'error');
+      if (issues.length > 0) {
+        throw new AdapterError(400, 'UNKNOWN', `Publish blocked on ${p.slug}: ${issues[0].message}`);
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const relTag = `rel_fix_${Date.now()}`;
+    const targetIds = new Set(input?.pageIds ?? []);
+    for (const p of this.siteWorkspace.pages) {
+      if (p.status === 'archived') continue;
+      if (targetIds.size === 0 || targetIds.has(p.id) || p.status === 'published') {
+        p.status = 'published';
+        const revId = `rev_${p.id}_pub_${p.draftRevision}`;
+        p.publishedRevisionId = revId;
+        p.publishedRevisionNumber = p.draftRevision;
+        p.hasPendingChanges = false;
+        p.updatedAt = nowIso;
+        (this.siteWorkspace.revisionsByPage[p.id] ??= []).unshift({
+          id: revId,
+          pageId: p.id,
+          revisionNumber: p.draftRevision,
+          doc: deepClone(p.draftDoc),
+          summary: `Published in ${relTag}`,
+          createdByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+          createdAt: nowIso,
+        });
+      }
+    }
+
+    const pubPages = this.siteWorkspace.pages.filter((p) => p.status === 'published');
+    const artifacts = buildStaticSiteArtifacts({
+      revisionTag: relTag,
+      site: this.siteWorkspace.site,
+      pages: pubPages.map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        revisionNumber: p.draftRevision,
+        systemKey: p.systemKey,
+        doc: p.draftDoc,
+      })),
+      redirects: this.siteWorkspace.redirects,
+      media: this.siteWorkspace.media.map((m) => ({
+        id: m.id,
+        filename: m.filename,
+        contentType: m.contentType,
+        byteSize: m.byteSize,
+        sha256: m.sha256,
+        dataBase64: '',
+      })),
+      createdAt: nowIso,
+    });
+
+    const release: SiteReleaseRecord = {
+      id: `srel_${Date.now()}`,
+      revisionTag: relTag,
+      status: 'prepared',
+      parentReleaseId: this.siteWorkspace.liveReleaseId,
+      manifest: artifacts.manifest,
+      targetReceipts: [
+        {
+          target: 'local_bundle',
+          status: 'prepared',
+          url: null,
+          deploymentId: relTag,
+          verifiedAt: nowIso,
+          errorMessage: null,
+        },
+        {
+          target: 'cloudflare_pages',
+          status: 'not_configured',
+          url: null,
+          deploymentId: null,
+          verifiedAt: null,
+          errorMessage: 'Cloudflare Pages Direct Upload is disabled in fixture preview.',
+        },
+      ],
+      errorMessage: null,
+      createdByUserId: FIXTURE_PERSONAS.master_admin.user.id,
+      createdAt: nowIso,
+      publishedAt: nowIso,
+    };
+
+    this.siteWorkspace.releases.unshift(release);
+    this.siteWorkspace.liveReleaseId = release.id;
+    this.siteWorkspace.readiness.liveReleaseTag = relTag;
+    this.publishedSiteDoc = deepClone(this.siteWorkspace.site);
+    this.publishedPublicPages = pubPages.map((p) => ({
+      id: p.id,
+      slug: p.slug,
+      systemKey: p.systemKey,
+      doc: deepClone(p.draftDoc),
+      updatedAt: nowIso,
+    }));
+
+    return {
+      ok: true,
+      release: deepClone(release),
+      releases: deepClone(this.siteWorkspace.releases),
+      pages: deepClone(this.siteWorkspace.pages),
+    };
+  }
+
+  async rollbackAdminRelease(releaseId: string): Promise<{
+    ok: boolean;
+    release: SiteReleaseRecord;
+    releases: SiteReleaseRecord[];
+    pages: SitePageRecord[];
+  }> {
+    this.assertMasterAdmin();
+    const target = this.siteWorkspace.releases.find((r) => r.id === releaseId);
+    if (!target) throw new AdapterError(404, 'UNKNOWN', 'Release not found.');
+    const nowIso = new Date().toISOString();
+    this.siteWorkspace.liveReleaseId = target.id;
+    this.siteWorkspace.readiness.liveReleaseTag = target.revisionTag;
+    const rbRelease: SiteReleaseRecord = {
+      ...deepClone(target),
+      id: `srel_rb_${Date.now()}`,
+      revisionTag: `rb_${target.revisionTag}`,
+      parentReleaseId: releaseId,
+      createdAt: nowIso,
+      publishedAt: nowIso,
+    };
+    this.siteWorkspace.releases.unshift(rbRelease);
+    return {
+      ok: true,
+      release: deepClone(rbRelease),
+      releases: deepClone(this.siteWorkspace.releases),
+      pages: deepClone(this.siteWorkspace.pages),
+    };
+  }
+
+  async exportAdminSiteArchive(): Promise<Record<string, unknown>> {
+    this.assertMasterAdmin();
+    return {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      site: deepClone(this.siteWorkspace.site),
+      pages: this.siteWorkspace.pages.map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        status: p.status,
+        systemKey: p.systemKey,
+        doc: deepClone(p.draftDoc),
+      })),
+      redirects: deepClone(this.siteWorkspace.redirects),
+      media: deepClone(this.siteWorkspace.media),
+    };
+  }
+
+  async importAdminSiteArchive(archive: Record<string, unknown>): Promise<{
+    ok: boolean;
+    pages: SitePageRecord[];
+    site: SiteDocument;
+  }> {
+    this.assertMasterAdmin();
+    if (archive.site && typeof archive.site === 'object') {
+      this.siteWorkspace.site = deepClone(archive.site as SiteDocument);
+    }
+    return {
+      ok: true,
+      pages: deepClone(this.siteWorkspace.pages),
+      site: deepClone(this.siteWorkspace.site),
     };
   }
 
@@ -181,6 +1457,7 @@ export class FixturePreviewAdapter implements IntendantAdapter {
   }
 
   async listGuilds(): Promise<GuildSummary[]> {
+    this.assertSiteAccess();
     if (this.reviewState === 'loading') {
       await new Promise(() => {});
     }

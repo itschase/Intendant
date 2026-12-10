@@ -15,6 +15,7 @@ import {
 import {
   buildCookie,
   errorResponse,
+  isConfiguredValue,
   isHttpsRequest,
   isOAuthConfigured,
   jsonResponse,
@@ -22,6 +23,7 @@ import {
   verifyCsrfHeader,
   verifySameOrigin,
 } from '../lib/http';
+import { resolveUserSiteAccessSnapshot } from '../lib/site-access';
 import { sanitizeAppReturnPath } from '../../src/lib/routing';
 import type { Env, SessionRow } from '../types';
 
@@ -285,7 +287,17 @@ export async function handleAuthCallback(
   const redirectTarget = env.APP_ORIGIN && !env.APP_ORIGIN.startsWith('REPLACE_WITH_')
     ? env.APP_ORIGIN.replace(/\/+$/, '')
     : url.origin;
-  const safeReturnTo = sanitizeAppReturnPath(stateRow.return_to);
+  let safeReturnTo = sanitizeAppReturnPath(stateRow.return_to);
+
+  // Enforce site access gate on post-login destination
+  const access = await resolveUserSiteAccessSnapshot(env, discordUser.id, { nowMs: now });
+  if (safeReturnTo.startsWith('/admin') && !access.isMaster) {
+    safeReturnTo = access.allowed ? '/app' : '/apply';
+  } else if (safeReturnTo.startsWith('/app') && !access.allowed) {
+    safeReturnTo = '/apply';
+  } else if (safeReturnTo === '/' && access.allowed && !stateRow.return_to) {
+    safeReturnTo = '/app';
+  }
 
   const headers = new Headers();
   headers.set('Location', `${redirectTarget}${safeReturnTo}`);
@@ -320,29 +332,42 @@ export async function handleAuthSession(
   fetcher: FetchLike = fetch,
 ): Promise<Response> {
   const configured = isOAuthConfigured(env);
+  const turnstileSiteKey = isConfiguredValue(env.TURNSTILE_SITE_KEY) ? env.TURNSTILE_SITE_KEY! : null;
+
   if (!configured) {
+    const access = await resolveUserSiteAccessSnapshot(env, null);
     const body: SessionResponse = {
       authenticated: false,
       configured: false,
       user: null,
       csrfToken: null,
+      access,
+      turnstileSiteKey,
     };
-    return jsonResponse(body);
+    return jsonResponse(body, { headers: { 'Cache-Control': 'no-store' } });
   }
 
   const auth = await resolveAuthenticatedSession(request, env);
   if (!auth) {
+    const access = await resolveUserSiteAccessSnapshot(env, null);
     const body: SessionResponse = {
       authenticated: false,
       configured: true,
       user: null,
       csrfToken: null,
+      access,
+      turnstileSiteKey,
     };
-    return jsonResponse(body);
+    return jsonResponse(body, { headers: { 'Cache-Control': 'no-store' } });
   }
 
+  const includePendingCount = new URL(request.url).searchParams.get('includePendingCount') === '1';
+
   // Profile cosmetics are optional. A slow or unavailable Discord API cannot invalidate the local session.
-  const profile = await fetchDiscordCurrentUser(auth.accessToken, fetcher, 1300).catch(() => null);
+  const [profile, access] = await Promise.all([
+    fetchDiscordCurrentUser(auth.accessToken, fetcher, 1300).catch(() => null),
+    resolveUserSiteAccessSnapshot(env, auth.session.user_id, { includePendingCount }),
+  ]);
   const appearance = profile?.id === auth.session.user_id ? profile : null;
   const hash = (value: unknown) => typeof value === 'string' && /^(?:a_)?[a-f0-9]{32}$/i.test(value) ? value : null;
   const decoration = appearance?.avatar_decoration_data?.asset;
@@ -360,8 +385,10 @@ export async function handleAuthSession(
       avatarDecorationAsset: typeof decoration === 'string' && /^a_[a-f0-9]{32}$/i.test(decoration) ? decoration : null,
     },
     csrfToken: auth.csrfToken,
+    access,
+    turnstileSiteKey,
   };
-  return jsonResponse(body);
+  return jsonResponse(body, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function handleAuthLogout(

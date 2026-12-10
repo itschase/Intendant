@@ -19,7 +19,15 @@ import type {
 } from '../../shared/types';
 import { buildStarterTemplates } from '../../shared/embed-validation';
 
-export type FixturePersonaId = 'dual_operator' | 'alder_owner' | 'birch_manager';
+export type FixturePersonaId =
+  | 'dual_operator'
+  | 'master_admin'
+  | 'alder_owner'
+  | 'birch_manager'
+  | 'pending_applicant'
+  | 'denied_applicant'
+  | 'revoked_operator'
+  | 'signed_out';
 
 export type FixtureReviewState =
   | 'normal'
@@ -35,7 +43,7 @@ export const FIXTURE_PERSONAS: Record<
   { label: string; user: SessionUser; allowedGuildIds: string[] }
 > = {
   dual_operator: {
-    label: 'Dual-Server Operator (Alder & Birch)',
+    label: 'Dual-Server Operator (Approved)',
     user: {
       id: '900000000000000001',
       username: 'operator_example',
@@ -44,8 +52,18 @@ export const FIXTURE_PERSONAS: Record<
     },
     allowedGuildIds: ['100000000000000001', '200000000000000002'],
   },
+  master_admin: {
+    label: 'Service Administrator (Owner)',
+    user: {
+      id: '900000000000000099',
+      username: 'chase_owner',
+      globalName: 'Chase (Owner)',
+      avatarHash: null,
+    },
+    allowedGuildIds: ['100000000000000001', '200000000000000002'],
+  },
   alder_owner: {
-    label: 'Alder Owner Only',
+    label: 'Alder Owner Only (Approved)',
     user: {
       id: '900000000000000002',
       username: 'alder_owner',
@@ -55,7 +73,7 @@ export const FIXTURE_PERSONAS: Record<
     allowedGuildIds: ['100000000000000001'],
   },
   birch_manager: {
-    label: 'Birch Manager Only',
+    label: 'Birch Manager Only (Approved)',
     user: {
       id: '900000000000000003',
       username: 'birch_delegate',
@@ -63,6 +81,46 @@ export const FIXTURE_PERSONAS: Record<
       avatarHash: null,
     },
     allowedGuildIds: ['200000000000000002'],
+  },
+  pending_applicant: {
+    label: 'Pending Applicant (Gated)',
+    user: {
+      id: '900000000000000011',
+      username: 'maple_curator',
+      globalName: 'Maple Community Lead',
+      avatarHash: null,
+    },
+    allowedGuildIds: [],
+  },
+  denied_applicant: {
+    label: 'Denied Applicant (Gated)',
+    user: {
+      id: '900000000000000012',
+      username: 'cedar_guest',
+      globalName: 'Cedar Guest',
+      avatarHash: null,
+    },
+    allowedGuildIds: [],
+  },
+  revoked_operator: {
+    label: 'Revoked Operator (Gated)',
+    user: {
+      id: '900000000000000013',
+      username: 'former_mod',
+      globalName: 'Former Operator',
+      avatarHash: null,
+    },
+    allowedGuildIds: [],
+  },
+  signed_out: {
+    label: 'Signed-out Visitor',
+    user: {
+      id: '000000000000000000',
+      username: 'visitor',
+      globalName: 'Signed-out Visitor',
+      avatarHash: null,
+    },
+    allowedGuildIds: [],
   },
 };
 

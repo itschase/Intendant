@@ -1,3 +1,5 @@
+import type { SiteAccessStatusSnapshot } from './site-access';
+
 export type InstallationStatus =
   | 'installed'
   | 'not_installed'
@@ -577,6 +579,8 @@ export interface SessionResponse {
   configured: boolean;
   user: SessionUser | null;
   csrfToken: string | null;
+  access?: SiteAccessStatusSnapshot;
+  turnstileSiteKey?: string | null;
 }
 
 // --- Embed Studio & Channel Publishing ---

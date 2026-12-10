@@ -1,3 +1,4 @@
+import { isReservedSiteSlug, normalizePublicSlug } from '../../shared/site-pages';
 import type {
   AuditOutcome,
   IssueLifecycleStatus,
@@ -81,8 +82,15 @@ export interface RouteQueryState {
   panelTab?: 'color-roles';
 }
 
+export type AdminSection = 'servers' | 'access' | 'pages';
+export type AdminAccessTab = 'applications' | 'users' | 'notifications' | 'cutover';
+
 export interface ParsedDashboardRoute {
-  kind: 'root' | 'server' | 'not_found';
+  kind: 'public' | 'root' | 'server' | 'admin' | 'not_found';
+  publicSlug: string | null;
+  adminSection: AdminSection | null;
+  adminAccessTab: AdminAccessTab | null;
+  adminPageId: string | null;
   guildId: string | null;
   tab: NavTab;
   issueId: string | null;
@@ -243,79 +251,110 @@ function parseValidatedQuery(tab: NavTab, search: string): RouteQueryState {
   return query;
 }
 
+function emptyParsedRoute(kind: ParsedDashboardRoute['kind']): ParsedDashboardRoute {
+  return {
+    kind,
+    publicSlug: null,
+    adminSection: null,
+    adminAccessTab: null,
+    adminPageId: null,
+    guildId: null,
+    tab: 'overview',
+    issueId: null,
+    auditId: null,
+    memberId: null,
+    templateId: null,
+    ruleId: null,
+    query: {},
+  };
+}
+
 export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboardRoute {
   const normalized = pathname.replace(/\/+$/, '') || '/';
 
-  if (normalized === '/' || normalized === '/app') {
+  if (normalized === '/' || normalized === '/features' || normalized === '/apply') {
     return {
-      kind: 'root',
-      guildId: null,
-      tab: 'overview',
-      issueId: null,
-      auditId: null,
-      memberId: null,
-      templateId: null,
-      ruleId: null,
-      query: {},
+      ...emptyParsedRoute('public'),
+      publicSlug: normalized,
     };
   }
 
+  if (normalized === '/app') {
+    return emptyParsedRoute('root');
+  }
+
   const segments = normalized.split('/').filter(Boolean);
+
+  if (segments[0] === 'admin') {
+    if (segments.length === 1 || (segments.length === 2 && segments[1] === 'servers')) {
+      return {
+        ...emptyParsedRoute('admin'),
+        adminSection: 'servers',
+      };
+    }
+    if (segments[1] === 'access') {
+      if (segments.length === 2 || (segments.length === 3 && segments[2] === 'applications')) {
+        return {
+          ...emptyParsedRoute('admin'),
+          adminSection: 'access',
+          adminAccessTab: 'applications',
+        };
+      }
+      if (segments.length === 3 && (segments[2] === 'users' || segments[2] === 'notifications' || segments[2] === 'cutover')) {
+        return {
+          ...emptyParsedRoute('admin'),
+          adminSection: 'access',
+          adminAccessTab: segments[2],
+        };
+      }
+      return emptyParsedRoute('not_found');
+    }
+    if (segments[1] === 'pages') {
+      if (segments.length === 2) {
+        return {
+          ...emptyParsedRoute('admin'),
+          adminSection: 'pages',
+          adminPageId: null,
+        };
+      }
+      if (segments.length === 3 && isSafeRecordId(segments[2])) {
+        return {
+          ...emptyParsedRoute('admin'),
+          adminSection: 'pages',
+          adminPageId: segments[2],
+        };
+      }
+      return emptyParsedRoute('not_found');
+    }
+    return emptyParsedRoute('not_found');
+  }
+
   if (segments[0] === 'app' && segments[1] === 'servers' && segments.length >= 3) {
     const guildId = segments[2];
     if (!isSnowflake(guildId)) {
-      return {
-        kind: 'not_found',
-        guildId: null,
-        tab: 'overview',
-        issueId: null,
-        auditId: null,
-        memberId: null,
-        templateId: null,
-        ruleId: null,
-        query: {},
-      };
+      return emptyParsedRoute('not_found');
     }
 
     if (segments.length === 3) {
       return {
-        kind: 'server',
+        ...emptyParsedRoute('server'),
         guildId,
-        tab: 'overview',
-        issueId: null,
-        auditId: null,
-        memberId: null,
-        templateId: null,
-        ruleId: null,
-        query: {},
       };
     }
 
     const rawTab = segments[3] as NavTab;
     if (!VALID_NAV_TABS.includes(rawTab)) {
       return {
-        kind: 'not_found',
+        ...emptyParsedRoute('not_found'),
         guildId,
-        tab: 'overview',
-        issueId: null,
-        auditId: null,
-        memberId: null,
-        templateId: null,
-        ruleId: null,
-        query: {},
       };
     }
 
     if (segments.length === 4) {
       return {
-        kind: 'server',
+        ...emptyParsedRoute('server'),
         guildId,
         tab: rawTab,
-        issueId: null,
-        auditId: null,
-        memberId: null,
-        templateId: null,
-        ruleId: null,
         query: parseValidatedQuery(rawTab, search),
       };
     }
@@ -326,83 +365,57 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
         rawDetailId = decodeURIComponent(segments[4]);
       } catch {
         return {
-          kind: 'not_found',
+          ...emptyParsedRoute('not_found'),
           guildId,
           tab: rawTab,
-          issueId: null,
-          auditId: null,
-          memberId: null,
-          templateId: null,
-          ruleId: null,
-          query: {},
         };
       }
 
       if (rawTab === 'issues' && isSafeRecordId(rawDetailId)) {
         return {
-          kind: 'server',
+          ...emptyParsedRoute('server'),
           guildId,
           tab: 'issues',
           issueId: rawDetailId,
-          auditId: null,
-          memberId: null,
-          templateId: null,
-          ruleId: null,
           query: parseValidatedQuery('issues', search),
         };
       }
 
       if (rawTab === 'activity' && isSafeRecordId(rawDetailId)) {
         return {
-          kind: 'server',
+          ...emptyParsedRoute('server'),
           guildId,
           tab: 'activity',
-          issueId: null,
           auditId: rawDetailId,
-          memberId: null,
-          templateId: null,
-          ruleId: null,
           query: parseValidatedQuery('activity', search),
         };
       }
 
       if (rawTab === 'members' && isSnowflake(rawDetailId)) {
         return {
-          kind: 'server',
+          ...emptyParsedRoute('server'),
           guildId,
           tab: 'members',
-          issueId: null,
-          auditId: null,
           memberId: rawDetailId,
-          templateId: null,
-          ruleId: null,
           query: parseValidatedQuery('members', search),
         };
       }
 
       if (rawTab === 'embeds' && isSafeRecordId(rawDetailId)) {
         return {
-          kind: 'server',
+          ...emptyParsedRoute('server'),
           guildId,
           tab: 'embeds',
-          issueId: null,
-          auditId: null,
-          memberId: null,
           templateId: rawDetailId,
-          ruleId: null,
           query: parseValidatedQuery('embeds', search),
         };
       }
 
       if (rawTab === 'social' && isSafeRecordId(rawDetailId)) {
         return {
-          kind: 'server',
+          ...emptyParsedRoute('server'),
           guildId,
           tab: 'social',
-          issueId: null,
-          auditId: null,
-          memberId: null,
-          templateId: null,
           ruleId: rawDetailId,
           query: parseValidatedQuery('social', search),
         };
@@ -410,31 +423,41 @@ export function parseDashboardUrl(pathname: string, search = ''): ParsedDashboar
 
       if (rawTab === 'role-panels' && rawDetailId === 'color-roles') {
         return {
-          kind: 'server',
+          ...emptyParsedRoute('server'),
           guildId,
           tab: 'role-panels',
-          issueId: null,
-          auditId: null,
-          memberId: null,
-          templateId: null,
-          ruleId: null,
           query: { ...parseValidatedQuery('role-panels', search), panelTab: 'color-roles' },
         };
       }
     }
+    return emptyParsedRoute('not_found');
   }
 
-  return {
-    kind: 'not_found',
-    guildId: null,
-    tab: 'overview',
-    issueId: null,
-    auditId: null,
-    memberId: null,
-    templateId: null,
-    ruleId: null,
-    query: {},
-  };
+  // Non-reserved normalized public slugs resolve to public site pages (or custom 404 in PublicSiteShell)
+  const publicCandidate = normalizePublicSlug(normalized);
+  if (publicCandidate && !isReservedSiteSlug(publicCandidate) && publicCandidate !== '/404') {
+    return {
+      ...emptyParsedRoute('public'),
+      publicSlug: publicCandidate,
+    };
+  }
+
+  return emptyParsedRoute('not_found');
+}
+
+export function buildAdminPath(input: {
+  section: AdminSection;
+  accessTab?: AdminAccessTab | null;
+  pageId?: string | null;
+}): string {
+  if (input.section === 'servers') return '/admin/servers';
+  if (input.section === 'pages') {
+    return input.pageId && isSafeRecordId(input.pageId)
+      ? `/admin/pages/${encodeURIComponent(input.pageId)}`
+      : '/admin/pages';
+  }
+  const tab = input.accessTab ?? 'applications';
+  return tab === 'applications' ? '/admin/access/applications' : `/admin/access/${tab}`;
 }
 
 export function buildDashboardPath(input: {
@@ -538,6 +561,19 @@ export function sanitizeAppReturnPath(raw: string | null | undefined): string {
     return parsedUrl.pathname;
   }
   const route = parseDashboardUrl(parsedUrl.pathname, parsedUrl.search);
+  if (route.kind === 'root') {
+    return '/app';
+  }
+  if (route.kind === 'admin' && route.adminSection) {
+    return buildAdminPath({
+      section: route.adminSection,
+      accessTab: route.adminAccessTab,
+      pageId: route.adminPageId,
+    });
+  }
+  if (route.kind === 'public' && (route.publicSlug === '/' || route.publicSlug === '/features' || route.publicSlug === '/apply')) {
+    return route.publicSlug;
+  }
   if (route.kind === 'server' && route.guildId) {
     return buildDashboardPath({
       guildId: route.guildId,
