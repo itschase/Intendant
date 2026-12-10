@@ -3,7 +3,7 @@ import { sqliteD1 } from './sqlite-d1';
 import { deriveCsrfToken } from '../worker/routes/auth';
 import { encryptString, sha256Hex } from '../worker/lib/crypto';
 import { authorizeProtectedSiteRequest, resolveUserSiteAccessSnapshot } from '../worker/lib/site-access';
-import { handleAdminCutover, handleSubmitAccessApplication } from '../worker/routes/site-access';
+import { handleAdminCutover, handleAdminUpdateOwnerProfile, handleSubmitAccessApplication } from '../worker/routes/site-access';
 import { handleAdminUpdatePage } from '../worker/routes/site-pages';
 import { ensureDefaultSiteInitialized } from '../worker/lib/site-publishing';
 import type { Env } from '../worker/types';
@@ -76,4 +76,38 @@ it('saves the exact editor payload with conditional revision and rejects stale s
   expect((await handleAdminUpdatePage(f.request('/api/admin/pages/sys_home', body), f.env, 'sys_home')).status).toBe(200);
   expect((await handleAdminUpdatePage(f.request('/api/admin/pages/sys_home', body), f.env, 'sys_home')).status).toBe(409);
   expect(f.sqlite.prepare("SELECT draft_revision FROM site_pages WHERE id = 'sys_home'").get()!.draft_revision).toBe(2);
+});
+
+
+it('allows only the master administrator to dry-run the submission without writing or notifying', async () => {
+  const owner = await sessionFixture(true);
+  const input = { ownerTest: true, purpose: 'Test the application for a sample community' };
+  const network = vi.fn();
+  const result = await handleSubmitAccessApplication(owner.request('/api/access/apply', input), owner.env, network);
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({ test: true, access: { isMaster: true } });
+  expect(owner.sqlite.prepare('SELECT COUNT(*) AS n FROM site_access_applications').get()?.n).toBe(0);
+  expect(owner.sqlite.prepare('SELECT COUNT(*) AS n FROM site_access_grants').get()?.n).toBe(0);
+  const other = await sessionFixture();
+  expect((await handleSubmitAccessApplication(other.request('/api/access/apply', input), other.env, network)).status).toBe(403);
+  expect(network).not.toHaveBeenCalled();
+});
+
+it('projects only authorized public Discord artwork and manually supplied links', async () => {
+  const f = await sessionFixture(true);
+  const asset = 'a_' + 'a'.repeat(32);
+  const links = [{ platform: 'GitHub', label: 'Projects', href: 'https://github.com/example' }];
+  const fetcher = vi.fn(async () => Response.json({id: f.userId, global_name: 'Example Owner', username: 'example',
+    accent_color: 0x313338, avatar: 'c'.repeat(32), banner: 'b'.repeat(32), avatar_decoration_data: { asset },
+    email: 'private@example.invalid' }));
+  const result = await handleAdminUpdateOwnerProfile(f.request('/api/admin/owner-profile', { syncFromSession: true, socialLinks: links }), f.env, fetcher);
+  expect(result.status).toBe(200);
+  const json = await result.json() as { ownerProfile: { bannerUrl: string } };
+  expect(json).toMatchObject({ ownerProfile: { displayName: 'Example Owner', avatarDecorationAsset: asset, accentColorHex: '#313338', socialLinks: links } });
+  expect(json.ownerProfile.bannerUrl).toContain('/banners/');
+  expect(JSON.stringify(json)).not.toContain('private@example');
+  const rejected = await handleAdminUpdateOwnerProfile(f.request('/api/admin/owner-profile', { socialLinks: [{ platform: 'Website', href: 'javascript:alert(1)' }] }), f.env, fetcher);
+  expect(rejected.status).toBe(400);
+  const mismatch = vi.fn(async () => Response.json({ id: '900000000000000099', username: 'not-the-owner' }));
+  expect((await handleAdminUpdateOwnerProfile(f.request('/api/admin/owner-profile', { syncFromSession: true }), f.env, mismatch)).status).toBe(503);
 });

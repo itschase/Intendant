@@ -1,3 +1,4 @@
+import { normalizeOwnerLinks, ownerDecorationUrl, safeOwnerHttps } from './site-access';
 import {
   normalizeHexColor,
   sanitizePublicHref,
@@ -481,15 +482,19 @@ export function renderStaticPageHtml(opts: RenderPageHtmlOptions): string {
         if (!p.enabled) return '';
         const initials = (p.displayName || p.username).slice(0, 2).toUpperCase();
         const accent = p.accentColorHex ? `background-color:${escapeHtml(normalizeHexColor(p.accentColorHex, '#27272a'))};` : '';
-        const bannerImg = p.bannerUrl ? `<img src="${escapeHtml(p.bannerUrl)}" alt="" style="width:100%;height:100%;object-fit:cover" />` : '';
-        const avatarHtml = p.avatarUrl ? `<img src="${escapeHtml(p.avatarUrl)}" alt="" style="width:100%;height:100%;object-fit:cover" />` : escapeHtml(initials);
-        const linkHtml = p.profileUrl ? `<a class="is-btn is-btn-outline" href="${escapeHtml(p.profileUrl)}" rel="noopener noreferrer">Profile</a>` : '';
-        return `<section ${idAttr} class="${escapeHtml(['is-admin-card', vis].filter(Boolean).join(' '))}"${styleAttr}>${
-          block.compact ? '' : `<div class="is-admin-banner" style="${accent}">${bannerImg}</div>`
-        }<div class="is-admin-body"><div class="is-admin-avatar">${avatarHtml}</div><div style="flex:1;min-width:12rem"><div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap"><strong>${escapeHtml(p.displayName)}</strong><span class="is-tag">${escapeHtml(p.roleLabel)}</span></div><div style="color:var(--is-muted);font-family:monospace;font-size:0.8rem">@${escapeHtml(p.username)}</div>${
-          (block.descriptionOverride ?? p.bio) ? `<p style="margin:0.4rem 0 0;color:var(--is-muted);font-size:0.88rem">${escapeHtml(block.descriptionOverride ?? p.bio ?? '')}</p>` : ''
-        }</div>${linkHtml}</div></section>`;
+        const banner = safeOwnerHttps(p.bannerUrl);
+        const avatar = safeOwnerHttps(p.avatarUrl);
+        const frame = ownerDecorationUrl(p.avatarDecorationAsset);
+        const bannerImg = banner ? `<img src="${escapeHtml(banner)}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover" />` : '';
+        const avatarImg = avatar ? `<img src="${escapeHtml(avatar)}" alt="" referrerpolicy="no-referrer" style="width:100%;height:100%;object-fit:cover" />` : escapeHtml(initials);
+        const frameImg = frame ? `<img src="${escapeHtml(frame)}" alt="" referrerpolicy="no-referrer" style="pointer-events:none;position:absolute;top:-15%;left:-15%;width:130%;max-width:none;height:130%" />` : '';
+        const profileUrl = safeOwnerHttps(p.profileUrl);
+        const links = normalizeOwnerLinks(p.socialLinks).map(link => `<a class="is-btn is-btn-outline" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.label)}</a>`).join('');
+        const standalone = profileUrl ? `<a class="is-btn is-btn-outline" href="${escapeHtml(profileUrl)}" target="_blank" rel="noopener noreferrer">Profile</a>` : '';
+        const bio = block.descriptionOverride ?? p.bio;
+        return `<section ${idAttr} class="${escapeHtml(['is-admin-card', vis].filter(Boolean).join(' '))}"${styleAttr}><details><summary class="is-admin-body"><span style="position:relative"><span class="is-admin-avatar">${avatarImg}</span>${frameImg}</span><span><strong>${escapeHtml(p.displayName)}</strong><br><span style="color:var(--is-muted)">@${escapeHtml(p.username)}</span></span></summary><div class="is-admin-banner" style="${accent}">${bannerImg}</div><div class="is-admin-body"><span class="is-tag">${escapeHtml(block.headingOverride ?? p.roleLabel)}</span>${bio ? `<p>${escapeHtml(bio)}</p>` : ''}${links}${standalone}</div></details></section>`;
       }
+
       case 'apply_portal': {
         const originBase = (liveAppOrigin ?? '').replace(/\/+$/, '');
         const signInTarget = `${originBase}/api/auth/login?returnTo=/apply`;

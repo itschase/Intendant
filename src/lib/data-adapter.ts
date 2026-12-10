@@ -59,6 +59,9 @@ import type {
 } from '../../shared/types';
 
 export type ApiErrorCode =
+  | 'INVALID_PURPOSE'
+  | 'INVALID_GUILD_ID'
+  | 'MASTER_BYPASS'
   | 'UNAUTHENTICATED'
   | 'BOT_ADMINISTRATOR_REQUIRED'
   | 'DISCORD_SESSION_REVOKED'
@@ -117,6 +120,7 @@ export interface IntendantAdapter {
     selectedGuildId?: string | null;
     notes?: string | null;
     turnstileToken?: string;
+    ownerTest?: boolean;
   }): Promise<{ ok: boolean; deduplicated?: boolean; access: SiteAccessStatusSnapshot }>;
 
   // Owner-only Site Administration

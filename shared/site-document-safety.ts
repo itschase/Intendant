@@ -5,7 +5,7 @@ import type { PageDocument, SiteDocument } from './site-pages';
 const publicKeys = new Set(`schemaVersion title description navLabel canonicalPath noindex ogImageAssetId layoutOverride useBlankLayout hideHeader hideFooter themeOverride blocks
 theme layout ownerProfile sharedSections backgroundHex surfaceHex popoverHex textHex mutedTextHex borderHex accentHex accentTextHex radiusPx maxWidth spacingScale fontScale
 brandName logoVariant logoAssetId faviconAssetId headerNav headerPrimaryCta showHeaderSignInAction footerColumns footerLegalLinks footerCopyright footerNote showServiceAdminCard
-id name label href openInNewTab visibility links enabled displayName username avatarUrl bannerUrl accentColorHex bio profileUrl roleLabel source updatedAt
+id name label href openInNewTab visibility links enabled displayName username avatarUrl bannerUrl avatarDecorationAsset socialLinks platform accentColorHex bio profileUrl roleLabel source updatedAt
 type layerName style desktop tablet mobile paddingY paddingX align columns gap hidden surfaceVariant radius accentColorHex
 eyebrow subtitle primaryCta secondaryCta actionKind mediaAssetId mediaAlt mediaDecorative level text nodes kind spans items bold italic code ordered detail linkHref
 tone body cta tag iconName imageAssetId imageAlt imageDecorative children direction columnsDesktop columnsTablet columnsMobile spacing heightPx

@@ -431,11 +431,19 @@ export class FixturePreviewAdapter implements IntendantAdapter {
     purpose: string;
     selectedGuildId?: string | null;
     notes?: string | null;
+    ownerTest?: boolean;
   }): Promise<{ ok: boolean; deduplicated?: boolean; access: SiteAccessStatusSnapshot }> {
     if (this.personaId === 'signed_out') {
       throw new AdapterError(401, 'UNAUTHENTICATED', 'Sign in before applying.');
     }
     const current = this.resolveFixtureAccessSnapshot();
+    if (input.ownerTest) {
+      this.assertMasterAdmin();
+      if (input.purpose.trim().length < 10 || input.purpose.trim().length > 600) throw new AdapterError(400, 'INVALID_PURPOSE', 'Describe how you plan to use Intendant in 10 to 600 characters.');
+      if (input.selectedGuildId && !/^\d{17,20}$/.test(input.selectedGuildId.trim())) throw new AdapterError(400, 'INVALID_GUILD_ID', 'Enter a valid Discord server ID.');
+      return { ok: true, access: current };
+    }
+    if (current.isMaster) throw new AdapterError(400, 'MASTER_BYPASS', 'Use the owner test form.');
     if (current.status === 'pending') {
       return { ok: true, deduplicated: true, access: current };
     }

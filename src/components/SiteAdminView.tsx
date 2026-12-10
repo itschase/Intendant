@@ -13,6 +13,8 @@ import {
 import { toast } from 'sonner';
 import {
   buildDefaultReviewCardTemplate,
+  OWNER_LINK_PLATFORMS,
+  type SiteOwnerLink,
   type SiteAccessApplicationRecord,
   type SiteAccessGrantRecord,
   type SiteAccessNotificationDeliveryRecord,
@@ -23,6 +25,8 @@ import {
 } from '../../shared/site-access';
 import type { SessionResponse } from '../../shared/types';
 import { DiscordAccountMenu } from '@/components/DiscordAccount';
+import { SiteEditorSelect } from '@/components/SiteEditorSelect';
+import { OwnerProfileCard } from '@/components/OwnerProfileCard';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -121,6 +125,22 @@ export function SiteAdminView({
   // Cutover & Owner tab state
   const [readiness, setReadiness] = useState<SiteAdminCutoverReadiness | null>(null);
   const [ownerProfile, setOwnerProfile] = useState<SiteOwnerPublicProfile | null>(null);
+  const [savingOwnerProfile, setSavingOwnerProfile] = useState(false);
+  const saveOwnerProfile = async (syncFromSession = false) => {
+    if (!ownerProfile || savingOwnerProfile) return;
+    setSavingOwnerProfile(true);
+    try {
+      const result = await adapter.updateAdminOwnerProfile({ ...ownerProfile, ...(syncFromSession ? { syncFromSession: true } : {}) });
+      setOwnerProfile(result.ownerProfile);
+      toast.success(syncFromSession ? 'Discord profile synced.' : 'Public administrator card saved.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Could not save the administrator card.');
+    } finally {
+      setSavingOwnerProfile(false);
+    }
+  };
+  const updateOwnerLink = (index: number, patch: Partial<SiteOwnerLink>) =>
+    setOwnerProfile(current => current ? { ...current, socialLinks: (current.socialLinks ?? []).map((link, i) => i === index ? { ...link, ...patch } : link) } : current);
   const [confirmCutoverTarget, setConfirmCutoverTarget] = useState<boolean | null>(null);
   const [savingCutover, setSavingCutover] = useState(false);
 
@@ -295,7 +315,7 @@ export function SiteAdminView({
       {fixtureBanner}
 
       <header className="sticky top-0 z-30 border-b border-border bg-background/95 backdrop-blur">
-        <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className={`mx-auto flex min-h-14 w-full flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-1.5 sm:px-6 md:h-14 md:flex-nowrap md:py-0 ${section === 'pages' ? '' : 'max-w-6xl'}`}>
           <div className="flex items-center gap-3">
             <Button type="button" size="sm" variant="ghost" onClick={() => onNavigate('/app')}>
               <ArrowLeft className="size-4" aria-hidden="true" />
@@ -307,7 +327,7 @@ export function SiteAdminView({
             </div>
           </div>
 
-          <nav className="flex items-center gap-1" aria-label="Site administration sections">
+          <nav className="order-last flex w-full min-w-0 items-center gap-1 overflow-x-auto md:order-none md:w-auto" aria-label="Site administration sections">
             <Button
               type="button"
               size="sm"
@@ -361,7 +381,7 @@ export function SiteAdminView({
 
       {fixtureToolbar}
 
-      <main id="main-content" className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 sm:px-6">
+      <main id="main-content" className={`mx-auto w-full min-w-0 flex-1 space-y-6 px-4 py-6 sm:px-6 ${section === 'pages' ? '' : 'max-w-6xl'}`}>
         {error ? (
           <Alert variant="destructive">
             <AlertTitle>Administration error</AlertTitle>
@@ -1001,6 +1021,8 @@ export function SiteAdminView({
                         ['Notification channel configured', readiness.notificationConfigured],
                         ['Notification channel privacy checked', readiness.notificationPrivacyReady],
                         ['Cloudflare Turnstile configured', readiness.captchaConfigured],
+                        ['Primary and fallback static sites configured', Boolean(readiness.staticPrimaryOrigin && readiness.staticFallbackOrigin && readiness.staticPrimaryOrigin !== readiness.staticFallbackOrigin)],
+                        ['Verified static release active', Boolean(readiness.liveReleaseTag)],
                       ].map(([label, ok]) => (
                         <div key={String(label)} className="flex items-center justify-between rounded-md border border-border bg-background px-3 py-2 text-xs">
                           <span className="text-foreground">{label}</span>
@@ -1021,23 +1043,19 @@ export function SiteAdminView({
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => {
-                          void adapter
-                            .updateAdminOwnerProfile({ syncFromSession: true })
-                            .then((res) => {
-                              setOwnerProfile(res.ownerProfile);
-                              toast.success('Synced profile from Discord session.');
-                            });
-                        }}
+                        disabled={savingOwnerProfile}
+                        onClick={() => void saveOwnerProfile(true)}
                       >
-                        Sync from Discord
+                        Save and sync Discord
                       </Button>
                     </div>
 
+                    <OwnerProfileCard profile={ownerProfile} roleLabel={ownerProfile.roleLabel} bio={ownerProfile.bio} />
                     <div className="space-y-3 text-xs">
                       <div className="space-y-1">
-                        <label className="font-medium text-foreground">Display name</label>
+                        <label htmlFor="owner-display-name" className="font-medium text-foreground">Display name</label>
                         <Input
+                          id="owner-display-name"
                           value={ownerProfile.displayName}
                           onChange={(e) => setOwnerProfile({ ...ownerProfile, displayName: e.target.value })}
                         />
@@ -1065,19 +1083,30 @@ export function SiteAdminView({
                         />
                         <span>Display administrator card on public Home & Apply pages</span>
                       </label>
-                      <Button
-                        type="button"
-                        size="sm"
-                        onClick={() => {
-                          void adapter
-                            .updateAdminOwnerProfile(ownerProfile)
-                            .then((res) => {
-                              setOwnerProfile(res.ownerProfile);
-                              toast.success('Public administrator card saved.');
-                            });
-                        }}
-                      >
-                        Save administrator card
+                      <fieldset className="space-y-2 border-t border-border pt-3">
+                        <legend className="text-sm font-medium">Profile links</legend>
+                        <p className="text-xs text-muted-foreground">Only links you add here appear on the public card.</p>
+                        {(ownerProfile.socialLinks ?? []).map((link, index) => (
+                          <div className="grid min-w-0 gap-2 rounded-md border border-border p-2 sm:grid-cols-[8rem_minmax(0,1fr)_minmax(0,1fr)_auto]" key={index}>
+                            <SiteEditorSelect aria-label={'Platform for link ' + (index + 1)} value={link.platform}
+                              onChange={e => updateOwnerLink(index, { platform: e.target.value as SiteOwnerLink['platform'] })}>
+                              {OWNER_LINK_PLATFORMS.map(platform => <option key={platform} value={platform}>{platform}</option>)}
+                            </SiteEditorSelect>
+                            <Input aria-label={'Label for link ' + (index + 1)} placeholder={link.platform} maxLength={48} value={link.label}
+                              onChange={e => updateOwnerLink(index, { label: e.target.value })} />
+                            <Input aria-label={'URL for link ' + (index + 1)} type="url" placeholder="https://…" maxLength={300} value={link.href}
+                              onChange={e => updateOwnerLink(index, { href: e.target.value })} />
+                            <Button type="button" size="sm" variant="ghost" aria-label={'Remove link ' + (index + 1)}
+                              onClick={() => setOwnerProfile({ ...ownerProfile, socialLinks: (ownerProfile.socialLinks ?? []).filter((_, i) => i !== index) })}>
+                              Remove
+                            </Button>
+                          </div>
+                        ))}
+                        <Button type="button" size="sm" variant="outline" disabled={(ownerProfile.socialLinks?.length ?? 0) >= 12}
+                          onClick={() => setOwnerProfile({ ...ownerProfile, socialLinks: [...(ownerProfile.socialLinks ?? []), { platform: 'Website', label: '', href: '' }] })}>Add profile link</Button>
+                      </fieldset>
+                      <Button type="button" size="sm" disabled={savingOwnerProfile} onClick={() => void saveOwnerProfile()}>
+                        {savingOwnerProfile ? 'Saving…' : 'Save administrator card'}
                       </Button>
                     </div>
                   </div>

@@ -1036,9 +1036,9 @@ export function SitePagesEditor({
         ) : null}
 
         {/* 3-Column Editor Workspace */}
-        <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)_320px]">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(175px,16vw)_minmax(0,1fr)_minmax(215px,19vw)] xl:grid-cols-[minmax(220px,16vw)_minmax(0,1fr)_minmax(260px,19vw)]">
           {/* Left Panel: Layers & Site Layout */}
-          <aside className="rounded-lg border border-border bg-card p-3 space-y-3 self-start">
+          <aside className="min-w-0 rounded-lg border border-border bg-card p-3 space-y-3 self-start">
             <div className="grid grid-cols-2 gap-1 rounded-md border border-border bg-background p-0.5 text-xs">
               <button
                 type="button"

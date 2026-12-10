@@ -234,7 +234,7 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
         return handleAdminCutover(request, env);
       }
       if (pathname === '/api/admin/owner-profile' && request.method === 'PATCH') {
-        return handleAdminUpdateOwnerProfile(request, env);
+        return handleAdminUpdateOwnerProfile(request, env, fetcher);
       }
       if (pathname === '/api/admin/servers' && request.method === 'GET') {
         return handleAdminListServers(request, env, fetcher);
