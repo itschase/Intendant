@@ -5,6 +5,7 @@ import { buildStaticSiteArtifacts } from '../shared/site-static-build';
 import { pagesStaticFixture } from './pages-static-fixture';
 import { createStarterPageDocument } from '../shared/site-pages';
 import type { Env } from '../worker/types';
+import { handlePublicSiteProjection } from '../worker/routes/site-pages';
 
 async function activatePreparedSiteRelease(input: Parameters<typeof activateOneStep>[0]) {
   for (let step = 0; step < 128; step++) {
@@ -126,4 +127,35 @@ it('resumes a representative larger release without exceeding 18 fetches per act
   expect(finished).toBe(true); expect(requests).toBeGreaterThan(3);
   expect(fetcher.mock.calls.length).toBeGreaterThan(50);
   expect((await readSiteDocument(f.db)).liveReleaseId).toBe(prepared.release.id);
+});
+
+it('serves the newly saved card without exposing drafts or modifying the pinned static release', async () => {
+  const f = await fixture();
+  const saveProfile = (bio: string, enabled = true) => {
+    f.sqlite.prepare(`INSERT INTO site_access_settings (id, owner_profile_json, updated_at)
+      VALUES ('default', ?, ?) ON CONFLICT(id) DO UPDATE SET owner_profile_json = excluded.owner_profile_json`)
+      .run(JSON.stringify({ displayName: 'Example owner', roleLabel: 'Administrator', bio, enabled }), new Date().toISOString());
+  };
+  saveProfile('Previously published bio');
+  const base = await f.prepare('live-card-base');
+  if (!base.ok) throw new Error(base.message);
+  expect((await activatePreparedSiteRelease({
+    env: f.env, releaseId: base.release.id, actorUserId: 'owner', fetcher: await f.readback(base.release.id),
+  })).ok).toBe(true);
+  const archived = f.sqlite.prepare('SELECT bundle_snapshot_json FROM site_releases WHERE id=?').get(base.release.id);
+  f.change('sys_home', 'Private unfinished homepage');
+  saveProfile('New live bio');
+  const request = new Request('https://app.example/api/site/public');
+  const response = await handlePublicSiteProjection(request, f.env);
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  const data = await response.json();
+  expect(data.site.ownerProfile).toMatchObject({ bio: 'New live bio', enabled: true });
+  expect(data.liveReleaseTag).toBe(base.release.revisionTag);
+  expect(JSON.stringify(data.pages)).not.toContain('Private unfinished homepage');
+  expect((await loadPublicSiteProjection(f.db, f.env)).site.ownerProfile.bio).toBe('Previously published bio');
+  saveProfile('Hidden profile', false);
+  const hidden = (await (await handlePublicSiteProjection(request, f.env)).json()).site.ownerProfile;
+  expect(hidden).toMatchObject({ enabled: false, bio: null });
+  expect(JSON.stringify(hidden)).not.toContain('Example owner');
+  expect(f.sqlite.prepare('SELECT bundle_snapshot_json FROM site_releases WHERE id=?').get(base.release.id)).toEqual(archived);
 });

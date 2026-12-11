@@ -110,6 +110,7 @@ export class LiveWorkerAdapter implements IntendantAdapter {
   async getPublicSite(): Promise<SitePublicProjection> {
     const resp = await fetch('/api/site/public', {
       credentials: 'same-origin',
+      cache: 'no-store',
       headers: { Accept: 'application/json' },
     });
     if (!resp.ok) throw await parseError(resp);
