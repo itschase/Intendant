@@ -51,8 +51,8 @@ it('requires CSRF, current Administrator authority and a same-server writable de
   expect(await (await call(input, csrf, 'false')).json()).toEqual({ available: false, settings: [] });
   expect(vi.mocked(fetchDiscordGuildLiveContext)).not.toHaveBeenCalled();
   vi.mocked(fetchDiscordGuildLiveContext).mockResolvedValue({
-    status: 'ok', guild: { id: guild.id, owner_id: actor, roles: [] }, botMember: null, viewerMember: null, channels: [], statusMessage: 'Verified fixture',
-  } as Awaited<ReturnType<typeof fetchDiscordGuildLiveContext>>);
+    status: 'ok', guild: { id: guild.id, name: guild.name, icon: guild.icon, owner_id: actor, roles: [] }, botMember: null, viewerMember: null, channels: [], statusMessage: 'Verified fixture',
+  });
   vi.mocked(buildDestinationChannelsForViewer).mockReturnValue([]);
   expect((await call(input, csrf)).status).toBe(403);
   vi.mocked(buildDestinationChannelsForViewer).mockReturnValue([{ id: channelId, botCanSend: true }] as ReturnType<typeof buildDestinationChannelsForViewer>);
