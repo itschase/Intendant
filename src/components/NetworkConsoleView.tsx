@@ -9,6 +9,7 @@ import { Skeleton } from './ui/skeleton';
 import { Switch } from './ui/switch';
 import NetworkRoleSync from './NetworkRoleSync';
 import { NetworkRoleHistoryView } from './NetworkRoleHistoryView';
+import { NetworkProfilesView } from './NetworkProfilesView';
 import { NetworkTopologyView } from './NetworkTopologyView';
 import { NetworkConnectionPlan } from './NetworkConnectionPlan';
 import { connectionPlanKey, hasNetworkAdministrator } from '../lib/network-connection-plan';
@@ -41,6 +42,7 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
   const [working, setWorking] = useState(false);
   const [checkMode, setCheckMode] = useState<'connect' | 'invite' | null>(null);
   const [plannedTarget, setPlannedTarget] = useState<string | null>(null);
+  const [profilesOpened, setProfilesOpened] = useState(false);
   const [connectionFilter, setConnectionFilter] = useState<ConnectionFilter>('all');
   const [connectionSearch, setConnectionSearch] = useState('');
   useEffect(() => {
@@ -197,6 +199,14 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
           setConnectionSearch(id);
           document.getElementById('network-connection-search')?.focus();
         }} />}
+      {administersSource && <details className="rounded-xl border p-4" onToggle={event => {
+        if (event.currentTarget.open) setProfilesOpened(true);
+      }}>
+        <summary className="cursor-pointer font-semibold">Network and server profiles</summary>
+        {profilesOpened && <div className="mt-4">
+          <NetworkProfilesView guildId={guildId} csrfToken={csrfToken} accountId={accountId} fixture={fixture} />
+        </div>}
+      </details>}
       <NetworkTopologyView guildId={guildId} workspace={workspace} managedGuilds={managedGuilds} onOpenServer={onOpenPeer} />
       <section aria-labelledby="network-connections" className="space-y-3">
         <h2 id="network-connections" className="font-semibold">Connections</h2>
