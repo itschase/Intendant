@@ -1063,6 +1063,7 @@ export function SiteAdminView({
                       </Button>
                     </div>
 
+                    <p className="text-xs text-muted-foreground">Saving updates the card on the live site. Static backups keep the version captured when they were published.</p>
                     <OwnerProfileCard profile={ownerProfile} roleLabel={ownerProfile.roleLabel} bio={ownerProfile.bio} />
                     <div className="space-y-3 text-xs">
                       <div className="space-y-1">

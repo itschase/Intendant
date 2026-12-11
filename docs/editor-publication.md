@@ -8,6 +8,8 @@ If the browser is closed or Pages needs more time, reopen the editor and choose 
 
 While the direct publisher is not connected, choose **Prepare page release**, download its archive, and promote that exact package to both configured hosts using the operator workflow. **Verify and activate** then verifies the already deployed package; it does not upload anything.
 
+The **Service administrator public card** is saved separately under Site access. Saving it updates Intendant’s live site without publishing page drafts. Standalone static sites retain the card from their verified snapshot, including during outages.
+
 ## Deployment setup
 
 1. Apply the additive `0043_site_editor_publication.sql` to the Intendant database. Keep the existing verified live release and distinct, standard `*.pages.dev` targets.

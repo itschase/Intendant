@@ -62,10 +62,10 @@ async function readJsonBody(request: Request, maxBytes = 256 * 1024): Promise<Re
 }
 
 export async function handlePublicSiteProjection(_request: Request, env: Env): Promise<Response> {
-  const projection = await loadPublicSiteProjection(env.DB, env);
+  const projection = await loadPublicSiteProjection(env.DB, env, { liveOwnerProfile: true });
   return jsonResponse(projection, {
     headers: {
-      'Cache-Control': 'public, max-age=60, stale-while-revalidate=300',
+      'Cache-Control': 'no-store',
     },
   });
 }

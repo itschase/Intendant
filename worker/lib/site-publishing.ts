@@ -15,6 +15,7 @@ import {
   type SiteReleaseRecord,
   type SiteReleaseTargetReceipt,
 } from '../../shared/site-pages';
+import { defaultOwnerPublicProfile } from '../../shared/site-access';
 import { buildStaticSiteArtifacts } from '../../shared/site-static-build';
 import { staticVerificationPlan, verifyStaticTarget } from '../../shared/site-target-verification';
 import { sha256Hex } from './crypto';
@@ -361,16 +362,21 @@ export async function saveSitePageDraft(params: {
   return true;
 }
 
-// Public reads use the pinned release, never editable layout, redirects or drafts.
-export async function loadPublicSiteProjection(db: D1Database, env: Env): Promise<SitePublicProjection> {
+// Page content stays pinned. Only the served website opts into the separately saved public card.
+export async function loadPublicSiteProjection(
+  db: D1Database, env: Env, options: { liveOwnerProfile?: boolean } = {},
+): Promise<SitePublicProjection> {
   const live = await db.prepare(`SELECT r.* FROM site_releases r
     JOIN site_documents d ON d.live_release_id = r.id WHERE d.id = 'default' AND r.status = 'live'`)
     .first<SiteReleaseRow>();
   const settings = await readSiteAccessSettings(db);
+  const ownerProfile = options.liveOwnerProfile && !settings.ownerProfile.enabled
+    ? { ...defaultOwnerPublicProfile(), enabled: false, bio: null }
+    : settings.ownerProfile;
   if (live?.bundle_snapshot_json) {
     const bundle = JSON.parse(live.bundle_snapshot_json) as ReleaseBundle;
     return {
-      site: bundle.site,
+      site: options.liveOwnerProfile ? { ...bundle.site, ownerProfile } : bundle.site,
       pages: bundle.pages.map(p => ({ ...p, updatedAt: live.published_at ?? live.created_at })),
       redirects: bundle.redirects,
       media: bundle.mediaFiles.map(({ asset }) => asset),
@@ -387,7 +393,7 @@ export async function loadPublicSiteProjection(db: D1Database, env: Env): Promis
       id: string; system_key: SitePageRecord['systemKey']; doc_json: string; created_at: string;
     }>();
   return {
-    site: defaultSiteDocument(settings.ownerProfile),
+    site: defaultSiteDocument(ownerProfile),
     pages: rows.results.map(r => {
       const doc = JSON.parse(r.doc_json) as PageDocument;
       delete doc.draftNotes;
