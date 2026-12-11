@@ -3,6 +3,8 @@ import { isNetworkLogKind, networkLogKinds, networkLogLabels, type NetworkLogKin
 import { DiscordChannelPicker, type DiscordChannelChoice } from './DiscordChannelPicker';
 import { Button } from './ui/button';
 import { Skeleton } from './ui/skeleton';
+import { Label } from './ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './ui/select';
 import { toast } from 'sonner';
 
 type ServerChoice = { id: string; name: string };
@@ -24,17 +26,22 @@ export function NetworkEventLogging({ guildId, csrfToken, fixture, servers }: Pr
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<Setting[] | null>(null);
   const [error, setError] = useState('');
-  const [channelError, setChannelError] = useState('');
   const [retry, setRetry] = useState(0);
+  const [channelRetry, setChannelRetry] = useState(0);
   const [kind, setKind] = useState<NetworkLogKind>('member_join');
   const [server, setServer] = useState(guildId);
   const [channel, setChannel] = useState('');
-  const [choices, setChoices] = useState<DiscordChannelChoice[]>([]);
-  const [waitingChannels, setWaitingChannels] = useState(false);
+  const [channelResult, setChannelResult] = useState<{ endpoint: string; choices: DiscordChannelChoice[]; error: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const endpoint = '/api/guilds/' + encodeURIComponent(guildId) + '/network/logging';
   const current = settings?.find(row => row.kind === kind);
   const serverKnown = servers.some(option => option.id === server);
+  const loaded = settings !== null;
+  const channelEndpoint = endpoint + '?destination=' + encodeURIComponent(server);
+  const currentChannels = channelResult?.endpoint === channelEndpoint ? channelResult : null;
+  const waitingChannels = serverKnown && currentChannels === null;
+  const choices = currentChannels?.choices ?? [];
+  const channelError = currentChannels?.error ?? '';
 
   useEffect(() => {
     if (!open || fixture) return;
@@ -52,17 +59,17 @@ export function NetworkEventLogging({ guildId, csrfToken, fixture, servers }: Pr
   }, [endpoint, guildId, fixture, open, retry]);
 
   useEffect(() => {
-    if (!open || fixture || !settings || !serverKnown) return;
+    if (!open || fixture || !loaded || !serverKnown) return;
     const ctrl = new AbortController();
-    setWaitingChannels(true);
-    setChoices([]);
-    setChannelError('');
-    fetch(endpoint + '?destination=' + encodeURIComponent(server), { signal: ctrl.signal })
-      .then(readResult).then(result => { if (!ctrl.signal.aborted) setChoices(result.channels); })
-      .catch(cause => { if (!ctrl.signal.aborted) setChannelError(cause.message); })
-      .finally(() => { if (!ctrl.signal.aborted) setWaitingChannels(false); });
+    fetch(channelEndpoint, { signal: ctrl.signal })
+      .then(readResult).then(result => {
+        if (!ctrl.signal.aborted) setChannelResult({ endpoint: channelEndpoint, choices: result.channels, error: '' });
+      })
+      .catch(cause => {
+        if (!ctrl.signal.aborted) setChannelResult({ endpoint: channelEndpoint, choices: [], error: cause.message });
+      });
     return () => ctrl.abort();
-  }, [endpoint, fixture, open, server, serverKnown, settings]);
+  }, [channelEndpoint, fixture, open, serverKnown, loaded, channelRetry]);
 
   function selectKind(value: string) {
     if (!isNetworkLogKind(value)) return;
@@ -92,7 +99,7 @@ export function NetworkEventLogging({ guildId, csrfToken, fixture, servers }: Pr
     } finally { setSaving(false); }
   }
 
-  return <details className="rounded-xl border p-4 sm:p-5" onToggle={e => setOpen(e.currentTarget.open)}>
+  return <details className="rounded-xl border p-4 sm:p-5" onToggle={e => { if (!e.currentTarget.open) setChannelResult(null); setOpen(e.currentTarget.open); }}>
     <summary className="cursor-pointer font-semibold">Event logging</summary>
     <div className="mt-3 space-y-4">
       <p className="text-sm text-muted-foreground">Route member and ban events to private text channels. Logs show IDs and timestamps, never message content or mentions.</p>
@@ -104,16 +111,27 @@ export function NetworkEventLogging({ guildId, csrfToken, fixture, servers }: Pr
           </div> : <Skeleton className="h-20 w-full" />}
         </> : <>
           <div className="grid gap-3 md:grid-cols-3">
-            <DiscordChannelPicker kind="server" label="Event type" value={kind} onChange={selectKind}
-              choices={networkLogKinds.map(id => ({ id, name: networkLogLabels[id], detail: settings.some(row => row.kind === id) ? 'Configured' : 'Off' }))}
-              disabled={saving} />
+            <div className="min-w-0 space-y-1.5">
+              <Label htmlFor="network-log-kind">Event type</Label>
+              <Select value={kind} onValueChange={selectKind} disabled={saving}>
+                <SelectTrigger id="network-log-kind" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {networkLogKinds.map(id => <SelectItem key={id} value={id}>
+                    {networkLogLabels[id]} ({settings.some(row => row.kind === id) ? 'On' : 'Off'})
+                  </SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
             <DiscordChannelPicker kind="server" label="Destination server" value={server}
               onChange={id => { setServer(id); setChannel(''); }} choices={servers} disabled={saving} unavailableLabel="Saved server (unavailable)" />
             <DiscordChannelPicker label="Private channel" value={channel}
               onChange={setChannel} choices={choices} disabled={saving || waitingChannels || !serverKnown}
               placeholder={waitingChannels ? 'Checking Discord…' : 'Choose a private channel'} unavailableLabel="Saved channel (unavailable)" />
           </div>
-          {channelError && serverKnown && <p role="alert" className="text-sm text-destructive">{channelError}</p>}
+          {channelError && serverKnown && <div role="alert" className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-destructive">{channelError}</p>
+            <Button type="button" size="sm" variant="outline" onClick={() => { setChannelResult(null); setChannelRetry(channelRetry + 1); }}>Retry</Button>
+          </div>}
           {!channelError && !waitingChannels && !choices.length && serverKnown && <p className="text-sm text-muted-foreground">No eligible text channels. Deny View Channel to @everyone and allow only staff roles.</p>}
           {!serverKnown && <p className="text-sm text-muted-foreground">The saved server is not currently available. Choose another destination or turn off this log.</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
