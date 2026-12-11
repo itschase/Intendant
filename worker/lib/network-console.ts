@@ -78,6 +78,9 @@ export async function applyNetworkChange(
     const outbound = input.direction === 'outbound';
     const pair = outbound ? [guildId, input.otherGuildId] : [input.otherGuildId, guildId];
     const match = 'WHERE owner_guild_id = ? AND peer_guild_id = ?';
+    const stopNetworkSocial = () => db.prepare(`UPDATE social_alert_rules SET network_enabled = 0
+      WHERE network_owner_guild_id = ?1 AND network_enabled = 1
+        AND (guild_id = ?2 OR network_source_rule_id IN (SELECT id FROM social_alert_rules WHERE guild_id = ?2))`).bind(...pair);
     if (input.action === 'accept' && !outbound) {
       query = db.prepare(`UPDATE server_network_peers SET state = 'active' ${match} AND state = 'pending'`).bind(...pair);
     } else if (input.action === 'pause') {
@@ -85,12 +88,17 @@ export async function applyNetworkChange(
         db.prepare(`UPDATE server_network_peers SET state = 'paused', owner_directory = 0, peer_directory = 0, directory_label = NULL ${match} AND state = 'active'`).bind(...pair),
         db.prepare(`DELETE FROM network_role_mappings ${match} AND EXISTS (
           SELECT 1 FROM server_network_peers WHERE owner_guild_id = ? AND peer_guild_id = ? AND state = 'paused')`).bind(...pair, ...pair),
+        stopNetworkSocial(),
       ]);
       return paused.meta.changes > 0;
     } else if (input.action === 'resume' && outbound) {
       query = db.prepare(`UPDATE server_network_peers SET state = 'pending' ${match} AND state = 'paused'`).bind(...pair);
     } else if (input.action === 'disconnect') {
-      query = db.prepare(`DELETE FROM server_network_peers ${match}`).bind(...pair);
+      const [disconnected] = await db.batch([
+        db.prepare(`DELETE FROM server_network_peers ${match}`).bind(...pair),
+        stopNetworkSocial(),
+      ]);
+      return disconnected.meta.changes > 0;
     } else if (input.action === 'directory') {
       const set = outbound ? 'owner_directory = ?' : 'peer_directory = ?, directory_label = ?';
       const values = outbound ? [Number(input.enabled)] : [Number(input.enabled), input.enabled ? actorGuildName : null];

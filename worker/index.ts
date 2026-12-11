@@ -147,6 +147,7 @@ import {
   handlePublicSiteProjection,
   handleServeSiteMedia,
 } from './routes/site-pages';
+import { handleNetworkSocialDestinations } from './routes/network-social-alerts';
 import { createServerPermissionCheck, isServerRecoveryRequest, serverPermissionResponse } from './lib/server-permission-lock';
 import { authorizeProtectedSiteRequest } from './lib/site-access';
 import type { Env } from './types';
@@ -751,6 +752,11 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const socialCreateMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules$/);
       if (socialCreateMatch && request.method === 'POST') {
         return handleCreateSocialRule(request, env, socialCreateMatch[1], fetcher);
+      }
+
+      const networkSocialMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)\/network-destinations$/);
+      if (networkSocialMatch && ['GET', 'POST', 'DELETE'].includes(request.method)) {
+        return handleNetworkSocialDestinations(request, env, networkSocialMatch[1], networkSocialMatch[2], fetcher);
       }
 
       const socialRuleMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)$/);

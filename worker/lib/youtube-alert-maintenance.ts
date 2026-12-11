@@ -1,4 +1,5 @@
 import type { FetchLike } from './discord-api';
+import { networkSocialDeliveryEligible } from './network-social-alerts';
 import { isConfiguredValue } from './http';
 import { dispatchNormalizedSocialEvent } from './social-providers';
 import { eventForPastYouTubeUpload, getYouTubeRecentUploads } from './youtube-uploads';
@@ -92,7 +93,9 @@ export async function runYouTubeAlerts(env: Env, fetcher: FetchLike, now = Date.
     for (const upload of recent) {
       if (remaining === 0) break;
       const rules = await env.DB.prepare(
-        "SELECT r.id FROM social_alert_rules r WHERE r.source_id=? AND r.provider='youtube' AND r.enabled=1 AND r.created_at<=? " +
+        "SELECT r.id FROM social_alert_rules r WHERE r.source_id=? AND r.provider='youtube' " +
+        "AND ((r.network_source_rule_id IS NULL AND r.enabled=1 AND r.created_at<=?2) " +
+        "OR (r.network_enabled=1 AND r.network_configured_at<=?2)) AND " + networkSocialDeliveryEligible('r', true) + " " +
         "AND EXISTS(SELECT 1 FROM json_each(r.event_types_json) WHERE value='upload') " +
         "AND NOT EXISTS(SELECT 1 FROM social_alert_deliveries d JOIN social_provider_events e ON e.id=d.provider_event_id " +
         "LEFT JOIN embed_publications p ON p.id=d.publication_id AND p.guild_id=d.guild_id " +

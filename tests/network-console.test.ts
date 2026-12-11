@@ -33,9 +33,9 @@ let db: D1Database;
 
 beforeAll(async () => {
   db = await mf.getD1Database('DB') as unknown as D1Database;
-  for (const migration of ['0024_network_console.sql', '0028_network_role_sync.sql']) {
+  for (const migration of ['0001_initial.sql', '0004_embed_studio_social_alerts.sql', '0024_network_console.sql', '0028_network_role_sync.sql', '0044_network_social_routes.sql']) {
     const ddl = await readFile(new URL('../migrations/' + migration, import.meta.url), 'utf8');
-    for (const stmt of ddl.split(';').filter((sql) => sql.trim())) await db.prepare(stmt).run();
+    for (const stmt of ddl.replace(/^--.*$/gm, '').split(';').filter((sql) => sql.trim())) await db.prepare(stmt).run();
   }
 }, 15_000);
 

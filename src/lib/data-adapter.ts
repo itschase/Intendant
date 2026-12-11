@@ -505,6 +505,10 @@ export interface IntendantAdapter {
 
   // Social Alerts
   getSocialWorkspace(guildId: string): Promise<SocialWorkspaceResponse>;
+  getNetworkSocialDestinations?(guildId: string, ruleId: string): Promise<import('../../shared/network-social-alerts').NetworkSocialWorkspace>;
+  getNetworkSocialOptions?(guildId: string, ruleId: string, targetId: string): Promise<import('../../shared/network-social-alerts').NetworkSocialOptions>;
+  saveNetworkSocialDestination?(guildId: string, ruleId: string, input: import('../../shared/network-social-alerts').NetworkSocialSave): Promise<import('../../shared/network-social-alerts').NetworkSocialDestination>;
+  pauseNetworkSocialDestination?(guildId: string, ruleId: string, targetId: string): Promise<void>;
   createSocialRule(
     guildId: string,
     input: {

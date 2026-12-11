@@ -1,4 +1,6 @@
 import { socialPlatformColor } from '../../shared/social-platform-colors';
+import { NetworkSocialDestinationsDialog } from './NetworkSocialDestinationsDialog';
+import type { IntendantAdapter } from '@/lib/data-adapter';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { DiscordMultiRolePicker } from './DiscordRolePicker';
 import type { YouTubeUploadList, YouTubeUploadSendInput, YouTubeUploadSendResult } from '../../shared/types';
@@ -73,6 +75,7 @@ import { formatLocalTime } from '@/lib/audit-format';
 type YouTubeSenderName = NonNullable<SocialAlertRuleRecord['youtubeSenderName']>;
 
 interface SocialAlertsViewProps {
+  networkSocialAdapter?: IntendantAdapter;
   onBrowseSources?: () => void;
   workspace: SocialWorkspaceResponse | null;
   loading: boolean;
@@ -200,6 +203,7 @@ function SocialAlertsBody({
   actionError,
   providerFilter,
   selectedRuleId,
+  networkSocialAdapter,
   isFixture,
   mutating,
   onProviderFilterChange,
@@ -232,6 +236,7 @@ function SocialAlertsBody({
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const [deliveryRule, setDeliveryRule] = useState<SocialAlertRuleRecord | null>(null);
+  const [networkRule, setNetworkRule] = useState<SocialAlertRuleRecord | null>(null);
   const [editingRule, setEditingRule] = useState<SocialAlertRuleRecord | null>(null);
   const [editMessage, setEditMessage] = useState<SocialAlertMessage>(socialMessagePreset('youtube'));
   const [editError, setEditError] = useState<string | null>(null);
@@ -449,6 +454,7 @@ function SocialAlertsBody({
 
                       <div className="flex max-w-full basis-full flex-wrap items-center gap-1.5 pl-13 sm:shrink-0 sm:basis-auto sm:pl-0">
                         <StatusBadge tone={rule.enabled ? 'success' : 'warning'} label={rule.enabled ? 'Active' : 'Paused'} />
+                        {rule.networkDestination ? <StatusBadge tone="unknown" label="Network destination" /> : null}
                         {subscription !== 'active' ? (
                           <StatusBadge tone={subscription === 'revoked' || subscription === 'disconnected' ? 'danger' : 'warning'}
                             label={subscription === 'pending' ? (isPollProvider ? 'First check pending' : 'Subscription pending') : ({
@@ -480,13 +486,19 @@ function SocialAlertsBody({
 
                   <div className="grid grid-cols-2 items-center gap-2 border-t border-border px-3 py-2.5 sm:flex sm:flex-wrap sm:justify-between sm:px-4">
                     <div className="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-2">
-                      <Button type="button" variant="outline" size="sm" className="max-sm:px-1.5 max-sm:text-xs" disabled={mutating}
-                        onClick={() => {
-                          setEditingRule(rule);
-                          setEditMessage(rule.message ?? socialMessagePreset(rule.provider));
-                          setEditError(null);
-                        }}>Edit message</Button>
-                      <Button type="button" variant="outline" size="sm" className="max-sm:px-1.5 max-sm:text-xs" disabled={mutating} onClick={() => setDeliveryRule(rule)}>Edit delivery</Button>
+                      {!rule.networkDestination ? <>
+                        <Button type="button" variant="outline" size="sm" className="max-sm:px-1.5 max-sm:text-xs" disabled={mutating}
+                          onClick={() => {
+                            setEditingRule(rule);
+                            setEditMessage(rule.message ?? socialMessagePreset(rule.provider));
+                            setEditError(null);
+                          }}>Edit message</Button>
+                        <Button type="button" variant="outline" size="sm" className="max-sm:px-1.5 max-sm:text-xs" disabled={mutating} onClick={() => setDeliveryRule(rule)}>Edit delivery</Button>
+                      </> : <span className="text-xs text-muted-foreground">Configured from the source alert.</span>}
+                      {!rule.networkDestination && rule.message && networkSocialAdapter?.getNetworkSocialDestinations ? (
+                        <Button type="button" variant="outline" size="sm" className="max-sm:px-1.5 max-sm:text-xs" disabled={mutating}
+                          onClick={() => setNetworkRule(rule)}>Network destinations</Button>
+                      ) : null}
                       {showUploads ? (
                         <Button type="button" size="sm" variant="outline" className="max-sm:px-1.5 max-sm:text-xs" onClick={() => setUploadsRule(rule)}>Recent uploads</Button>
                       ) : null}
@@ -503,7 +515,7 @@ function SocialAlertsBody({
                         <DropdownMenuItem disabled={mutating} onSelect={() => { void onTestRule(rule.id); }}>
                           <Send aria-hidden="true" /> Send test
                         </DropdownMenuItem>
-                        <DropdownMenuItem disabled={mutating} onSelect={() => { void onUpdateRule(rule.id, { enabled: !rule.enabled }); }}>
+                        <DropdownMenuItem disabled={mutating || (!!rule.networkDestination && !rule.enabled)} onSelect={() => { void onUpdateRule(rule.id, { enabled: !rule.enabled }); }}>
                           {rule.enabled ? <PauseIcon aria-hidden="true" /> : <PlayIcon aria-hidden="true" />}
                           {rule.enabled ? 'Pause alert' : 'Resume alert'}
                         </DropdownMenuItem>
@@ -533,6 +545,10 @@ function SocialAlertsBody({
         </CardContent>
       </Card>
 
+      {networkRule && networkSocialAdapter ? (
+        <NetworkSocialDestinationsDialog key={networkRule.id} ruleId={networkRule.id} ruleName={networkRule.name}
+          guildId={workspace.guild.id} adapter={networkSocialAdapter} onClose={() => setNetworkRule(null)} />
+      ) : null}
       <SocialDeliveryHistory guildName={workspace.guild.name} latest={workspace.deliveries} provider={providerFilter}
         onLoadPage={onLoadDeliveries} onRemove={onRemoveDeliveryMessages} onRemoveOne={onRemoveDeliveryMessage}
         onLoadMessage={onLoadDeliveryMessage} onSaveMessage={onSaveDeliveryMessage} onRefreshMessage={onRefreshDeliveryMessage} />

@@ -155,6 +155,7 @@ interface PublishMessageParams {
   senderNameOverride?: string | null;
   senderAvatarOverride?: string | null;
   allowedRoleIds?: string[];
+  verifyDestination?: () => Promise<boolean>;
   variables?: TemplateSampleVariables;
   isTest?: boolean;
   idempotencyKey?: string | null;
@@ -545,6 +546,9 @@ export async function publishTemplateRevisionToDiscord(
     messageMode: revision.messageMode,
   });
 
+  if (params.verifyDestination && !await params.verifyDestination()) {
+    return { ok: false, status: 409, code: 'NETWORK_DESTINATION_CHANGED', error: 'Network destination changed before sending.' };
+  }
   const claimStatement = env.DB.prepare(
     `INSERT INTO embed_publications (
        id, guild_id, template_id, revision_id, revision_version, message_mode,

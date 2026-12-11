@@ -2747,6 +2747,7 @@ export default function App({
         <SocialAlertsView
           key={selectedGuildId}
           onBrowseSources={() => requestStudioNavigation({ kind: 'tab', tab: 'creator-sources' })}
+          networkSocialAdapter={adapter}
           workspace={activeSocial}
           loading={loadingSocial}
           error={socialError}

@@ -893,6 +893,7 @@ export interface SocialAlertMessage {
 }
 
 export interface SocialAlertRuleRecord {
+  networkDestination?: boolean;
   message?: SocialAlertMessage | null;
   id: string;
   guildId: string;
