@@ -32,16 +32,17 @@ async function selectServer(search: string) {
   return list;
 }
 
-it('lists verified installed servers, excludes both pending directions and switches to a named owned peer', async () => {
+it('lists verified installed servers and offers one direct action on each dual-admin pending request', async () => {
   const fetcher = vi.fn().mockResolvedValue(Response.json(workspace));
   vi.stubGlobal('fetch', fetcher);
   const onOpenPeer = vi.fn();
   render(<NetworkConsoleView guildId={source} managedGuilds={guilds} csrfToken="fixture" onOpenPeer={onOpenPeer} />);
   expect(await screen.findByRole('heading', { name: 'Pending destination' })).toBeInTheDocument();
   const pendingCard = screen.getByRole('heading', { name: 'Pending destination' }).closest('article')!;
-  fireEvent.click(within(pendingCard).getByRole('button', { name: 'Open peer network to approve' }));
-  expect(onOpenPeer).toHaveBeenCalledWith(pending);
-  expect(screen.getByRole('button', { name: 'Approve connection' })).toBeEnabled();
+  expect(within(pendingCard).getByRole('button', { name: 'Connect now' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Open peer network to approve' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Approve connection' })).not.toBeInTheDocument();
+  expect(onOpenPeer).not.toHaveBeenCalled();
   expect(screen.queryByRole('textbox', { name: 'Peer server ID' })).not.toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole('combobox', { name: 'Server to connect' }), { key: 'Enter' });
   expect((await screen.findAllByRole('option')).map(node => node.textContent)).toEqual([

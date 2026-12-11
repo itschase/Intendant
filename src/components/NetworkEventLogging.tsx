@@ -116,9 +116,10 @@ export function NetworkEventLogging({ guildId, csrfToken, fixture, servers }: Pr
               <Select value={kind} onValueChange={selectKind} disabled={saving}>
                 <SelectTrigger id="network-log-kind" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {networkLogKinds.map(id => <SelectItem key={id} value={id}>
-                    {networkLogLabels[id]} ({settings.some(row => row.kind === id) ? 'On' : 'Off'})
-                  </SelectItem>)}
+                  {networkLogKinds.map(id => {
+                    const row = settings.find(setting => setting.kind === id);
+                    return <SelectItem key={id} value={id}>{networkLogLabels[id]} ({row ? row.active ? 'On' : 'Paused' : 'Off'})</SelectItem>;
+                  })}
                 </SelectContent>
               </Select>
             </div>
@@ -138,10 +139,12 @@ export function NetworkEventLogging({ guildId, csrfToken, fixture, servers }: Pr
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" disabled={!csrfToken || saving || waitingChannels || !serverKnown || !choices.some(choice => choice.id === channel) ||
-              (current?.targetGuildId === server && current.channelId === channel)} onClick={() => void save(false)}>Save destination</Button>
+              (current?.active === 1 && current.targetGuildId === server && current.channelId === channel)}
+              onClick={() => void save(false)}>{current?.linkSuspended ? 'Verify and resume logging' : 'Save destination'}</Button>
             {current && <Button type="button" variant="outline" disabled={!csrfToken || saving} onClick={() => void save(true)}>Turn off</Button>}
             <span className="text-sm text-muted-foreground" role="status">
-              {!current ? 'Off' : !current.active ? 'Paused: network link inactive' : current.lastOutcome ? outcomes[current.lastOutcome] : 'Waiting for an event'}
+              {!current ? 'Off' : current.linkSuspended ? 'Paused until you verify and resume this route'
+                : !current.active ? 'Paused: network link inactive' : current.lastOutcome ? outcomes[current.lastOutcome] : 'Waiting for an event'}
             </span>
             {current?.lastAttemptAt ? <time className="text-xs text-muted-foreground" dateTime={new Date(current.lastAttemptAt).toISOString()}>
               {new Date(current.lastAttemptAt).toLocaleString()}

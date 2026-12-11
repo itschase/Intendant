@@ -18,7 +18,13 @@ export function sqliteD1() {
       },
       all: async () => ({ success: true, results: sqlite.prepare(sql).all(...values), meta: {} }),
       run: async () => {
-        const result = sqlite.prepare(sql).run(...values);
+        const statement = sqlite.prepare(sql);
+        if (statement.columns().length) {
+          const results = statement.all(...values);
+          const changes = /^\s*(SELECT|EXPLAIN)\b/i.test(sql) ? 0 : Number(sqlite.prepare('SELECT changes() AS count').get()?.count ?? 0);
+          return { success: true, results, meta: { changes } };
+        }
+        const result = statement.run(...values);
         return { success: true, results: [], meta: { changes: Number(result.changes) } };
       },
     };

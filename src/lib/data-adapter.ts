@@ -578,5 +578,5 @@ export interface IntendantAdapter {
     ruleId: string,
   ): Promise<{ ok: boolean; message: string; rules: SocialAlertRuleRecord[]; deliveries: SocialAlertDeliveryRecord[] }>;
 
-  signOut(): Promise<void>;
+  signOut(scope?: 'account'): Promise<void>;
 }

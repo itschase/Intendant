@@ -268,7 +268,8 @@ export async function persistCommunityMemberEvent(
     `AND EXISTS (SELECT 1 FROM guilds g WHERE g.id = community_event_intake.guild_id
       AND g.installed_at IS NOT NULL AND g.last_diagnostic_status <> 'not_installed')
       AND (${hasAnnouncement}
-        OR EXISTS (SELECT 1 FROM network_event_log_settings n WHERE n.source_guild_id = community_event_intake.guild_id AND n.kind = ?
+        OR EXISTS (SELECT 1 FROM network_event_log_settings n WHERE n.source_guild_id = community_event_intake.guild_id
+          AND n.kind = ? AND n.link_suspended = 0
           AND (n.source_guild_id = n.target_guild_id OR EXISTS (SELECT 1 FROM server_network_peers p
             WHERE p.owner_guild_id = n.link_owner_id AND p.peer_guild_id = n.link_peer_id AND p.state = 'active'))))` : '';
   // When logging alone enrolled an installed Gateway server, persist only metadata for deduplication.

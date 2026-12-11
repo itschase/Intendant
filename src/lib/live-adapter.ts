@@ -1719,8 +1719,8 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     };
   }
 
-  async signOut(): Promise<void> {
-    const resp = await fetch('/api/auth/logout', {
+  async signOut(scope?: 'account'): Promise<void> {
+    const resp = await fetch(scope === 'account' ? '/api/auth/logout?scope=account' : '/api/auth/logout', {
       method: 'POST',
       credentials: 'same-origin',
       headers: this.jsonHeaders(),

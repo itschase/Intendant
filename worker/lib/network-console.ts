@@ -1,4 +1,4 @@
-import type { NetworkChange, NetworkLink, NetworkPeerState, NetworkWorkspace } from '../../shared/network-console';
+import type { NetworkChange, NetworkLink, NetworkPeerState, NetworkPortfolio, NetworkWorkspace } from '../../shared/network-console';
 
 interface PeerRow {
   owner_guild_id: string;
@@ -12,6 +12,25 @@ interface PeerRow {
 const selection = `SELECT p.owner_guild_id, p.peer_guild_id, p.state, p.owner_directory,
   p.peer_directory, n.name FROM server_network_peers p JOIN server_networks n ON n.owner_guild_id = p.owner_guild_id`;
 const maxPeers = 20;
+
+export async function loadNetworkPortfolio(db: D1Database, verifiedGuildIds: string[]): Promise<NetworkPortfolio> {
+  if (!verifiedGuildIds.length) return { networks: [], limited: false };
+  const limit = 100;
+  const { results } = await db.prepare(`WITH managed AS (SELECT DISTINCT value AS id FROM json_each(?)),
+    networks AS (
+      SELECT n.owner_guild_id AS id, n.name FROM managed JOIN server_networks n ON n.owner_guild_id = managed.id
+      ORDER BY n.name COLLATE NOCASE, n.owner_guild_id LIMIT ?
+    )
+    SELECT n.id AS guildId, n.name,
+      SUM(CASE WHEN p.state = 'active' THEN 1 ELSE 0 END) AS connected,
+      SUM(CASE WHEN p.state = 'pending' THEN 1 ELSE 0 END) AS pending,
+      SUM(CASE WHEN p.state = 'paused' THEN 1 ELSE 0 END) AS paused
+    FROM networks n LEFT JOIN server_network_peers p ON p.owner_guild_id = n.id
+      AND p.peer_guild_id IN (SELECT id FROM managed)
+    GROUP BY n.id, n.name ORDER BY n.name COLLATE NOCASE, n.id`)
+    .bind(JSON.stringify(verifiedGuildIds), limit + 1).all<NetworkPortfolio['networks'][number]>();
+  return { networks: results.slice(0, limit), limited: results.length > limit };
+}
 
 export async function loadNetworkWorkspace(db: D1Database, guildId: string): Promise<NetworkWorkspace> {
   const [network, outbound, inbound, directory] = await db.batch([
@@ -59,21 +78,28 @@ export async function applyNetworkChange(
     query = db.prepare(`INSERT INTO server_networks(owner_guild_id, name) VALUES (?, ?)
       ON CONFLICT(owner_guild_id) DO UPDATE SET name = excluded.name`).bind(guildId, input.name);
   } else if (input.action === 'invite' || input.action === 'connect') {
-    if (input.action === 'connect') {
-      if (!options?.verifiedPairAdministrator) return false;
-      // A verified administrator on both sides can complete an older request.
-      const existing = await db.prepare(`UPDATE server_network_peers SET state = 'active'
-        WHERE state = 'pending' AND ((owner_guild_id = ?1 AND peer_guild_id = ?2)
-          OR (owner_guild_id = ?2 AND peer_guild_id = ?1))`).bind(guildId, input.peerGuildId).run();
-      if (existing.meta.changes > 0) return true;
-    }
-    query = db.prepare(`INSERT INTO server_network_peers(owner_guild_id, peer_guild_id, state)
+    const insert = db.prepare(`INSERT INTO server_network_peers(owner_guild_id, peer_guild_id, state)
       SELECT ?1, ?2, ?4 WHERE
         EXISTS (SELECT 1 FROM server_networks WHERE owner_guild_id = ?1)
         AND (SELECT count(*) FROM server_network_peers WHERE owner_guild_id = ?1) < ?3
         AND (SELECT count(*) FROM server_network_peers WHERE peer_guild_id = ?2) < ?3
         AND NOT EXISTS (SELECT 1 FROM server_network_peers WHERE owner_guild_id = ?2 AND peer_guild_id = ?1)
       ON CONFLICT DO NOTHING`).bind(guildId, input.peerGuildId, maxPeers, input.action === 'connect' ? 'active' : 'pending');
+    if (input.action === 'connect') {
+      if (!options?.verifiedPairAdministrator) return false;
+      // A verified administrator on both sides can complete an older request.
+      const [accepted, created] = await db.batch([
+        db.prepare(`UPDATE server_network_peers SET state = 'active'
+          WHERE state = 'pending' AND ((owner_guild_id = ?1 AND peer_guild_id = ?2)
+            OR (owner_guild_id = ?2 AND peer_guild_id = ?1))`).bind(guildId, input.peerGuildId),
+        insert,
+      ]);
+      if (accepted.meta.changes > 0 || created.meta.changes > 0) return true;
+      return Boolean(await db.prepare(`SELECT 1 FROM server_network_peers WHERE state = 'active'
+        AND ((owner_guild_id = ?1 AND peer_guild_id = ?2) OR (owner_guild_id = ?2 AND peer_guild_id = ?1))`)
+        .bind(guildId, input.peerGuildId).first());
+    }
+    query = insert;
   } else {
     const outbound = input.direction === 'outbound';
     const pair = outbound ? [guildId, input.otherGuildId] : [input.otherGuildId, guildId];
@@ -88,6 +114,11 @@ export async function applyNetworkChange(
         db.prepare(`UPDATE server_network_peers SET state = 'paused', owner_directory = 0, peer_directory = 0, directory_label = NULL ${match} AND state = 'active'`).bind(...pair),
         db.prepare(`DELETE FROM network_role_mappings ${match} AND EXISTS (
           SELECT 1 FROM server_network_peers WHERE owner_guild_id = ? AND peer_guild_id = ? AND state = 'paused')`).bind(...pair, ...pair),
+        db.prepare(`UPDATE network_event_log_settings
+          SET link_suspended = 1, next_attempt_at = ?, revision = ?
+          WHERE link_owner_id = ? AND link_peer_id = ? AND link_suspended = 0
+          AND EXISTS (SELECT 1 FROM server_network_peers WHERE owner_guild_id = ? AND peer_guild_id = ? AND state = 'paused')`)
+          .bind(Number.MAX_SAFE_INTEGER, crypto.randomUUID(), ...pair, ...pair),
         stopNetworkSocial(),
       ]);
       return paused.meta.changes > 0;

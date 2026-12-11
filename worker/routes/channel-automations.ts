@@ -1,5 +1,7 @@
-import type { ChannelAutomationWorkspace } from '../../shared/channel-automation-settings';
-import { automationChannels, automationFreshnessMs, verifyLocalReaction, type ChannelAutomationRow } from '../lib/channel-automations';
+import {
+  defaultChannelCooldownSeconds, minimumReactionSetCooldownSeconds, parseChannelReactions, type ChannelAutomationWorkspace,
+} from '../../shared/channel-automation-settings';
+import { automationChannels, automationFreshnessMs, channelReactionsFromRow, verifyLocalReaction, type ChannelAutomationRow } from '../lib/channel-automations';
 import type { FetchLike } from '../lib/discord-api';
 import { readRoleOperationJson } from '../lib/discord-role-operation';
 import { ensureGuildParentRow } from '../lib/embeds-store';
@@ -11,7 +13,7 @@ import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
 
 const maxSettings = 12;
-const invalid = () => errorResponse(400, 'Choose a channel and enter one emoji, a thread name, or both.', 'INVALID_CHANNEL_AUTOMATION');
+const invalid = () => errorResponse(400, 'Choose a channel and enter up to five emojis, a thread name, or both.', 'INVALID_CHANNEL_AUTOMATION');
 
 export async function handleChannelAutomations(request: Request, env: Env, guildId: string, fetcher: FetchLike, now = Date.now()) {
   if (!isValidSnowflake(guildId)) return invalid();
@@ -33,7 +35,7 @@ export async function handleChannelAutomations(request: Request, env: Env, guild
   if (writing) {
     let body: Record<string, unknown>;
     try {
-      const input = await readRoleOperationJson(request, 1024);
+      const input = await readRoleOperationJson(request, 2048);
       if (!input || typeof input !== 'object' || Array.isArray(input)) return invalid();
       body = input as Record<string, unknown>;
     } catch (error) {
@@ -45,14 +47,28 @@ export async function handleChannelAutomations(request: Request, env: Env, guild
     let changed: D1Result;
     if (body.action === 'remove') {
       changed = await env.DB.prepare(`DELETE FROM channel_automation_settings
-        WHERE guild_id = ? AND channel_id = ? AND revision = ? AND enabled = 0`).bind(guildId, channelId, revision).run();
+        WHERE guild_id = ? AND channel_id = ? AND revision = ? AND COALESCE(advanced_enabled, enabled) = 0`)
+        .bind(guildId, channelId, revision).run();
+    } else if (body.action === 'pause') {
+      changed = await env.DB.prepare(`UPDATE channel_automation_settings SET enabled = 0,
+        advanced_enabled = CASE WHEN advanced_enabled IS NULL THEN NULL ELSE 0 END,
+        updated_at = ?, revision = revision + 1 WHERE guild_id = ? AND channel_id = ? AND revision = ?`)
+        .bind(now, guildId, channelId, revision).run();
     } else {
-      if (typeof body.reaction !== 'string' || body.reaction.length > 96 ||
+      if (typeof body.reaction !== 'string' || body.reaction.length > 484 ||
           typeof body.threadName !== 'string' || body.threadName.length > 100 ||
           /[\p{Cc}\p{Zl}\p{Zp}]/u.test(body.threadName) || typeof body.enabled !== 'boolean') return invalid();
-      const reaction = body.reaction.trim() || null;
+      const reactions = parseChannelReactions(body.reaction);
       const threadName = body.threadName.trim() || null;
-      if (!reaction && !threadName) return invalid();
+      if (!reactions || (!reactions.length && !threadName)) return invalid();
+      const minCooldown = reactions.length > 1 ? minimumReactionSetCooldownSeconds : defaultChannelCooldownSeconds;
+      const seconds = body.cooldownSeconds === undefined ? minCooldown : body.cooldownSeconds;
+      if (typeof seconds !== 'number' || !Number.isInteger(seconds) || seconds < minCooldown || seconds > 3600) {
+        return errorResponse(400, 'Choose a cooldown from ' + minCooldown + ' to 3600 seconds.', 'INVALID_AUTOMATION_COOLDOWN');
+      }
+      const isAdvanced = reactions.length > 1 || seconds !== defaultChannelCooldownSeconds;
+      const settings = [reactions[0] ?? null, threadName, isAdvanced ? 0 : Number(body.enabled),
+        isAdvanced ? JSON.stringify(reactions) : null, seconds * 1000, isAdvanced ? Number(body.enabled) : null] as const;
       if (body.enabled || revision === 0) {
         if (!scopedChannelIds.includes(channelId)) return errorResponse(409, 'This channel is outside the configured Gateway scope.', 'AUTOMATION_NOT_SCOPED');
         const blocked = serverPermissionResponse(await createServerPermissionCheck(env, safeFetch, 1800, true)(guildId));
@@ -60,18 +76,19 @@ export async function handleChannelAutomations(request: Request, env: Env, guild
         if (!await verifyStickyChannel(env, guildId, channelId, safeFetch)) {
           return errorResponse(409, 'Choose a text or announcement channel that Intendant can verify in this server.', 'AUTOMATION_CHANNEL_UNVERIFIED');
         }
-        if (reaction && !await verifyLocalReaction(env, guildId, reaction, safeFetch)) {
-          return errorResponse(400, 'Enter one Unicode emoji or an available, unrestricted custom emoji from this server.', 'AUTOMATION_EMOJI_UNAVAILABLE');
+        if (!(await Promise.all(reactions.map(emoji => verifyLocalReaction(env, guildId, emoji, safeFetch)))).every(Boolean)) {
+          return errorResponse(400, 'Use Unicode emojis or available, unrestricted custom emojis from this server.', 'AUTOMATION_EMOJI_UNAVAILABLE');
         }
         if (revision === 0) await ensureGuildParentRow(env.DB, guildId, viewer.guild.name, viewer.guild.icon, new Date(now).toISOString());
       }
       changed = revision === 0 ? await env.DB.prepare(`INSERT INTO channel_automation_settings
-        (guild_id, channel_id, reaction, thread_name, enabled, updated_at)
-        SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE (SELECT COUNT(*) FROM channel_automation_settings WHERE guild_id = ?1) < ?7
-        ON CONFLICT(guild_id, channel_id) DO NOTHING`).bind(guildId, channelId, reaction, threadName, Number(body.enabled), now, maxSettings).run()
+        (guild_id, channel_id, reaction, thread_name, enabled, reaction_set_json, cooldown_ms, advanced_enabled, updated_at)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE (SELECT COUNT(*) FROM channel_automation_settings WHERE guild_id = ?1) < ?10
+        ON CONFLICT(guild_id, channel_id) DO NOTHING`).bind(guildId, channelId, ...settings, now, maxSettings).run()
         : await env.DB.prepare(`UPDATE channel_automation_settings SET reaction = ?, thread_name = ?, enabled = ?,
+          reaction_set_json = ?, cooldown_ms = ?, advanced_enabled = ?,
           updated_at = ?, revision = revision + 1 WHERE guild_id = ? AND channel_id = ? AND revision = ?`)
-          .bind(reaction, threadName, Number(body.enabled), now, guildId, channelId, revision).run();
+          .bind(...settings, now, guildId, channelId, revision).run();
     }
     if (changed.meta.changes !== 1) {
       return errorResponse(409, 'Settings changed, the channel limit was reached, or the automation is still enabled. Refresh settings.', 'AUTOMATION_SETTINGS_CONFLICT');
@@ -79,18 +96,26 @@ export async function handleChannelAutomations(request: Request, env: Env, guild
   }
 
   const [settings, recent] = await Promise.all([
-    env.DB.prepare(`SELECT channel_id, reaction, thread_name, enabled, revision
+    env.DB.prepare(`SELECT channel_id, reaction, thread_name, enabled, revision, reaction_set_json, cooldown_ms, advanced_enabled
       FROM channel_automation_settings WHERE guild_id = ? ORDER BY channel_id LIMIT ?`).bind(guildId, maxSettings).all<ChannelAutomationRow>(),
-    env.DB.prepare(`SELECT channel_id AS channelId, message_id AS messageId, action,
-      CASE WHEN status = 'pending' AND attempted_at <= ? THEN 'unconfirmed' ELSE status END AS status,
-      attempted_at AS attemptedAt FROM channel_automation_receipts
-      WHERE guild_id = ? AND attempted_at >= ? ORDER BY attempted_at DESC, channel_id, action LIMIT 30`)
+    env.DB.prepare(`WITH latest AS (
+      SELECT channel_id, message_id, action, emoji, status, attempted_at FROM channel_automation_receipts
+      WHERE guild_id = ?2 AND attempted_at >= ?3 ORDER BY attempted_at DESC, channel_id, action LIMIT 30
+    ), extras AS (
+      SELECT channel_id, message_id, 'reaction' AS action, emoji, status, attempted_at
+      FROM channel_automation_extra_reactions WHERE guild_id = ?2 AND attempted_at >= ?3
+      ORDER BY attempted_at DESC, channel_id LIMIT 30
+    )
+    SELECT channel_id AS channelId, message_id AS messageId, action, emoji,
+      CASE WHEN status = 'pending' AND attempted_at <= ?1 THEN 'unconfirmed' ELSE status END AS status,
+      attempted_at AS attemptedAt FROM (SELECT * FROM latest UNION ALL SELECT * FROM extras)
+      ORDER BY attempted_at DESC, channel_id, action, emoji LIMIT 30`)
       .bind(now - automationFreshnessMs, guildId, now - 60 * 60_000).all<ChannelAutomationWorkspace['recent'][number]>(),
   ]);
   return jsonResponse({
     scopedChannelIds, settings: settings.results.map(row => ({
-      channelId: row.channel_id, reaction: row.reaction ?? '', threadName: row.thread_name ?? '',
-      enabled: row.enabled === 1, revision: row.revision,
+      channelId: row.channel_id, reaction: channelReactionsFromRow(row)?.join(' ') ?? '', threadName: row.thread_name ?? '',
+      enabled: (row.advanced_enabled ?? row.enabled) === 1, revision: row.revision, cooldownSeconds: row.cooldown_ms / 1000,
     })), recent: recent.results,
   } satisfies ChannelAutomationWorkspace);
 }

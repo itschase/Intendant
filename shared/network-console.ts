@@ -15,6 +15,11 @@ export interface NetworkWorkspace {
   directories: { ownerGuildId: string; members: { guildId: string; label: string }[] }[];
 }
 
+export interface NetworkPortfolio {
+  networks: { guildId: string; name: string; connected: number; pending: number; paused: number }[];
+  limited: boolean;
+}
+
 export type NetworkChange =
   | { action: 'save'; name: string }
   | { action: 'invite'; peerGuildId: string }

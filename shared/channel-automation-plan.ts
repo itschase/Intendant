@@ -4,6 +4,7 @@
  * construct the event, destination checks and persisted cursor.
  */
 import { reactionEmojiKey } from './reaction-role-events';
+import { channelReactionLimit } from './channel-automation-settings';
 
 const snowflake = (id: unknown): id is string => typeof id === 'string' && /^[1-9]\d{16,19}$/.test(id);
 const emojiSegment = (emoji: string) =>
@@ -24,6 +25,7 @@ export type ChannelAutomationConfig = {
   revision: number;
   active: boolean;
   reaction?: { emoji: string };
+  additionalReactions?: string[];
   thread?: { name: string };
   sticky?: { content: string; everyMessages: number; minimumIntervalMs: number };
 };
@@ -47,9 +49,14 @@ type PlanResult =
 export const MIN_STICKY_INTERVAL_MS = 30_000;
 
 function validRules(config: ChannelAutomationConfig): boolean {
-  const { reaction, thread, sticky } = config;
+  const { reaction, additionalReactions, thread, sticky } = config;
   if (!Number.isSafeInteger(config.revision) || config.revision < 1) return false;
   if (reaction && !emojiSegment(reaction.emoji)) return false;
+  if (additionalReactions?.length) {
+    if (!reaction || additionalReactions.length >= channelReactionLimit || !additionalReactions.every(emojiSegment)) return false;
+    const keys = [reaction.emoji, ...additionalReactions].map(reactionEmojiKey);
+    if (new Set(keys).size !== keys.length) return false;
+  }
   if (thread && (typeof thread.name !== 'string' || !thread.name.trim() || thread.name.trim().length > 100 || /[\r\n]/.test(thread.name))) return false;
   if (sticky && (typeof sticky.content !== 'string' || !sticky.content.trim() || sticky.content.length > 2000
     || !Number.isSafeInteger(sticky.everyMessages) || sticky.everyMessages < 1 || sticky.everyMessages > 1000
@@ -80,7 +87,12 @@ export function planChannelAutomation(
 
   const id = (type: ChannelAction['type']) => `channel-action:${event.guildId}:${event.channelId}:${event.messageId}:${type}`;
   const actions: RunAction[] = [];
-  if (config.reaction && capabilities.addReaction) actions.push({ type: 'reaction', emoji: config.reaction.emoji, id: id('reaction') });
+  if (config.reaction && capabilities.addReaction) {
+    actions.push({ type: 'reaction', emoji: config.reaction.emoji, id: id('reaction') });
+    for (const emoji of config.additionalReactions ?? []) {
+      actions.push({ type: 'reaction', emoji, id: id('reaction') + ':' + reactionEmojiKey(emoji) });
+    }
+  }
   if (config.thread && capabilities.createThread) actions.push({ type: 'thread', name: config.thread.name.trim(), id: id('thread') });
   const last = cursor?.lastStickyScheduledAtMs ?? null;
   const sticky = config.sticky;

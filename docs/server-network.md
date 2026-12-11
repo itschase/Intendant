@@ -1,6 +1,6 @@
 # Server Network
 
-Open **Server Network** on the primary server, create or open its network, and choose an installed server from the picker. If you have Discord **Administrator** on both servers, choose **Connect servers**. Intendant checks your current access and both bot installations before it creates the link. You can also finish an older pending request with **Connect now** when you administer both servers.
+Open **Server Network** on the primary server, create or open its network, and choose an installed server from the picker. If you own or have Discord **Administrator** on both servers, choose **Connect servers**. Intendant checks current human authority and bot Administrator access on both servers during that action. **Connect now** completes an older request in either direction under the same checks. Repeating a successful request returns the existing connection. Use **Check connection health** on an accessible peer to see a fresh installation and permission check.
 
 For a connection that needs another operator’s approval, a server owner can choose **Request connection**. The peer owner accepts from their own workspace. Connecting does not change Discord permissions, send messages, add the bot to a server, or enable sharing, role sync, or alert delivery.
 
@@ -11,7 +11,7 @@ Either owner can pause or disconnect. Pausing clears both directory approvals. T
 Deploy additive migration 0024_network_console.sql before serving the Network route. Older Workers leave the new tables untouched; rolling back Worker code does not revert this data.
 ## Directional role sync
 
-The source owner proposes a source and target role for an active connection. The target owner approves the exact mapping. Only the target owner can run an individual membership check and role grant. Intendant verifies both owners with Discord, confirms the same member in both servers, and applies the existing neutral-participation role policy before requesting a role add. Roles are never removed. No pollers, reconnects, automatic retries, or background scans are used.
+The source owner proposes a source and target role for an active connection. The target owner approves the exact mapping and can use **Preview role sync** for one member. A qualifying preview offers **Apply role**. Intendant rechecks both owners, the exact member in both servers, the mapping and the neutral-participation role policy before granting the role. The grant is add-only. The preview does not add a role or create a grant attempt. Each target server can run up to 20 previews per hour. The preview and apply limits are independent.
 
 Intendant allows up to 20 checks per target server per hour, with one role-add request per successful check. If Discord does not confirm the write, check the member directly in Discord. An ambiguous attempt is not automatically replayed. Either side can remove a mapping. Pausing or disconnecting revokes the mappings, and reconnecting needs fresh approvals.
 
@@ -19,10 +19,12 @@ In **Server Network → Recent role checks**, the destination owner can explicit
 
 Deploy migration 0028_network_role_sync.sql after 0024_network_console.sql and before deploying the role sync route.
 
+An operator who currently owns both connected servers can load and save up to four named draft rules for that connection and direction in **Role sync**. The editor rehearses explicit membership evidence and checks rules against visible approved mappings. The draft has an independent revision and stays inert. It becomes unavailable when the link is paused or disconnected, and becomes available again when the same directional link is restored and ownership is verified. Migration `0053_network_role_rule_drafts.sql` adds storage for drafts and role preview limits.
+
 ## Network feature release checklist
 
 - **Social Alerts → Network destinations:** choose each server’s channel and optional role mentions independently. Destinations are off until configured and do not resume silently after a disconnect. [Setup and delivery behavior](network-social-alerts.md).
-- **Server Network → Event logging:** opt into join, leave, ban, or unban logs and choose a verified restricted channel in the current or directly linked server. [Logging behavior and limits](network-event-logging.md).
+- **Server Network → Event logging:** opt into join, leave, ban, or unban logs and choose a verified restricted channel in the current or directly linked server. Resume each suspended cross-server route explicitly after the connection returns. [Logging behavior and limits](network-event-logging.md).
 - **Server Network → Network and server profiles:** manage private display names, descriptions, and the network accent. These settings do not change the Discord bot’s profile, publish invites, or create public listings.
 - **Channel Directory → Sticky notices:** pilot only, off by default. The existing paired Windows announcement receiver is not enough to activate it. See [gateway and privacy prerequisites](research/CHANNEL-AUTOMATION-CONTRACT.md).
 

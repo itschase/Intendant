@@ -1774,14 +1774,14 @@ export default function App({
     }
   };
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (scope?: 'account') => {
+    await adapter.signOut(scope);
     setPendingStudioLeave(null);
     guildsRequestSeqRef.current += 1;
     detailRequestSeqRef.current += 1;
     recoveredServer.current = undefined;
     pendingInviteRef.current = null;
     setServerLookupError(null);
-    await adapter.signOut();
     // Remove only this account's public-site recovery copies after sign-out.
     // Legacy unscoped copies are never loaded by the account-scoped editor.
     if (session?.user?.id) {
@@ -1982,6 +1982,7 @@ export default function App({
           refreshing={refreshingServers}
           lookupError={serverLookupError}
           onRefresh={() => void refreshServersAndSelection()}
+          onSignOutEverywhere={() => handleSignOut('account')}
           onOpen={handleSelectGuild}
           onInstall={(guild) => openAddToDiscord(guild ? { id: guild.id, name: guild.name } : null)}
           onLookup={(serverId) =>

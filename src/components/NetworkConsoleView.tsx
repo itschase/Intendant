@@ -14,6 +14,7 @@ import { NetworkTopologyView } from './NetworkTopologyView';
 import { NetworkEventLogging } from './NetworkEventLogging';
 import { NetworkConnectionPlan } from './NetworkConnectionPlan';
 import { connectionPlanKey, hasNetworkAdministrator } from '../lib/network-connection-plan';
+import { buildDashboardPath } from '../lib/routing';
 
 type ManagedServer = Pick<GuildSummary, 'id' | 'name' | 'authorityReason' | 'installationStatus'>;
 type ConnectionFilter = 'all' | NetworkWorkspace['links'][number]['state'];
@@ -46,6 +47,7 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
   const [profilesOpened, setProfilesOpened] = useState(false);
   const [connectionFilter, setConnectionFilter] = useState<ConnectionFilter>('all');
   const [connectionSearch, setConnectionSearch] = useState('');
+  const [health, setHealth] = useState<Record<string, { message: string; at: number }>>({});
   useEffect(() => {
     if (fixture) return;
     const request = new AbortController();
@@ -58,6 +60,7 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
           setTarget('');
           setCheckMode(null);
           setPlannedTarget(null);
+          setHealth({});
         }
         if (!response.ok || !result) throw new Error(result?.error || 'Could not load your network.');
         setWorkspace(result);
@@ -83,6 +86,7 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Could not update your network.');
       setWorkspace(result);
+      setHealth({});
       if (input.action === 'invite' || input.action === 'connect') setTarget('');
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not update your network.');
@@ -91,20 +95,28 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
     }
   }
 
-  async function checkInstallations(peerGuildId: string) {
+  async function checkInstallations(peerGuildId: string, showInConnection = false) {
     if (fixture || working) return;
     setWorking(true);
     setError('');
-    setCheckMode(null);
+    if (!showInConnection) setCheckMode(null);
     try {
       const response = await fetch(endpoint + '?verifyPeer=' + encodeURIComponent(peerGuildId));
       const result = await response.json();
       if (!response.ok || result?.ready !== true || (result.mode !== 'connect' && result.mode !== 'invite')) {
         throw new Error(result?.error || 'Could not verify installations.');
       }
-      setCheckMode(result.mode);
+      if (showInConnection) {
+        setHealth(previous => ({ ...previous, [peerGuildId]: {
+          at: Date.now(), message: result.mode === 'connect'
+            ? 'Bot Administrator and your Administrator access were verified on both servers.'
+            : 'Both installations were verified. The peer owner still needs to approve a connection request.',
+        } }));
+      } else setCheckMode(result.mode);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not verify installations.');
+      const message = cause instanceof Error ? cause.message : 'Could not verify installations.';
+      if (showInConnection) setHealth(previous => ({ ...previous, [peerGuildId]: { at: Date.now(), message } }));
+      else setError(message);
     } finally {
       setWorking(false);
     }
@@ -238,6 +250,10 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
           const direction = outbound ? 'outbound' : 'inbound';
           const details = { direction, otherGuildId } as const;
           const id = `directory-${direction}-${otherGuildId}`;
+          const peer = names.get(otherGuildId);
+          const canVerifyPair = administersSource && hasNetworkAdministrator(peer?.authorityReason);
+          const canConnectPending = link.state === 'pending' && canVerifyPair;
+          const result = canVerifyPair ? health[otherGuildId] : undefined;
           return <article key={id} className="space-y-3 rounded-xl border p-4">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div><h3 className="font-medium">{names.get(otherGuildId)?.name ?? (outbound ? 'Peer server' : link.networkName)}</h3>
@@ -260,6 +276,22 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
                   <dd className="text-muted-foreground">{link.state === 'active'
                     ? 'Requires a separate role mapping. Connecting alone does not change roles.'
                     : 'Available after this connection is active.'}</dd></div>
+                <div className="space-y-2 sm:col-span-2">
+                  <dt className="font-medium">Connection health</dt>
+                  <dd className="space-y-2">
+                    <p className="text-muted-foreground" role="status">
+                      {result?.message ?? (canVerifyPair
+                        ? 'Run a fresh check for both servers.'
+                        : 'Checking both servers requires Administrator access to the peer.')}
+                      {result && <> <time dateTime={new Date(result.at).toISOString()}>{new Date(result.at).toLocaleTimeString()}</time></>}
+                    </p>
+                    {canVerifyPair && <div className="flex flex-wrap items-center gap-2">
+                      <Button type="button" size="sm" variant="outline" disabled={working || fixture}
+                        onClick={() => void checkInstallations(otherGuildId, true)}>Check connection health</Button>
+                      <a className="text-xs underline" href={buildDashboardPath({ guildId: otherGuildId, tab: 'setup' })}>Open peer Setup</a>
+                    </div>}
+                  </dd>
+                </div>
               </dl>
             </details>
             {link.state === 'active' && ownsSource && <div className="flex flex-wrap items-center gap-2">
@@ -268,11 +300,10 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
               <span className="text-xs text-muted-foreground">{link.mutualDirectory ? 'Listed' : link.ownDirectory ? 'Waiting for the other owner' : 'Not listed'}</span>
             </div>}
             <div className="flex flex-wrap gap-2">
-              {link.state === 'pending' && administersSource && hasNetworkAdministrator(names.get(otherGuildId)?.authorityReason) &&
+              {canConnectPending &&
                 <Button disabled={blocked} onClick={() => void apply({ action: 'connect', peerGuildId: otherGuildId })}>Connect now</Button>}
-              {link.state === 'pending' && !outbound && ownsSource && <Button disabled={blocked} onClick={() => void apply({ ...details, action: 'accept' })}>Approve connection</Button>}
-              {link.state === 'pending' && outbound && names.get(otherGuildId)?.authorityReason === 'owner' && onOpenPeer &&
-                <Button variant="outline" onClick={() => onOpenPeer(otherGuildId)}>Open peer network to approve</Button>}
+              {link.state === 'pending' && !canConnectPending && !outbound && ownsSource &&
+                <Button disabled={blocked} onClick={() => void apply({ ...details, action: 'accept' })}>Approve connection</Button>}
               {link.state === 'active' && ownsSource && <Button variant="outline" disabled={blocked} onClick={() => void apply({ ...details, action: 'pause' })}>Pause</Button>}
               {link.state === 'paused' && outbound && ownsSource && <Button variant="outline" disabled={blocked} onClick={() => void apply({ ...details, action: 'resume' })}>Request resumption</Button>}
               {ownsSource && <Button variant="outline" disabled={blocked} onClick={() => void apply({ ...details, action: 'disconnect' })}>

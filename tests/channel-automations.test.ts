@@ -151,3 +151,31 @@ it('projects only opted-in ordinary human posts and never signs author or conten
   await Promise.resolve();
   expect(deliver).toHaveBeenCalledExactlyOnceWith(sample, expect.any(AbortSignal));
 });
+
+it('records each reaction separately, isolates thread success, and keeps advanced rules dormant for older Workers', async () => {
+  const activity = event(now);
+  const fetcher = discord(new Response(null, { status: 204 }), Response.json({
+    id: activity.messageId, parent_id: channel, guild_id: guild, type: 11,
+  }));
+  expect((await handleChannelAutomations(change({ reaction: '🎉 🎉' }), env, guild, fetcher)).status).toBe(400);
+  expect((await handleChannelAutomations(change({ reaction: '🎉 👍', cooldownSeconds: 30 }), env, guild, fetcher)).status).toBe(400);
+  expect((await handleChannelAutomations(change({ reaction: '🎉 👍 ❤️ 🔥 👀 🤝' }), env, guild, fetcher)).status).toBe(400);
+  await save(fetcher, { reaction: '🎉 👍 ❤️ 🔥 👀', cooldownSeconds: 360 });
+  expect(fixture.sqlite.prepare('SELECT enabled, advanced_enabled FROM channel_automation_settings').get())
+    .toEqual({ enabled: 0, advanced_enabled: 1 });
+  fetcher.mockImplementationOnce(async () => Response.json({ id: channel, guild_id: guild, type: 0 }));
+  fetcher.mockImplementationOnce(async () => new Response(null, { status: 204 }));
+  fetcher.mockImplementationOnce(async () => Response.json({ code: 10014 }, { status: 400 }));
+  await ingest(activity, fetcher);
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(5);
+  expect(fixture.sqlite.prepare('SELECT emoji,status FROM channel_automation_extra_reactions').all()).toEqual(expect.arrayContaining([
+    { emoji: '👍', status: 'emoji_unavailable' }, { emoji: '❤️', status: 'applied' },
+  ]));
+  expect(statuses()).toEqual([{ action: 'reaction', status: 'applied' }, { action: 'thread', status: 'applied' }]);
+  await ingest(event(now + 359_000), fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(7);
+  const workspace = await (await handleChannelAutomations(new Request(route), env, guild, fetcher, now)).json();
+  expect(workspace).toMatchObject({ settings: [{ reaction: '🎉 👍 ❤️ 🔥 👀', cooldownSeconds: 360, enabled: true }],
+    recent: expect.arrayContaining([{ channelId: channel, messageId: activity.messageId, status: 'emoji_unavailable',
+      action: 'reaction', emoji: '👍', attemptedAt: now }]) });
+});
