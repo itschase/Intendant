@@ -79,7 +79,7 @@ export function SetupPlan({ storageKey, guildId, evidence, selected, checked, on
           {isAdded ? 'Added to plan' : 'Add to plan'}
         </Button>
       </div>
-      {addUnavailable && !isAdded && <p className="text-xs text-muted-foreground">Only the server owner can add this goal.</p>}
+      {addUnavailable && !isAdded && <p className="text-xs text-muted-foreground">{selectedGoal.key === 'network' ? 'Discord Administrator is required.' : 'Only the server owner can add this goal.'}</p>}
       {rows.length > 0 && <>
         <ol aria-label="Setup plan priorities" className="divide-y divide-border rounded-md border border-border">
           {rows.map((row, index) => {
@@ -94,7 +94,7 @@ export function SetupPlan({ storageKey, guildId, evidence, selected, checked, on
                         className="rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
                         <span className="mr-1 tabular-nums text-muted-foreground" aria-hidden="true">{index + 1}.</span>{title}
                       </h4>
-                      <Badge variant="outline">{statusLabel[row.status]}</Badge>
+                      <Badge variant="outline">{row.status === 'owner-needed' && key === 'network' ? 'Administrator needed' : statusLabel[row.status]}</Badge>
                     </div>
                     <p className="text-pretty text-xs text-muted-foreground">{row.requirement}</p>
                     {row.status !== 'owner-needed' && <p className="text-pretty text-xs">
