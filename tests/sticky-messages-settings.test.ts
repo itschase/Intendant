@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { URL as NodeURL } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { sha256Hex } from '../worker/lib/crypto';
@@ -30,7 +31,7 @@ let db: D1Database;
 beforeAll(async () => {
   db = await mf.getD1Database('DB') as unknown as D1Database;
   await db.prepare('CREATE TABLE guilds (id TEXT PRIMARY KEY, name TEXT, icon_hash TEXT, created_at TEXT, updated_at TEXT)').run();
-  await db.prepare(await readFile(new URL('../migrations/0047_sticky_messages.sql', import.meta.url), 'utf8')).run();
+  await db.prepare(await readFile(new NodeURL('../migrations/0047_sticky_messages.sql', import.meta.url), 'utf8')).run();
 });
 afterAll(async () => mf.dispose());
 const input = { channelId, content: 'Channel notice', enabled: true, intervalSeconds: 120 };
@@ -50,7 +51,7 @@ it('requires CSRF, current Administrator authority and a same-server writable de
   expect(await (await call(input, csrf, 'false')).json()).toEqual({ available: false, settings: [] });
   expect(vi.mocked(fetchDiscordGuildLiveContext)).not.toHaveBeenCalled();
   vi.mocked(fetchDiscordGuildLiveContext).mockResolvedValue({
-    status: 'ok', guild: { id: guild.id }, botMember: null, viewerMember: null, channels: [],
+    status: 'ok', guild: { id: guild.id, owner_id: actor, roles: [] }, botMember: null, viewerMember: null, channels: [], statusMessage: 'Verified fixture',
   } as Awaited<ReturnType<typeof fetchDiscordGuildLiveContext>>);
   vi.mocked(buildDestinationChannelsForViewer).mockReturnValue([]);
   expect((await call(input, csrf)).status).toBe(403);

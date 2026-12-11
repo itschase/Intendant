@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { URL as NodeURL } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { deriveCommunityGuildKey, signCommunityEvent } from '../shared/community-ingest-auth';
@@ -25,7 +26,7 @@ const event = (observedAt = now): StickyMessageEvent => ({
 const track = () => db.prepare('SELECT last_message_id, old_message_id, state FROM sticky_messages WHERE guild_id=? AND channel_id=?').bind(guildId, channelId).first();
 beforeAll(async () => {
   db = await mf.getD1Database('DB') as unknown as D1Database;
-  const migration = await readFile(new URL('../migrations/0047_sticky_messages.sql', import.meta.url), 'utf8');
+  const migration = await readFile(new NodeURL('../migrations/0047_sticky_messages.sql', import.meta.url), 'utf8');
   await db.prepare('CREATE TABLE guilds (id TEXT PRIMARY KEY)').run();
   await db.prepare('INSERT INTO guilds VALUES (?)').bind(guildId).run();
   await db.prepare(migration).run();
