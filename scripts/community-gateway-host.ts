@@ -8,7 +8,7 @@ import { createCommunityIntakeDelivery, connectGatewayWebSocket } from '../share
 import { GatewayDeliveryError, runGatewayCompanion } from '../shared/community-gateway-companion';
 import type { StatsMinuteEnvelope } from '../shared/community-stats';
 import type { CommunityEvent } from '../shared/community-events';
-import { createStickyActivityForwarder } from '../shared/sticky-message-events';
+import { channelAutomationScope, createChannelAutomationForwarder, createStickyActivityForwarder } from '../shared/sticky-message-events';
 import { createGatewayVoiceMinutes } from '../shared/gateway-voice-minutes';
 import { createGatewayMessageMinutes } from '../shared/gateway-message-minutes';
 import type { GatewayCheckpoint } from '../shared/community-gateway';
@@ -112,8 +112,13 @@ export function readCommunityHostConfig(env: HostsEnv, allowEmpty = false) {
   if (stickyChannels.size > 12 || [...stickyChannels].some(pair => !/^\d{17,20}:\d{17,20}$/.test(pair) || !keys.has(pair.split(':')[0]))) {
     throw new Error('Sticky message channels require scoped guild and channel IDs with intake keys (up to 12).');
   }
-  return { endpoint: url.href, storage: resolve(storage), keys, messageStats, voiceStats, reactionGuilds, announcementGuilds, stickyChannels,
-    intents: baseIntents | (messageStats.size || stickyChannels.size ? guildMessagesIntent : 0) | (voiceStats.size ? guildVoiceStatesIntent : 0) |
+  const automationChannels = channelAutomationScope(env.INTENDANT_CHANNEL_AUTOMATION_CHANNELS ?? '');
+  if (!automationChannels || [...automationChannels].some(pair => !keys.has(pair.split(':')[0]))) {
+    throw new Error('Channel automations require scoped guild and channel IDs with intake keys (up to 12).');
+  }
+  return { endpoint: url.href, storage: resolve(storage), keys, messageStats, voiceStats, reactionGuilds, announcementGuilds,
+    stickyChannels, automationChannels,
+    intents: baseIntents | (messageStats.size || stickyChannels.size || automationChannels.size ? guildMessagesIntent : 0) | (voiceStats.size ? guildVoiceStatesIntent : 0) |
       (reactionGuilds.size ? guildReactionsIntent : 0) };
 }
 
@@ -260,7 +265,8 @@ async function main() {
         ...process.env,
         INTENDANT_COMMUNITY_GUILD_KEYS: JSON.stringify(Object.fromEntries(keys)),
         INTENDANT_ANNOUNCEMENT_WAKE_GUILDS: guilds.join(','),
-        INTENDANT_REACTION_ROLE_GUILDS: '', INTENDANT_VOICE_STATS_GUILDS: '', INTENDANT_MESSAGE_STATS_GUILDS: '', INTENDANT_STICKY_MESSAGE_CHANNELS: '',
+        INTENDANT_REACTION_ROLE_GUILDS: '', INTENDANT_VOICE_STATS_GUILDS: '', INTENDANT_MESSAGE_STATS_GUILDS: '',
+        INTENDANT_STICKY_MESSAGE_CHANNELS: '', INTENDANT_CHANNEL_AUTOMATION_CHANNELS: '',
       }, true);
     } catch (error) {
       const detail = error instanceof GatewayDeliveryError ? String(error.status) : 'network';
@@ -321,6 +327,7 @@ async function main() {
     ...(config.voiceStats.size ? [createGatewayVoiceMinutes(config.voiceStats)] : []),
   ];
   const forwardStickyActivity = createStickyActivityForwarder(config.stickyChannels, deliver, controller.signal);
+  const forwardChannelAutomation = createChannelAutomationForwarder(config.automationChannels, deliver, controller.signal);
   const pending = new Map<string, StatsMinuteEnvelope>();
   const maxQueued = (config.messageStats.size + config.voiceStats.size) * 2;
   let running = 0;
@@ -378,9 +385,12 @@ async function main() {
       deliverReaction: config.reactionGuilds.size ? async (event, signal) => {
         if (config.reactionGuilds.has(event.guildId)) await deliver(event, signal);
       } : undefined,
-      observeLiveDispatch: activity.length || config.stickyChannels.size ? (type, data, at) => {
+      observeLiveDispatch: activity.length || config.stickyChannels.size || config.automationChannels.size ? (type, data, at) => {
         if (activity.length) emit(activity.flatMap(collector => collector.observe(type, data, at)));
-        if (type === 'MESSAGE_CREATE') forwardStickyActivity(data, at);
+        if (type === 'MESSAGE_CREATE') {
+          forwardStickyActivity(data, at);
+          forwardChannelAutomation(data, at);
+        }
       } : undefined,
       onResumeDrained: () => announcements.wakeAfterResume(),
       onDisconnect: () => activity.forEach(collector => collector.disconnect()),

@@ -10,6 +10,7 @@ import { Label } from './ui/label';
 import { StudioSelect } from './ui/studio-select';
 import { StatusBadge } from './StatusBadge';
 import { StickyMessagesSettings } from './StickyMessagesSettings';
+import { ChannelAutomationsSettings } from './ChannelAutomationsSettings';
 
 const permissions = [
   ['canSend', 'Post messages'],
@@ -147,6 +148,7 @@ function ChannelDirectory({ guildId, guildName, adapter, initialPermission, stic
       {matched.length > limit && <Button type="button" variant="outline" onClick={() => setLimit(previous => previous + 24)}>Show more channels</Button>}
       <p className="text-xs text-muted-foreground">Bot permissions only. Threads, feature settings, and actual delivery aren’t checked here.</p>
       {stickyCsrfToken && <StickyMessagesSettings guildId={guildId} csrfToken={stickyCsrfToken} channels={result.channels} />}
+      {stickyCsrfToken && <ChannelAutomationsSettings guildId={guildId} csrfToken={stickyCsrfToken} channels={result.channels} />}
     </>}
   </section>;
 }

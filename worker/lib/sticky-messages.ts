@@ -68,7 +68,7 @@ export async function reconcileStickyMessage(
   if (candidate?.status !== 200 || found?.id !== candidateId || found.channel_id !== channelId ||
     found.author?.id !== env.DISCORD_CLIENT_ID || found.content !== row.content ||
     !Number.isFinite(sent) || sent < row.last_attempt_at - 5000 || sent > row.last_attempt_at + stickyClaimTimeoutMs ||
-    (found.nonce !== undefined && String(found.nonce) !== row.last_event_id)) return false;
+    !row.last_event_id || found.nonce === undefined || String(found.nonce) !== row.last_event_id) return false;
   const result = await env.DB.prepare(`UPDATE sticky_messages SET last_message_id = ?3, old_message_id = ?4, state = ?5
     ${where} AND last_event_id = ?6 AND state IN ('posting', 'uncertain')`)
     .bind(guildId, channelId, candidateId, row.last_message_id, row.last_message_id ? 'cleanup' : 'idle', row.last_event_id).run();
@@ -116,6 +116,9 @@ export async function runStickyMessageActivity(
     ${lock} AND state = 'posting'`).bind(guildId, channelId, messageId, row.revision, result.messageId, prior, prior ? 'cleanup' : 'idle').run();
   if (accepted.meta.changes !== 1 || !prior) return;
   // Persist the accepted replacement before deleting only the previous owned receipt.
+  const cleanup = await env.DB.prepare(`SELECT 1 FROM sticky_messages ${lock} AND enabled = 1 AND state = 'cleanup'`)
+    .bind(guildId, channelId, messageId, row.revision).first();
+  if (!cleanup) return;
   const deleted = await deleteDiscordBotMessage(env, { targetChannelOrThreadId: channelId, messageId: prior }, noRedirect);
   if (deleted.ok) {
     await env.DB.prepare(`UPDATE sticky_messages SET old_message_id = NULL, state = 'idle' ${lock} AND state = 'cleanup'`)

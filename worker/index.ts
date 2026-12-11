@@ -8,6 +8,7 @@ import { handleCreatorTeams } from './routes/creator-teams';
 import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
 import { handleDiscordDestinations } from './routes/discord-destinations';
 import { handleStickyMessages } from './routes/sticky-messages';
+import { handleChannelAutomations } from './routes/channel-automations';
 import { handleContentBundleCollection, handleDeleteContentBundle } from './routes/content-bundles';
 import { handleNetworkRoleSync } from './routes/network-role-sync';
 import { handleCreatorHub } from './routes/creator-hub';
@@ -399,6 +400,8 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
 
       const stickyMessages = /^\/api\/guilds\/([^/]+)\/sticky-messages$/.exec(pathname);
       if (stickyMessages) return handleStickyMessages(request, env, stickyMessages[1], fetcher, deps.nowMs);
+      const channelAutomations = /^\/api\/guilds\/([^/]+)\/channel-automations$/.exec(pathname);
+      if (channelAutomations) return handleChannelAutomations(request, env, channelAutomations[1], fetcher, deps.nowMs);
 
       const creatorTeams = /^\/api\/guilds\/([^/]+)\/creator-teams(?:\/([^/]+))?$/.exec(pathname);
       if (creatorTeams) return handleCreatorTeams(request, env, creatorTeams[1], creatorTeams[2] ?? null, fetcher);

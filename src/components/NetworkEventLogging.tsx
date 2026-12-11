@@ -134,6 +134,7 @@ export function NetworkEventLogging({ guildId, csrfToken, fixture, servers }: Pr
           </div>}
           {!channelError && !waitingChannels && !choices.length && serverKnown && <p className="text-sm text-muted-foreground">No eligible text channels. Deny View Channel to @everyone and allow only staff roles.</p>}
           {!serverKnown && <p className="text-sm text-muted-foreground">The saved server is not currently available. Choose another destination or turn off this log.</p>}
+          {current && !current.targetGuildId && <p className="text-sm text-muted-foreground">Destination details require Administrator in the receiving server.</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" disabled={!csrfToken || saving || waitingChannels || !serverKnown || !choices.some(choice => choice.id === channel) ||
@@ -146,6 +147,9 @@ export function NetworkEventLogging({ guildId, csrfToken, fixture, servers }: Pr
               {new Date(current.lastAttemptAt).toLocaleString()}
             </time> : null}
           </div>
+          {Boolean(current?.coalescedCount) && <p className="text-xs text-muted-foreground">
+            Events skipped by the 15-second limit since saving: {current?.coalescedCount === 9999 ? '9,999+' : current?.coalescedCount.toLocaleString()}
+          </p>}
           <p className="text-xs text-muted-foreground">The Gateway must be connected. During bursts, only one event of each type is posted every 15 seconds.</p>
         </>}
     </div>

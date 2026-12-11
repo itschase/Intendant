@@ -1,7 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { URL as NodeURL } from 'node:url';
-import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { sqliteD1 } from './sqlite-d1';
 import { deriveCommunityGuildKey, signCommunityEvent, signReceiverDiscovery } from '../shared/community-ingest-auth';
 import type { CommunityEvent } from '../shared/community-events';
 import { deliverNetworkEventLog, isPrivateNetworkLogChannel } from '../worker/lib/network-event-logging';
@@ -38,8 +36,7 @@ vi.mock('../worker/routes/auth', () => ({
 }));
 vi.mock('../worker/routes/guilds', () => ({ authorizeGuildLive: vi.fn() }));
 
-const mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }',
-  d1Databases: { DB: 'network-event-logs' } });
+let fixture: ReturnType<typeof sqliteD1>;
 let db: D1Database;
 let env: Env;
 const endpoint = 'https://fixture.example/api/guilds/' + source + '/network/logging';
@@ -54,12 +51,8 @@ const event: CommunityEvent = {
 };
 
 beforeAll(async () => {
-  db = await mf.getD1Database('DB') as unknown as D1Database;
-  for (const file of ['0001_initial.sql', '0004_embed_studio_social_alerts.sql', '0006_community_event_inbox.sql',
-    '0007_announcement_delivery.sql', '0024_network_console.sql', '0046_network_event_logging.sql']) {
-    const sql = await readFile(new NodeURL('../migrations/' + file, import.meta.url), 'utf8');
-    await db.batch(sql.replace(/^--.*$/gm, '').split(';').filter(statement => statement.trim()).map(statement => db.prepare(statement)));
-  }
+  fixture = sqliteD1();
+  db = fixture.db;
   env = { DB: db, APP_ORIGIN: 'https://fixture.example', DISCORD_BOT_TOKEN: 'test-token-not-real',
     GATEWAY_TOKEN: hostKey, COMMUNITY_GATEWAY_SCOPE: 'installed' } as Env;
   for (const guild of [source, target]) await db.prepare(`INSERT INTO guilds (id, name, installed_at, created_at, updated_at)
@@ -82,7 +75,7 @@ beforeEach(async () => {
   });
   remoteContext.mockReset().mockResolvedValue({ status: 'ok', guild: { id: target }, channels: [privateChannel(target)] });
 });
-afterAll(async () => { await mf.dispose(); });
+afterAll(() => fixture?.close());
 
 const provider = (guildId: string, privateAccess = true) => vi.fn<typeof fetch>(async (_url, init) =>
   init?.method === 'POST' ? Response.json({ id: '170000000000000006' })
@@ -108,6 +101,18 @@ it('does not expose channels in a disconnected network and refuses public channe
   expect((await handleNetworkEventLogging(updateRequest(), env, source)).status).toBe(409);
 });
 
+it('shows the source that a route exists while hiding destination IDs after access is revoked', async () => {
+  expect((await handleNetworkEventLogging(updateRequest(), env, source)).status).toBe(200);
+  vi.mocked(authorizeGuildLive).mockResolvedValue({ ok: true, reason: 'administrator',
+    guild: { id: source, name: 'Source', owner: false, permissions: '8', icon: null },
+    liveGuilds: [{ id: target, name: 'Target', owner: false, permissions: '32', icon: null }],
+  });
+  const response = await handleNetworkEventLogging(new Request(endpoint), env, source);
+  expect(await response.json()).toMatchObject({
+    settings: [{ kind: 'member_join', targetGuildId: null, channelId: null, active: 1, coalescedCount: 0 }],
+  });
+});
+
 it('posts metadata only, suppresses replay and delivery noise, and pauses when destination privacy changes', async () => {
   expect((await handleNetworkEventLogging(updateRequest(), env, source)).status).toBe(200);
   const discord = provider(target);
@@ -120,6 +125,7 @@ it('posts metadata only, suppresses replay and delivery noise, and pauses when d
   expect(body.content).not.toContain('Do not copy');
   await deliverNetworkEventLog(env, { ...event, observedAt: instant + 1 }, instant + 1, discord);
   expect(discord).toHaveBeenCalledTimes(2);
+  expect(await db.prepare('SELECT coalesced_count FROM network_event_log_settings').first('coalesced_count')).toBe(1);
   const publicChannel = provider(target, false);
   await deliverNetworkEventLog(env, { ...event, observedAt: instant + 16_000 }, instant + 16_000, publicChannel);
   expect(publicChannel).toHaveBeenCalledTimes(1);

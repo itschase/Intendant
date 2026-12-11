@@ -145,6 +145,30 @@ it('requires live admin on both sides, uses target-specific choices, and dedupli
   expect(publish).toHaveBeenCalledTimes(3);
   expect(peakNetworkInFlight).toBe(2);
 
+  check.mockImplementation(async (_env, guildId: string) => ({
+    installationStatus: 'installed', hasAdministratorGrant: guildId !== destB,
+  }));
+  const mixed = makeEvent('permission-drift');
+  const mixedResults = (await dispatch(mixed)).results;
+  expect(mixedResults).toEqual(expect.arrayContaining([
+    expect.objectContaining({ guildId: sourceGuild, status: 'sent' }),
+    expect.objectContaining({ guildId: destA, status: 'sent' }),
+    expect.objectContaining({ guildId: destB, status: 'blocked_permissions' }),
+  ]));
+  const blockedReceipt = await db.prepare(`SELECT d.status FROM social_alert_deliveries d
+    JOIN social_alert_rules r ON r.id = d.rule_id WHERE d.guild_id = ? AND r.network_source_rule_id = ?
+    AND d.status = 'blocked_permissions'`).bind(destB, parentId).first();
+  expect(blockedReceipt).toEqual({ status: 'blocked_permissions' });
+  expect((await dispatch(mixed)).results.every(r => r.deduplicated)).toBe(true);
+  check.mockResolvedValue({ installationStatus: 'installed', hasAdministratorGrant: true });
+
+  publish.mockImplementationOnce(async () => { throw new Error('fixture primary receipt failure'); });
+  expect((await dispatch(makeEvent('primary-failure'))).results).toEqual(expect.arrayContaining([
+    expect.objectContaining({ guildId: sourceGuild, status: 'ambiguous' }),
+    expect.objectContaining({ guildId: destA, status: 'sent' }),
+    expect.objectContaining({ guildId: destB, status: 'sent' }),
+  ]));
+
   // If a local rule is added later, it wins rather than double-pinging the channel.
   await db.prepare(`INSERT INTO social_alert_rules (id,guild_id,source_id,provider,name,channel_id,channel_name,template_id,revision_id,sender_mode,
     cooldown_seconds,created_by_user_id,updated_by_user_id,created_at,updated_at)

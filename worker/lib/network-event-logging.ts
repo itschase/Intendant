@@ -28,33 +28,45 @@ export function isPrivateNetworkLogChannel(channel: DiscordChannel, guildId: str
     role?.id === id && validBits(role.permissions) && (BigInt(role.permissions) & staffPermissions) !== 0n));
 }
 
-type Destination = { target_guild_id: string; channel_id: string; revision: string };
+type Destination = { target_guild_id: string; channel_id: string; revision: string; next_attempt_at: number };
 
-export async function hasDueNetworkEventLog(env: Env, event: CommunityEvent, now: number) {
+export async function getActiveNetworkLogRoute(env: Env, event: CommunityEvent, now: number) {
   if (!isNetworkLogKind(event.kind) || event.replayed || event.observedAt < now - maxEventAgeMs ||
-      event.observedAt > now + maxEventAgeMs || event.member?.bot || !isConfiguredValue(env.DISCORD_BOT_TOKEN)) return false;
-  // Avoid waking the Worker for an unconfigured or cooling-down log route.
-  return Boolean(await env.DB.prepare(`SELECT 1 FROM network_event_log_settings n
-    WHERE n.source_guild_id = ? AND n.kind = ? AND n.next_attempt_at <= ?
+      event.observedAt > now + maxEventAgeMs || event.member?.bot || !isConfiguredValue(env.DISCORD_BOT_TOKEN)) return null;
+  return env.DB.prepare(`SELECT target_guild_id, channel_id, revision, next_attempt_at FROM network_event_log_settings n
+    WHERE n.source_guild_id = ? AND n.kind = ?
       AND (n.target_guild_id = n.source_guild_id OR EXISTS (
         SELECT 1 FROM server_network_peers p WHERE p.owner_guild_id = n.link_owner_id
           AND p.peer_guild_id = n.link_peer_id AND p.state = 'active'))`)
-    .bind(event.guildId, event.kind, now).first());
+    .bind(event.guildId, event.kind).first<Destination>();
 }
 
-export async function deliverNetworkEventLog(env: Env, event: CommunityEvent, now: number, fetcher: FetchLike = fetch) {
-  if (!isNetworkLogKind(event.kind) || event.replayed || event.observedAt < now - maxEventAgeMs ||
-      event.observedAt > now + maxEventAgeMs || event.member?.bot || !isConfiguredValue(env.DISCORD_BOT_TOKEN)) return;
-  // One indexed conditional claim. Disabled categories or inactive links do not issue Discord calls.
-  const route = await env.DB.prepare(`UPDATE network_event_log_settings
-    SET next_attempt_at = ?, last_attempt_at = ?, last_outcome = 'unconfirmed'
-    WHERE source_guild_id = ? AND kind = ? AND next_attempt_at <= ?
+export async function deliverNetworkEventLog(
+  env: Env, event: CommunityEvent, now: number, fetcher: FetchLike = fetch, activeRoute?: Destination,
+) {
+  const route = activeRoute ?? await getActiveNetworkLogRoute(env, event, now);
+  if (!isNetworkLogKind(event.kind) || !route || !isValidSnowflake(route.channel_id) || !isValidSnowflake(route.target_guild_id)) return;
+  const sameRoute = `WHERE source_guild_id = ?1 AND kind = ?2 AND revision = ?3
       AND (target_guild_id = source_guild_id OR EXISTS (
         SELECT 1 FROM server_network_peers p WHERE p.owner_guild_id = link_owner_id
-          AND p.peer_guild_id = link_peer_id AND p.state = 'active'))
-    RETURNING target_guild_id, channel_id, revision`)
-    .bind(now + quietPeriodMs, now, event.guildId, event.kind, now).first<Destination>();
-  if (!route || !isValidSnowflake(route.channel_id) || !isValidSnowflake(route.target_guild_id)) return;
+          AND p.peer_guild_id = link_peer_id AND p.state = 'active'))`;
+  const key = [event.guildId, event.kind, route.revision] as const;
+  // A burst increments one capped counter per route revision with no Discord I/O.
+  const coalesce = () => env.DB.prepare(`UPDATE network_event_log_settings
+    SET coalesced_count = coalesced_count + 1 ${sameRoute}
+    AND next_attempt_at > ?4 AND (last_attempt_at IS NULL OR last_attempt_at <= ?4)
+    AND coalesced_count < 9999`).bind(...key, now).run();
+  if (route.next_attempt_at > now) {
+    await coalesce();
+    return;
+  }
+  const claimed = await env.DB.prepare(`UPDATE network_event_log_settings
+    SET next_attempt_at = ?5, last_attempt_at = ?4, last_outcome = 'unconfirmed' ${sameRoute} AND next_attempt_at <= ?4`)
+    .bind(...key, now, now + quietPeriodMs).run();
+  if (claimed.meta.changes !== 1) {
+    await coalesce();
+    return;
+  }
   const finish = (outcome: NetworkLogOutcome) => env.DB.prepare(`UPDATE network_event_log_settings
     SET last_outcome = ? WHERE source_guild_id = ? AND kind = ? AND revision = ? AND last_attempt_at = ?`)
     .bind(outcome, event.guildId, event.kind, route.revision, now).run();

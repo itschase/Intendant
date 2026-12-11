@@ -1,6 +1,7 @@
 import type { ReactionRoleEvent } from './reaction-role-events';
 import type { CommunityEvent } from './community-events';
 import type { StatsMinuteEnvelope } from './community-stats';
+import type { ChannelAutomationEvent, StickyMessageEvent } from './sticky-message-events';
 
 export const communityIntakePath = '/api/internal/community/events';
 export const communityClockWindowMs = 5 * 60_000;
@@ -85,7 +86,8 @@ export interface ReceiverCheckEnvelope {
 }
 
 export async function signCommunityEvent(
-  event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent | AnnouncementWakeEnvelope | ReceiverCheckEnvelope | import('./sticky-message-events').StickyMessageEvent,
+  event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent | AnnouncementWakeEnvelope | ReceiverCheckEnvelope
+    | StickyMessageEvent | ChannelAutomationEvent,
   key: ArrayBuffer,
   now: number,
 ) {

@@ -1,7 +1,8 @@
-import { deliverNetworkEventLog, hasDueNetworkEventLog } from '../lib/network-event-logging';
+import { deliverNetworkEventLog, getActiveNetworkLogRoute } from '../lib/network-event-logging';
 import { isNetworkLogKind } from '../../shared/network-event-logging';
 import { createServerPermissionCheck } from '../lib/server-permission-lock';
-import { isStickyMessageEvent } from '../../shared/sticky-message-events';
+import { isChannelAutomationEvent, isStickyMessageEvent } from '../../shared/sticky-message-events';
+import { runChannelAutomation } from '../lib/channel-automations';
 import { runStickyMessageActivity, stickyFreshnessMs } from '../lib/sticky-messages';
 import { isReactionRoleEvent } from '../../shared/reaction-role-events';
 import { applyReactionRoleEvent, reactionRoleWindowMs } from '../lib/reaction-roles';
@@ -160,6 +161,18 @@ export async function handleCommunityIngest(
     }
     return new Response(null, { status: 204 });
   }
+  if (event && typeof event === 'object' && 'type' in event && event.type === 'channel_automation_activity') {
+    if (verifiedByReceiver) return new Response(null, { status: 403 });
+    if (!isChannelAutomationEvent(event) || event.guildId !== guild || event.observedAt > now + 5000) {
+      return new Response(null, { status: 400 });
+    }
+    const fetcher = options.fetcher ?? fetch;
+    const verifyBot = createServerPermissionCheck(env, fetcher, 1800, true);
+    const run = runChannelAutomation(env, event, now, fetcher, async () => await verifyBot(guild) === 'ready');
+    if (options.waitUntil) options.waitUntil(run.catch(() => {}));
+    else await run;
+    return new Response(null, { status: 204 });
+  }
   // Activity envelopes share signature verification but never enter the member-event inbox.
   if (event && typeof event === 'object' && 'version' in event && event.version === 1 &&
       'type' in event && event.type === 'stats_minute') {
@@ -202,9 +215,9 @@ export async function handleCommunityIngest(
       .bind(event.guildId).first<{ enabled: number }>();
     if (intake?.enabled !== 1) return new Response(null, { status: 409 });
   }
-  const log = options.waitUntil && persisted.inboxInserted && isNetworkLogKind(event.kind) && !event.replayed
-    && await hasDueNetworkEventLog(env, event, now).catch(() => false)
-    ? deliverNetworkEventLog(env, event, now, options.fetcher).catch(() => {}) : null;
+  const logRoute = options.waitUntil && persisted.inboxInserted && isNetworkLogKind(event.kind)
+    ? await getActiveNetworkLogRoute(env, event, now).catch(() => null) : null;
+  const log = logRoute ? deliverNetworkEventLog(env, event, now, options.fetcher, logRoute).catch(() => {}) : null;
   if (
     options.waitUntil &&
     persisted.workCreated &&

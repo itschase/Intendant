@@ -41,7 +41,7 @@ export async function handleNetworkEventLogging(request: Request, env: Env, guil
   if (target != null && !isValidSnowflake(target)) return errorResponse(400, 'Invalid destination server.', 'INVALID_DESTINATION');
   const cross = target != null && target !== guildId;
   const safeFetch: FetchLike = (url, init) => fetcher(url, { ...init, redirect: 'manual' });
-  const authority = await authorizeGuildLive(auth, env, guildId, safeFetch, cross ? { includeLiveGuilds: true } : undefined);
+  const authority = await authorizeGuildLive(auth, env, guildId, safeFetch, { includeLiveGuilds: true });
   if (!authority.ok) return authority.response;
   if (authority.reason !== 'owner' && authority.reason !== 'administrator') {
     return errorResponse(403, 'You need Discord Administrator to manage event logging.', 'LOG_ADMIN_REQUIRED');
@@ -97,7 +97,7 @@ export async function handleNetworkEventLogging(request: Request, env: Env, guil
           ON CONFLICT(source_guild_id, kind) DO UPDATE SET
             target_guild_id = excluded.target_guild_id, channel_id = excluded.channel_id, link_owner_id = excluded.link_owner_id,
             link_peer_id = excluded.link_peer_id, revision = excluded.revision, updated_by = excluded.updated_by, updated_at = excluded.updated_at,
-            last_attempt_at = NULL, last_outcome = NULL`)
+            last_attempt_at = NULL, last_outcome = NULL, coalesced_count = 0`)
           .bind(guildId, change.kind, target, selectedChannelId, link?.owner_guild_id ?? null, link?.peer_guild_id ?? null,
             crypto.randomUUID(), auth.session.user_id, now, guildId, target, link?.owner_guild_id ?? null, link?.peer_guild_id ?? null),
         audit,
@@ -110,10 +110,16 @@ export async function handleNetworkEventLogging(request: Request, env: Env, guil
     }
   }
   const logs = await env.DB.prepare(`SELECT kind, target_guild_id AS targetGuildId, channel_id AS channelId,
-    last_attempt_at AS lastAttemptAt, last_outcome AS lastOutcome,
+    last_attempt_at AS lastAttemptAt, last_outcome AS lastOutcome, coalesced_count AS coalescedCount,
     (source_guild_id = target_guild_id OR EXISTS (SELECT 1 FROM server_network_peers p
       WHERE p.owner_guild_id = link_owner_id AND p.peer_guild_id = link_peer_id AND p.state = 'active')) AS active
     FROM network_event_log_settings WHERE source_guild_id = ? ORDER BY kind`)
     .bind(guildId).all<NetworkLogSetting>();
-  return jsonResponse({ settings: logs.results });
+  const accessible = new Set([guildId]);
+  for (const guild of authority.liveGuilds ?? []) {
+    const reason = evaluateUserGuildAuthority(guild).reason;
+    if (reason === 'owner' || reason === 'administrator') accessible.add(guild.id);
+  }
+  return jsonResponse({ settings: logs.results.map(setting => setting.targetGuildId && accessible.has(setting.targetGuildId)
+    ? setting : { ...setting, targetGuildId: null, channelId: null }) });
 }

@@ -17,9 +17,10 @@ export function isNetworkLogKind(value: unknown): value is NetworkLogKind {
 export type NetworkLogOutcome = 'sent' | 'blocked' | 'failed' | 'unconfirmed' | 'rate_limited';
 export interface NetworkLogSetting {
   kind: NetworkLogKind;
-  targetGuildId: string;
-  channelId: string;
+  targetGuildId: string | null;
+  channelId: string | null;
   lastAttemptAt: number | null;
   lastOutcome: NetworkLogOutcome | null;
+  coalescedCount: number;
   active: 0 | 1;
 }

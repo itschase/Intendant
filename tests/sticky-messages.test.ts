@@ -1,7 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { URL as NodeURL } from 'node:url';
-import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { sqliteD1 } from './sqlite-d1';
 import { deriveCommunityGuildKey, signCommunityEvent } from '../shared/community-ingest-auth';
 import { createStickyActivityForwarder, projectStickyMessageEvent, type StickyMessageEvent } from '../shared/sticky-message-events';
 import { reconcileStickyMessage } from '../worker/lib/sticky-messages';
@@ -17,26 +15,23 @@ const previous = '130000000000000015';
 const replacement = '130000000000000016';
 const otherGuild = '130000000000000017';
 const root = 'x'.repeat(32);
-const mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response(); } }',
-  d1Databases: { DB: 'sticky-fixture' } });
+let fixture: ReturnType<typeof sqliteD1>;
 let db: D1Database;
 const event = (observedAt = now): StickyMessageEvent => ({
   type: 'sticky_message_activity', version: 1, observedAt, guildId, channelId, messageId: trigger,
 });
 const track = () => db.prepare('SELECT last_message_id, old_message_id, state FROM sticky_messages WHERE guild_id=? AND channel_id=?').bind(guildId, channelId).first();
 beforeAll(async () => {
-  db = await mf.getD1Database('DB') as unknown as D1Database;
-  const migration = await readFile(new NodeURL('../migrations/0047_sticky_messages.sql', import.meta.url), 'utf8');
-  await db.prepare('CREATE TABLE guilds (id TEXT PRIMARY KEY)').run();
-  await db.prepare('INSERT INTO guilds VALUES (?)').bind(guildId).run();
-  await db.prepare(migration).run();
+  fixture = sqliteD1();
+  db = fixture.db;
+  await db.prepare("INSERT INTO guilds(id,name,created_at,updated_at) VALUES (?, 'Fixture', 'fixture', 'fixture')").bind(guildId).run();
 });
 beforeEach(async () => {
   await db.prepare('DELETE FROM sticky_messages').run();
   await db.prepare('INSERT INTO sticky_messages (guild_id,channel_id,content,interval_ms,enabled,updated_at,last_message_id) VALUES (?,?,?,60000,1,?,?)')
     .bind(guildId,channelId,'Read this @everyone',now,previous).run();
 });
-afterAll(async () => mf.dispose());
+afterAll(() => fixture?.close());
 async function post(item = event(), at = now, extras: Partial<Env> = {}, fetcher = vi.fn()) {
   const signed = await signCommunityEvent(item, await deriveCommunityGuildKey(root, item.guildId), at);
   const req = new Request('https://example.test/api/community/ingest', { ...signed, method: 'POST' });
@@ -111,6 +106,7 @@ it('reconciles only a verified receipt and proves old-message removal without po
   await db.prepare("UPDATE sticky_messages SET state='uncertain', last_event_id=?, last_attempt_at=?").bind(trigger, now).run();
   const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-token', DISCORD_CLIENT_ID: user } as Env;
   let authorId = otherGuild;
+  let nonce: string | undefined = trigger;
   let oldCode = 10003;
   const fetcher = vi.fn(async (input: URL | RequestInfo, init?: RequestInit) => {
     expect(init?.method ?? 'GET').toBe('GET');
@@ -118,12 +114,15 @@ it('reconciles only a verified receipt and proves old-message removal without po
     if (path.endsWith('/' + previous)) return Response.json({ code: oldCode }, { status: 404 });
     if (path.endsWith('/' + replacement)) return Response.json({
       id: replacement, channel_id: channelId, author: { id: authorId }, content: 'Read this @everyone',
-      timestamp: new Date(now + 1000).toISOString(), nonce: trigger,
+      timestamp: new Date(now + 1000).toISOString(), nonce,
     });
     return Response.json({ id: channelId, guild_id: guildId, type: 0 });
   });
   expect(await reconcileStickyMessage(env, guildId, channelId, replacement, now + 61_000, fetcher)).toBe(false);
   authorId = user;
+  nonce = undefined;
+  expect(await reconcileStickyMessage(env, guildId, channelId, replacement, now + 61_000, fetcher)).toBe(false);
+  nonce = trigger;
   expect(await reconcileStickyMessage(env, guildId, channelId, replacement, now + 61_000, fetcher)).toBe(true);
   expect(await track()).toEqual({ last_message_id: replacement, old_message_id: previous, state: 'cleanup' });
   expect(await reconcileStickyMessage(env, guildId, channelId, null, now + 61_000, fetcher)).toBe(false);

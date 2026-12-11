@@ -950,6 +950,7 @@ export async function dispatchNormalizedSocialEvent(params: {
   const results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string; deduplicated?: boolean }> = [];
 
   const checkServerPermission = createServerPermissionCheck(env, fetcher);
+  const checkNetworkPermission = createServerPermissionCheck(env, fetcher, 1800, true);
   const deliverRule = async (rule: RawSocialRuleJoinedRow) => {
     if (automated && rule.network_configured_at) {
       const occurredAt = Date.parse(event.occurredAt);
@@ -970,21 +971,6 @@ export async function dispatchNormalizedSocialEvent(params: {
         return;
       }
     }
-
-    const permission = await checkServerPermission(rule.guild_id);
-    const networkSourcePermission = rule.network_source_guild_id
-      ? await checkServerPermission(rule.network_source_guild_id) : 'ready';
-    if (networkSourcePermission !== 'ready') return;
-    if (permission !== 'ready') {
-      results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'blocked_permissions',
-        error: permission === 'unverified' ? 'BOT_PERMISSIONS_UNVERIFIED' : 'BOT_ADMINISTRATOR_REQUIRED' });
-      return;
-    }
-    if (automated) await env.DB.prepare(
-      `UPDATE social_alert_rules SET last_received_at = ? WHERE id = ?`,
-    )
-      .bind(nowIso, rule.id)
-      .run();
 
     const recordDelivery = async (opts: {
       status: SocialAlertDeliveryRecord['status'];
@@ -1026,38 +1012,63 @@ export async function dispatchNormalizedSocialEvent(params: {
       });
     };
 
+    if (rule.network_source_rule_id) {
+      const [sourcePermission, destinationPermission] = await Promise.all([
+        rule.network_source_guild_id ? checkNetworkPermission(rule.network_source_guild_id) : 'unverified',
+        checkNetworkPermission(rule.guild_id),
+      ]);
+      if (sourcePermission !== 'ready' || destinationPermission !== 'ready') {
+        await recordDelivery({ status: 'blocked_permissions', errorMessage: sourcePermission !== 'ready'
+          ? 'Could not verify bot access on the source server.'
+          : 'Could not verify bot access on this destination server.' });
+        return;
+      }
+    } else {
+      const permission = await checkServerPermission(rule.guild_id);
+      if (permission !== 'ready') {
+        results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'blocked_permissions',
+          error: permission === 'unverified' ? 'BOT_PERMISSIONS_UNVERIFIED' : 'BOT_ADMINISTRATOR_REQUIRED' });
+        return;
+      }
+    }
+    if (automated) await env.DB.prepare(
+      `UPDATE social_alert_rules SET last_received_at = ? WHERE id = ?`,
+    ).bind(nowIso, rule.id).run();
+
     if (automated && rule.enabled !== 1) {
       await recordDelivery({ status: 'paused', errorMessage: 'Alert rule is paused for this server.' });
       return;
     }
 
-    const verifyNetworkDestination = rule.network_source_rule_id ? async () => Boolean(await env.DB.prepare(
+    const verifyNetworkDestination = rule.network_source_rule_id ? async (publicationId?: string) => Boolean(await env.DB.prepare(
       `SELECT 1 FROM social_alert_rules r WHERE r.id = ? AND r.network_enabled = 1 AND r.revision_id = ?
-        AND r.channel_id = ? AND r.allow_role_mentions_json = ? AND ${networkSocialDeliveryEligible('r', true)}`,
-    ).bind(rule.id, rule.revision_id, rule.channel_id, rule.allow_role_mentions_json).first()) : undefined;
+        AND r.channel_id = ? AND r.allow_role_mentions_json = ? AND r.network_configured_at IS ?
+        AND (?6 IS NULL OR r.last_live_publication_id = ?6) AND ${networkSocialDeliveryEligible('r', true)}`,
+    ).bind(rule.id, rule.revision_id, rule.channel_id, rule.allow_role_mentions_json, rule.network_configured_at,
+      publicationId ?? null).first()) : undefined;
     // Event type matching (offline handled separately unless offline_edit_enabled)
     const eventTypes = JSON.parse(rule.event_types_json) as string[];
     if (event.eventType === 'offline' && rule.offline_edit_enabled === 1 && rule.last_live_publication_id) {
-      if (verifyNetworkDestination && !await verifyNetworkDestination()) return;
+      const publicationId = rule.last_live_publication_id;
       const editOut = await editPublishedDiscordMessage({
         env,
         fetcher,
         appOrigin,
         guildId: rule.guild_id,
         guildName: rule.guild_name,
-        publicationId: rule.last_live_publication_id,
+        publicationId,
+        verifyDestination: verifyNetworkDestination && (() => verifyNetworkDestination(publicationId)),
         variables: buildSocialEventVariables(event),
         actorUserId: 'system_social',
         actorLabel: 'Social Alert Automation',
       });
-      await env.DB.prepare(
-        `UPDATE social_alert_rules SET last_live_publication_id = NULL, updated_at = ? WHERE id = ?`,
-      )
-        .bind(nowIso, rule.id)
-        .run();
+      if (editOut.ok || editOut.code !== 'NETWORK_DESTINATION_CHANGED') {
+        await env.DB.prepare(`UPDATE social_alert_rules SET last_live_publication_id = NULL, updated_at = ?
+          WHERE id = ? AND last_live_publication_id = ?`).bind(nowIso, rule.id, publicationId).run();
+      }
       await recordDelivery({
         status: editOut.ok ? 'edited' : 'failed',
-        publicationId: editOut.publication?.id ?? rule.last_live_publication_id,
+        publicationId: editOut.publication?.id ?? publicationId,
         messageId: editOut.publication?.discordMessageId ?? null,
         errorMessage: editOut.ok ? null : editOut.error,
       });
@@ -1152,9 +1163,11 @@ export async function dispatchNormalizedSocialEvent(params: {
              last_live_publication_id = CASE WHEN ? = 'live' AND offline_edit_enabled = 1 THEN ? ELSE last_live_publication_id END,
              last_error = NULL,
              updated_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND (network_source_rule_id IS NULL
+           OR (network_configured_at IS ? AND revision_id = ? AND channel_id = ?))`,
       )
-        .bind(nowIso, event.eventType, pubOut.publication.id, nowIso, rule.id)
+        .bind(nowIso, event.eventType, pubOut.publication.id, nowIso, rule.id,
+          rule.network_configured_at, rule.revision_id, rule.channel_id)
         .run();
 
       await recordDelivery({
@@ -1170,7 +1183,7 @@ export async function dispatchNormalizedSocialEvent(params: {
             ? 'rate_limited'
             : pubOut.publication?.status === 'blocked_permissions' ||
                 pubOut.code === 'BOT_ADMINISTRATOR_REQUIRED' ||
-                pubOut.code === 'MISSING_CHANNEL_PERMISSIONS'
+                pubOut.code === 'MISSING_CHANNEL_PERMISSIONS' || pubOut.code === 'NETWORK_DESTINATION_CHANGED'
               ? 'blocked_permissions'
               : 'failed';
 
@@ -1189,17 +1202,19 @@ export async function dispatchNormalizedSocialEvent(params: {
   };
   // Preserve local behavior and use bounded parallel delivery for network targets.
   // An unexpected error on one destination must not block another destination.
+  const deliverIndependently = async (rule: RawSocialRuleJoinedRow) => {
+    try {
+      await deliverRule(rule);
+    } catch {
+      results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'ambiguous',
+        error: 'Could not confirm this delivery. Check the destination before retrying.' });
+    }
+  };
   const networkRules = rulesRes.results.filter(rule => rule.network_source_rule_id);
-  for (const rule of rulesRes.results) if (!rule.network_source_rule_id) await deliverRule(rule);
+  for (const rule of rulesRes.results) if (!rule.network_source_rule_id) await deliverIndependently(rule);
   for (let offset = 0; offset < networkRules.length; offset += 2) {
     const pair = networkRules.slice(offset, offset + 2);
-    const outcomes = await Promise.allSettled(pair.map(deliverRule));
-    outcomes.forEach((outcome, index) => {
-      if (outcome.status !== 'rejected') return;
-      const rule = pair[index];
-      results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'ambiguous',
-        error: 'Could not confirm this network delivery. Check the destination before retrying.' });
-    });
+    await Promise.all(pair.map(deliverIndependently));
   }
   return { providerEventId, results };
 }
