@@ -14,6 +14,7 @@ import {
   IconUsers,
 } from '@tabler/icons-react';
 import {
+  resolveServiceAdminCardCopy,
   sanitizePublicHref,
   type SiteBlock,
   type SiteBlockStyle,
@@ -847,7 +848,7 @@ export function SiteBlockView({
           case 'service_admin_card': {
             const p = site.ownerProfile;
             if (!p.enabled && !onSelectBlock) return null;
-            return wrapBlock(block, <OwnerProfileCard profile={p} roleLabel={block.headingOverride ?? p.roleLabel} bio={block.descriptionOverride ?? p.bio} />);
+            return wrapBlock(block, <OwnerProfileCard profile={p} {...resolveServiceAdminCardCopy(block, p)} />);
           }
 
           case 'apply_portal': {

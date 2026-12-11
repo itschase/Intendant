@@ -1,5 +1,20 @@
 import type { SiteOwnerPublicProfile } from './site-access';
 
+const legacyHomeAdminRole = 'Service administrator';
+const legacyHomeAdminBio = 'Access applications are reviewed manually before dashboard entry is granted.';
+
+/** Legacy starter Home blocks stored placeholder copy as overrides. Preserve authored overrides. */
+export function resolveServiceAdminCardCopy(
+  block: Extract<SiteBlock, { type: 'service_admin_card' }>,
+  profile: SiteOwnerPublicProfile,
+): { roleLabel: string; bio: string | null } {
+  const legacyHomeCard = block.id === 'home-admin-card';
+  return {
+    roleLabel: (legacyHomeCard && block.headingOverride === legacyHomeAdminRole ? undefined : block.headingOverride) ?? profile.roleLabel,
+    bio: (legacyHomeCard && block.descriptionOverride === legacyHomeAdminBio ? undefined : block.descriptionOverride) ?? profile.bio,
+  };
+}
+
 export type SiteThemeSpacing = 'compact' | 'comfortable' | 'relaxed';
 export type SiteThemeMaxWidth = 'narrow' | 'standard' | 'wide';
 export type SiteDeviceBreakpoint = 'desktop' | 'tablet' | 'mobile';
@@ -707,8 +722,6 @@ export function createStarterPageDocument(
           id: 'home-admin-card',
           type: 'service_admin_card',
           layerName: 'Service administrator card',
-          headingOverride: 'Service administrator',
-          descriptionOverride: 'Access applications are reviewed manually before dashboard entry is granted.',
         },
       ],
     };

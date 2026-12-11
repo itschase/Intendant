@@ -2,6 +2,7 @@ import { intendantBrandMark } from './intendant-brand';
 import { normalizeOwnerLinks, ownerDecorationUrl, safeOwnerHttps } from './site-access';
 import {
   normalizeHexColor,
+  resolveServiceAdminCardCopy,
   sanitizePublicHref,
   type PageDocument,
   type SiteBlock,
@@ -492,8 +493,8 @@ export function renderStaticPageHtml(opts: RenderPageHtmlOptions): string {
         const profileUrl = safeOwnerHttps(p.profileUrl);
         const links = normalizeOwnerLinks(p.socialLinks).map(link => `<a class="is-btn is-btn-outline" href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer">${escapeHtml(link.label)}</a>`).join('');
         const standalone = profileUrl ? `<a class="is-btn is-btn-outline" href="${escapeHtml(profileUrl)}" target="_blank" rel="noopener noreferrer">Profile</a>` : '';
-        const bio = block.descriptionOverride ?? p.bio;
-        return `<section ${idAttr} class="${escapeHtml(['is-admin-card', vis].filter(Boolean).join(' '))}"${styleAttr}><details><summary class="is-admin-body"><span style="position:relative"><span class="is-admin-avatar">${avatarImg}</span>${frameImg}</span><span><strong>${escapeHtml(p.displayName)}</strong><br><span style="color:var(--is-muted)">@${escapeHtml(p.username)}</span></span></summary><div class="is-admin-banner" style="${accent}">${bannerImg}</div><div class="is-admin-body"><span class="is-tag">${escapeHtml(block.headingOverride ?? p.roleLabel)}</span>${bio ? `<p>${escapeHtml(bio)}</p>` : ''}${links}${standalone}</div></details></section>`;
+        const { roleLabel, bio } = resolveServiceAdminCardCopy(block, p);
+        return `<section ${idAttr} class="${escapeHtml(['is-admin-card', vis].filter(Boolean).join(' '))}"${styleAttr}><details><summary class="is-admin-body"><span style="position:relative"><span class="is-admin-avatar">${avatarImg}</span>${frameImg}</span><span><strong>${escapeHtml(p.displayName)}</strong><br><span style="color:var(--is-muted)">@${escapeHtml(p.username)}</span></span></summary><div class="is-admin-banner" style="${accent}">${bannerImg}</div><div class="is-admin-body"><span class="is-tag">${escapeHtml(roleLabel)}</span>${bio ? `<p>${escapeHtml(bio)}</p>` : ''}${links}${standalone}</div></details></section>`;
       }
 
       case 'apply_portal': {
