@@ -11,6 +11,7 @@ import { StudioSelect } from './ui/studio-select';
 import { StatusBadge } from './StatusBadge';
 import { StickyMessagesSettings } from './StickyMessagesSettings';
 import { ChannelAutomationsSettings } from './ChannelAutomationsSettings';
+import { ChannelMirrorRehearsal } from './ChannelMirrorRehearsal';
 
 const permissions = [
   ['canSend', 'Post messages'],
@@ -149,6 +150,7 @@ function ChannelDirectory({ guildId, guildName, adapter, initialPermission, stic
       <p className="text-xs text-muted-foreground">Bot permissions only. Threads, feature settings, and actual delivery aren’t checked here.</p>
       {stickyCsrfToken && <StickyMessagesSettings guildId={guildId} csrfToken={stickyCsrfToken} channels={result.channels} />}
       {stickyCsrfToken && <ChannelAutomationsSettings guildId={guildId} csrfToken={stickyCsrfToken} channels={result.channels} />}
+      <ChannelMirrorRehearsal />
     </>}
   </section>;
 }

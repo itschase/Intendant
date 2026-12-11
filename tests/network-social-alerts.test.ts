@@ -116,7 +116,7 @@ it('requires live admin on both sides, uses target-specific choices, and dedupli
   expect((await send(request('POST', { enabled: true, guildId: destA, channelId: channelA, roleIds: [destA] }))).status).toBe(400);
   for (const [guildId, channelId, roleId] of [[destA, channelA, roleA], [destB, channelB, roleB]]) {
     const result = await send(request('POST', { enabled: true, guildId, channelId, roleIds: [roleId] }));
-    expect(await result.json()).toEqual({ guildId, channelId, channelName: 'announcements', roleIds: [roleId], enabled: true });
+    expect(await result.json()).toEqual({ guildId, ruleId: expect.stringMatching(/^srule_/), channelId, channelName: 'announcements', roleIds: [roleId], enabled: true });
   }
   const stored = await db.prepare('SELECT enabled, network_enabled FROM social_alert_rules WHERE network_source_rule_id = ? ORDER BY guild_id')
     .bind(parentId).all();
@@ -159,6 +159,15 @@ it('requires live admin on both sides, uses target-specific choices, and dedupli
     JOIN social_alert_rules r ON r.id = d.rule_id WHERE d.guild_id = ? AND r.network_source_rule_id = ?
     AND d.status = 'blocked_permissions'`).bind(destB, parentId).first();
   expect(blockedReceipt).toEqual({ status: 'blocked_permissions' });
+  const statuses = await (await send(request())).json();
+  expect(statuses).toMatchObject({ destinations: expect.arrayContaining([
+    expect.objectContaining({ guildId: destA, latest: { status: 'sent', at: expect.any(String) } }),
+    expect.objectContaining({ guildId: destB, latest: { status: 'blocked_permissions', at: expect.any(String) } }),
+  ]) });
+  auth('8', '32');
+  const restricted = await (await send(request())).json() as { destinations: Array<{ guildId: string }> };
+  expect(restricted.destinations.map(destination => destination.guildId)).toEqual([destB]);
+  auth();
   expect((await dispatch(mixed)).results.every(r => r.deduplicated)).toBe(true);
   check.mockResolvedValue({ installationStatus: 'installed', hasAdministratorGrant: true });
 

@@ -94,6 +94,9 @@ export function ChannelAutomationsSettings({ guildId, csrfToken, channels }: {
               onCheckedChange={enabled => setDraft({ ...draft, enabled })} />
             <Label htmlFor={id + '-enable'}>Enable automation</Label>
           </div>
+          {saved?.enabled && scoped && <p className="text-xs text-muted-foreground">
+            Enabled in settings. Delivery requires the Node Gateway to forward new posts from this channel.
+          </p>}
           <div className="flex flex-wrap gap-2">
             <Button type="button" disabled={busy || !changed || (!draft.reaction.trim() && !draft.threadName.trim()) ||
               (!scoped && (draft.enabled || !saved))} onClick={() => void request('POST', draft, 'Channel automation saved')}>Save</Button>

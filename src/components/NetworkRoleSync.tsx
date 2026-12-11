@@ -6,6 +6,7 @@ import { SearchableOptionPicker } from './DiscordRolePicker';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { Label } from './ui/label';
+import { NetworkRoleRulesRehearsal } from './NetworkRoleRulesRehearsal';
 
 
 type RoleChoice = { id: string; name: string };
@@ -160,6 +161,9 @@ export default function NetworkRoleSync({ guildId, csrfToken, links, serverNames
         </div>}
         <Button className="justify-self-start" type="submit" disabled={blocked || !selectedSource || !selectedTarget}>Propose mapping</Button>
       </form>
+      {choices?.target && links.some(link => link.ownerGuildId + ':' + link.peerGuildId === connection && link.state === 'active') &&
+        <NetworkRoleRulesRehearsal key={connection + ':' + lookupRetry + ':' + mappings.filter(mapping => mapping.approved).map(mapping => mapping.id).join(',')} guildId={guildId}
+          targetId={connection.split(':').find(id => id !== guildId)!} source={choices.source} target={choices.target} mappings={mappings} />}
       {mappings.length === 0 && <p className="text-sm text-muted-foreground">No role mappings.</p>}
       {mappings.map((mapping) => {
         const incoming = mapping.targetGuildId === guildId;

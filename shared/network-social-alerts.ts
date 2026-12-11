@@ -1,3 +1,5 @@
+import type { SocialAlertDeliveryRecord } from './types';
+
 export interface NetworkSocialServer {
   id: string;
   name: string;
@@ -10,6 +12,8 @@ export interface NetworkSocialDestination {
   channelName: string;
   roleIds: string[];
   enabled: boolean;
+  ruleId?: string;
+  latest?: { status: SocialAlertDeliveryRecord['status']; at: string };
 }
 
 export interface NetworkSocialWorkspace {

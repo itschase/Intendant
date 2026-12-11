@@ -12,16 +12,19 @@ import { parseRawBits } from '../lib/roles';
 import { createServerPermissionCheck, serverPermissionResponse } from '../lib/server-permission-lock';
 import { prepareSocialAlertMessage, saveSocialMessageSnapshot } from '../lib/social-message-store';
 import type { DiscordPartialGuild, Env } from '../types';
-import type { SocialProviderId } from '../../shared/types';
+import type { SocialAlertDeliveryRecord, SocialProviderId } from '../../shared/types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
 
 interface TargetRow {
+  id: string;
   guild_id: string;
   channel_id: string;
   channel_name: string;
   allow_role_mentions_json: string;
   enabled: number;
+  latest_status: SocialAlertDeliveryRecord['status'] | null;
+  latest_at: string | null;
 }
 
 interface CandidateRow { guild_id: string; owner_guild_id: string }
@@ -32,11 +35,13 @@ function isGuildAdmin(guild: DiscordPartialGuild) {
 
 function mapDestination(row: TargetRow): NetworkSocialDestination {
   return {
+    ruleId: row.id,
     guildId: row.guild_id,
     channelId: row.channel_id,
     channelName: row.channel_name,
     roleIds: networkSocialRoleIds(JSON.parse(row.allow_role_mentions_json), row.guild_id) ?? [],
     enabled: row.enabled === 1,
+    ...(row.latest_status && row.latest_at ? { latest: { status: row.latest_status, at: row.latest_at } } : {}),
   };
 }
 
@@ -104,8 +109,14 @@ export async function handleNetworkSocialDestinations(
         servers.set(row.guild_id, { id: entry.id, name: entry.name, networkOwnerGuildId: row.owner_guild_id });
       }
     }
-    const rows = await env.DB.prepare(`SELECT guild_id, channel_id, channel_name, allow_role_mentions_json, network_enabled AS enabled
-      FROM social_alert_rules WHERE network_source_rule_id = ? ORDER BY channel_name LIMIT ?`)
+    const rows = await env.DB.prepare(`SELECT r.id, r.guild_id, r.channel_id, r.channel_name, r.allow_role_mentions_json,
+      r.network_enabled AS enabled, d.status AS latest_status, d.updated_at AS latest_at
+      FROM social_alert_rules r LEFT JOIN social_alert_deliveries d ON d.id = (
+        SELECT item.id FROM social_alert_deliveries item
+        WHERE item.rule_id = r.id AND item.guild_id = r.guild_id AND item.dedupe_key NOT LIKE 'test:%'
+          AND item.created_at >= COALESCE(r.network_configured_at, r.created_at)
+        ORDER BY item.created_at DESC LIMIT 1
+      ) WHERE r.network_source_rule_id = ? ORDER BY r.channel_name LIMIT ?`)
       .bind(ruleId, NETWORK_SOCIAL_DESTINATION_LIMIT).all<TargetRow>();
     const payload: NetworkSocialWorkspace = {
       servers: [...servers.values()].sort((a, b) => a.name.localeCompare(b.name)),
@@ -216,6 +227,7 @@ export async function handleNetworkSocialDestinations(
   if (!persisted?.meta.changes) {
     return errorResponse(409, 'A matching alert already exists or the source/network changed. Refresh before trying again.', 'NETWORK_DESTINATION_CONFLICT');
   }
-  const result: NetworkSocialDestination = { guildId: targetId, channelId: destChannel.id, channelName: destChannel.name, roleIds, enabled: body.enabled };
+  const result: NetworkSocialDestination = { guildId: targetId, ruleId: childId, channelId: destChannel.id,
+    channelName: destChannel.name, roleIds, enabled: body.enabled };
   return jsonResponse(result);
 }

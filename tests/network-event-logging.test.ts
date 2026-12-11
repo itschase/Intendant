@@ -16,6 +16,7 @@ const channel = '170000000000000004';
 const actor = '170000000000000005';
 const instant = 1796947200000;
 const hostKey = 'ab'.repeat(32);
+const everyoneRole = (guildId: string, permissions = '0') => ({ id: guildId, name: '@everyone', permissions, position: 0, managed: false });
 const installCheck = vi.hoisted(() => ({ state: 'ready' }));
 const privateChannel = (guildId: string) => ({
   id: channel, guild_id: guildId, name: 'staff-logs', type: 0,
@@ -73,12 +74,13 @@ beforeEach(async () => {
     guild: { id: source, name: 'Source', owner: false, permissions: '8', icon: null },
     liveGuilds: [{ id: target, name: 'Target', owner: false, permissions: '8', icon: null }],
   });
-  remoteContext.mockReset().mockResolvedValue({ status: 'ok', guild: { id: target }, channels: [privateChannel(target)] });
+  remoteContext.mockReset().mockResolvedValue({ status: 'ok', guild: { id: target, roles: [everyoneRole(target)] }, channels: [privateChannel(target)] });
 });
 afterAll(() => fixture?.close());
 
-const provider = (guildId: string, privateAccess = true) => vi.fn<typeof fetch>(async (_url, init) =>
+const provider = (guildId: string, privateAccess = true) => vi.fn<typeof fetch>(async (url, init) =>
   init?.method === 'POST' ? Response.json({ id: '170000000000000006' })
+    : String(url).endsWith('/roles') ? Response.json([everyoneRole(guildId)])
     : Response.json({ ...privateChannel(guildId), ...(privateAccess ? {} : { permission_overwrites: [] }) }));
 
 it('limits route settings to metadata event categories, valid IDs, and a server administrator', async () => {
@@ -120,11 +122,11 @@ it('posts metadata only, suppresses replay and delivery noise, and pauses when d
   await deliverNetworkEventLog(env, { ...event, observedAt: instant - 180_000 }, instant, discord);
   expect(discord).not.toHaveBeenCalled();
   await deliverNetworkEventLog(env, event, instant, discord);
-  const body = JSON.parse(String(discord.mock.calls[1][1]?.body));
+  const body = JSON.parse(String(discord.mock.calls[2][1]?.body));
   expect(body).toMatchObject({ content: expect.stringContaining('Member ID: `' + member), allowed_mentions: { parse: [], roles: [] } });
   expect(body.content).not.toContain('Do not copy');
   await deliverNetworkEventLog(env, { ...event, observedAt: instant + 1 }, instant + 1, discord);
-  expect(discord).toHaveBeenCalledTimes(2);
+  expect(discord).toHaveBeenCalledTimes(3);
   expect(await db.prepare('SELECT coalesced_count FROM network_event_log_settings').first('coalesced_count')).toBe(1);
   const publicChannel = provider(target, false);
   await deliverNetworkEventLog(env, { ...event, observedAt: instant + 16_000 }, instant + 16_000, publicChannel);
@@ -145,7 +147,7 @@ it('keeps paused or disconnected links from sending any traffic', async () => {
 });
 
 it('enrolls an installed logging-only server and delivers one post from signed duplicate frames', async () => {
-  remoteContext.mockResolvedValue({ status: 'ok', guild: { id: source }, channels: [privateChannel(source)] });
+  remoteContext.mockResolvedValue({ status: 'ok', guild: { id: source, roles: [everyoneRole(source)] }, channels: [privateChannel(source)] });
   expect((await handleNetworkEventLogging(updateRequest({ guildId: source, channelId: channel }), env, source)).status).toBe(200);
   const directory = await handleReceiverPairing(new Request('https://fixture.example/api/internal/community/receiver', {
     method: 'POST', headers: await signReceiverDiscovery(hostKey, instant),
@@ -174,19 +176,20 @@ it('rejects ordinary and individual channels grants, while accepting verified st
     { id: target, type: 0 as const, allow: '0', deny: '1024' },
     { id: staffId, type: 0 as const, allow: '1024', deny: '0' },
   ] };
-  expect(isPrivateNetworkLogChannel(candidate, target, [role])).toBe(true);
+  expect(isPrivateNetworkLogChannel(candidate, target, [everyoneRole(target), role])).toBe(true);
   expect(isPrivateNetworkLogChannel(candidate, target, [])).toBe(false);
-  expect(isPrivateNetworkLogChannel(candidate, target, [{ ...role, permissions: '1024' }])).toBe(false);
+  expect(isPrivateNetworkLogChannel(candidate, target, [everyoneRole(target, '8'), role])).toBe(false);
+  expect(isPrivateNetworkLogChannel(candidate, target, [everyoneRole(target), { ...role, permissions: '1024' }])).toBe(false);
   expect(isPrivateNetworkLogChannel({ ...candidate, permission_overwrites: [
     candidate.permission_overwrites[0], { id: actor, type: 1, allow: '1024', deny: '0' },
-  ] }, target, [role])).toBe(false);
+  ] }, target, [everyoneRole(target), role])).toBe(false);
 });
 
 it('fails closed when a destination role no longer carries a staff permission', async () => {
   expect((await handleNetworkEventLogging(updateRequest(), env, source)).status).toBe(200);
   const roleId = '170000000000000099';
   const discord = vi.fn<typeof fetch>(async (url) => String(url).endsWith('/roles')
-    ? Response.json([{ id: roleId, permissions: '1024' }])
+    ? Response.json([everyoneRole(target), { id: roleId, permissions: '1024' }])
     : Response.json({ ...privateChannel(target), permission_overwrites: [
       ...privateChannel(target).permission_overwrites, { id: roleId, type: 0, allow: '1024', deny: '0' },
     ] }));
@@ -194,4 +197,15 @@ it('fails closed when a destination role no longer carries a staff permission', 
   expect(discord).toHaveBeenCalledTimes(2);
   expect(discord.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   expect(await db.prepare('SELECT last_outcome FROM network_event_log_settings').first('last_outcome')).toBe('blocked');
+});
+
+it('honors Discord retry-after without replaying the event', async () => {
+  expect((await handleNetworkEventLogging(updateRequest(), env, source)).status).toBe(200);
+  const fetcher = provider(target);
+  fetcher.mockResolvedValueOnce(Response.json({ retry_after: 90 }, { status: 429 }));
+  await deliverNetworkEventLog(env, event, instant, fetcher);
+  await deliverNetworkEventLog(env, { ...event, observedAt: instant + 20_000 }, instant + 20_000, fetcher);
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(await db.prepare('SELECT last_outcome, next_attempt_at FROM network_event_log_settings').first())
+    .toEqual({ last_outcome: 'rate_limited', next_attempt_at: instant + 90_000 });
 });

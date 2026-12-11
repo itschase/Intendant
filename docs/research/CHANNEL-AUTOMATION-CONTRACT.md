@@ -1,13 +1,21 @@
 # Channel automation event contract
 
-The generic automation and mirror planners are not wired to Discord. This branch also implements an opt-in **Sticky messages** path for the separately scoped Node Gateway host. It is disabled by default and does not configure any existing server or credential.
+The **Channel automations** and **Sticky messages** pilots use the explicitly scoped Node Gateway host. Operators configure them separately from Channel Directory. **Channel mirrors** offers a routing rehearsal.
+
+## Channel automations pilot
+
+- Apply migration `0050_channel_automations.sql`. On the Worker, `COMMUNITY_CHANNEL_AUTOMATION_CHANNELS` accepts up to 12 explicit `guildId:channelId` pairs. Set the matching scope in the Node host through `INTENDANT_CHANNEL_AUTOMATION_CHANNELS`. Use that host's standard scoped intake credentials. The Windows announcement receiver keeps its existing scope. Empty scope blocks automation.
+- A verified server Administrator checks Channel Directory, chooses an opted-in text or announcement channel, and saves one Unicode or available, unrestricted local emoji, a fixed thread name, or both. A paused configuration can be removed. Saving does not react, start a thread, or replay existing posts.
+- The host projects only fresh ordinary posts from people into a signed, content-free envelope. The Worker checks the message snowflake time against the saved revision, claims one post per channel per 30 seconds, and stores a receipt for each configured action before contacting Discord. Bursts can skip posts. The host also bounds in-flight intake and drops excess wakes.
+- The Worker verifies current bot access and exact channel ownership. A new settings revision invalidates unfinished actions after the next check. An existing thread is recorded independently of a reaction. A rate limit extends the channel's cooldown for future posts. Ambiguous actions remain unconfirmed and are left for inspection in Discord. There is no automatic retry or replay.
+- Review recent outcomes in **Channel automations**. The dashboard shows up to 30 receipts from the last hour. Old receipts are pruned for each active channel as it claims new events. The saved cursor and message freshness protect against replay after pruning.
 
 ## Sticky messages pilot
 
 - Apply migration 0047 and set the Worker variable `COMMUNITY_STICKY_MESSAGES_ENABLED=true` only for the pilot. A verified Administrator opens **Channel Directory → Check channels → Manage notices**, chooses an eligible text/announcement channel, writes the notice, sets a 60–3600 second interval and enables it. Saving alone never posts.
 - Run an explicitly scoped Node Gateway with its existing standard community intake credential. Set `INTENDANT_STICKY_MESSAGE_CHANNELS` to a comma-separated list of up to 12 `guildId:channelId` pairs covered by its keys. This adds Discord's nonprivileged Guild Messages intent, never Message Content. If the intent set changes, archive the old Gateway checkpoint when the host is stopped, according to the existing host setup instructions. The paired Windows announcement-only credential is intentionally not enabled for this feature.
 - For each opted-in channel the host sends at most one wake signal per minute. The signed envelope contains only three identifiers and a timestamp. The Worker claims the eligible wake with a conditional database update, suppresses all mentions, and only removes the previous tracked notice after confirming the new one. A disabled or cooling-down setting makes no Discord request.
-- Failure to confirm a send or delete pauses further replacements. Inspect the exact Discord channel. Verify the new notice by message ID if it exists or verify the previous notice is gone. These actions read back exact receipts; they do not send or delete anything. If the status remains unknown, leave the notice paused. Do not turn it on for a large network until the first installation is rehearsed. No additional Cloudflare storage or schedules are required.
+- Failure to confirm a send or delete pauses further replacements. Verify a candidate by message ID. Recovery requires Discord to show the exact channel, bot author, content, timestamp and matching send nonce. If Discord omits the nonce, the candidate remains unconfirmed. The older notice's cleanup check requires Discord's exact unknown-message result. These recovery checks use readback only. Pausing before cleanup leaves the prior notice in place.
 
 ## What the planner handles
 
@@ -17,9 +25,7 @@ The generic automation and mirror planners are not wired to Discord. This branch
 
 - Mirror routing rehearsal: the content-free planner requires live source and destination access, an equivalent-or-narrower audience, and explicit cross-server consent on a currently active link. An edit/delete can only target a confirmed receipt that matches the exact source and destination. No content or Discord I/O is implemented.
 
-## Integration gates
+## Remaining gates
 
-1. Use opt-in signed Gateway intake with a server/channel allowlist. Send only identifiers and author classification for the above actions, with no message body, attachments or message-content intent. Use durable, bounded intake with a valid bot and channel permission check both when configuring and just before mutation. Treat source outage or capacity exhaustion as unavailable, not as an instruction to backfill.
-2. Persist the source cursor and pending action identifiers atomically; scope cursor to the exact guild and channel and do not reset it on an edit. Pause cancels unsent work. A config revision or permission change invalidates queued actions. Reject an old pending receipt after timeout unless provider readback confirms what happened.
-3. Advance sticky rotation only after Discord gives back the new message ID. Delete only the prior message recorded by this automation in the same channel, and only after the replacement succeeds. If send is uncertain, reconcile before retry. This avoids losing the previous notice and prevents repeated posts on reconnect.
-4. Mirror is a separate data-sharing feature, not a variant of auto-reaction. Start disabled; only use explicitly configured endpoints with current destination authority, reject private-to-public routing by default, and suppress mentions. Require explicit separate consent for cross-server content. Track the original and exact destination message IDs for edits/deletes, prevent loops and bot/webhook relay, and do not acquire message content under this planner.
+1. Prove the dual-scope Gateway pilot in an authorized disposable server. Verify present bot permissions, custom emoji availability, thread receipts, signed intake and pauses. The fixtures test Discord response contracts.
+2. Mirror delivery requires approved Message Content access, explicit content consent from both endpoints, verified equivalent or narrower audience, and an exact destination receipt. Keep it unavailable until those prerequisites and a one-way create flow are independently verified. Archiving, bidirectional delivery, attachments, edits and deletions need their own acceptance checks.

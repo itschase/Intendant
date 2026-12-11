@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { NetworkSocialDestination, NetworkSocialOptions, NetworkSocialWorkspace } from '../../shared/network-social-alerts';
 import type { IntendantAdapter } from '@/lib/data-adapter';
+import { buildDashboardPath } from '@/lib/routing';
 import { DiscordChannelPicker } from './DiscordChannelPicker';
 import { DiscordMultiRolePicker } from './DiscordRolePicker';
 import { Button } from './ui/button';
@@ -20,6 +21,12 @@ function displayError(value: unknown, fallback: string) {
   return value instanceof Error ? value.message : fallback;
 }
 
+const deliveryStatus: Record<NonNullable<NetworkSocialDestination['latest']>['status'], string> = {
+  pending: 'Processing', sent: 'Sent', edited: 'Updated', skipped_cooldown: 'Skipped during cooldown',
+  skipped_filter: 'Skipped by filter', paused: 'Paused', failed: 'Failed', ambiguous: 'Unconfirmed',
+  blocked_permissions: 'Blocked by permissions', rate_limited: 'Rate limited',
+};
+
 export function NetworkSocialDestinationsDialog({ guildId, ruleId, ruleName, adapter, onClose }: Props) {
   const [workspace, setWorkspace] = useState<NetworkSocialWorkspace | null>(null);
   const [workspaceError, setWorkspaceError] = useState('');
@@ -27,6 +34,7 @@ export function NetworkSocialDestinationsDialog({ guildId, ruleId, ruleName, ada
   const [options, setOptions] = useState<NetworkSocialOptions | null>(null);
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [workspaceRefresh, setWorkspaceRefresh] = useState(0);
 
   useEffect(() => {
     let ignore = false;
@@ -35,7 +43,7 @@ export function NetworkSocialDestinationsDialog({ guildId, ruleId, ruleName, ada
       error => { if (!ignore) setWorkspaceError(displayError(error, 'Could not load network servers.')); },
     );
     return () => { ignore = true; };
-  }, [adapter, guildId, ruleId]);
+  }, [adapter, guildId, ruleId, workspaceRefresh]);
 
   useEffect(() => {
     if (!selection.guildId) return;
@@ -114,7 +122,13 @@ export function NetworkSocialDestinationsDialog({ guildId, ruleId, ruleName, ada
                 <li key={destination.guildId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                   <div className="min-w-0">
                     <p className="break-words text-sm font-medium">{server?.name ?? 'Disconnected server'}</p>
-                    <p className="break-words text-xs text-muted-foreground">#{destination.channelName} · {destination.enabled ? 'Enabled' : 'Paused'}</p>
+                    <p className="break-words text-xs text-muted-foreground">#{destination.channelName} · {destination.enabled ? 'Configured' : 'Paused'}</p>
+                    {destination.latest ? <p className="text-xs text-muted-foreground">
+                      {deliveryStatus[destination.latest.status]} · <time dateTime={destination.latest.at}>{new Date(destination.latest.at).toLocaleString()}</time>
+                    </p> : <p className="text-xs text-muted-foreground">No delivery recorded for these settings.</p>}
+                    {destination.ruleId && <a className="text-xs underline" href={buildDashboardPath({
+                      guildId: destination.guildId, tab: 'social', ruleId: destination.ruleId,
+                    })}>Open destination alert</a>}
                   </div>
                   <div className="flex gap-1">
                     {server ? <Button aria-label={'Edit ' + server.name} type="button" variant="outline" size="sm" disabled={busy} onClick={() => pickServer(server.id)}>Edit</Button> : null}
@@ -150,6 +164,10 @@ export function NetworkSocialDestinationsDialog({ guildId, ruleId, ruleName, ada
         {formError ? <p role="alert" className="break-words text-sm text-destructive">{formError}</p> : null}
 
         <DialogFooter>
+          {(workspace || workspaceError) && <Button type="button" variant="outline" disabled={busy} onClick={() => {
+            setWorkspaceError('');
+            setWorkspaceRefresh(value => value + 1);
+          }}>Refresh destinations</Button>}
           <DialogClose asChild><Button type="button" variant="outline" disabled={busy}>Close</Button></DialogClose>
           {options ? <Button type="button" disabled={!validSelection || busy}
             onClick={() => void save()}>{busy ? 'Working…' : 'Save destination'}</Button> : null}
