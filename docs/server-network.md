@@ -1,8 +1,10 @@
 # Server Network
 
-Open **Server Network** as the Discord server owner. Create a named network, then enter a peer server ID and request a connection. The peer owner accepts from their own server workspace. A request does not change Discord permissions, send messages, join either server, or share member data.
+Open **Server Network** on the primary server, create or open its network, and choose an installed server from the picker. If you have Discord **Administrator** on both servers, choose **Connect servers**. Intendant checks your current access and both bot installations before it creates the link. You can also finish an older pending request with **Connect now** when you administer both servers.
 
-Connections start private. For a network directory listing, the primary owner must allow that peer and the peer owner must opt in. Owners in the same network can see listings only when their own connection is opted in (or when they own the network). A listing includes only the Discord server name captured on opt-in and the server ID. The directory is never public. It does not publish invite links.
+For a connection that needs another operator’s approval, a server owner can choose **Request connection**. The peer owner accepts from their own workspace. Connecting does not change Discord permissions, send messages, add the bot to a server, or enable sharing, role sync, or alert delivery.
+
+Connections start private. For a network directory listing, the primary owner must allow that peer and the peer owner must opt in. Administrators in the same network can see listings only when their own connection is opted in (or when they own the network). A listing includes only the Discord server name captured on opt-in and the server ID. The directory is never public. It does not publish invite links.
 
 Either owner can pause or disconnect. Pausing clears both directory approvals. The primary owner can request resumption; the peer owner must accept again. There are no background jobs, Discord mutations, or new Durable Objects for this feature. An active connection does not authorize role sync or network publishing.
 
