@@ -50,7 +50,7 @@ it('drops transitive peers after the inbound link is paused or sharing is withdr
 it('shows named actions only for another installed, manageable server', () => {
   const open = vi.fn();
   render(<NetworkTopologyView guildId={current} workspace={workspace} managedGuilds={known} onOpenServer={open} />);
-  expect(screen.getByRole('region', { name: 'Network map' })).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Network servers' })).toBeVisible();
   expect(screen.getByText('Directory only')).toBeVisible();
   expect(screen.queryByText('Do not show')).not.toBeInTheDocument();
   expect(screen.getAllByRole('button')).toHaveLength(1);
