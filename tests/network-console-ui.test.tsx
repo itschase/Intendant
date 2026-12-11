@@ -377,3 +377,19 @@ it('runs the plan from the real fixture route without network calls or Discord c
     history.replaceState({}, '', original);
   }
 }, 15_000);
+
+// An administrator who owns neither server does not need to switch to an owner account.
+it('lets an administrator on both servers complete a pending connection', async () => {
+  const bothAdmins = guilds.map(entry => (entry.id === source || entry.id === incoming
+    ? { ...entry, authorityReason: 'administrator' as const } : entry));
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => Response.json(init?.method === 'POST'
+    ? { ...workspace, links: workspace.links.map(link => link.ownerGuildId === incoming ? { ...link, state: 'active' } : link) }
+    : workspace));
+  vi.stubGlobal('fetch', fetcher);
+  render(<NetworkConsoleView guildId={source} managedGuilds={bothAdmins} csrfToken="fixture" />);
+  const incomingCard = (await screen.findByRole('heading', { name: 'Incoming destination' })).closest('article')!;
+  expect(within(incomingCard).queryByRole('button', { name: 'Approve connection' })).not.toBeInTheDocument();
+  fireEvent.click(within(incomingCard).getByRole('button', { name: 'Connect now' }));
+  expect(await within(incomingCard).findByText('Connected', { exact: true })).toBeVisible();
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ action: 'connect', peerGuildId: incoming });
+});
