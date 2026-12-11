@@ -45,11 +45,16 @@ it('upgrades the deployed 0005 schema without changing existing Embed Studio and
     ]);
     const tables = ['guilds', 'embed_templates', 'embed_template_revisions', 'social_sources',
       'social_alert_rules', 'social_provider_events', 'social_alert_deliveries'];
-    const snapshot = () => Promise.all(tables.map(table => db.prepare('SELECT * FROM ' + table + ' ORDER BY id').all()
-      .then(value => value.results)));
+    const originalColumns = await Promise.all(tables.map(table => db.prepare('PRAGMA table_info(' + table + ')')
+      .all<{ name: string }>().then(value => value.results.map(column => column.name))));
+    const snapshot = () => Promise.all(tables.map((table, index) => db
+      .prepare('SELECT ' + originalColumns[index].join(', ') + ' FROM ' + table + ' ORDER BY id')
+      .all().then(value => value.results)));
     const before = await snapshot();
     for (const file of migrations.filter(name => Number(name.slice(0, 4)) > 5)) await apply(file);
     expect(await snapshot()).toEqual(before);
+    expect(await db.prepare('SELECT network_enabled, network_source_rule_id, network_owner_guild_id, network_configured_at FROM social_alert_rules WHERE id = ?')
+      .bind('rule').first()).toEqual({ network_enabled: 0, network_source_rule_id: null, network_owner_guild_id: null, network_configured_at: null });
     expect((await db.prepare('PRAGMA foreign_key_check').all()).results).toEqual([]);
     for (const table of ['community_event_intake', 'announcement_rules', 'persistent_role_enrollments',
       'reaction_role_rules', 'community_stats_counters']) {

@@ -30,6 +30,18 @@ export function isPrivateNetworkLogChannel(channel: DiscordChannel, guildId: str
 
 type Destination = { target_guild_id: string; channel_id: string; revision: string };
 
+export async function hasDueNetworkEventLog(env: Env, event: CommunityEvent, now: number) {
+  if (!isNetworkLogKind(event.kind) || event.replayed || event.observedAt < now - maxEventAgeMs ||
+      event.observedAt > now + maxEventAgeMs || event.member?.bot || !isConfiguredValue(env.DISCORD_BOT_TOKEN)) return false;
+  // Avoid waking the Worker for an unconfigured or cooling-down log route.
+  return Boolean(await env.DB.prepare(`SELECT 1 FROM network_event_log_settings n
+    WHERE n.source_guild_id = ? AND n.kind = ? AND n.next_attempt_at <= ?
+      AND (n.target_guild_id = n.source_guild_id OR EXISTS (
+        SELECT 1 FROM server_network_peers p WHERE p.owner_guild_id = n.link_owner_id
+          AND p.peer_guild_id = n.link_peer_id AND p.state = 'active'))`)
+    .bind(event.guildId, event.kind, now).first());
+}
+
 export async function deliverNetworkEventLog(env: Env, event: CommunityEvent, now: number, fetcher: FetchLike = fetch) {
   if (!isNetworkLogKind(event.kind) || event.replayed || event.observedAt < now - maxEventAgeMs ||
       event.observedAt > now + maxEventAgeMs || event.member?.bot || !isConfiguredValue(env.DISCORD_BOT_TOKEN)) return;

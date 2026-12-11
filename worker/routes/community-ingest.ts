@@ -1,4 +1,4 @@
-import { deliverNetworkEventLog } from '../lib/network-event-logging';
+import { deliverNetworkEventLog, hasDueNetworkEventLog } from '../lib/network-event-logging';
 import { isNetworkLogKind } from '../../shared/network-event-logging';
 import { createServerPermissionCheck } from '../lib/server-permission-lock';
 import { isStickyMessageEvent } from '../../shared/sticky-message-events';
@@ -203,6 +203,7 @@ export async function handleCommunityIngest(
     if (intake?.enabled !== 1) return new Response(null, { status: 409 });
   }
   const log = options.waitUntil && persisted.inboxInserted && isNetworkLogKind(event.kind) && !event.replayed
+    && await hasDueNetworkEventLog(env, event, now).catch(() => false)
     ? deliverNetworkEventLog(env, event, now, options.fetcher).catch(() => {}) : null;
   if (
     options.waitUntil &&
