@@ -47,6 +47,15 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
   const [profilesOpened, setProfilesOpened] = useState(false);
   const [connectionFilter, setConnectionFilter] = useState<ConnectionFilter>('all');
   const [connectionSearch, setConnectionSearch] = useState('');
+  const [connectionToOpen, setConnectionToOpen] = useState<{ elementId: string } | null>(null);
+  useEffect(() => {
+    if (!connectionToOpen) return;
+    const details = document.getElementById(connectionToOpen.elementId);
+    if (details instanceof HTMLDetailsElement) {
+      details.open = true;
+      details.querySelector('summary')?.focus();
+    } else document.getElementById('network-connection-search')?.focus();
+  }, [connectionToOpen]);
   const [health, setHealth] = useState<Record<string, { message: string; at: number }>>({});
   useEffect(() => {
     if (fixture) return;
@@ -110,7 +119,7 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
         setHealth(previous => ({ ...previous, [peerGuildId]: {
           at: Date.now(), message: result.mode === 'connect'
             ? 'Bot Administrator and your Administrator access were verified on both servers.'
-            : 'Both installations were verified. The peer owner still needs to approve a connection request.',
+            : 'Both installations were verified. Administrator access on both servers was not verified; the existing connection is unchanged.',
         } }));
       } else setCheckMode(result.mode);
     } catch (cause) {
@@ -154,6 +163,16 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
     const other = link.ownerGuildId === guildId ? link.peerGuildId : link.ownerGuildId;
     return [names.get(other)?.name, other, link.networkName].some(value => value?.toLowerCase().includes(search));
   });
+  function focusConnection(id: string, openDetails = true) {
+    setConnectionFilter('all');
+    setConnectionSearch(id);
+    if (!openDetails) {
+      document.getElementById('network-connection-search')?.focus();
+      return;
+    }
+    const direction = links.some(link => link.ownerGuildId === guildId && link.peerGuildId === id) ? 'outbound' : 'inbound';
+    setConnectionToOpen({ elementId: `network-connection-${direction}-${id}` });
+  }
   return <div className="space-y-6" aria-busy={working || (!fixture && !workspace && !error)}>
     <header><h1 className="text-2xl font-semibold tracking-tight">Server Network</h1>
       <p className="text-sm text-muted-foreground">Connect directly when you have Administrator on both servers.</p></header>
@@ -164,6 +183,8 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
     </div>}
     {!fixture && !error && !workspace && <Skeleton className="h-48 w-full" />}
     {workspace && <>
+      <NetworkTopologyView guildId={guildId} workspace={workspace} managedGuilds={managedGuilds} onOpenServer={onOpenPeer}
+        onManageConnection={focusConnection} />
       <section className="space-y-4 rounded-xl border p-4 sm:p-5">
         <h2 className="font-semibold">Your network</h2>
         <form className="space-y-2" onSubmit={(event) => form(event, { action: 'save', name })}>
@@ -207,11 +228,7 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
           setError('');
           document.getElementById('network-server-to-connect')?.focus();
         }}
-        onConnections={id => {
-          setConnectionFilter('all');
-          setConnectionSearch(id);
-          document.getElementById('network-connection-search')?.focus();
-        }} />}
+        onConnections={id => focusConnection(id, false)} />}
       {administersSource && <details className="rounded-xl border p-4" onToggle={event => {
         if (event.currentTarget.open) setProfilesOpened(true);
       }}>
@@ -220,7 +237,6 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
           <NetworkProfilesView guildId={guildId} csrfToken={csrfToken} accountId={accountId} fixture={fixture} />
         </div>}
       </details>}
-      <NetworkTopologyView guildId={guildId} workspace={workspace} managedGuilds={managedGuilds} onOpenServer={onOpenPeer} />
       <section aria-labelledby="network-connections" className="space-y-3">
         <h2 id="network-connections" className="font-semibold">Connections</h2>
         {workspace.links.length === 0 && <p className="text-sm text-muted-foreground">No connected servers or pending requests.</p>}
@@ -258,9 +274,9 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div><h3 className="font-medium">{names.get(otherGuildId)?.name ?? (outbound ? 'Peer server' : link.networkName)}</h3>
                 {!names.has(otherGuildId) && <p className="text-sm text-muted-foreground">Server {otherGuildId}</p>}</div>
-              <p className="text-sm text-muted-foreground">{link.state === 'pending' ? (outbound ? 'Awaiting peer approval' : 'Incoming request') : link.state === 'active' ? 'Connected' : 'Paused'}</p>
+              <p className="text-sm text-muted-foreground">{link.state === 'pending' ? (canConnectPending ? 'Ready to connect' : outbound ? 'Awaiting peer approval' : 'Incoming request') : link.state === 'active' ? 'Connected' : 'Paused'}</p>
             </div>
-            <details className="text-sm">
+            <details id={`network-connection-${direction}-${otherGuildId}`} className="text-sm">
               <summary className="w-fit cursor-pointer font-medium">Connection details</summary>
               <dl className="mt-2 grid gap-3 rounded-lg bg-muted/40 p-3 sm:grid-cols-2">
                 <div className="min-w-0"><dt className="font-medium">Network</dt>
@@ -270,8 +286,8 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
                 <div><dt className="font-medium">Directory</dt>
                   <dd className="text-muted-foreground">{link.state !== 'active' ? 'Not listed. This connection is inactive.'
                     : link.mutualDirectory ? (outbound ? 'The peer server name is shared with opted-in peers.' : 'This server name is shared with opted-in peers.')
-                    : link.ownDirectory ? 'Not listed yet. Both owners must opt in.'
-                    : 'Not listed. Listing a server is optional.'}</dd></div>
+                    : link.ownDirectory ? 'Not shared yet. The other owner has not enabled directory sharing.'
+                    : 'Not shared. This does not affect the connection.'}</dd></div>
                 <div><dt className="font-medium">Role sync</dt>
                   <dd className="text-muted-foreground">{link.state === 'active'
                     ? 'Requires a separate role mapping. Connecting alone does not change roles.'
@@ -294,11 +310,16 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
                 </div>
               </dl>
             </details>
-            {link.state === 'active' && ownsSource && <div className="flex flex-wrap items-center gap-2">
-              <Switch id={id} disabled={blocked} checked={link.ownDirectory} onCheckedChange={(enabled) => void apply({ ...details, action: 'directory', enabled })} />
-              <Label htmlFor={id}>{outbound ? 'Allow peer in directory' : 'List this server in the network directory'}</Label>
-              <span className="text-xs text-muted-foreground">{link.mutualDirectory ? 'Listed' : link.ownDirectory ? 'Waiting for the other owner' : 'Not listed'}</span>
-            </div>}
+            {link.state === 'active' && ownsSource && <details className="text-sm">
+              <summary className="w-fit cursor-pointer text-muted-foreground">Directory sharing (optional)</summary>
+              <div className="mt-2 space-y-2 rounded-lg bg-muted/40 p-3">
+                <p id={id + '-help'} className="text-muted-foreground">Shares {outbound ? 'the connected server’s' : 'this server’s'} name and ID with other opted-in servers in this network, only if both owners enable it. It doesn’t affect your access or publish anything publicly.</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Switch id={id} aria-describedby={id + '-help'} disabled={blocked} checked={link.ownDirectory} onCheckedChange={(enabled) => void apply({ ...details, action: 'directory', enabled })} />
+                  <Label htmlFor={id}>{outbound ? 'Share connected server in directory' : 'Share this server in directory'}</Label>
+                </div>
+              </div>
+            </details>}
             <div className="flex flex-wrap gap-2">
               {canConnectPending &&
                 <Button disabled={blocked} onClick={() => void apply({ action: 'connect', peerGuildId: otherGuildId })}>Connect now</Button>}

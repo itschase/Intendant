@@ -241,7 +241,7 @@ it('shows sharing and role sync separately for the exact connection without send
   await screen.findByText('No role mappings.');
   fireEvent.click(connected.getByText('Connection details'));
   expect(connected.getByText(owned)).toBeVisible();
-  expect(connected.getByText('Not listed yet. Both owners must opt in.')).toBeVisible();
+  expect(connected.getByText('Not shared yet. The other owner has not enabled directory sharing.')).toBeVisible();
   expect(connected.getByText('Requires a separate role mapping. Connecting alone does not change roles.')).toBeVisible();
   const pendingConnection = within(screen.getByRole('heading', { name: 'Incoming destination' }).closest('article')!);
   fireEvent.click(pendingConnection.getByText('Connection details'));
@@ -393,4 +393,30 @@ it('lets an administrator on both servers complete a pending connection', async 
   fireEvent.click(within(incomingCard).getByRole('button', { name: 'Connect now' }));
   expect(await within(incomingCard).findByText('Connected', { exact: true })).toBeVisible();
   expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ action: 'connect', peerGuildId: incoming });
+});
+
+it('shows connected servers before setup without directory consent and opens their controls in place', async () => {
+  const fetcher = vi.fn(async (url: string) => Response.json(url.endsWith('/role-sync') ? { mappings: [] } : { ...workspace, links: [
+    { ...workspace.links[0], peerGuildId: managed, state: 'active' },
+  ] }));
+  vi.stubGlobal('fetch', fetcher);
+  const open = vi.fn();
+  render(<NetworkConsoleView guildId={source} managedGuilds={guilds} csrfToken="fixture" onOpenPeer={open} />);
+  const roster = within(await screen.findByRole('region', { name: 'Network servers' }));
+  expect(roster.getByText('Managed destination')).toBeVisible();
+  expect(roster.getByText('1 connected')).toBeVisible();
+  expect(roster.getByText('Connected')).toBeVisible();
+  expect(screen.queryByText('Allow peer in directory')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Approve connection' })).not.toBeInTheDocument();
+  fireEvent.click(roster.getByRole('button', { name: 'Manage connection to Managed destination' }));
+  expect(screen.getByRole('searchbox', { name: 'Search connections' })).toHaveValue(managed);
+  expect(screen.getByText('Connection details')).toHaveFocus();
+  expect(screen.getByText('Not shared. This does not affect the connection.')).toBeVisible();
+  const sharing = screen.getByText('Directory sharing (optional)');
+  sharing.closest('details')!.open = true;
+  expect(screen.getByRole('switch', { name: 'Share connected server in directory' })).toHaveAccessibleDescription(expect.stringContaining('doesn’t affect your access'));
+  expect(open).not.toHaveBeenCalled();
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+    '/api/guilds/' + source + '/network', '/api/guilds/' + source + '/network/role-sync',
+  ]);
 });
