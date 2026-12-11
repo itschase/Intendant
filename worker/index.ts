@@ -12,6 +12,7 @@ import { handleNetworkRoleSync } from './routes/network-role-sync';
 import { handleCreatorHub } from './routes/creator-hub';
 import { creatorHubRefreshCron, runCreatorHubRefresh } from './lib/creator-hub-refresh';
 import { handleNetworkConsole } from './routes/network-console';
+import { handleNetworkProfiles } from './routes/network-profiles';
 import { handleRolePanels } from './routes/role-panels';
 import { handleColorRoles } from './routes/color-roles';
 import { handleBrandKits } from './routes/brand-kits';
@@ -399,6 +400,8 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (creatorHub) return handleCreatorHub(request, env, creatorHub[1], fetcher);
       const networks = /^\/api\/guilds\/([^/]+)\/network$/.exec(pathname);
       if (networks) return handleNetworkConsole(request, env, networks[1], fetcher);
+      const networkProfiles = /^\/api\/guilds\/([^/]+)\/network-profile$/.exec(pathname);
+      if (networkProfiles) return handleNetworkProfiles(request, env, networkProfiles[1], fetcher);
       const perks = /^\/api\/guilds\/([^/]+)\/community\/member-perks(?:\/([^/]+))?$/.exec(pathname);
       if (perks) {
         return perks[2] ? handleMemberPerkClaim(request, env, perks[1], perks[2], fetcher) : handleMemberPerks(request, env, perks[1], fetcher);
