@@ -9,6 +9,7 @@ import { Skeleton } from './ui/skeleton';
 import { Switch } from './ui/switch';
 import NetworkRoleSync from './NetworkRoleSync';
 import { NetworkRoleHistoryView } from './NetworkRoleHistoryView';
+import { NetworkTopologyView } from './NetworkTopologyView';
 import { NetworkConnectionPlan } from './NetworkConnectionPlan';
 import { connectionPlanKey, hasNetworkAdministrator } from '../lib/network-connection-plan';
 
@@ -196,6 +197,7 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
           setConnectionSearch(id);
           document.getElementById('network-connection-search')?.focus();
         }} />}
+      <NetworkTopologyView guildId={guildId} workspace={workspace} managedGuilds={managedGuilds} onOpenServer={onOpenPeer} />
       <section aria-labelledby="network-connections" className="space-y-3">
         <h2 id="network-connections" className="font-semibold">Connections</h2>
         {workspace.links.length === 0 && <p className="text-sm text-muted-foreground">No connected servers or pending requests.</p>}
