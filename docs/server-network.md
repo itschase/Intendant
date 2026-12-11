@@ -4,6 +4,8 @@ Open **Server Network** on the primary server, create or open its network, and c
 
 For a connection that needs another operator’s approval, a server owner can choose **Request connection**. The peer owner accepts from their own workspace. Connecting does not change Discord permissions, send messages, add the bot to a server, or enable sharing, role sync, or alert delivery.
 
+The **Network servers** overview at the top of the primary server’s workspace lists connected servers, pending requests, and paused links. **Manage connection** finds that server’s connection controls without switching dashboards. Directory sharing does not change this view or an administrator’s access to a connected server.
+
 Connections start private. For a network directory listing, the primary owner must allow that peer and the peer owner must opt in. Administrators in the same network can see listings only when their own connection is opted in (or when they own the network). A listing includes only the Discord server name captured on opt-in and the server ID. The directory is never public. It does not publish invite links.
 
 Either owner can pause or disconnect. Pausing clears both directory approvals. The primary owner can request resumption; the peer owner must accept again. There are no background jobs, Discord mutations, or new Durable Objects for this feature. An active connection does not authorize role sync or network publishing.
