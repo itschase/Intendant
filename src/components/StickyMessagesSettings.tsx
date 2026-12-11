@@ -88,13 +88,13 @@ export function StickyMessagesSettings({ guildId, csrfToken, channels }: {
           <Input id={id + '-receipt'} value={candidateId} maxLength={20} inputMode="numeric" className="max-w-xs" onChange={event => setCandidateId(event.target.value)} />
           <Button type="button" variant="outline" disabled={working || !/^\d{17,20}$/.test(candidateId.trim())}
             onClick={() => void request('reconcile')}>Verify notice</Button>
-        </div>
+        </div>}
         {selected?.state === 'cleanup' && selected.previousMessageId && <div className="space-y-2 rounded-md border p-3">
           <p role="status" className="text-sm text-muted-foreground">Remove the previous notice in Discord if it is still there, then verify it is gone.</p>
           <a className="block text-sm underline" target="_blank" rel="noreferrer"
             href={'https://discord.com/channels/' + guildId + '/' + channel + '/' + selected.previousMessageId}>Open previous notice</a>
           <Button type="button" variant="outline" disabled={working} onClick={() => void request('reconcile')}>Verify removal</Button>
-        </div>
+        </div>}
         {selected?.lastMessageId && <a className="block text-sm underline" target="_blank" rel="noreferrer"
           href={'https://discord.com/channels/' + guildId + '/' + channel + '/' + selected.lastMessageId}>Open last confirmed notice</a>}
         <Button type="submit" disabled={working || !content.trim() || (!selected && !enabled)}>Save notice</Button>
