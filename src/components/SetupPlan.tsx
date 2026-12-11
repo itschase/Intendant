@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from '@/components/ui/textarea';
 import { buildDashboardPath } from '@/lib/routing';
 import {
-  buildSetupPlan, formatSetupPlan, moveSetupPriority, readSetupPlan, setupGoals, writeSetupPlan,
+  buildSetupPlan, canManageSetupGoal, formatSetupPlan, moveSetupPriority, readSetupPlan, setupGoals, writeSetupPlan,
   type SetupPlanEvidence, type SetupPlanRow,
 } from '@/lib/setup-plan';
 import type { SetupGoalKey } from '@/lib/setup-progress';
@@ -49,7 +49,7 @@ export function SetupPlan({ storageKey, guildId, evidence, selected, checked, on
   const rows = buildSetupPlan(order, checked, evidence);
   const selectedGoal = setupGoals.find(goal => goal.key === selected)!;
   const isAdded = order.includes(selected);
-  const addUnavailable = selectedGoal.ownerOnly && !evidence.isOwner;
+  const addUnavailable = !canManageSetupGoal(selectedGoal, evidence);
   const next = rows.find(row => row.status !== 'owner-needed' && row.nextItem);
   const hasPrerequisites = rows.some(row => row.status !== 'workspace');
 

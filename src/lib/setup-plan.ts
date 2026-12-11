@@ -7,13 +7,14 @@ export const setupGoals = [
   { key: 'creator', title: 'Creator Hub', tab: 'creator-hub', action: 'Open Creator Hub', ownerOnly: false,
     next: 'Add creator profiles and preview the hub. Posting it needs a Discord channel Intendant can write to.' },
   { key: 'network', title: 'Server Network', tab: 'networks', action: 'Open Server Network', ownerOnly: true,
-    next: 'Choose another installed server you manage. If you do not own it, its owner must approve the connection.' },
+    next: 'Choose another installed server you manage. Administrator on both servers lets you connect directly. Otherwise, an owner must review the connection.' },
   { key: 'roles', title: 'Role Panels', tab: 'role-panels', action: 'Open Role Panels', ownerOnly: true,
     next: 'Choose the roles members can claim. Intendant needs Manage Roles, and those roles must be below its highest role.' },
 ] as const satisfies readonly { key: SetupGoalKey; title: string; tab: NavTab; action: string; ownerOnly: boolean; next: string }[];
 
 export type SetupPlanEvidence = {
   isOwner: boolean;
+  isAdministrator?: boolean;
   installation: 'installed' | 'not_installed' | 'unverified';
   administrator: boolean | null;
   rolesAboveBot: number | undefined;
@@ -65,9 +66,13 @@ export function moveSetupPriority(
   return next;
 }
 
+export function canManageSetupGoal(goal: (typeof setupGoals)[number], evidence: SetupPlanEvidence) {
+  return !goal.ownerOnly || evidence.isOwner || (goal.key === 'network' && evidence.isAdministrator === true);
+}
+
 function goalState(goal: (typeof setupGoals)[number], evidence: SetupPlanEvidence): Pick<SetupPlanRow, 'status' | 'requirement'> {
-  if (goal.ownerOnly && !evidence.isOwner) {
-    return { status: 'owner-needed', requirement: 'Ask the server owner to set this up.' };
+  if (!canManageSetupGoal(goal, evidence)) {
+    return { status: 'owner-needed', requirement: goal.key === 'network' ? 'Discord Administrator is required.' : 'Ask the server owner to set this up.' };
   }
   if (evidence.installation === 'not_installed') {
     return { status: 'install-needed', requirement: 'Install Intendant before using it in Discord.' };

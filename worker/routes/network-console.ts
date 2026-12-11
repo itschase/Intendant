@@ -2,6 +2,7 @@ import type { NetworkChange } from '../../shared/network-console';
 import { evaluateUserGuildAuthority, fetchDiscordReadWithRetry, type FetchLike } from '../lib/discord-api';
 import { errorResponse, isConfiguredValue, isValidSnowflake, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
 import { applyNetworkChange, loadNetworkWorkspace } from '../lib/network-console';
+import { createServerPermissionCheck, serverPermissionResponse } from '../lib/server-permission-lock';
 import type { Env } from '../types';
 import { resolveAuthenticatedSession } from './auth';
 import { authorizeGuildLive } from './guilds';
@@ -113,36 +114,48 @@ export async function handleNetworkConsole(request: Request, env: Env, guildId: 
   const peerId = pair?.peerGuildId ?? verifyPeer;
   const authority = await authorizeGuildLive(auth, env, guildId, fetcher, peerId ? { includeLiveGuilds: true } : undefined);
   if (!authority.ok) return authority.response;
-  if (authority.reason !== 'owner') return errorResponse(403, 'Only the server owner can manage its network.', 'OWNER_REQUIRED');
+  const sourceOwner = authority.reason === 'owner';
+  if (!sourceOwner && authority.reason !== 'administrator') {
+    return errorResponse(403, 'Discord Administrator is required to manage this server’s network.', 'NETWORK_ADMIN_REQUIRED');
+  }
+  // Only a verified, two-sided connection can bypass the owner approval workflow.
+  if (input && !sourceOwner && input.action !== 'save' && input.action !== 'connect') {
+    return errorResponse(403, 'Only the server owner can perform this network action.', 'OWNER_REQUIRED');
+  }
 
-  let verifiedCommonOwner = false;
+  let verifiedPairAdministrator = false;
   if (peerId) {
     const target = authority.liveGuilds?.find(guild => guild.id === peerId);
-    if (!target || !evaluateUserGuildAuthority(target).authorized) {
+    const targetAuthority = target && evaluateUserGuildAuthority(target);
+    if (!target || !targetAuthority?.authorized) {
       return errorResponse(403, 'Choose a server you currently manage in Discord.', 'NETWORK_PEER_ACCESS_REQUIRED');
     }
-    if (pair?.action === 'connect' && !target.owner) {
-      return errorResponse(403, 'The other server owner must approve a connection request.', 'NETWORK_PEER_OWNER_REQUIRED');
+    const peerCanConnect = targetAuthority.reason === 'owner' || targetAuthority.reason === 'administrator';
+    if (!peerCanConnect && (pair?.action === 'connect' || !sourceOwner)) {
+      return errorResponse(403, 'Connecting directly requires Discord Administrator on both servers.', 'NETWORK_PEER_ADMIN_REQUIRED');
     }
     const [sourceProof, targetProof] = await Promise.all([
       checkNetworkInstallation(env, guildId, fetcher), checkNetworkInstallation(env, peerId, fetcher),
     ]);
     if (sourceProof.kind !== 'installed') return networkInstallationError(sourceProof, authority.guild.name);
     if (targetProof.kind !== 'installed') return networkInstallationError(targetProof, target.name);
+    const peerPermissionBlock = serverPermissionResponse(await createServerPermissionCheck(env, fetcher)(peerId));
+    if (peerPermissionBlock) return peerPermissionBlock;
 
     // Each GET proves the bot can access the exact guild. The fresh OAuth list
-    // separately establishes ownership; any conflicting Bot API owner blocks the direct action.
-    if (sourceProof.ownerId !== undefined && sourceProof.ownerId !== auth.session.user_id) {
+    // establishes authority; disagreeing ownership evidence fails closed.
+    if (sourceOwner && sourceProof.ownerId !== undefined && sourceProof.ownerId !== auth.session.user_id) {
       return errorResponse(403, 'Only the current server owner can manage its network.', 'OWNER_REQUIRED');
     }
-    verifiedCommonOwner = target.owner && (targetProof.ownerId === undefined || targetProof.ownerId === auth.session.user_id);
-    if (pair?.action === 'connect' && !verifiedCommonOwner) {
-      return errorResponse(403, 'The other server owner must approve a connection request.', 'NETWORK_PEER_OWNER_REQUIRED');
+    verifiedPairAdministrator = peerCanConnect && (targetAuthority.reason !== 'owner'
+      || targetProof.ownerId === undefined || targetProof.ownerId === auth.session.user_id);
+    if (!verifiedPairAdministrator && (pair?.action === 'connect' || !sourceOwner)) {
+      return errorResponse(403, 'Discord could not verify Administrator authority on both servers.', 'NETWORK_PEER_ADMIN_REQUIRED');
     }
-    if (verifyPeer) return jsonResponse({ ready: true, mode: verifiedCommonOwner ? 'connect' : 'invite' });
+    if (verifyPeer) return jsonResponse({ ready: true, mode: verifiedPairAdministrator ? 'connect' : 'invite' });
   }
   if (input) {
-    const changed = await applyNetworkChange(env.DB, guildId, authority.guild.name, input, { verifiedCommonOwner });
+    const changed = await applyNetworkChange(env.DB, guildId, authority.guild.name, input, { verifiedPairAdministrator });
     if (!changed) return errorResponse(409, 'That action is unavailable. Refresh to check the current connection or server limit.', 'NETWORK_ACTION_UNAVAILABLE');
   }
   return jsonResponse(await loadNetworkWorkspace(env.DB, guildId));

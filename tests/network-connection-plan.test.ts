@@ -19,9 +19,10 @@ describe('connection plan', () => {
     expect(describeConnectionPlanRow(source, target, { ...workspace, ownedName: null }).label).toBe('Needs a network');
     expect(describeConnectionPlanRow(source, { ...target, installationStatus: 'not_installed' }, workspace).label).toBe('Install Intendant');
     expect(describeConnectionPlanRow(source, { ...target, installationStatus: 'unavailable' }, workspace).label).toBe('Installation unverified');
-    expect(describeConnectionPlanRow(source, { ...target, authorityReason: 'administrator' }, workspace)).toMatchObject({ label: 'Owner approval required', next: 'review' });
+    expect(describeConnectionPlanRow(source, { ...target, authorityReason: 'manage_guild' }, workspace)).toMatchObject({ label: 'Owner approval required', next: 'review' });
     expect(describeConnectionPlanRow(source, { ...target, authorityReason: 'revoked_or_missing' }, workspace)).toMatchObject({ label: 'Access unavailable', next: null });
     expect(describeConnectionPlanRow(source, target, workspace)).toMatchObject({ label: 'Check both installations', next: 'review' });
+    expect(describeConnectionPlanRow({ ...source, authorityReason: 'administrator' }, { ...target, authorityReason: 'administrator' }, workspace)).toMatchObject({ label: 'Check both installations', next: 'review' });
   });
 
   it('treats existing links in either direction as existing, including a mixed-status pair', () => {
