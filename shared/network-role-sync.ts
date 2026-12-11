@@ -10,7 +10,7 @@ export type NetworkRoleMapping = {
 export type NetworkRoleChange =
   | { action: 'propose'; ownerGuildId: string; peerGuildId: string; sourceRoleId: string; targetRoleId: string }
   | { action: 'approve' | 'remove'; mappingId: string }
-  | { action: 'sync'; mappingId: string; memberId: string };
+  | { action: 'sync' | 'preview'; mappingId: string; memberId: string };
 
 export const networkRoleHistoryLimit = 20;
 export const networkRoleHistoryWindowMs = 24 * 60 * 60 * 1000;
@@ -20,3 +20,4 @@ export type NetworkRoleHistoryReceipt = { startedAt: number; status: NetworkRole
 export type NetworkRoleHistory = { checks: NetworkRoleHistoryReceipt[]; checkedAt: number };
 
 export type NetworkRoleSyncResult = 'already_has_role' | 'applied' | 'rejected' | 'uncertain' | 'limited';
+export type NetworkRolePreviewResult = 'would_add' | 'already_has_role' | 'rejected';

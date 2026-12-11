@@ -410,12 +410,13 @@ export async function handleAuthLogout(
   }
 
   const now = Date.now();
+  const allSessions = new URL(request.url).searchParams.get('scope') === 'account';
   await env.DB.prepare(
     `UPDATE sessions
      SET revoked_at = ?, access_token_encrypted = '', refresh_token_encrypted = NULL, updated_at = ?
-     WHERE id = ?`,
+     WHERE ${allSessions ? 'user_id' : 'id'} = ? AND revoked_at IS NULL`,
   )
-    .bind(now, now, auth.session.id)
+    .bind(now, now, allSessions ? auth.session.user_id : auth.session.id)
     .run();
 
   const secure = isHttpsRequest(request, env);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import type { NetworkLink } from '../../shared/network-console';
-import type { NetworkRoleChange, NetworkRoleMapping, NetworkRoleSyncResult } from '../../shared/network-role-sync';
+import type { NetworkRoleChange, NetworkRoleMapping, NetworkRolePreviewResult, NetworkRoleSyncResult } from '../../shared/network-role-sync';
 import { SearchableOptionPicker } from './DiscordRolePicker';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -36,6 +36,11 @@ const results: Record<NetworkRoleSyncResult, string> = {
   uncertain: 'Discord did not confirm the change. Check the member in Discord before trying again.',
   limited: 'This check is paused because another attempt is pending or the server reached its hourly limit.',
 };
+const previews: Record<NetworkRolePreviewResult, string> = {
+  would_add: 'This member qualifies for the target role. Apply the role to run the checks again and add it.',
+  already_has_role: 'This member already has the target role.',
+  rejected: 'Could not verify both memberships, ownership, and the target role permissions.',
+};
 
 export default function NetworkRoleSync({ guildId, csrfToken, links, serverNames = {} }: {
   guildId: string; csrfToken: string | null; links: NetworkLink[]; serverNames?: Readonly<Record<string,string>>;
@@ -48,6 +53,7 @@ export default function NetworkRoleSync({ guildId, csrfToken, links, serverNames
   const [roleLookup, setRoleLookup] = useState<{ connection: string; choices?: RoleChoices; error?: string } | null>(null);
   const [lookupRetry, setLookupRetry] = useState(0);
   const [members, setMembers] = useState<Record<string, string>>({});
+  const [memberPreviews, setMemberPreviews] = useState<Record<string, NetworkRolePreviewResult | undefined>>({});
   const [working, setWorking] = useState(false);
   const [retry, setRetry] = useState(0);
   const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
@@ -83,18 +89,24 @@ export default function NetworkRoleSync({ guildId, csrfToken, links, serverNames
   const choices = lookup?.choices;
   const selectedSource = choices?.source.some(role => role.id === sourceRoleId);
   const selectedTarget = choices?.target ? choices.target.some(role => role.id === targetRoleId) : /^\d{17,20}$/.test(targetRoleId);
+  const selectedLink = links.find(link => link.ownerGuildId + ':' + link.peerGuildId === connection && link.state === 'active');
 
   async function act(change: NetworkRoleChange) {
     if (working || !csrfToken) return;
     setWorking(true);
     setStatus(null);
+    if (change.action === 'preview' || change.action === 'sync') {
+      setMemberPreviews(previous => ({ ...previous, [change.mappingId]: undefined }));
+    }
     try {
       const response = await fetch(endpoint, { method: 'POST', headers: {
         'content-type': 'application/json', 'x-csrf-token': csrfToken,
       }, body: JSON.stringify(change) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Could not update role mappings.');
-      if (change.action === 'sync') {
+      if (change.action === 'preview') {
+        setMemberPreviews(previous => ({ ...previous, [change.mappingId]: data.outcome as NetworkRolePreviewResult }));
+      } else if (change.action === 'sync') {
         const outcome = data.outcome as NetworkRoleSyncResult;
         const msg = results[outcome] ?? 'No confirmed result.';
         setStatus({ text: msg });
@@ -161,13 +173,16 @@ export default function NetworkRoleSync({ guildId, csrfToken, links, serverNames
         </div>}
         <Button className="justify-self-start" type="submit" disabled={blocked || !selectedSource || !selectedTarget}>Propose mapping</Button>
       </form>
-      {choices?.target && links.some(link => link.ownerGuildId + ':' + link.peerGuildId === connection && link.state === 'active') &&
+      {choices?.target && selectedLink &&
         <NetworkRoleRulesRehearsal key={connection + ':' + lookupRetry + ':' + mappings.filter(mapping => mapping.approved).map(mapping => mapping.id).join(',')} guildId={guildId}
-          targetId={connection.split(':').find(id => id !== guildId)!} source={choices.source} target={choices.target} mappings={mappings} />}
+          targetId={selectedLink.ownerGuildId === guildId ? selectedLink.peerGuildId : selectedLink.ownerGuildId}
+          source={choices.source} target={choices.target} mappings={mappings} csrfToken={csrfToken}
+          draftEndpoint={endpoint + '?' + new URLSearchParams({ view: 'rule-draft', ownerGuildId: selectedLink.ownerGuildId, peerGuildId: selectedLink.peerGuildId })} />}
       {mappings.length === 0 && <p className="text-sm text-muted-foreground">No role mappings.</p>}
       {mappings.map((mapping) => {
         const incoming = mapping.targetGuildId === guildId;
         const memberInputId = 'role-sync-member-' + mapping.id;
+        const memberPreview = memberPreviews[mapping.id];
         return <article className="space-y-2 rounded-xl border p-3" key={mapping.id}>
           <p className="font-medium">{incoming ? 'Incoming mapping' : 'Outgoing mapping'} <span className="text-sm font-normal text-muted-foreground">· {mapping.approved ? 'Approved' : 'Awaiting target approval'}</span></p>
           <p className="break-words text-sm text-muted-foreground">{serverNames[mapping.sourceGuildId] ?? mapping.sourceGuildId} / {mapping.sourceRoleId} → {serverNames[mapping.targetGuildId] ?? mapping.targetGuildId} / {mapping.targetRoleId}</p>
@@ -177,13 +192,19 @@ export default function NetworkRoleSync({ guildId, csrfToken, links, serverNames
           </div>
           {incoming && mapping.approved && <form className="space-y-2" onSubmit={(event) => {
             event.preventDefault();
-            void act({ action: 'sync', mappingId: mapping.id, memberId: members[mapping.id] ?? '' });
+            void act({ action: 'preview', mappingId: mapping.id, memberId: members[mapping.id] ?? '' });
           }}>
             <Label htmlFor={memberInputId}>Member ID</Label>
             <div className="flex flex-wrap items-center gap-2"><Input className="max-w-xs" id={memberInputId} required inputMode="numeric" pattern="[0-9]{17,20}" maxLength={20}
-              value={members[mapping.id] ?? ''} onChange={(event) => setMembers({ ...members, [mapping.id]: event.target.value })} />
-              <Button type="submit" disabled={blocked}>Check and sync role</Button>
+              value={members[mapping.id] ?? ''} disabled={working} onChange={event => {
+                setMembers({ ...members, [mapping.id]: event.target.value });
+                setMemberPreviews(previous => ({ ...previous, [mapping.id]: undefined }));
+              }} />
+              <Button type="submit" disabled={blocked}>Preview role sync</Button>
+              {memberPreview === 'would_add' && <Button type="button" variant="outline" disabled={blocked}
+                onClick={() => void act({ action: 'sync', mappingId: mapping.id, memberId: members[mapping.id] ?? '' })}>Apply role</Button>}
             </div>
+            {memberPreview && <p className="text-sm text-muted-foreground" role="status">{previews[memberPreview]}</p>}
           </form>}
         </article>;
       })}

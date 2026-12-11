@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
-  needsRoleCount, rehearseNetworkRoleRules, rolePredicates, type NetworkRoleRehearsalRule, type RoleCondition, type RolePredicate,
+  needsRoleCount, networkRoleRuleDraftLimit, rehearseNetworkRoleRules, rolePredicates,
+  type NetworkRoleRehearsalRule, type NetworkRoleRuleDraft, type RoleCondition, type RolePredicate,
 } from '../../shared/network-role-rehearsal';
 import type { NetworkRoleMapping } from '../../shared/network-role-sync';
 import { DiscordMultiRolePicker, SearchableOptionPicker, type DiscordRoleChoice } from './DiscordRolePicker';
@@ -19,13 +20,18 @@ const errorText = {
 const statusText = { matched: 'Matched', not_matched: 'Did not match', unknown: 'Roles unknown', disabled: 'Disabled' } as const;
 const conditionFor = (guildId: string): RoleCondition => ({ guildId, roleIds: [], predicate: 'any', count: 1 });
 
-export function NetworkRoleRulesRehearsal({ guildId, targetId, source, target, mappings }: {
+export function NetworkRoleRulesRehearsal({ guildId, targetId, source, target, mappings, draftEndpoint, csrfToken }: {
   guildId: string; targetId: string; source: DiscordRoleChoice[]; target: DiscordRoleChoice[]; mappings: NetworkRoleMapping[];
+  draftEndpoint: string; csrfToken: string | null;
 }) {
   const [rules, setRules] = useState<NetworkRoleRehearsalRule[]>([]);
   const [holding, setHolding] = useState<string[]>([]);
   const [sourceKnown, setSourceKnown] = useState(true);
   const [result, setResult] = useState<ReturnType<typeof rehearseNetworkRoleRules> | null>(null);
+  const [saved, setSaved] = useState<NetworkRoleRuleDraft | null>(null);
+  const [working, setWorking] = useState(false);
+  const [draftError, setDraftError] = useState('');
+  const dirty = saved !== null && JSON.stringify(saved.rules) !== JSON.stringify(rules);
   const catalog = new Map([[guildId, new Set(source.map(role => role.id))], [targetId, new Set(target.map(role => role.id))]]);
   const pair = new Set([guildId, targetId]);
   const classic = mappings.filter(mapping => mapping.approved && pair.has(mapping.sourceGuildId) && pair.has(mapping.targetGuildId));
@@ -40,11 +46,37 @@ export function NetworkRoleRulesRehearsal({ guildId, targetId, source, target, m
   const ruleNames = new Map([...rules, ...legacyRules].map(rule => [rule.id, rule.name]));
 
   function change(next: NetworkRoleRehearsalRule[]) { setRules(next); setResult(null); }
+  async function loadOrSave(method: 'GET' | 'POST') {
+    if (working || (method === 'POST' && (!csrfToken || !saved))) return;
+    setWorking(true);
+    setDraftError('');
+    try {
+      const response = await fetch(draftEndpoint, { method, ...(method === 'POST' && csrfToken && saved ? {
+        headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken },
+        body: JSON.stringify({ revision: saved.revision, rules }),
+      } : {}) });
+      const value = await response.json().catch(() => null);
+      if (!response.ok || !Array.isArray(value?.rules)) throw new Error(value?.error ?? 'Could not load the rule draft.');
+      setSaved(value as NetworkRoleRuleDraft);
+      change(value.rules);
+    } catch (error) {
+      setDraftError(error instanceof Error ? error.message : 'Could not update the rule draft.');
+    } finally {
+      setWorking(false);
+    }
+  }
 
-  return <details className="rounded-lg border p-3">
+  return <details className="rounded-lg border p-3" onToggle={event => {
+    if (event.currentTarget.open && !saved && !working && !draftError) void loadOrSave('GET');
+  }}>
     <summary className="cursor-pointer font-semibold">Role rule rehearsal</summary>
     <div className="mt-3 space-y-4">
-      <p className="text-sm text-muted-foreground">Try draft rules and approved classic mappings with example roles. This preview uses the checked role lists and makes no Discord changes.</p>
+      <p className="text-sm text-muted-foreground">Save a draft for this connection and try it with example roles. Draft rules and rehearsals make no Discord changes.</p>
+      {draftError && <p role="alert" className="text-sm text-destructive">{draftError}</p>}
+      {working && !saved && <p role="status" className="text-sm text-muted-foreground">Loading the rule draft.</p>}
+      {(!saved && draftError) && <Button type="button" variant="outline" onClick={() => void loadOrSave('GET')}>Retry</Button>}
+      {saved && <fieldset disabled={working} className="min-w-0 space-y-4">
+      <legend className="sr-only">Draft rule settings</legend>
       {available.length !== classic.length && <p className="text-sm text-muted-foreground">
         {classic.length - available.length} approved mappings use roles missing from the checked lists and are excluded.
       </p>}
@@ -97,7 +129,7 @@ export function NetworkRoleRulesRehearsal({ guildId, targetId, source, target, m
           <Button type="button" variant="ghost" size="sm" onClick={() => change(rules.filter(item => item.id !== id))}>Remove draft rule</Button>
         </fieldset>;
       })}
-      <Button type="button" variant="outline" size="sm" disabled={rules.length >= 4} onClick={() => change([...rules, {
+      <Button type="button" variant="outline" size="sm" disabled={rules.length >= networkRoleRuleDraftLimit} onClick={() => change([...rules, {
         id: crypto.randomUUID(), version: 1, name: 'New rule', enabled: true, priority: 100, conditions: [conditionFor(guildId)], actions: [],
       }])}>Add draft rule</Button>
       <div className="flex items-center gap-2">
@@ -128,6 +160,16 @@ export function NetworkRoleRulesRehearsal({ guildId, targetId, source, target, m
             </ul> : <p>No proposed changes.</p>}
           </>}
       </div>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" disabled={!dirty || !csrfToken || working} onClick={() => void loadOrSave('POST')}>Save rule draft</Button>
+        <Button type="button" variant="outline" disabled={working} onClick={() => void loadOrSave('GET')}>
+          {dirty ? 'Discard edits and reload' : 'Reload saved draft'}
+        </Button>
+      </div>
+      {saved.updatedAt && <p className="text-xs text-muted-foreground">Draft saved <time dateTime={new Date(saved.updatedAt).toISOString()}>
+        {new Date(saved.updatedAt).toLocaleString()}
+      </time></p>}
+      </fieldset>}
     </div>
   </details>;
 }

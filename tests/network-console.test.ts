@@ -1,12 +1,12 @@
-import { readFile } from 'node:fs/promises';
 import { URL } from 'node:url';
 import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
-import { applyNetworkChange, loadNetworkWorkspace } from '../worker/lib/network-console';
+import { applyNetworkChange, loadNetworkPortfolio, loadNetworkWorkspace } from '../worker/lib/network-console';
 import { handleNetworkConsole, parseNetworkChange } from '../worker/routes/network-console';
 import { authorizeGuildLive } from '../worker/routes/guilds';
 import { handleNetworkRoleSync } from '../worker/routes/network-role-sync';
 import type { Env } from '../worker/types';
+import { sqliteD1 } from './sqlite-d1';
 
 vi.mock('../worker/routes/auth', () => ({
   resolveAuthenticatedSession: async (request: Request) => ({ session: { user_id: request.headers.get('x-fixture-actor'), csrf_token_hash: await (await import('../worker/lib/crypto')).sha256Hex('fixture-csrf-token') } }),
@@ -19,27 +19,29 @@ const second = '170000000000000003';
 const unrelated = '170000000000000004';
 const inbound = { direction: 'inbound', otherGuildId: owner } as const;
 const outbound = { direction: 'outbound', otherGuildId: peer } as const;
-const mf = new Miniflare({
-  modules: true,
-  compatibilityDate: '2025-01-01',
-  // Exercise RequestInit in the actual Workers runtime, not the Node fetch implementation.
-  script: `export default { fetch(request) {
-    const redirect = new URL(request.url).searchParams.get('redirect');
-    return new Response(new Request('https://discord.com/api/v10/gateway', { redirect }).redirect);
-  } }`,
-  d1Databases: { DB: 'network-console' },
-});
+let store: ReturnType<typeof sqliteD1>;
 let db: D1Database;
 
-beforeAll(async () => {
-  db = await mf.getD1Database('DB') as unknown as D1Database;
-  for (const migration of ['0001_initial.sql', '0004_embed_studio_social_alerts.sql', '0024_network_console.sql', '0028_network_role_sync.sql', '0044_network_social_routes.sql']) {
-    const ddl = await readFile(new URL('../migrations/' + migration, import.meta.url), 'utf8');
-    for (const stmt of ddl.replace(/^--.*$/gm, '').split(';').filter((sql) => sql.trim())) await db.prepare(stmt).run();
-  }
-}, 15_000);
+beforeAll(() => { store = sqliteD1(); db = store.db; });
+afterAll(() => { store?.close(); });
 
-afterAll(async () => { await mf.dispose(); });
+it('counts portfolio connections only between servers in the current verified scope', async () => {
+  const primary = '170000000000000101';
+  const visible = '170000000000000102';
+  const hidden = '170000000000000103';
+  await applyNetworkChange(db, primary, 'Primary', { action: 'save', name: 'Fixture portfolio' });
+  await applyNetworkChange(db, hidden, 'Private', { action: 'save', name: 'Private portfolio' });
+  for (const target of [visible, hidden]) {
+    await applyNetworkChange(db, primary, 'Primary', { action: 'connect', peerGuildId: target }, { verifiedPairAdministrator: true });
+  }
+  expect(await loadNetworkPortfolio(db, [primary, visible])).toEqual({
+    networks: [{ guildId: primary, name: 'Fixture portfolio', connected: 1, pending: 0, paused: 0 }], limited: false,
+  });
+  expect(await loadNetworkPortfolio(db, [primary])).toEqual({
+    networks: [{ guildId: primary, name: 'Fixture portfolio', connected: 0, pending: 0, paused: 0 }], limited: false,
+  });
+  expect(await loadNetworkPortfolio(db, [visible])).toEqual({ networks: [], limited: false });
+});
 
 it('keeps private defaults, limits changes to each side, and hides peers after consent is revoked', async () => {
   const mutate = (guild: string, input: Parameters<typeof applyNetworkChange>[3], label = 'Fixture server') => applyNetworkChange(db, guild, label, input);
@@ -114,7 +116,7 @@ it('round trips a change through the owner route with same-origin CSRF and scope
   expect(await read.json()).toEqual({ ownedName: 'Unrelated network', links: [], directories: [] });
 });
 
-it('uses one fresh viewer lookup and verifies installed ownership before creating direct links', async () => {
+it('rechecks both Administrators, installs and ownership before creating direct links', async () => {
   const source = '170000000000000061';
   const ownedPeer = '170000000000000062';
   const managedPeer = '170000000000000063';
@@ -124,7 +126,10 @@ it('uses one fresh viewer lookup and verifies installed ownership before creatin
   const differentOwner = '170000000000000067';
   const administratorPeer = '170000000000000068';
   const secondAdministratorPeer = '170000000000000069';
-  const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-token' } as Env;
+  const bot = '170000000000000070';
+  const botRole = '170000000000000071';
+  const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-token', DISCORD_CLIENT_ID: bot } as Env;
+  let missingAdministrator: string | undefined;
   const guild = (id: string, owner: boolean, permissions = '8') => ({ id, owner, permissions, name: 'Fixture ' + id, icon: null });
   await applyNetworkChange(db, source, 'Source', { action: 'save', name: 'Same owner network' });
   vi.mocked(authorizeGuildLive).mockClear();
@@ -139,7 +144,10 @@ it('uses one fresh viewer lookup and verifies installed ownership before creatin
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bot fixture-token');
     const id = url.pathname.split('/').at(-1);
     if (id === lostBot) return new Response(null, { status: 404 });
-    return Response.json({ id, owner_id: id === stalePeer || id === managedPeer || id === administratorPeer || id === secondAdministratorPeer ? differentOwner : actor });
+    if (id === bot) return Response.json({ user: { id: bot }, roles: [botRole] });
+    return Response.json({ id, owner_id: id === stalePeer || id === managedPeer || id === administratorPeer || id === secondAdministratorPeer ? differentOwner : actor,
+      roles: [{ id, name: '@everyone', permissions: '0', position: 0 },
+        { id: botRole, name: 'Intendant', permissions: id === missingAdministrator ? '32' : '8', position: 1 }] });
   });
   const post = (action: 'connect' | 'invite', peerGuildId: string) => handleNetworkConsole(new Request('https://app.example/api/guilds/' + source + '/network', {
     method: 'POST', headers: { Origin: 'https://app.example', 'x-csrf-token': 'fixture-csrf-token', 'x-fixture-actor': actor },
@@ -158,7 +166,7 @@ it('uses one fresh viewer lookup and verifies installed ownership before creatin
   const pending = await post('invite', managedPeer);
   expect(pending.status).toBe(200);
   expect(await pending.json()).toMatchObject({ links: [{ state: 'active' }, { peerGuildId: managedPeer, state: 'pending', ownDirectory: false, mutualDirectory: false }] });
-  expect(vi.mocked(authorizeGuildLive)).toHaveBeenCalledTimes(6);
+  expect(vi.mocked(authorizeGuildLive)).toHaveBeenCalledTimes(7);
   expect(vi.mocked(authorizeGuildLive)).toHaveBeenLastCalledWith(expect.anything(), env, source, fetcher, { includeLiveGuilds: true });
   await applyNetworkChange(db, source, 'Source', { action: 'invite', peerGuildId: administratorPeer });
   vi.mocked(authorizeGuildLive).mockResolvedValue({
@@ -167,6 +175,21 @@ it('uses one fresh viewer lookup and verifies installed ownership before creatin
   });
   expect((await post('invite', administratorPeer)).status).toBe(403);
   expect((await post('connect', managedPeer)).status).toBe(403);
+  for (const guildId of [source, administratorPeer]) {
+    missingAdministrator = guildId;
+    expect(await (await post('connect', administratorPeer)).json()).toMatchObject({ code: 'BOT_ADMINISTRATOR_REQUIRED' });
+  }
+  missingAdministrator = undefined;
+  const administratorProof = {
+    ok: true, reason: 'administrator', guild: guild(source, false),
+    liveGuilds: [guild(source, false), guild(administratorPeer, false), guild(secondAdministratorPeer, false)],
+  } as const;
+  vi.mocked(authorizeGuildLive).mockResolvedValueOnce(administratorProof).mockResolvedValueOnce({
+    ...administratorProof, liveGuilds: [guild(source, false), guild(administratorPeer, false, '32')],
+  });
+  expect((await post('connect', administratorPeer)).status).toBe(403);
+  expect((await loadNetworkWorkspace(db, source)).links.find(link => link.peerGuildId === administratorPeer)?.state).toBe('pending');
+  expect((await post('connect', administratorPeer)).status).toBe(200);
   expect((await post('connect', administratorPeer)).status).toBe(200);
   expect((await post('connect', secondAdministratorPeer)).status).toBe(200);
   expect((await loadNetworkWorkspace(db, source)).links).toEqual(expect.arrayContaining([
@@ -223,16 +246,27 @@ it('syncs roles only after rechecking both consenting owners and the exact membe
   expect(proposed.status).toBe(200);
   const mappingId = (await proposed.json() as { mappings: { id: string }[] }).mappings[0].id;
   const sync = { action: 'sync', mappingId, memberId: member };
+  const preview = { ...sync, action: 'preview' };
   expect((await post(source, sourceOwner, { action: 'approve', mappingId })).status).toBe(409);
   expect((await post(target, targetOwner, sync)).status).toBe(409);
   expect((await post(target, targetOwner, { action: 'approve', mappingId })).status).toBe(200);
   expect((await post(target, '170000000000000023', sync)).status).toBe(409);
+  expect((await post(target, '170000000000000023', preview)).status).toBe(409);
   expect(await (await post(target, targetOwner, sync)).json()).toEqual({ outcome: 'rejected' });
   observedSourceOwner = targetOwner;
   targetPermission = '0';
   expect(await (await post(target, targetOwner, sync)).json()).toEqual({ outcome: 'rejected' });
   expect(writes).toEqual([]);
   observedSourceOwner = sourceOwner;
+  const attempts = db.prepare('SELECT COUNT(*) AS count FROM network_role_sync_attempts WHERE mapping_id = ?').bind(mappingId);
+  const beforePreview = await attempts.first();
+  expect(await (await post(target, targetOwner, preview)).json()).toEqual({ outcome: 'would_add' });
+  expect(await attempts.first()).toEqual(beforePreview);
+  expect(writes).toEqual([]);
+  await db.prepare('UPDATE network_role_preview_limits SET used = 20 WHERE guild_id = ?').bind(target).run();
+  const beforeLimitedPreview = fetcher.mock.calls.length;
+  expect((await post(target, targetOwner, preview)).status).toBe(429);
+  expect(fetcher.mock.calls).toHaveLength(beforeLimitedPreview);
   putResult = 503;
   expect(await (await post(target, targetOwner, sync)).json()).toEqual({ outcome: 'uncertain' });
   expect(await (await post(target, targetOwner, sync)).json()).toEqual({ outcome: 'limited' });
@@ -291,7 +325,8 @@ it('rechecks transient Discord errors for both exact installations without creat
   const source = '170000000000000111';
   const target = '170000000000000112';
   const actor = '170000000000000113';
-  const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-token' } as Env;
+  const bot = '170000000000000114';
+  const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-token', DISCORD_CLIENT_ID: bot } as Env;
   const guild = (id: string, name: string) => ({ id, owner: true, permissions: '8', name, icon: null });
   vi.mocked(authorizeGuildLive).mockResolvedValue({
     ok: true, reason: 'owner', guild: guild(source, 'Origin'),
@@ -304,9 +339,10 @@ it('rechecks transient Discord errors for both exact installations without creat
   const recovered = await check(async input => {
     const id = new URL(String(input)).pathname.split('/').at(-1);
     if (id === target && targetReads++ === 0) return new Response(null, { status: 503 });
-    return Response.json({ id });
+    if (id === bot) return Response.json({ user: { id: bot }, roles: [], permissions: '8' });
+    return Response.json({ id, owner_id: actor, roles: [{ id, name: '@everyone', permissions: '0', position: 0 }] });
   });
-  expect(targetReads).toBe(2);
+  expect(targetReads).toBe(3);
   expect(await recovered.json()).toEqual({ ready: true, mode: 'connect' });
   const throttled = await check(async input => {
     const id = new URL(String(input)).pathname.split('/').at(-1);
@@ -316,7 +352,7 @@ it('rechecks transient Discord errors for both exact installations without creat
   expect(throttled.status).toBe(429);
   expect(await throttled.json()).toMatchObject({ code: 'NETWORK_INSTALLATION_THROTTLED', error: expect.stringContaining('Destination') });
   const redirected = vi.fn(async (input: unknown, init?: Pick<RequestInit, 'redirect'>) => {
-    expect(await (await mf.dispatchFetch('https://fixture.test/?redirect=' + init?.redirect)).text()).toBe('manual');
+    expect(init?.redirect).toBe('manual');
     const id = new URL(String(input)).pathname.split('/').at(-1);
     return id === target ? new Response(null, { status: 302, headers: { Location: 'https://other.example' } })
       : Response.json({ id, owner_id: actor });
@@ -329,4 +365,68 @@ it('rechecks transient Discord errors for both exact installations without creat
   expect(wrongGuild.status).toBe(503);
   expect(await wrongGuild.json()).toMatchObject({ code: 'NETWORK_INSTALLATION_UNAVAILABLE', error: expect.stringContaining('Destination') });
   expect((await loadNetworkWorkspace(db, source)).links).toHaveLength(0);
+});
+
+it('accepts manual redirect mode in the actual Workers runtime', async () => {
+  const mf = new Miniflare({
+    modules: true, compatibilityDate: '2025-01-01',
+    script: `export default { fetch() {
+      return new Response(new Request('https://discord.com/api/v10/gateway', { redirect: 'manual' }).redirect);
+    } }`,
+  });
+  try {
+    expect(await (await mf.dispatchFetch('https://fixture.test/')).text()).toBe('manual');
+  } finally {
+    await mf.dispose();
+  }
+});
+
+it('stores inert role drafts for an exact pair and preserves them across disconnect without sharing other roles', async () => {
+  const source = '180000000000000001';
+  const target = '180000000000000002';
+  const actor = '180000000000000003';
+  const sourceRole = '180000000000000004';
+  const targetRole = '180000000000000005';
+  const rule = {
+    version: 1, id: '677040f6-3101-4639-af97-40bf36f1cc85', name: 'Crew access', enabled: true, priority: 100,
+    conditions: [{ guildId: source, roleIds: [sourceRole], predicate: 'any', count: 1 }],
+    actions: [{ guildId: target, roleId: targetRole, operation: 'add' }],
+  };
+  const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-token' } as Env;
+  const openLink = async () => {
+    await applyNetworkChange(db, source, 'Source', { action: 'save', name: 'Draft fixture' });
+    await applyNetworkChange(db, source, 'Source', { action: 'connect', peerGuildId: target }, { verifiedPairAdministrator: true });
+  };
+  await openLink();
+  vi.mocked(authorizeGuildLive).mockResolvedValue({ ok: true, reason: 'owner',
+    guild: { id: source, owner: true, permissions: '8', name: 'Source', icon: null },
+  });
+  let targetOwned = true;
+  const requests = vi.fn<NonNullable<Parameters<typeof handleNetworkRoleSync>[3]>>(async (url, init) => {
+    expect(init?.method ?? 'GET').toBe('GET');
+    const id = new URL(String(url)).pathname.split('/').at(-1);
+    return Response.json({ id, owner_id: id === target && !targetOwned ? unrelated : actor,
+      roles: [{ id: id === source ? sourceRole : targetRole, name: 'Crew', managed: false }] });
+  });
+  const endpoint = 'https://app.example/api/guilds/' + source + '/network/role-sync?view=rule-draft&ownerGuildId=' + source + '&peerGuildId=' + target;
+  const request = (payload?: object, url = endpoint) => handleNetworkRoleSync(new Request(url, {
+    method: payload ? 'POST' : 'GET', body: payload ? JSON.stringify(payload) : undefined,
+    headers: { Origin: 'https://app.example', 'x-fixture-actor': actor, 'x-csrf-token': 'fixture-csrf-token' },
+  }), env, source, requests);
+  expect((await request(undefined, endpoint.replace('peerGuildId=' + target, 'peerGuildId=' + unrelated))).status).toBe(404);
+  expect(requests).not.toHaveBeenCalled();
+  expect(await (await request()).json()).toEqual({ rules: [], revision: null, updatedAt: null });
+  expect((await request({ rules: [{ ...rule, actions: [{ ...rule.actions[0], roleId: unrelated }] }], revision: null })).status).toBe(409);
+  const saved = await (await request({ rules: [rule], revision: null })).json() as { revision: string };
+  expect(saved).toMatchObject({ revision: expect.any(String), rules: [rule] });
+  expect((await request({ rules: [rule], revision: null })).status).toBe(409);
+  targetOwned = false;
+  expect((await request()).status).toBe(403);
+  targetOwned = true;
+  await applyNetworkChange(db, source, 'Source', { action: 'disconnect', direction: 'outbound', otherGuildId: target });
+  expect((await request()).status).toBe(404);
+  await openLink();
+  expect(await (await request()).json()).toMatchObject({ revision: saved.revision, rules: [rule] });
+  expect(await (await request({ rules: [], revision: saved.revision })).json()).toEqual({ rules: [], revision: null, updatedAt: null });
+  expect(await db.prepare('SELECT count(*) AS count FROM network_role_mappings WHERE source_guild_id = ?').bind(source).first('count')).toBe(0);
 });

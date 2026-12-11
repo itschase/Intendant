@@ -3,6 +3,7 @@ import { sqliteD1 } from './sqlite-d1';
 import { deriveCommunityGuildKey, signCommunityEvent, signReceiverDiscovery } from '../shared/community-ingest-auth';
 import type { CommunityEvent } from '../shared/community-events';
 import { deliverNetworkEventLog, isPrivateNetworkLogChannel } from '../worker/lib/network-event-logging';
+import { applyNetworkChange } from '../worker/lib/network-console';
 import { handleCommunityIngest } from '../worker/routes/community-ingest';
 import { handleReceiverPairing } from '../worker/routes/community-receiver-pairing';
 import { handleNetworkEventLogging, parseNetworkLogChange } from '../worker/routes/network-event-logging';
@@ -144,6 +145,26 @@ it('keeps paused or disconnected links from sending any traffic', async () => {
   expect(await db.prepare('SELECT COUNT(*) FROM network_event_log_settings').first('COUNT(*)')).toBe(0);
   await deliverNetworkEventLog(env, event, instant, discord);
   expect(discord).not.toHaveBeenCalled();
+});
+
+it('requires fresh route consent even after a connection is deliberately restored', async () => {
+  expect((await handleNetworkEventLogging(updateRequest(), env, source)).status).toBe(200);
+  const paused = await applyNetworkChange(db, source, 'Source', { action: 'pause', direction: 'outbound', otherGuildId: target });
+  expect(paused).toBe(true);
+  expect(await applyNetworkChange(db, source, 'Source', { action: 'resume', direction: 'outbound', otherGuildId: target })).toBe(true);
+  expect(await applyNetworkChange(db, target, 'Target', { action: 'connect', peerGuildId: source }, { verifiedPairAdministrator: true })).toBe(true);
+  const fetcher = provider(target);
+  await deliverNetworkEventLog(env, event, instant, fetcher);
+  expect(fetcher).not.toHaveBeenCalled();
+  // The previous Worker also checks this deadline before claiming a send.
+  expect(await db.prepare('SELECT next_attempt_at FROM network_event_log_settings').first('next_attempt_at')).toBe(Number.MAX_SAFE_INTEGER);
+  const settings = await (await handleNetworkEventLogging(new Request(endpoint), env, source)).json();
+  expect(settings).toMatchObject({ settings: [{ targetGuildId: target, channelId: channel, active: 0, linkSuspended: 1 }] });
+  expect(await (await handleNetworkEventLogging(updateRequest(), env, source)).json()).toMatchObject({
+    settings: [{ targetGuildId: target, channelId: channel, active: 1, linkSuspended: 0 }],
+  });
+  await deliverNetworkEventLog(env, event, instant + 1, fetcher);
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
 });
 
 it('enrolls an installed logging-only server and delivers one post from signed duplicate frames', async () => {

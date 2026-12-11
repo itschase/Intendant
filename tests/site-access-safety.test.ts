@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { sqliteD1 } from './sqlite-d1';
-import { deriveCsrfToken } from '../worker/routes/auth';
+import { deriveCsrfToken, handleAuthLogout, resolveAuthenticatedSession } from '../worker/routes/auth';
 import { encryptString, sha256Hex } from '../worker/lib/crypto';
 import { authorizeProtectedSiteRequest, resolveUserSiteAccessSnapshot } from '../worker/lib/site-access';
 import { handleAdminCutover, handleAdminDeleteApplication, handleAdminUpdateOwnerProfile, handleGetAccessStatus, handleSubmitAccessApplication } from '../worker/routes/site-access';
@@ -16,18 +16,43 @@ async function sessionFixture(owner = false) {
   const env = { DB: f.db, APP_ORIGIN: 'https://app.example', DISCORD_CLIENT_ID: '900000000000000003', DISCORD_CLIENT_SECRET: 'synthetic-client-secret',
     DISCORD_REDIRECT_URI: 'https://app.example/api/auth/callback', SESSION_SECRET: 'synthetic-session-secret-for-tests', TOKEN_ENCRYPTION_KEY: '11'.repeat(32),
     MASTER_ADMINISTRATOR: '900000000000000001', SITE_ACCESS_ENFORCEMENT: 'enforced' } as Env;
-  const token = 'synthetic-session-token-for-route-tests';
-  const csrf = await deriveCsrfToken(token, env.SESSION_SECRET!);
-  const now = Date.now();
-  f.sqlite.prepare(`INSERT INTO sessions (id, user_id, username, access_token_encrypted, token_expires_at, csrf_token_hash, expires_at, created_at, updated_at)
-    VALUES (?, ?, 'synthetic-user', ?, ?, ?, ?, ?, ?)`)
-    .run(await sha256Hex(token), userId, await encryptString('synthetic-access-token', env.TOKEN_ENCRYPTION_KEY!), now + 3600000, await sha256Hex(csrf), now + 3600000, now, now);
-  const request = (path: string, body?: unknown) => new Request('https://app.example' + path, {
-    method: body ? 'POST' : 'GET', headers: { cookie: `intendant_session=${token}`, origin: 'https://app.example', 'x-csrf-token': csrf, 'content-type': 'application/json' },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
-  return { ...f, env, request, userId };
+  async function createSession(sessionUser: string, token: string) {
+    const csrf = await deriveCsrfToken(token, env.SESSION_SECRET!);
+    const now = Date.now();
+    f.sqlite.prepare(`INSERT INTO sessions (id, user_id, username, access_token_encrypted, token_expires_at, csrf_token_hash, expires_at, created_at, updated_at)
+      VALUES (?, ?, 'synthetic-user', ?, ?, ?, ?, ?, ?)`)
+      .run(await sha256Hex(token), sessionUser, await encryptString('synthetic-access-token', env.TOKEN_ENCRYPTION_KEY!), now + 3600000, await sha256Hex(csrf), now + 3600000, now, now);
+    return (path: string, body?: unknown) => new Request('https://app.example' + path, {
+      method: body ? 'POST' : 'GET', headers: { cookie: `intendant_session=${token}`, origin: 'https://app.example', 'x-csrf-token': csrf, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  }
+  const request = await createSession(userId, 'synthetic-session-token-for-route-tests');
+  return { ...f, env, request, userId, createSession };
 }
+
+it('revokes every session of the authenticated account while preserving other accounts and ordinary logout', async () => {
+  const f = await sessionFixture();
+  const second = await f.createSession(f.userId, 'synthetic-session-for-another-browser');
+  const third = await f.createSession(f.userId, 'synthetic-session-for-a-third-browser');
+  const unrelated = await f.createSession('900000000000000009', 'synthetic-session-for-another-account');
+  const invalid = f.request('/api/auth/logout?scope=account', {});
+  invalid.headers.delete('x-csrf-token');
+  expect((await handleAuthLogout(invalid, f.env)).status).toBe(403);
+  expect(await resolveAuthenticatedSession(second('/api/auth/session'), f.env)).not.toBeNull();
+  expect((await handleAuthLogout(third('/api/auth/logout', {}), f.env)).status).toBe(200);
+  expect(await resolveAuthenticatedSession(third('/api/auth/session'), f.env)).toBeNull();
+  expect(await resolveAuthenticatedSession(second('/api/auth/session'), f.env)).not.toBeNull();
+
+  const result = await handleAuthLogout(f.request('/api/auth/logout?scope=account', { userId: '900000000000000009' }), f.env);
+  expect(result.status).toBe(200);
+  expect(result.headers.get('Set-Cookie')).toContain('Max-Age=0');
+  expect(await resolveAuthenticatedSession(f.request('/api/auth/session'), f.env)).toBeNull();
+  expect(await resolveAuthenticatedSession(second('/api/auth/session'), f.env)).toBeNull();
+  expect(await resolveAuthenticatedSession(unrelated('/api/auth/session'), f.env)).not.toBeNull();
+  expect(f.sqlite.prepare("SELECT COUNT(*) AS count FROM sessions WHERE user_id = ? AND access_token_encrypted = '' AND refresh_token_encrypted IS NULL").get(f.userId))
+    .toEqual({ count: 3 });
+});
 
 it.each([{}, { TURNSTILE_SITE_KEY: 'synthetic-site-key' }, { TURNSTILE_SECRET_KEY: 'synthetic-secret-key' }])('rejects application submission with missing or half-configured CAPTCHA: %j', async keys => {
   const f = await sessionFixture(); Object.assign(f.env, keys);

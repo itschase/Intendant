@@ -97,6 +97,7 @@ export async function handleNetworkEventLogging(request: Request, env: Env, guil
           ON CONFLICT(source_guild_id, kind) DO UPDATE SET
             target_guild_id = excluded.target_guild_id, channel_id = excluded.channel_id, link_owner_id = excluded.link_owner_id,
             link_peer_id = excluded.link_peer_id, revision = excluded.revision, updated_by = excluded.updated_by, updated_at = excluded.updated_at,
+            next_attempt_at = CASE WHEN link_suspended = 1 THEN 0 ELSE next_attempt_at END, link_suspended = 0,
             last_attempt_at = NULL, last_outcome = NULL, coalesced_count = 0`)
           .bind(guildId, change.kind, target, selectedChannelId, link?.owner_guild_id ?? null, link?.peer_guild_id ?? null,
             crypto.randomUUID(), auth.session.user_id, now, guildId, target, link?.owner_guild_id ?? null, link?.peer_guild_id ?? null),
@@ -110,9 +111,9 @@ export async function handleNetworkEventLogging(request: Request, env: Env, guil
     }
   }
   const logs = await env.DB.prepare(`SELECT kind, target_guild_id AS targetGuildId, channel_id AS channelId,
-    last_attempt_at AS lastAttemptAt, last_outcome AS lastOutcome, coalesced_count AS coalescedCount,
-    (source_guild_id = target_guild_id OR EXISTS (SELECT 1 FROM server_network_peers p
-      WHERE p.owner_guild_id = link_owner_id AND p.peer_guild_id = link_peer_id AND p.state = 'active')) AS active
+    last_attempt_at AS lastAttemptAt, last_outcome AS lastOutcome, coalesced_count AS coalescedCount, link_suspended AS linkSuspended,
+    (link_suspended = 0 AND (source_guild_id = target_guild_id OR EXISTS (SELECT 1 FROM server_network_peers p
+      WHERE p.owner_guild_id = link_owner_id AND p.peer_guild_id = link_peer_id AND p.state = 'active'))) AS active
     FROM network_event_log_settings WHERE source_guild_id = ? ORDER BY kind`)
     .bind(guildId).all<NetworkLogSetting>();
   const accessible = new Set([guildId]);

@@ -54,6 +54,7 @@ import {
   recordInAppTransitions,
 } from '../lib/notifications';
 import { canViewerSeeChannel, parseRawBits } from '../lib/roles';
+import { loadNetworkPortfolio } from '../lib/network-console';
 import { authorizeProtectedSiteRequest, readSiteAccessSettings } from '../lib/site-access';
 import type { DiscordPartialGuild, Env } from '../types';
 import { resolveAuthenticatedSession, type AuthenticatedContext } from './auth';
@@ -241,7 +242,8 @@ export async function handleListGuilds(
     return errorResponse(401, 'Authentication required.', 'UNAUTHENTICATED');
   }
 
-  const requestedId = new URL(request.url).searchParams.get('serverId');
+  const query = new URL(request.url).searchParams;
+  const requestedId = query.get('serverId');
   if (requestedId !== null && !isValidSnowflake(requestedId)) {
     return errorResponse(400, 'Enter a valid Discord server ID.', 'INVALID_GUILD_ID');
   }
@@ -258,6 +260,16 @@ export async function handleListGuilds(
       );
     }
     return discordAuthorityUnavailable(err, 'Could not reach Discord to verify your servers.', 'DISCORD_API_UNAVAILABLE');
+  }
+
+  if (query.get('view') === 'network-portfolio') {
+    const verified = liveGuilds.filter(guild => {
+      const { reason } = evaluateUserGuildAuthority(guild);
+      return isValidSnowflake(guild.id) && (reason === 'owner' || reason === 'administrator');
+    });
+    return jsonResponse(await loadNetworkPortfolio(env.DB, verified.map(guild => guild.id)), {
+      headers: { 'Cache-Control': 'private, no-store' },
+    });
   }
 
   let recoveredId: string | undefined;

@@ -36,7 +36,7 @@ export async function getActiveNetworkLogRoute(env: Env, event: CommunityEvent, 
   if (!isNetworkLogKind(event.kind) || event.replayed || event.observedAt < now - maxEventAgeMs ||
       event.observedAt > now + maxEventAgeMs || event.member?.bot || !isConfiguredValue(env.DISCORD_BOT_TOKEN)) return null;
   return env.DB.prepare(`SELECT target_guild_id, channel_id, revision, next_attempt_at FROM network_event_log_settings n
-    WHERE n.source_guild_id = ? AND n.kind = ?
+    WHERE n.source_guild_id = ? AND n.kind = ? AND n.link_suspended = 0
       AND (n.target_guild_id = n.source_guild_id OR EXISTS (
         SELECT 1 FROM server_network_peers p WHERE p.owner_guild_id = n.link_owner_id
           AND p.peer_guild_id = n.link_peer_id AND p.state = 'active'))`)
@@ -48,7 +48,7 @@ export async function deliverNetworkEventLog(
 ) {
   const route = activeRoute ?? await getActiveNetworkLogRoute(env, event, now);
   if (!isNetworkLogKind(event.kind) || !route || !isValidSnowflake(route.channel_id) || !isValidSnowflake(route.target_guild_id)) return;
-  const sameRoute = `WHERE source_guild_id = ?1 AND kind = ?2 AND revision = ?3
+  const sameRoute = `WHERE source_guild_id = ?1 AND kind = ?2 AND revision = ?3 AND link_suspended = 0
       AND (target_guild_id = source_guild_id OR EXISTS (
         SELECT 1 FROM server_network_peers p WHERE p.owner_guild_id = link_owner_id
           AND p.peer_guild_id = link_peer_id AND p.state = 'active'))`;
@@ -108,7 +108,7 @@ export async function deliverNetworkEventLog(
   }
   // Re-check after Discord reads. A paused link, removed destination or newer settings are not a replay target.
   const current = await env.DB.prepare(`SELECT 1 FROM network_event_log_settings
-    WHERE source_guild_id = ? AND kind = ? AND revision = ?
+    WHERE source_guild_id = ? AND kind = ? AND revision = ? AND link_suspended = 0
       AND (target_guild_id = source_guild_id OR EXISTS (
         SELECT 1 FROM server_network_peers p WHERE p.owner_guild_id = link_owner_id
           AND p.peer_guild_id = link_peer_id AND p.state = 'active'))`)

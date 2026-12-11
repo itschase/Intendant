@@ -15,7 +15,7 @@ export async function handleReceiverPairing(request: Request, env: Env, now = Da
       WHERE i.enabled = 1 AND g.installed_at IS NOT NULL AND g.last_diagnostic_status <> 'not_installed'
         AND (EXISTS (SELECT 1 FROM announcement_rules a
           WHERE a.guild_id = i.guild_id AND a.enabled = 1 AND a.id = 'announcement-' || a.kind)
-          OR EXISTS (SELECT 1 FROM network_event_log_settings n WHERE n.source_guild_id = i.guild_id
+          OR EXISTS (SELECT 1 FROM network_event_log_settings n WHERE n.source_guild_id = i.guild_id AND n.link_suspended = 0
             AND (n.source_guild_id = n.target_guild_id OR EXISTS (SELECT 1 FROM server_network_peers p
               WHERE p.owner_guild_id = n.link_owner_id AND p.peer_guild_id = n.link_peer_id AND p.state = 'active'))))
       ORDER BY i.guild_id`).all<{ guild_id: string }>();

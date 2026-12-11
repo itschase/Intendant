@@ -23,4 +23,5 @@ export interface NetworkLogSetting {
   lastOutcome: NetworkLogOutcome | null;
   coalescedCount: number;
   active: 0 | 1;
+  linkSuspended?: 0 | 1;
 }

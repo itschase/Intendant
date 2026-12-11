@@ -1,8 +1,13 @@
 import { IconArrowRight, IconChevronDown, IconPlus, IconRefresh, IconStar, IconStarFilled } from '@tabler/icons-react';
-import { useState, type MouseEvent } from 'react';
+import { useEffect, useState, type MouseEvent } from 'react';
+import type { NetworkPortfolio } from '../../shared/network-console';
 import type { GuildSummary } from '../../shared/types';
 import { GuildAvatar } from '@/components/GuildAvatar';
 import { StatusBadge } from '@/components/StatusBadge';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -16,10 +21,11 @@ interface ServerHomeProps {
   accountId?: string;
   refreshing: boolean;
   lookupError?: string | null;
-  onOpen: (guildId: string, tab: 'overview' | 'setup') => void;
+  onOpen: (guildId: string, tab: 'overview' | 'setup' | 'networks') => void;
   onInstall: (guild: GuildSummary | null) => void;
   onRefresh: () => void;
   onLookup: (serverId: string) => void;
+  onSignOutEverywhere?: () => Promise<void>;
 }
 
 function openOnClick(event: MouseEvent<HTMLAnchorElement>, action: () => void) {
@@ -33,7 +39,96 @@ export function ServerHome(props: ServerHomeProps) {
   return <ScopedServerHome key={storageKey ?? 'no-account'} {...props} storageKey={storageKey} />;
 }
 
-function ScopedServerHome({ guilds, isFixture, refreshing, lookupError, onOpen, onInstall, onRefresh, onLookup, storageKey }: ServerHomeProps & { storageKey: string | null }) {
+function NetworkPortfolioCard({ onOpen }: Pick<ServerHomeProps, 'onOpen'>) {
+  const [request, setRequest] = useState(0);
+  const [portfolio, setPortfolio] = useState<NetworkPortfolio | null>(null);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!request) return;
+    const load = new AbortController();
+    async function fetchPortfolio() {
+      try {
+        const response = await fetch('/api/guilds?view=network-portfolio', { signal: load.signal, cache: 'no-store' });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Could not load your networks.');
+        if (!load.signal.aborted) setPortfolio(data);
+      } catch (cause) {
+        if (!load.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load your networks.');
+      }
+    }
+    void fetchPortfolio();
+    return () => load.abort();
+  }, [request]);
+  const loading = Boolean(request && !portfolio && !error);
+  return <Card>
+    <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="select-none text-lg font-medium">Your networks</h2>
+      <Button size="sm" variant="outline" disabled={loading} onClick={() => {
+        setPortfolio(null);
+        setError('');
+        setRequest(previous => previous + 1);
+      }}>{loading ? 'Loading networks' : request ? 'Refresh networks' : 'Load networks'}</Button>
+    </CardHeader>
+    {(portfolio || error) && <CardContent>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {portfolio && (portfolio.networks.length ? <ul className="grid gap-2 sm:grid-cols-2">
+        {portfolio.networks.map(network => <li key={network.guildId} className="min-w-0">
+          <Button asChild variant="outline" className="h-auto w-full justify-between whitespace-normal p-3 text-left">
+            <a href={buildDashboardPath({ guildId: network.guildId, tab: 'networks' })}
+              onClick={event => openOnClick(event, () => onOpen(network.guildId, 'networks'))}>
+              <span className="min-w-0 space-y-1">
+                <span className="block break-words">{network.name}</span>
+                <span className="block text-xs font-normal text-muted-foreground">
+                  {network.connected} connected · {network.pending} pending · {network.paused} paused
+                </span>
+              </span>
+              <IconArrowRight aria-hidden="true" />
+            </a>
+          </Button>
+        </li>)}
+      </ul> : <p role="status" className="text-sm text-muted-foreground">No networks found for the servers you administer.</p>)}
+      {portfolio?.limited && <p className="mt-2 text-sm text-muted-foreground">Showing the first 100 networks by name.</p>}
+    </CardContent>}
+  </Card>;
+}
+
+function AccountSessions({ onSignOut }: { onSignOut: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  async function signOut() {
+    setPending(true);
+    setError('');
+    try {
+      await onSignOut();
+      setOpen(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not sign out of all sessions.');
+    } finally {
+      setPending(false);
+    }
+  }
+  return <AlertDialog open={open} onOpenChange={next => {
+    if (pending) return;
+    setError('');
+    setOpen(next);
+  }}>
+    <AlertDialogTrigger asChild><Button size="sm" variant="outline">Sign out everywhere</Button></AlertDialogTrigger>
+    <AlertDialogContent>
+      <AlertDialogHeader>
+        <AlertDialogTitle>Sign out everywhere?</AlertDialogTitle>
+        <AlertDialogDescription>This ends every Intendant session for your account, including this browser.</AlertDialogDescription>
+      </AlertDialogHeader>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <AlertDialogFooter>
+        <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
+        <Button type="button" disabled={pending} onClick={() => void signOut()}>{pending ? 'Signing out…' : 'Sign out everywhere'}</Button>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
+}
+
+function ScopedServerHome({ guilds, isFixture, refreshing, lookupError, onOpen, onInstall, onRefresh, onLookup, onSignOutEverywhere, storageKey }: ServerHomeProps & { storageKey: string | null }) {
   const [favorites, setFavorites] = useState(() => readFavoriteServers(storageKey));
   const [favoriteNotice, setFavoriteNotice] = useState('');
   function toggleFavorite(id: string) {
@@ -115,6 +210,9 @@ function ScopedServerHome({ guilds, isFixture, refreshing, lookupError, onOpen, 
         ) : null}
       </Card>
 
+      {!isFixture && !refreshing && installed.some(guild => guild.authorityReason === 'owner' || guild.authorityReason === 'administrator') &&
+        <NetworkPortfolioCard key={sorted.map(guild => `${guild.id}:${guild.authorityReason}`).join(',')} onOpen={onOpen} />}
+
       {(discovery.length || !isFixture) ? (
         <details open={installed.length === 0 || Boolean(lookupError)} className="group rounded-lg border border-border bg-card">
           <summary className="flex cursor-pointer select-none list-none items-center justify-between gap-2 rounded-lg px-4 py-3 text-sm font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/30 [&::-webkit-details-marker]:hidden">
@@ -160,6 +258,10 @@ function ScopedServerHome({ guilds, isFixture, refreshing, lookupError, onOpen, 
           </div>
         </details>
       ) : null}
+      {!isFixture && onSignOutEverywhere && <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3">
+        <h2 className="select-none text-sm font-medium">Account sessions</h2>
+        <AccountSessions onSignOut={onSignOutEverywhere} />
+      </section>}
     </div>
   );
 }
