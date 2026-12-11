@@ -1,4 +1,4 @@
-import { lacksRolePanelOptionPrerequisite, parseRolePanelSettings, planRolePanelSelection, rolePanelControlPrefix,
+import { exceedsRolePanelLimit, lacksRolePanelOptionPrerequisite, parseRolePanelSettings, planRolePanelSelection, rolePanelControlPrefix,
   rolePanelOptionPrerequisites, rolePanelSnowflake, type RolePanel } from '../../shared/role-panels';
 import type { DiscordMember, Env } from '../types';
 import { evaluateCommunityRoleChange } from './community-role-policy';
@@ -47,7 +47,7 @@ export function parsePanelClick(payload: ComponentPayload, applicationId: string
   const { id, application_id: appId, token, guild_id: guildId, message, member, data } = payload;
   const channelId = payload.channel?.id ?? payload.channel_id;
   const memberId = member?.user?.id;
-  const customId = typeof data?.custom_id === 'string' ? /^(irp2?):([a-f0-9]{32}):([a-f0-9]{32}):([0-4s])$/.exec(data.custom_id) : null;
+  const customId = typeof data?.custom_id === 'string' ? /^(irp[23]?):([a-f0-9]{32}):([a-f0-9]{32}):([0-4s])$/.exec(data.custom_id) : null;
   if (!customId || !rolePanelSnowflake(appId) || appId !== applicationId || !rolePanelSnowflake(id) ||
     !rolePanelSnowflake(guildId) || !rolePanelSnowflake(channelId) || !rolePanelSnowflake(memberId) ||
     member?.user?.bot === true || !rolePanelSnowflake(message?.id) || message?.channel_id !== channelId ||
@@ -135,6 +135,9 @@ async function applyClick(env: Env, fetcher: FetchLike, click: PanelClick) {
         .map(grant => grant.role_id);
     }
     const owned = new Set(confirmed);
+    if (exceedsRolePanelLimit(panel, current, plan.add, confirmed)) {
+      return 'Your selection would exceed this panel’s role limit. No roles changed.';
+    }
     const preserved = plan.remove.length - confirmed.length;
     if (preserved && panel.mode === 'one' && plan.add.length) {
       return 'Your existing role was not verified as granted by this panel. Ask a server moderator to switch it.';

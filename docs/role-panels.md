@@ -2,6 +2,8 @@
 
 The server owner can save a draft, pick a Discord text or announcement channel, then publish an Intendant message with buttons or a dropdown. Panels support one choice or multiple choices, custom labels, and an optional required role. An existing panel is updated in place. Disable removes its controls when Discord is reachable and invalidates the revision immediately. Disabling does not change member roles. Existing Reaction Roles settings are separate.
 
+Multi-choice panels can cap the roles a member holds from that panel. Existing roles count toward the cap even if another source assigned them. Turn off **Allow members to deselect roles** to keep held roles in multi-choice panels or require a replacement choice in a single-choice dropdown. A panel still needs to verify its own grant before switching a member away from a held role. Existing panel settings retain their previous behavior. Controls using the new restrictions fail closed on older Workers.
+
 ## Setup
 
 - Apply D1 migration `0025_role_panels.sql`. It is additive; previous Worker versions do not use these tables.

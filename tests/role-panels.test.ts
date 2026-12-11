@@ -1,7 +1,5 @@
-import { readdir, readFile } from 'node:fs/promises';
-import { URL as NodeURL } from 'node:url';
-import { Miniflare } from 'miniflare';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
+import { sqliteD1 } from './sqlite-d1';
 import { buildRolePanelMessage, parseRolePanelSettings, planRolePanelSelection, type RolePanelSettings } from '../shared/role-panels';
 import type { FetchLike } from '../worker/lib/discord-api';
 import { handleDiscordInteraction } from '../worker/routes/interactions';
@@ -51,28 +49,30 @@ it('bounds component IDs, allows an empty dropdown choice, and rejects duplicate
     type: 3, min_values: 0, max_values: 2, placeholder: 'Choose alerts to follow', custom_id: 'irp:' + panelId + ':' + revision + ':s',
   });
   expect(buildRolePanelMessage(settings, panelId, revision, true).components).toEqual([]);
+  const limited = { ...many, maxSelections: 1, allowDeselect: false };
+  expect(parseRolePanelSettings(limited)).toEqual(limited);
+  expect(parseRolePanelSettings({ ...many, maxSelections: -1 })).toBeNull();
+  expect(buildRolePanelMessage(limited, panelId, revision).components[0].components[0]).toMatchObject({
+    min_values: 1, max_values: 1, custom_id: 'irp3:' + panelId + ':' + revision + ':s',
+  });
+  expect(planRolePanelSelection(limited, 's', [], [main])).toEqual({ add: [], remove: [] });
 });
 
-let mf: Miniflare;
+let fixture: ReturnType<typeof sqliteD1>;
 let env: Env;
 let db: D1Database;
 let pair: CryptoKeyPair;
 beforeAll(async () => {
   pair = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']) as CryptoKeyPair;
-  mf = new Miniflare({ modules: true, script: 'export default { fetch() { return new Response() } }', d1Databases: { DB: 'role-panels' } });
-  db = await mf.getD1Database('DB') as unknown as D1Database;
-  const dir = new NodeURL('../migrations/', import.meta.url);
-  for (const name of (await readdir(dir)).filter(name => /^\d+.*\.sql$/.test(name)).sort()) {
-    const sql = await readFile(new NodeURL(name, dir), 'utf8');
-    for (const statement of sql.replace(/^--.*$/gm, '').split(';').filter(s => s.trim())) await db.prepare(statement).run();
-  }
+  fixture = sqliteD1();
+  db = fixture.db;
   env = { DB: db, DISCORD_BOT_TOKEN: 'bot-fixture-token', DISCORD_CLIENT_ID: bot,
     DISCORD_PUBLIC_KEY: hex(await crypto.subtle.exportKey('raw', pair.publicKey) as ArrayBuffer) };
   await db.prepare('INSERT INTO guilds (id,name,created_at,updated_at) VALUES (?,?,?,?)').bind(guild, 'Fixture', 'x', 'x').run();
   await db.prepare(`INSERT INTO self_serve_role_panels(guild_id,id,channel_id,message_id,revision,settings_json,enabled)
     VALUES(?,?,?,?,?,?,1)`).bind(guild, panelId, channel, message, revision, JSON.stringify(settings)).run();
 });
-afterAll(async () => { await mf?.dispose(); });
+afterAll(() => fixture?.close());
 
 it('authenticates the exact signed callback, rejects mismatched messages, and preserves externally granted roles', async () => {
   const now = Date.now();
@@ -108,10 +108,12 @@ it('authenticates the exact signed callback, rejects mismatched messages, and pr
     throw new Error('Unexpected test request');
   });
   let sequence = 0n;
-  const callback = async (button: number | 's', options: { id?: string; panel?: string; values?: string[]; messageId?: string; valid?: boolean; gated?: boolean } = {}) => {
+  const callback = async (button: number | 's', options: {
+    id?: string; panel?: string; values?: string[]; messageId?: string; valid?: boolean; gated?: boolean; limited?: boolean;
+  } = {}) => {
     const id = options.id ?? (BigInt(timestampSnowflake(now)) + (++sequence)).toString();
     const body = JSON.stringify({ id, type: 3, application_id: bot, guild_id: guild, channel_id: channel,
-      data: { custom_id: (options.gated ? 'irp2:' : 'irp:') + (options.panel ?? panelId) + ':' + revision + ':' + button,
+      data: { custom_id: (options.limited ? 'irp3:' : options.gated ? 'irp2:' : 'irp:') + (options.panel ?? panelId) + ':' + revision + ':' + button,
         component_type: button === 's' ? 3 : 2, ...(button === 's' && { values: options.values }) }, token: 'synthetic-token',
       message: { id: options.messageId ?? message, channel_id: channel, author: { id: bot } }, member: { user: { id: member } } });
     const timestamp = String(Math.floor(now / 1000));
@@ -172,6 +174,21 @@ it('authenticates the exact signed callback, rejects mismatched messages, and pr
   memberRoles = [second];
   await callback('s', { panel: gatedId, gated: true, values: [] });
   expect(memberRoles).toEqual([]);
+
+  const limitedId = 'e'.repeat(32);
+  const limited = { ...fanSettings, maxSelections: 1, allowDeselect: false };
+  await db.prepare('INSERT INTO self_serve_role_panels(guild_id,id,channel_id,message_id,revision,settings_json,enabled) VALUES (?,?,?,?,?,?,1)')
+    .bind(guild, limitedId, channel, message, revision, JSON.stringify(limited)).run();
+  await callback('s', { panel: limitedId, values: [main] });
+  expect(memberRoles).toEqual([]);
+  await callback('s', { panel: limitedId, limited: true, values: [main] });
+  expect(memberRoles).toEqual([main]);
+  const limitedWrites = writes.length;
+  await callback('s', { panel: limitedId, limited: true, values: [second] });
+  expect(responseText.at(-1)).toContain('role limit');
+  await callback('s', { panel: limitedId, limited: true, values: [] });
+  expect(memberRoles).toEqual([main]);
+  expect(writes).toHaveLength(limitedWrites);
 });
 
 it('requires owner and CSRF, posts once, updates the original, and disables even if Discord is unavailable', async () => {

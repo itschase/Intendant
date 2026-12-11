@@ -1,8 +1,8 @@
-import { lacksRolePanelOptionPrerequisite, planRolePanelSelection, type RolePanelSettings } from '../../shared/role-panels';
+import { exceedsRolePanelLimit, lacksRolePanelOptionPrerequisite, planRolePanelSelection, type RolePanelSettings } from '../../shared/role-panels';
 
 export type RehearsalHolding = 'none' | 'panel' | 'external';
 export type RehearsalOutcome =
-  | { status: 'blocked'; reason: 'required-role' | 'option-required-role' | 'invalid' | 'external-conflict' | 'unverified' | 'unavailable' }
+  | { status: 'blocked'; reason: 'required-role' | 'option-required-role' | 'selection-limit' | 'invalid' | 'external-conflict' | 'unverified' | 'unavailable' }
   | { status: 'planned'; add: string[]; remove: string[]; keep: string[] };
 
 export function rehearseRolePanel({
@@ -28,6 +28,7 @@ export function rehearseRolePanel({
   if (lacksRolePanelOptionPrerequisite(settings, plan.add, current)) return { status: 'blocked', reason: 'option-required-role' };
   const remove = plan.remove.filter(id => holding[id] === 'panel');
   const keep = plan.remove.filter(id => holding[id] !== 'panel');
+  if (exceedsRolePanelLimit(settings, current, plan.add, remove)) return { status: 'blocked', reason: 'selection-limit' };
   if (keep.length && plan.add.length && settings.mode === 'one') {
     return { status: 'blocked', reason: 'external-conflict' };
   }

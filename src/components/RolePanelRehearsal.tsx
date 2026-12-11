@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { buildRolePanelMessage, rolePanelOptionPrerequisites, type RolePanelSettings } from '../../shared/role-panels';
+import { buildRolePanelMessage, rolePanelOptionPrerequisites, rolePanelSelectionLimit, type RolePanelSettings } from '../../shared/role-panels';
 import { rehearseRolePanel, type RehearsalHolding } from '@/lib/role-panel-rehearsal';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -22,6 +22,7 @@ const scenarios = [
 const blocked = {
   'required-role': 'You do not have the required role.',
   'option-required-role': 'You do not have the required role for one of your choices. No roles would change.',
+  'selection-limit': 'This selection would exceed the panel’s role limit.',
   invalid: 'That selection is not valid for this panel.',
   'external-conflict': 'The existing role is not verified as granted by this panel. Ask a server moderator to switch it.',
   unverified: 'Role availability has not been verified. No change can be predicted.',
@@ -33,7 +34,7 @@ type Props = { settings: RolePanelSettings; roleNames: ReadonlyMap<string, strin
 export function RolePanelRehearsal(props: Props) {
   const { settings, roleNames } = props;
   const scope = JSON.stringify([
-    settings.layout, settings.mode, settings.prerequisiteRoleId,
+    settings.layout, settings.mode, settings.prerequisiteRoleId, settings.allowDeselect, settings.maxSelections,
     settings.options.map(option => [option.roleId, option.prerequisiteRoleId]),
     roleNames ? settings.options.map(option => roleNames.has(option.roleId)) : null,
   ]);
@@ -55,6 +56,7 @@ function Rehearsal({ settings, roleNames, prerequisiteName, prerequisiteNames }:
   const assignable = roleNames === null ? null : new Set(roleNames.keys());
   const outcome = attempt ? rehearseRolePanel({ settings, ...attempt, holding, eligible, assignable, optionPrerequisites }) : null;
   const optionTitle = (roleId: string) => settings.options.find(option => option.roleId === roleId)?.label ?? roleId;
+  const limit = rolePanelSelectionLimit(settings);
   const setChecked = (roleId: string, checked: boolean) => setValues(prior =>
     !checked ? prior.filter(value => value !== roleId) : settings.mode === 'one' ? [roleId] : [...prior, roleId]);
 
@@ -72,13 +74,15 @@ function Rehearsal({ settings, roleNames, prerequisiteName, prerequisiteNames }:
             {controls[0].placeholder}
           </Button></PopoverTrigger>
           <PopoverContent className="max-h-[min(24rem,70vh)] w-72 max-w-[calc(100vw-2rem)] space-y-2 overflow-auto" align="start" aria-label="Role options">
-            <p className="text-xs text-muted-foreground">{settings.mode === 'one' ? 'Choose up to one role.' : 'Choose the roles you want.'}</p>
+            <p className="text-xs text-muted-foreground">{settings.mode === 'one' ? 'Choose up to one role.'
+              : settings.maxSelections !== undefined ? 'Choose up to ' + limit + ' roles.' : 'Choose the roles you want.'}</p>
             {controls[0].options.map((option, index) => <div key={option.value} className="flex min-w-0 items-start gap-2">
               <Checkbox id={id + '-option-' + index} aria-label={option.label} checked={values.includes(option.value)}
+                disabled={settings.mode === 'many' && values.length >= limit && !values.includes(option.value)}
                 onCheckedChange={checked => setChecked(option.value, checked === true)} />
               <Label htmlFor={id + '-option-' + index} className="min-w-0 break-words">{option.label}</Label>
             </div>)}
-            <Button className="mt-1 w-full" variant="secondary" onClick={() => {
+            <Button className="mt-1 w-full" variant="secondary" disabled={settings.allowDeselect === false && !values.length} onClick={() => {
               setAttempt({ choice: 's', values }); setDropOpen(false);
             }}>Try selection</Button>
           </PopoverContent>

@@ -148,7 +148,7 @@ export async function handleDiscordInteraction(
       if (state !== 'ready') return ephemeralMessage(serverPermissionMessage(state));
     }
     if (payload.data.custom_id.startsWith('ich:')) return handleCreatorDirectory(payload, env);
-    if (payload.data.custom_id.startsWith('irp:') || payload.data.custom_id.startsWith('irp2:')) {
+    if (/^irp[23]?:/.test(payload.data.custom_id)) {
       return handleRolePanelComponent(payload, env, options.fetcher ?? fetch, options.context);
     }
     if (payload.data.custom_id.startsWith('icr:') || payload.data.custom_id.startsWith('icp:')) {

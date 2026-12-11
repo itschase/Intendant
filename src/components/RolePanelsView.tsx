@@ -15,6 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 
@@ -247,11 +248,27 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
           <div className="grid gap-3 sm:grid-cols-2">
             <SearchableOptionPicker id="rp-layout" label="Layout" value={draft.layout}
               choices={[{ id: 'buttons', name: 'Buttons' }, { id: 'select', name: 'Dropdown' }]}
-              onChange={value => update('layout', value as RolePanelSettings['layout'])} />
+              onChange={value => setDraft(previous => ({ ...previous, layout: value as RolePanelSettings['layout'],
+                maxSelections: value === 'buttons' && previous.maxSelections ? Math.min(previous.maxSelections, 5) : previous.maxSelections }))} />
             {!purpose && <SearchableOptionPicker id="rp-mode" label="Selection" value={draft.mode}
               choices={[{ id: 'one', name: 'Pick one' }, { id: 'many', name: 'Pick many' }]}
-              onChange={value => update('mode', value as RolePanelSettings['mode'])} />}
+              onChange={value => setDraft(previous => ({ ...previous, mode: value as RolePanelSettings['mode'],
+                maxSelections: value === 'one' ? undefined : previous.maxSelections }))} />}
           </div>
+          {(draft.layout === 'select' || draft.mode === 'many') && <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex items-center gap-2">
+              <Switch id="rp-allow-deselect" checked={draft.allowDeselect !== false}
+                onCheckedChange={value => update('allowDeselect', value)} />
+              <Label htmlFor="rp-allow-deselect">Allow members to deselect roles</Label>
+            </div>
+            {draft.mode === 'many' && <SearchableOptionPicker id="rp-selection-limit" label="Maximum roles per member"
+              value={String(draft.maxSelections ?? 'all')}
+              choices={[{ id: 'all', name: 'All options' }, ...Array.from({ length: max }, (_, i) => ({ id: String(i + 1), name: String(i + 1) }))]}
+              onChange={value => update('maxSelections', value === 'all' ? undefined : Number(value))} />}
+          </div>}
+          {draft.allowDeselect === false && (draft.layout === 'select' || draft.mode === 'many') && <p className="text-xs text-muted-foreground">{draft.mode === 'one'
+            ? 'Members can switch their choice in the panel. A moderator can remove a role.'
+            : 'Members can add roles in the panel. A moderator can remove a role.'}</p>}
           <DiscordRolePicker id="rp-prerequisite" label="Required role" value={draft.prerequisiteRoleId ?? 'none'}
             allowNone noneValue="none" noneLabel="None"
             roles={(inventory?.prerequisites ?? []).filter(role => !usedRoleIds.has(role.id))}
