@@ -24,7 +24,7 @@ async function readChange(request: Request): Promise<NetworkProfileChange | Resp
       bytes.set(next.value, length);
       length += next.value.length;
     }
-    return parseNetworkProfileChange(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length)))) ?? invalid();
+    return parseNetworkProfileChange(JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes.subarray(0, length)))) ?? invalid();
   } catch {
     return invalid();
   } finally {
