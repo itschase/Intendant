@@ -1,0 +1,96 @@
+import type { CommunityEvent } from '../../shared/community-events';
+import { isNetworkLogKind, networkLogLabels, type NetworkLogOutcome } from '../../shared/network-event-logging';
+import type { DiscordChannel, DiscordRole, Env } from '../types';
+import { postDiscordChannelMessage, type FetchLike } from './discord-api';
+import { isConfiguredValue, isValidSnowflake } from './http';
+import { createServerPermissionCheck } from './server-permission-lock';
+
+const maxEventAgeMs = 120_000;
+const quietPeriodMs = 15_000;
+const viewChannel = 1024n;
+const staffPermissions = 8n | 32n | 8192n | 1099511627776n; // Administrator, Manage Server or Messages, Moderate Members
+const validBits = (value: unknown): value is string => typeof value === 'string' && /^\d{1,40}$/.test(value);
+
+/** No public defaults, individual allowances, or non-staff role allowances. */
+function logChannelAllowedRoles(channel: DiscordChannel, guildId: string): string[] | null {
+  if (channel.type !== 0 || !isValidSnowflake(channel.id) || !Array.isArray(channel.permission_overwrites) ||
+      !channel.permission_overwrites.every(row => row && isValidSnowflake(row.id)
+        && (row.type === 0 || row.type === 1) && validBits(row.allow) && validBits(row.deny))) return null;
+  const everyone = channel.permission_overwrites.filter(row => row.type === 0 && row.id === guildId);
+  if (everyone.length !== 1 || (BigInt(everyone[0].deny) & viewChannel) === 0n || (BigInt(everyone[0].allow) & viewChannel) !== 0n) return null;
+  const allows = channel.permission_overwrites.filter(row => (BigInt(row.allow) & viewChannel) !== 0n);
+  return allows.some(row => row.type === 1) ? null : allows.map(row => row.id);
+}
+
+export function isPrivateNetworkLogChannel(channel: DiscordChannel, guildId: string, roles: readonly DiscordRole[]): boolean {
+  const allowedRoles = logChannelAllowedRoles(channel, guildId);
+  return allowedRoles !== null && allowedRoles.every(id => roles.some(role =>
+    role?.id === id && validBits(role.permissions) && (BigInt(role.permissions) & staffPermissions) !== 0n));
+}
+
+type Destination = { target_guild_id: string; channel_id: string; revision: string };
+
+export async function deliverNetworkEventLog(env: Env, event: CommunityEvent, now: number, fetcher: FetchLike = fetch) {
+  if (!isNetworkLogKind(event.kind) || event.replayed || event.observedAt < now - maxEventAgeMs ||
+      event.observedAt > now + maxEventAgeMs || event.member?.bot || !isConfiguredValue(env.DISCORD_BOT_TOKEN)) return;
+  // One indexed conditional claim. Disabled categories or inactive links do not issue Discord calls.
+  const route = await env.DB.prepare(`UPDATE network_event_log_settings
+    SET next_attempt_at = ?, last_attempt_at = ?, last_outcome = 'unconfirmed'
+    WHERE source_guild_id = ? AND kind = ? AND next_attempt_at <= ?
+      AND (target_guild_id = source_guild_id OR EXISTS (
+        SELECT 1 FROM server_network_peers p WHERE p.owner_guild_id = link_owner_id
+          AND p.peer_guild_id = link_peer_id AND p.state = 'active'))
+    RETURNING target_guild_id, channel_id, revision`)
+    .bind(now + quietPeriodMs, now, event.guildId, event.kind, now).first<Destination>();
+  if (!route || !isValidSnowflake(route.channel_id) || !isValidSnowflake(route.target_guild_id)) return;
+  const finish = (outcome: NetworkLogOutcome) => env.DB.prepare(`UPDATE network_event_log_settings
+    SET last_outcome = ? WHERE source_guild_id = ? AND kind = ? AND revision = ? AND last_attempt_at = ?`)
+    .bind(outcome, event.guildId, event.kind, route.revision, now).run();
+  const safeFetch: FetchLike = (url, init) => fetcher(url, { ...init, redirect: 'manual' });
+  // Source permissions were already checked by signed ingestion. For a linked destination, check it too.
+  if (route.target_guild_id !== event.guildId &&
+      await createServerPermissionCheck(env, safeFetch, 1800, true)(route.target_guild_id) !== 'ready') {
+    await finish('blocked');
+    return;
+  }
+  const check = await safeFetch('https://discord.com/api/v10/channels/' + route.channel_id, {
+    headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, signal: AbortSignal.timeout(2500),
+  }).catch(() => null);
+  if (!check?.ok) {
+    await finish(check?.status === 429 ? 'rate_limited' : 'blocked');
+    return;
+  }
+  const channel = await check.json().catch(() => null) as (DiscordChannel & { guild_id?: string }) | null;
+  const allowedRoles = channel?.id === route.channel_id && channel.guild_id === route.target_guild_id
+    ? logChannelAllowedRoles(channel, route.target_guild_id) : null;
+  if (allowedRoles === null) {
+    await finish('blocked');
+    return;
+  }
+  if (allowedRoles.length && channel) {
+    const proof = await safeFetch('https://discord.com/api/v10/guilds/' + route.target_guild_id + '/roles', {
+      headers: { Authorization: 'Bot ' + env.DISCORD_BOT_TOKEN }, signal: AbortSignal.timeout(2500),
+    }).catch(() => null);
+    const roles = proof?.ok ? await proof.json().catch(() => null) as unknown : null;
+    if (!Array.isArray(roles) || !isPrivateNetworkLogChannel(channel, route.target_guild_id, roles as DiscordRole[])) {
+      await finish(proof?.status === 429 ? 'rate_limited' : 'blocked');
+      return;
+    }
+  }
+  // Re-check after Discord reads. A paused link, removed destination or newer settings are not a replay target.
+  const current = await env.DB.prepare(`SELECT 1 FROM network_event_log_settings
+    WHERE source_guild_id = ? AND kind = ? AND revision = ?
+      AND (target_guild_id = source_guild_id OR EXISTS (
+        SELECT 1 FROM server_network_peers p WHERE p.owner_guild_id = link_owner_id
+          AND p.peer_guild_id = link_peer_id AND p.state = 'active'))`)
+    .bind(event.guildId, event.kind, route.revision).first();
+  if (!current) return;
+  const posted = await postDiscordChannelMessage(env, {
+    channelId: route.channel_id,
+    content: '**' + networkLogLabels[event.kind] + '** • <t:' + Math.floor(event.observedAt / 1000) + ':f>\n'
+      + 'Member ID: `' + event.subjectId + '`\nServer ID: `' + event.guildId + '`',
+    allowedRoleIds: [],
+  }, safeFetch);
+  await finish(posted.ok ? 'sent' : posted.kind === 'ambiguous' ? 'unconfirmed'
+    : posted.kind === 'blocked_permissions' ? 'blocked' : posted.kind);
+}

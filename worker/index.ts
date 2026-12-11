@@ -13,6 +13,7 @@ import { handleCreatorHub } from './routes/creator-hub';
 import { creatorHubRefreshCron, runCreatorHubRefresh } from './lib/creator-hub-refresh';
 import { handleNetworkConsole } from './routes/network-console';
 import { handleNetworkProfiles } from './routes/network-profiles';
+import { handleNetworkEventLogging } from './routes/network-event-logging';
 import { handleRolePanels } from './routes/role-panels';
 import { handleColorRoles } from './routes/color-roles';
 import { handleBrandKits } from './routes/brand-kits';
@@ -398,6 +399,8 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       if (creatorTeams) return handleCreatorTeams(request, env, creatorTeams[1], creatorTeams[2] ?? null, fetcher);
       const creatorHub = /^\/api\/guilds\/([^/]+)\/creator-hub$/.exec(pathname);
       if (creatorHub) return handleCreatorHub(request, env, creatorHub[1], fetcher);
+      const networkLogging = /^\/api\/guilds\/([^/]+)\/network\/logging$/.exec(pathname);
+      if (networkLogging) return handleNetworkEventLogging(request, env, networkLogging[1], fetcher);
       const networks = /^\/api\/guilds\/([^/]+)\/network$/.exec(pathname);
       if (networks) return handleNetworkConsole(request, env, networks[1], fetcher);
       const networkProfiles = /^\/api\/guilds\/([^/]+)\/network-profile$/.exec(pathname);

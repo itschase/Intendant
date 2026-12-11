@@ -1,3 +1,5 @@
+import { deliverNetworkEventLog } from '../lib/network-event-logging';
+import { isNetworkLogKind } from '../../shared/network-event-logging';
 import { createServerPermissionCheck } from '../lib/server-permission-lock';
 import { isReactionRoleEvent } from '../../shared/reaction-role-events';
 import { applyReactionRoleEvent, reactionRoleWindowMs } from '../lib/reaction-roles';
@@ -176,6 +178,7 @@ export async function handleCommunityIngest(
   const blocked = await blockedEvent();
   if (blocked) return blocked;
   const persisted = await persistCommunityMemberEvent(env, event, now, verifiedByReceiver);
+
   if (verifiedByReceiver && !persisted.inboxInserted) {
     // On the normal insert path the existing write proved that intake is enabled.
     // Only a dedupe or a disabled server needs a separate read.
@@ -183,6 +186,8 @@ export async function handleCommunityIngest(
       .bind(event.guildId).first<{ enabled: number }>();
     if (intake?.enabled !== 1) return new Response(null, { status: 409 });
   }
+  const log = options.waitUntil && persisted.inboxInserted && isNetworkLogKind(event.kind) && !event.replayed
+    ? deliverNetworkEventLog(env, event, now, options.fetcher).catch(() => {}) : null;
   if (
     options.waitUntil &&
     persisted.workCreated &&
@@ -191,7 +196,11 @@ export async function handleCommunityIngest(
     hasExternalAnnouncementReceiver(env, event.guildId) &&
     isManagedAnnouncementGuild(env, event.guildId)
   ) {
-    scheduleGuildAnnouncementWake(env, guild, now, options);
+    scheduleGuildAnnouncementWake(env, guild, now, log ? {
+      ...options, waitUntil: wake => options.waitUntil?.(Promise.all([wake, log])),
+    } : options);
+  } else if (log) {
+    options.waitUntil?.(log);
   }
   return new Response(null, { status: 204 });
 }
@@ -222,17 +231,25 @@ export async function persistCommunityMemberEvent(
     premiumSince: event.member?.premiumSince, boostKnown: event.member?.boostKnown,
   } : null;
   const eventKey = communityEventKey(event);
-  const receiverEnrollment = announcementOnly && usesInstalledAnnouncementGuilds(env) ?
+  const installedReceiver = announcementOnly && usesInstalledAnnouncementGuilds(env);
+  const hasAnnouncement = `EXISTS (SELECT 1 FROM announcement_rules a WHERE a.guild_id = community_event_intake.guild_id
+    AND a.enabled = 1 AND a.id = 'announcement-' || a.kind)`;
+  const receiverEnrollment = installedReceiver ?
     `AND EXISTS (SELECT 1 FROM guilds g WHERE g.id = community_event_intake.guild_id
       AND g.installed_at IS NOT NULL AND g.last_diagnostic_status <> 'not_installed')
-      AND EXISTS (SELECT 1 FROM announcement_rules a WHERE a.guild_id = community_event_intake.guild_id
-        AND a.enabled = 1 AND a.id = 'announcement-' || a.kind)` : '';
+      AND (${hasAnnouncement}
+        OR EXISTS (SELECT 1 FROM network_event_log_settings n WHERE n.source_guild_id = community_event_intake.guild_id AND n.kind = ?
+          AND (n.source_guild_id = n.target_guild_id OR EXISTS (SELECT 1 FROM server_network_peers p
+            WHERE p.owner_guild_id = n.link_owner_id AND p.peer_guild_id = n.link_peer_id AND p.state = 'active'))))` : '';
+  // When logging alone enrolled an installed Gateway server, persist only metadata for deduplication.
+  const memberJson = installedReceiver ? `CASE WHEN ${hasAnnouncement} THEN ? ELSE NULL END` : '?';
   const results = await env.DB.batch([
     env.DB.prepare(`INSERT INTO community_event_inbox
       (guild_id, event_key, kind, subject_id, observed_at, received_at, member_json)
-      SELECT guild_id, ?, ?, ?, ?, ?, ? FROM community_event_intake WHERE guild_id = ? AND enabled = 1 ${receiverEnrollment}
+      SELECT guild_id, ?, ?, ?, ?, ?, ${memberJson} FROM community_event_intake WHERE guild_id = ? AND enabled = 1 ${receiverEnrollment}
       ON CONFLICT(guild_id, event_key) DO NOTHING`)
-      .bind(eventKey, event.kind, event.subjectId, event.observedAt, now, member ? JSON.stringify(member) : null, guild),
+      .bind(eventKey, event.kind, event.subjectId, event.observedAt, now, member ? JSON.stringify(member) : null, guild,
+        ...(installedReceiver ? [event.kind] : [])),
     env.DB.prepare(`INSERT INTO announcement_work (guild_id, event_key, subject_id, due_at)
       SELECT guild_id, event_key, subject_id, ? FROM community_event_inbox
       WHERE guild_id = ? AND event_key = ? AND changes() = 1

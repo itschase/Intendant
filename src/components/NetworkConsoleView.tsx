@@ -11,6 +11,7 @@ import NetworkRoleSync from './NetworkRoleSync';
 import { NetworkRoleHistoryView } from './NetworkRoleHistoryView';
 import { NetworkProfilesView } from './NetworkProfilesView';
 import { NetworkTopologyView } from './NetworkTopologyView';
+import { NetworkEventLogging } from './NetworkEventLogging';
 import { NetworkConnectionPlan } from './NetworkConnectionPlan';
 import { connectionPlanKey, hasNetworkAdministrator } from '../lib/network-connection-plan';
 
@@ -292,6 +293,12 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
           <ul className="space-y-1">{directory.members.map((member) => <li key={member.guildId}>{member.label}</li>)}</ul>
         </article>)}
       </section>}
+      {source && ['owner', 'administrator'].includes(source.authorityReason) && <NetworkEventLogging
+        guildId={guildId} csrfToken={csrfToken} fixture={fixture} servers={[
+          { id: guildId, name: source.name + ' (this server)' },
+          ...otherManaged.filter(server => ['owner', 'administrator'].includes(server.authorityReason)
+            && activeLinks.some(link => link.ownerGuildId === server.id || link.peerGuildId === server.id)),
+        ]} />}
     </>}
   </div>;
 }
