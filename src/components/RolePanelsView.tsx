@@ -6,7 +6,7 @@ import { RolePanelPublicationReview } from './RolePanelPublicationReview';
 import { ColorRolesView } from './ColorRolesView';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
-import { parseRolePanelSettings, type RolePanel, type RolePanelSettings } from '../../shared/role-panels';
+import { parseRolePanelSettings, rolePanelOptionPrerequisites, rolePanelButtonStyles, type RolePanel, type RolePanelButtonStyle, type RolePanelSettings } from '../../shared/role-panels';
 import type { AutoRoleOption } from './AutoRolesCard';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
@@ -180,8 +180,10 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
     setDraft(previous => ({ ...previous, [key]: value }));
   const visiblePanels = state?.panels.filter(panel => panel.purpose === purpose) ?? [];
   const usedRoleIds = new Set(draft.options.map(opt => opt.roleId).filter(Boolean));
+  const optionPrerequisites = new Set(rolePanelOptionPrerequisites(draft));
   const bulkExcludedIds = new Set<string>([
     ...usedRoleIds,
+    ...optionPrerequisites,
     ...(draft.prerequisiteRoleId ? [draft.prerequisiteRoleId] : []),
   ]);
   const filledOptionCount = draft.options.filter(opt => opt.roleId || opt.label.trim()).length;
@@ -222,7 +224,8 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
         </CardContent></Card>
         <Card><CardHeader><CardTitle>Message preview</CardTitle></CardHeader><CardContent className="space-y-3">
           {rehearsal ? <RolePanelRehearsal key={selected?.id ?? 'new'} settings={rehearsal} roleNames={rehearsalRoles}
-            prerequisiteName={inventory?.prerequisites.find(role => role.id === draft.prerequisiteRoleId)?.name} />
+            prerequisiteName={inventory?.prerequisites.find(role => role.id === draft.prerequisiteRoleId)?.name}
+            prerequisiteNames={new Map(inventory?.prerequisites.map(role => [role.id, role.name]))} />
             : <div className="space-y-2">
               <p className="break-words font-medium">{draft.title || 'Choose your roles'}</p>
               {draft.description && <p className="whitespace-pre-wrap break-words text-sm">{draft.description}</p>}
@@ -251,21 +254,32 @@ function RolePanelWorkspace({ guildId, roles, channels, csrfToken, fixture, purp
           </div>
           <DiscordRolePicker id="rp-prerequisite" label="Required role" value={draft.prerequisiteRoleId ?? 'none'}
             allowNone noneValue="none" noneLabel="None"
-            roles={inventory?.prerequisites ?? []}
+            roles={(inventory?.prerequisites ?? []).filter(role => !usedRoleIds.has(role.id))}
             onChange={value => update('prerequisiteRoleId', value === 'none' ? null : value)} />
           <fieldset className="space-y-3"><legend className="text-sm font-medium">{purpose ? 'Subscription topics' : 'Role options'}</legend>
             {draft.options.length > max && <p className="text-sm text-muted-foreground">Buttons support up to {max} options.</p>}
             {draft.options.map((option, i) => {
               const patch = (partial: Partial<typeof option>) => update('options', draft.options.map((entry, n) => i === n ? { ...entry, ...partial } : entry));
-              return <div key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
-                <DiscordRolePicker id={'rp-role-' + i} label={(purpose ? 'Alert role ' : 'Role ') + (i + 1)} value={option.roleId}
-                  roles={(inventory?.roles ?? []).filter(role => role.id !== draft.prerequisiteRoleId
-                    && !draft.options.some((entry, n) => n !== i && entry.roleId === role.id))}
-                  onChange={value => patch({ roleId: value, label: option.label || inventory?.roles.find(role => role.id === value)?.name.slice(0, 80) || '' })} />
-                <div className="space-y-1.5"><Label htmlFor={'rp-label-' + i}>Label {i + 1}</Label>
-                  <Input id={'rp-label-' + i} maxLength={80} value={option.label} onChange={e => patch({ label: e.target.value })} /></div>
-                <Button variant="ghost" aria-label={'Remove option ' + (i + 1)} disabled={draft.options.length <= 1}
-                  onClick={() => update('options', draft.options.filter((_, n) => i !== n))}>Remove</Button>
+              return <div key={i} className="min-w-0 space-y-2 rounded-md border p-3">
+                <div className="grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+                  <DiscordRolePicker id={'rp-role-' + i} label={(purpose ? 'Alert role ' : 'Role ') + (i + 1)} value={option.roleId}
+                    roles={(inventory?.roles ?? []).filter(role => role.id !== draft.prerequisiteRoleId && !optionPrerequisites.has(role.id)
+                      && !draft.options.some((entry, n) => n !== i && entry.roleId === role.id))}
+                    onChange={value => patch({ roleId: value, label: option.label || inventory?.roles.find(role => role.id === value)?.name.slice(0, 80) || '' })} />
+                  <div className="space-y-1.5"><Label htmlFor={'rp-label-' + i}>Label {i + 1}</Label>
+                    <Input id={'rp-label-' + i} maxLength={80} value={option.label} onChange={e => patch({ label: e.target.value })} /></div>
+                  <Button variant="ghost" aria-label={'Remove option ' + (i + 1)} disabled={draft.options.length <= 1}
+                    onClick={() => update('options', draft.options.filter((_, n) => i !== n))}>Remove</Button>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <DiscordRolePicker id={'rp-prerequisite-' + i} label={'Required to choose option ' + (i + 1)}
+                    value={option.prerequisiteRoleId ?? 'none'} allowNone noneValue="none" noneLabel="None"
+                    roles={(inventory?.prerequisites ?? []).filter(role => !usedRoleIds.has(role.id))}
+                    onChange={value => patch({ prerequisiteRoleId: value === 'none' ? undefined : value })} />
+                  {draft.layout === 'buttons' && <SearchableOptionPicker id={'rp-button-style-' + i} label={'Button style ' + (i + 1)}
+                    value={option.buttonStyle ?? 'neutral'} choices={rolePanelButtonStyles.map(({ id, name }) => ({ id, name }))}
+                    onChange={value => patch({ buttonStyle: value as RolePanelButtonStyle })} />}
+                </div>
               </div>;
             })}
             <div className="flex flex-wrap gap-2">

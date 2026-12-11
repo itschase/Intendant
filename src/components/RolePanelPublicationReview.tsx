@@ -1,4 +1,4 @@
-import { buildRolePanelMessage, parseRolePanelSettings, type RolePanelSettings } from '../../shared/role-panels';
+import { buildRolePanelMessage, parseRolePanelSettings, rolePanelOptionPrerequisites, type RolePanelSettings } from '../../shared/role-panels';
 import { StatusBadge, type StatusTone } from './StatusBadge';
 import { Button } from '@/components/ui/button';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
@@ -32,6 +32,8 @@ function publicationChecks({ draft, inventory, saved, message, editable }: Props
   const availableRoles = new Set(inventory?.roles.map(role => role.id));
   const unavailable = draft.options.filter(entry => entry.roleId && !availableRoles.has(entry.roleId));
   const prerequisite = inventory?.prerequisites.find(entry => entry.id === draft.prerequisiteRoleId);
+  const optionGates = rolePanelOptionPrerequisites(draft);
+  const gateNames = optionGates.map(id => inventory?.prerequisites.find(role => role.id === id)?.name);
   const roleIssues = unavailable.map(entry => entry.label.trim() || 'Role ' + (draft.options.indexOf(entry) + 1)).join(', ');
   return [
     { title: 'Panel settings', status: settings ? 'ready' : 'change', detail: settings
@@ -53,6 +55,10 @@ function publicationChecks({ draft, inventory, saved, message, editable }: Props
         : !inventory ? 'The required role has not been verified.'
           : prerequisite ? prerequisite.name + ' was found in the server inventory.'
             : 'Choose a role from Required role or set it to None.' },
+    ...(optionGates.length ? [{ title: 'Choice requirements', status: !inventory ? 'unknown' as const
+      : gateNames.some(name => !name) ? 'change' as const : 'ready' as const,
+      detail: !inventory ? 'Choice requirements have not been verified.' : gateNames.some(name => !name)
+        ? 'Replace any required role that is no longer in this server.' : gateNames.join(', ') }] : []),
     { title: 'Audit log permission', status: !inventory ? 'unknown' : inventory.canReadAuditLog ? 'ready' : 'change',
       detail: !inventory ? 'View Audit Log has not been verified.'
         : inventory.canReadAuditLog ? 'Intendant had View Audit Log when the inventory was loaded.'

@@ -36,6 +36,13 @@ it('bounds component IDs, allows an empty dropdown choice, and rejects duplicate
   expect(parseRolePanelSettings(many)).toEqual(many);
   expect(parseRolePanelSettings({ ...settings, options: [settings.options[0], settings.options[0]] })).toBeNull();
   expect(parseRolePanelSettings({ ...settings, prerequisiteRoleId: main })).toBeNull();
+  expect(parseRolePanelSettings({ ...settings, options: [{ ...settings.options[0], prerequisiteRoleId: second }, settings.options[1]] })).toBeNull();
+  const gated = { ...settings, options: [{ ...settings.options[0], prerequisiteRoleId: unrelated, buttonStyle: 'success' as const }, settings.options[1]] };
+  expect(parseRolePanelSettings({ ...settings, options: [{ ...settings.options[0], buttonStyle: 'link' }] })).toBeNull();
+  expect(parseRolePanelSettings(gated)).toEqual(gated);
+  expect(buildRolePanelMessage(gated, panelId, revision).components[0].components[0]).toMatchObject({
+    custom_id: 'irp2:' + panelId + ':' + revision + ':0', style: 3,
+  });
   expect(planRolePanelSelection({ ...settings, prerequisiteRoleId: unrelated }, '0', undefined, [])).toBeNull();
   expect(planRolePanelSelection(many, 's', [unrelated], [])).toBeNull();
   expect(planRolePanelSelection(many, 's', [], [main, unrelated])).toEqual({ add: [], remove: [main] });
@@ -101,10 +108,10 @@ it('authenticates the exact signed callback, rejects mismatched messages, and pr
     throw new Error('Unexpected test request');
   });
   let sequence = 0n;
-  const callback = async (button: number | 's', options: { id?: string; panel?: string; values?: string[]; messageId?: string; valid?: boolean } = {}) => {
+  const callback = async (button: number | 's', options: { id?: string; panel?: string; values?: string[]; messageId?: string; valid?: boolean; gated?: boolean } = {}) => {
     const id = options.id ?? (BigInt(timestampSnowflake(now)) + (++sequence)).toString();
     const body = JSON.stringify({ id, type: 3, application_id: bot, guild_id: guild, channel_id: channel,
-      data: { custom_id: 'irp:' + (options.panel ?? panelId) + ':' + revision + ':' + button,
+      data: { custom_id: (options.gated ? 'irp2:' : 'irp:') + (options.panel ?? panelId) + ':' + revision + ':' + button,
         component_type: button === 's' ? 3 : 2, ...(button === 's' && { values: options.values }) }, token: 'synthetic-token',
       message: { id: options.messageId ?? message, channel_id: channel, author: { id: bot } }, member: { user: { id: member } } });
     const timestamp = String(Math.floor(now / 1000));
@@ -148,6 +155,23 @@ it('authenticates the exact signed callback, rejects mismatched messages, and pr
   expect(memberRoles).toEqual([unrelated, second]);
   expect(writes.slice(3)).toEqual([{ method: 'PUT', role: main }, { method: 'DELETE', role: main }]);
   expect(responseText.at(-1)).toContain('not verified');
+
+  const gatedId = 'd'.repeat(32);
+  const gated = { ...fanSettings, options: [settings.options[0], { ...settings.options[1], prerequisiteRoleId: unrelated }] };
+  await db.prepare('INSERT INTO self_serve_role_panels(guild_id,id,channel_id,message_id,revision,settings_json,enabled) VALUES (?,?,?,?,?,?,1)')
+    .bind(guild, gatedId, channel, message, revision, JSON.stringify(gated)).run();
+  memberRoles = [];
+  await callback('s', { panel: gatedId, values: [main, second] });
+  expect(responseText.at(-1)).toContain('no longer active');
+  await callback('s', { panel: gatedId, gated: true, values: [main, second] });
+  expect(responseText.at(-1)).toContain('required role');
+  expect(writes).toHaveLength(5);
+  memberRoles = [unrelated];
+  await callback('s', { panel: gatedId, gated: true, values: [second] });
+  expect(memberRoles).toEqual([unrelated, second]);
+  memberRoles = [second];
+  await callback('s', { panel: gatedId, gated: true, values: [] });
+  expect(memberRoles).toEqual([]);
 });
 
 it('requires owner and CSRF, posts once, updates the original, and disables even if Discord is unavailable', async () => {
@@ -194,11 +218,13 @@ it('requires owner and CSRF, posts once, updates the original, and disables even
   expect(draft.panel.messageId).toBeNull();
   expect(effects).toEqual([]);
   expect((await run({ action: 'publish', id: draft.panel.id, revision: draft.panel.revision, settings })).status).toBe(400);
-  const request = { action: 'publish', id: draft.panel.id, revision: draft.panel.revision, settings: fan };
+  const restricted = { ...fan, options: [fan.options[0], { ...fan.options[1], prerequisiteRoleId: botRole }] };
+  const request = { action: 'publish', id: draft.panel.id, revision: draft.panel.revision, settings: restricted };
+  expect((await run({ ...request, settings: { ...restricted, options: [{ ...fan.options[0], prerequisiteRoleId: unrelated }] } })).status).toBe(400);
   const posted = await (await run(request)).json() as { panel: { id: string; revision: string; enabled: boolean; messageId: string } };
   expect(posted.panel).toMatchObject({ enabled: true, messageId: publishedMessage });
   expect((await run(request)).status).toBe(409);
-  const edited = await (await run({ ...request, revision: posted.panel.revision, settings: { ...fan, title: 'New title' } }))
+  const edited = await (await run({ ...request, revision: posted.panel.revision, settings: { ...restricted, title: 'New title' } }))
     .json() as { panel: { id: string; revision: string; enabled: boolean; messageId: string } };
   expect(edited.panel).toMatchObject({ enabled: true, messageId: publishedMessage });
   expect(effects).toEqual(['POST ' + collection, 'PATCH ' + collection + '/' + publishedMessage]);

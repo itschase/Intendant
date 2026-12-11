@@ -1,4 +1,5 @@
-import { planRolePanelSelection, parseRolePanelSettings, rolePanelSnowflake, type RolePanel } from '../../shared/role-panels';
+import { lacksRolePanelOptionPrerequisite, parseRolePanelSettings, planRolePanelSelection, rolePanelControlPrefix,
+  rolePanelOptionPrerequisites, rolePanelSnowflake, type RolePanel } from '../../shared/role-panels';
 import type { DiscordMember, Env } from '../types';
 import { evaluateCommunityRoleChange } from './community-role-policy';
 import { fetchDiscordGuildLiveContext, type FetchLike } from './discord-api';
@@ -46,15 +47,15 @@ export function parsePanelClick(payload: ComponentPayload, applicationId: string
   const { id, application_id: appId, token, guild_id: guildId, message, member, data } = payload;
   const channelId = payload.channel?.id ?? payload.channel_id;
   const memberId = member?.user?.id;
-  const customId = typeof data?.custom_id === 'string' ? /^irp:([a-f0-9]{32}):([a-f0-9]{32}):([0-4s])$/.exec(data.custom_id) : null;
+  const customId = typeof data?.custom_id === 'string' ? /^(irp2?):([a-f0-9]{32}):([a-f0-9]{32}):([0-4s])$/.exec(data.custom_id) : null;
   if (!customId || !rolePanelSnowflake(appId) || appId !== applicationId || !rolePanelSnowflake(id) ||
     !rolePanelSnowflake(guildId) || !rolePanelSnowflake(channelId) || !rolePanelSnowflake(memberId) ||
     member?.user?.bot === true || !rolePanelSnowflake(message?.id) || message?.channel_id !== channelId ||
     message.author?.id !== appId || message.webhook_id != null ||
     typeof token !== 'string' || !/^[A-Za-z0-9_.-]{1,1024}$/.test(token) ||
-    data?.component_type !== (customId[3] === 's' ? 3 : 2)) return null;
-  return { id, appId, token, guildId, channelId, memberId, messageId: message.id, panelId: customId[1],
-    revision: customId[2], choice: customId[3], values: data?.values };
+    data?.component_type !== (customId[4] === 's' ? 3 : 2)) return null;
+  return { id, appId, token, guildId, channelId, memberId, messageId: message.id, prefix: customId[1], panelId: customId[2],
+    revision: customId[3], choice: customId[4], values: data?.values };
 }
 type PanelClick = NonNullable<ReturnType<typeof parsePanelClick>>;
 
@@ -81,7 +82,7 @@ async function applyClick(env: Env, fetcher: FetchLike, click: PanelClick) {
     row.channel_id === click.channelId && row.message_id === click.messageId;
   const row = await readPanel(env.DB, guildId, panelId);
   const panel = row ? panelFromRow(row) : null;
-  if (!matches(row) || !panel) return 'This role panel is no longer active. Use the current panel.';
+  if (!matches(row) || !panel || click.prefix !== rolePanelControlPrefix(panel)) return 'This role panel is no longer active. Use the current panel.';
   const now = Date.now();
   // Bounded opportunistic retention. No timer, cron, or Durable Object.
   if ((BigInt(id) >> 22n) % 32n === 0n) await env.DB.batch([
@@ -106,15 +107,23 @@ async function applyClick(env: Env, fetcher: FetchLike, click: PanelClick) {
     ]);
     const member = memberResponse?.ok ? await memberResponse.json() as DiscordMember : null;
     const current = member?.roles;
-    if (context.guild?.id !== guildId || !context.channels?.some(c => c.id === click.channelId && [0, 5].includes(c.type)) ||
+    const guild = context.guild;
+    if (guild?.id !== guildId || !context.channels?.some(c => c.id === click.channelId && [0, 5].includes(c.type)) ||
       context.botMember?.user?.id !== click.appId || member?.user?.id !== memberId || member?.user?.bot ||
       member.pending === true || !Array.isArray(current)) return 'Could not verify your server membership or the panel channel. No roles changed.';
     if (panel.prerequisiteRoleId && !current.includes(panel.prerequisiteRoleId)) return 'You do not have the required role.';
     const plan = planRolePanelSelection(panel, click.choice, click.values, current);
     if (!plan) return 'That selection is not valid for this panel.';
+    const prerequisites = rolePanelOptionPrerequisites(panel);
+    if (prerequisites.length && plan.add.length) {
+      const livePrerequisites = prerequisites.filter(id => current.includes(id) && guild.roles.some(role => role.id === id));
+      if (lacksRolePanelOptionPrerequisite(panel, plan.add, livePrerequisites)) {
+        return 'You do not have the required role for one of your choices. No roles changed.';
+      }
+    }
     if (!plan.add.length && !plan.remove.length) return 'Your selected roles are already up to date.';
     const configured = new Set(panel.options.map(option => option.roleId));
-    const protectedIds = new Set(panel.prerequisiteRoleId ? [panel.prerequisiteRoleId] : []);
+    const protectedIds = new Set([...prerequisites, ...(panel.prerequisiteRoleId ? [panel.prerequisiteRoleId] : [])]);
     const grants = plan.remove.length ? (await env.DB.prepare(`SELECT role_id,grant_reason FROM self_serve_role_grants
       WHERE guild_id=? AND panel_id=? AND member_id=? AND role_id IN (${plan.remove.map(() => '?').join(',')})`)
       .bind(guildId, panelId, memberId, ...plan.remove).all<Grant>()).results : [];
@@ -131,7 +140,7 @@ async function applyClick(env: Env, fetcher: FetchLike, click: PanelClick) {
       return 'Your existing role was not verified as granted by this panel. Ask a server moderator to switch it.';
     }
     const isAllowed = (roleId: string, operation: 'add' | 'remove') =>
-      evaluateCommunityRoleChange({ guild: context.guild!, channels: context.channels, bot: context.botMember, member,
+      evaluateCommunityRoleChange({ guild, channels: context.channels, bot: context.botMember, member,
         roleId, configuredRoleIds: configured, protectedRoleIds: protectedIds, ownedRoleIds: owned, operation }).ok;
     if (plan.add.some(role => !isAllowed(role, 'add')) || confirmed.some(role => !isAllowed(role, 'remove'))) {
       return 'A selected role cannot be managed safely. No roles changed.';

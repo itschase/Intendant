@@ -16,6 +16,14 @@ In **Message preview**, try the draft’s buttons or dropdown before posting. Us
 
 Use **Review publication** to check the exact draft and target channel before posting, updating, or enabling a panel. The review separates missing settings or permissions from unavailable Discord verification and points back to the setting to change. It does not refresh access, post a message, or grant roles. The Worker rechecks Discord interaction setup and current access on confirmation; for an update it also verifies the existing message.
 
+## Style buttons and require a role for just one choice
+
+In button layouts, choose a label and a Discord button style for each option. Dropdown choices do not use button styling.
+
+In **Role options**, use **Required to choose option** to limit a specific button or dropdown choice to members who already hold another role. Other choices work as before. A requirement cannot be one of the roles the same panel grants. Discord still shows the choice to everyone who can see the message; Intendant denies a new grant privately when the member lacks the required role. That rejection leaves the rest of the selection untouched. A member who loses the required role can still remove a grant that Intendant can verify.
+
+Choose **Set example member** in rehearsal to test with and without the choice requirement. On publish and on each real interaction, Intendant evaluates live role information. Existing panels without per-choice requirements remain compatible. If the Worker is rolled back to a version before per-choice restrictions, published restricted controls stop working rather than dropping the requirement.
+
 ## Safety and limits
 
 - Only ordinary non-managed roles are offered. Intendant rechecks role hierarchy, permissions, panel revision, message, guild, member, and prerequisite immediately before handling selections. It uses individual role operations, not a full member role overwrite.
