@@ -7,11 +7,15 @@ import { scheduledTasksCron } from './lib/studio-schedule-delivery';
 import { handleCreatorTeams } from './routes/creator-teams';
 import { handleMemberPerks, handleMemberPerkClaim } from './routes/member-perks';
 import { handleDiscordDestinations } from './routes/discord-destinations';
+import { handleStickyMessages } from './routes/sticky-messages';
+import { handleChannelAutomations } from './routes/channel-automations';
 import { handleContentBundleCollection, handleDeleteContentBundle } from './routes/content-bundles';
 import { handleNetworkRoleSync } from './routes/network-role-sync';
 import { handleCreatorHub } from './routes/creator-hub';
 import { creatorHubRefreshCron, runCreatorHubRefresh } from './lib/creator-hub-refresh';
 import { handleNetworkConsole } from './routes/network-console';
+import { handleNetworkProfiles } from './routes/network-profiles';
+import { handleNetworkEventLogging } from './routes/network-event-logging';
 import { handleRolePanels } from './routes/role-panels';
 import { handleColorRoles } from './routes/color-roles';
 import { handleBrandKits } from './routes/brand-kits';
@@ -145,6 +149,7 @@ import {
   handlePublicSiteProjection,
   handleServeSiteMedia,
 } from './routes/site-pages';
+import { handleNetworkSocialDestinations } from './routes/network-social-alerts';
 import { createServerPermissionCheck, isServerRecoveryRequest, serverPermissionResponse } from './lib/server-permission-lock';
 import { authorizeProtectedSiteRequest } from './lib/site-access';
 import type { Env } from './types';
@@ -393,12 +398,21 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const discordDestinations = /^\/api\/guilds\/([^/]+)\/discord-destinations$/.exec(pathname);
       if (discordDestinations) return handleDiscordDestinations(request, env, discordDestinations[1], fetcher);
 
+      const stickyMessages = /^\/api\/guilds\/([^/]+)\/sticky-messages$/.exec(pathname);
+      if (stickyMessages) return handleStickyMessages(request, env, stickyMessages[1], fetcher, deps.nowMs);
+      const channelAutomations = /^\/api\/guilds\/([^/]+)\/channel-automations$/.exec(pathname);
+      if (channelAutomations) return handleChannelAutomations(request, env, channelAutomations[1], fetcher, deps.nowMs);
+
       const creatorTeams = /^\/api\/guilds\/([^/]+)\/creator-teams(?:\/([^/]+))?$/.exec(pathname);
       if (creatorTeams) return handleCreatorTeams(request, env, creatorTeams[1], creatorTeams[2] ?? null, fetcher);
       const creatorHub = /^\/api\/guilds\/([^/]+)\/creator-hub$/.exec(pathname);
       if (creatorHub) return handleCreatorHub(request, env, creatorHub[1], fetcher);
+      const networkLogging = /^\/api\/guilds\/([^/]+)\/network\/logging$/.exec(pathname);
+      if (networkLogging) return handleNetworkEventLogging(request, env, networkLogging[1], fetcher);
       const networks = /^\/api\/guilds\/([^/]+)\/network$/.exec(pathname);
       if (networks) return handleNetworkConsole(request, env, networks[1], fetcher);
+      const networkProfiles = /^\/api\/guilds\/([^/]+)\/network-profile$/.exec(pathname);
+      if (networkProfiles) return handleNetworkProfiles(request, env, networkProfiles[1], fetcher);
       const perks = /^\/api\/guilds\/([^/]+)\/community\/member-perks(?:\/([^/]+))?$/.exec(pathname);
       if (perks) {
         return perks[2] ? handleMemberPerkClaim(request, env, perks[1], perks[2], fetcher) : handleMemberPerks(request, env, perks[1], fetcher);
@@ -745,6 +759,11 @@ export function createWorkerHandler(deps: WorkerHandlerDeps = {}) {
       const socialCreateMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules$/);
       if (socialCreateMatch && request.method === 'POST') {
         return handleCreateSocialRule(request, env, socialCreateMatch[1], fetcher);
+      }
+
+      const networkSocialMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)\/network-destinations$/);
+      if (networkSocialMatch && ['GET', 'POST', 'DELETE'].includes(request.method)) {
+        return handleNetworkSocialDestinations(request, env, networkSocialMatch[1], networkSocialMatch[2], fetcher);
       }
 
       const socialRuleMatch = pathname.match(/^\/api\/guilds\/([^/]+)\/social\/rules\/([^/]+)$/);

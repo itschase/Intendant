@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Textarea } from '@/components/ui/textarea';
 import { buildDashboardPath } from '@/lib/routing';
 import {
-  buildSetupPlan, formatSetupPlan, moveSetupPriority, readSetupPlan, setupGoals, writeSetupPlan,
+  buildSetupPlan, canManageSetupGoal, formatSetupPlan, moveSetupPriority, readSetupPlan, setupGoals, writeSetupPlan,
   type SetupPlanEvidence, type SetupPlanRow,
 } from '@/lib/setup-plan';
 import type { SetupGoalKey } from '@/lib/setup-progress';
@@ -49,7 +49,7 @@ export function SetupPlan({ storageKey, guildId, evidence, selected, checked, on
   const rows = buildSetupPlan(order, checked, evidence);
   const selectedGoal = setupGoals.find(goal => goal.key === selected)!;
   const isAdded = order.includes(selected);
-  const addUnavailable = selectedGoal.ownerOnly && !evidence.isOwner;
+  const addUnavailable = !canManageSetupGoal(selectedGoal, evidence);
   const next = rows.find(row => row.status !== 'owner-needed' && row.nextItem);
   const hasPrerequisites = rows.some(row => row.status !== 'workspace');
 
@@ -79,7 +79,7 @@ export function SetupPlan({ storageKey, guildId, evidence, selected, checked, on
           {isAdded ? 'Added to plan' : 'Add to plan'}
         </Button>
       </div>
-      {addUnavailable && !isAdded && <p className="text-xs text-muted-foreground">Only the server owner can add this goal.</p>}
+      {addUnavailable && !isAdded && <p className="text-xs text-muted-foreground">{selectedGoal.key === 'network' ? 'Discord Administrator is required.' : 'Only the server owner can add this goal.'}</p>}
       {rows.length > 0 && <>
         <ol aria-label="Setup plan priorities" className="divide-y divide-border rounded-md border border-border">
           {rows.map((row, index) => {
@@ -94,7 +94,7 @@ export function SetupPlan({ storageKey, guildId, evidence, selected, checked, on
                         className="rounded-sm text-sm font-medium focus-visible:ring-2 focus-visible:ring-ring">
                         <span className="mr-1 tabular-nums text-muted-foreground" aria-hidden="true">{index + 1}.</span>{title}
                       </h4>
-                      <Badge variant="outline">{statusLabel[row.status]}</Badge>
+                      <Badge variant="outline">{row.status === 'owner-needed' && key === 'network' ? 'Administrator needed' : statusLabel[row.status]}</Badge>
                     </div>
                     <p className="text-pretty text-xs text-muted-foreground">{row.requirement}</p>
                     {row.status !== 'owner-needed' && <p className="text-pretty text-xs">

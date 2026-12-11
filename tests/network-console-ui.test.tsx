@@ -45,12 +45,12 @@ it('lists verified installed servers, excludes both pending directions and switc
   expect(screen.queryByRole('textbox', { name: 'Peer server ID' })).not.toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole('combobox', { name: 'Server to connect' }), { key: 'Enter' });
   expect((await screen.findAllByRole('option')).map(node => node.textContent)).toEqual([
-    'Managed destination (Owner approval required)', 'Owned destination (Owner)',
+    'Managed destination (Administrator)', 'Owned destination (Owner)',
   ]);
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it('sends an explicit connect for two owned servers and an invite for managed servers', async () => {
+it('sends an explicit connect for owned and Administrator peers', async () => {
   const fetcher = vi.fn(async (_url: string, options?: RequestInit) => {
     if (!options?.method) return Response.json(workspace);
     return Response.json(workspace);
@@ -63,9 +63,9 @@ it('sends an explicit connect for two owned servers and an invite for managed se
   expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ action: 'connect', peerGuildId: owned });
   await vi.waitFor(() => expect(screen.getByRole('combobox', { name: 'Server to connect' })).toBeEnabled());
   await selectServer('managed');
-  fireEvent.click(screen.getByRole('button', { name: 'Request connection' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Connect servers' }));
   await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
-  expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toEqual({ action: 'invite', peerGuildId: managed });
+  expect(JSON.parse(String(fetcher.mock.calls[2][1]?.body))).toEqual({ action: 'connect', peerGuildId: managed });
 });
 
 it('makes the install requirement clear and does not fetch or mutate in fixture mode', () => {
@@ -193,10 +193,10 @@ it('checks the selected pair without sending a connection request and clears res
   await selectServer('owned');
   expect(fetcher).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Check installations' }));
-  expect(await screen.findByText('Both installations and your ownership are verified.')).toBeVisible();
+  expect(await screen.findByText('Both installations and your Administrator access are verified.')).toBeVisible();
   expect(fetcher).toHaveBeenLastCalledWith('/api/guilds/' + source + '/network?verifyPeer=' + owned);
   await selectServer('managed');
-  expect(screen.queryByText('Both installations and your ownership are verified.')).not.toBeInTheDocument();
+  expect(screen.queryByText('Both installations and your Administrator access are verified.')).not.toBeInTheDocument();
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
@@ -377,3 +377,19 @@ it('runs the plan from the real fixture route without network calls or Discord c
     history.replaceState({}, '', original);
   }
 }, 15_000);
+
+// An administrator who owns neither server does not need to switch to an owner account.
+it('lets an administrator on both servers complete a pending connection', async () => {
+  const bothAdmins = guilds.map(entry => (entry.id === source || entry.id === incoming
+    ? { ...entry, authorityReason: 'administrator' as const } : entry));
+  const fetcher = vi.fn(async (_url: string, init?: RequestInit) => Response.json(init?.method === 'POST'
+    ? { ...workspace, links: workspace.links.map(link => link.ownerGuildId === incoming ? { ...link, state: 'active' } : link) }
+    : workspace));
+  vi.stubGlobal('fetch', fetcher);
+  render(<NetworkConsoleView guildId={source} managedGuilds={bothAdmins} csrfToken="fixture" />);
+  const incomingCard = (await screen.findByRole('heading', { name: 'Incoming destination' })).closest('article')!;
+  expect(within(incomingCard).queryByRole('button', { name: 'Approve connection' })).not.toBeInTheDocument();
+  fireEvent.click(within(incomingCard).getByRole('button', { name: 'Connect now' }));
+  expect(await within(incomingCard).findByText('Connected', { exact: true })).toBeVisible();
+  expect(JSON.parse(String(fetcher.mock.calls[1][1]?.body))).toEqual({ action: 'connect', peerGuildId: incoming });
+});

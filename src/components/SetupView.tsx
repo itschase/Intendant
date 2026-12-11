@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { createSetupProgress, readSetupProgress, setupGoalItems, setupProgressKey, writeSetupProgress } from '@/lib/setup-progress';
-import { setupGoals, type SetupPlanEvidence } from '@/lib/setup-plan';
+import { canManageSetupGoal, setupGoals, type SetupPlanEvidence } from '@/lib/setup-plan';
 import { SetupPlan } from '@/components/SetupPlan';
 import { Separator } from '@/components/ui/separator';
 import { Switch } from '@/components/ui/switch';
@@ -241,10 +241,10 @@ export function SetupView({
         storageKey={hasAuthority ? setupProgressKey(detail.guild.id, accountId, isFixture) : null}
         hasAuthority={hasAuthority}
         authorityUnavailable={authorityUnavailable}
-        isOwner={detail.userAuthority.reason === 'owner'}
         isInstalled={isInstalled}
         planEvidence={{
           isOwner: hasAuthority && detail.userAuthority.reason === 'owner',
+          isAdministrator: hasAuthority && detail.userAuthority.reason === 'administrator',
           installation: isInstalled ? 'installed' : isNotInstalled ? 'not_installed' : 'unverified',
           administrator: isInstalled ? detail.botAccess.hasAdministratorGrant : null,
           rolesAboveBot,
@@ -682,13 +682,12 @@ export function SetupView({
 }
 
 function SetupGoalChecklist({
-  guildId, storageKey, hasAuthority, authorityUnavailable, isOwner, isInstalled, planEvidence, onReviewPrerequisite,
+  guildId, storageKey, hasAuthority, authorityUnavailable, isInstalled, planEvidence, onReviewPrerequisite,
 }: {
   guildId: string;
   storageKey: string | null;
   hasAuthority: boolean;
   authorityUnavailable: boolean;
-  isOwner: boolean;
   isInstalled: boolean;
   planEvidence: SetupPlanEvidence;
   onReviewPrerequisite: (target: string) => void;
@@ -699,13 +698,13 @@ function SetupGoalChecklist({
   const [progress, setProgress] = useState(() => readSetupProgress(storageKey));
   const [storageError, setStorageError] = useState(false);
   const goal = setupGoals.find(item => item.key === progress.selected) ?? setupGoals[0];
-  const canOpenGoal = hasAuthority && (!goal.ownerOnly || isOwner);
+  const canOpenGoal = hasAuthority && canManageSetupGoal(goal, planEvidence);
   const items = setupGoalItems[goal.key];
   const checked = progress.checked[goal.key] ?? [];
   const dirty = progress.selected !== 'announcements' || Object.values(progress.checked).some(entry => entry.length > 0);
   const goalPrerequisite = !hasAuthority
     ? authorityUnavailable ? 'Confirm your access before opening this setup.' : 'You need permission to manage this server.'
-    : !canOpenGoal ? "Only this server's owner can configure this feature."
+    : !canOpenGoal ? (goal.key === 'network' ? 'Discord Administrator is required.' : "Only this server's owner can configure this feature.")
     : !isInstalled ? 'You can open the workspace, but bot-driven actions need a verified installation.'
     : null;
 

@@ -2045,7 +2045,7 @@ export default function App({
       }
       const scope = String(session?.user?.id) + ':' + selectedGuildId + ':' + String(isFixture);
       if (activeTab === 'channel-directory') {
-        return <ChannelDirectoryView key={scope + ':' + (routeQuery.channelCheck ?? 'all')} initialPermission={routeQuery.channelCheck} guildId={selectedGuildId} guildName={guildDetail.guild.name} adapter={adapter} />;
+        return <ChannelDirectoryView key={scope + ':' + (routeQuery.channelCheck ?? 'all')} initialPermission={routeQuery.channelCheck} guildId={selectedGuildId} guildName={guildDetail.guild.name} adapter={adapter} stickyCsrfToken={!isFixture && ['owner', 'administrator'].includes(guildDetail.userAuthority.reason) ? session?.csrfToken : undefined} />;
       }
       if (activeTab === 'launch-desk') {
         return <LaunchDeskView key={scope} guildId={selectedGuildId} accountId={session?.user?.id} isFixture={isFixture} onDirtyChange={reportLaunchDraft}
@@ -2747,6 +2747,7 @@ export default function App({
         <SocialAlertsView
           key={selectedGuildId}
           onBrowseSources={() => requestStudioNavigation({ kind: 'tab', tab: 'creator-sources' })}
+          networkSocialAdapter={adapter}
           workspace={activeSocial}
           loading={loadingSocial}
           error={socialError}

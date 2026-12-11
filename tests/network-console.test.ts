@@ -33,9 +33,9 @@ let db: D1Database;
 
 beforeAll(async () => {
   db = await mf.getD1Database('DB') as unknown as D1Database;
-  for (const migration of ['0024_network_console.sql', '0028_network_role_sync.sql']) {
+  for (const migration of ['0001_initial.sql', '0004_embed_studio_social_alerts.sql', '0024_network_console.sql', '0028_network_role_sync.sql', '0044_network_social_routes.sql']) {
     const ddl = await readFile(new URL('../migrations/' + migration, import.meta.url), 'utf8');
-    for (const stmt of ddl.split(';').filter((sql) => sql.trim())) await db.prepare(stmt).run();
+    for (const stmt of ddl.replace(/^--.*$/gm, '').split(';').filter((sql) => sql.trim())) await db.prepare(stmt).run();
   }
 }, 15_000);
 
@@ -75,13 +75,15 @@ it('keeps private defaults, limits changes to each side, and hides peers after c
   expect((await load(peer)).links).toEqual([]);
 });
 
-it('blocks a live administrator from reading owner settings and blocks foreign origins before authorization', async () => {
+it('allows a current Administrator to read their network, but blocks Manage Server and foreign origins', async () => {
   const env = { DB: db } as Env;
   const url = `https://app.example/api/guilds/${owner}/network`;
   vi.mocked(authorizeGuildLive).mockResolvedValue({ ok: true, guild: { id: owner, name: 'Administered guild', owner: false, permissions: '8', icon: null }, reason: 'administrator' });
+  expect((await handleNetworkConsole(new Request(url), env, owner)).status).toBe(200);
+  vi.mocked(authorizeGuildLive).mockResolvedValue({ ok: true, guild: { id: owner, name: 'Managed guild', owner: false, permissions: '32', icon: null }, reason: 'manage_guild' });
   const blocked = await handleNetworkConsole(new Request(url), env, owner);
   expect(blocked.status).toBe(403);
-  expect(await blocked.json()).toMatchObject({ code: 'OWNER_REQUIRED' });
+  expect(await blocked.json()).toMatchObject({ code: 'NETWORK_ADMIN_REQUIRED' });
   vi.mocked(authorizeGuildLive).mockClear();
   const crossOrigin = await handleNetworkConsole(new Request(url, { method: 'POST', headers: { Origin: 'https://other.example' } }), env, owner);
   expect(crossOrigin.status).toBe(403);
@@ -120,13 +122,15 @@ it('uses one fresh viewer lookup and verifies installed ownership before creatin
   const lostBot = '170000000000000065';
   const actor = '170000000000000066';
   const differentOwner = '170000000000000067';
+  const administratorPeer = '170000000000000068';
+  const secondAdministratorPeer = '170000000000000069';
   const env = { DB: db, DISCORD_BOT_TOKEN: 'fixture-token' } as Env;
   const guild = (id: string, owner: boolean, permissions = '8') => ({ id, owner, permissions, name: 'Fixture ' + id, icon: null });
   await applyNetworkChange(db, source, 'Source', { action: 'save', name: 'Same owner network' });
   vi.mocked(authorizeGuildLive).mockClear();
   vi.mocked(authorizeGuildLive).mockResolvedValue({
     ok: true, reason: 'owner', guild: guild(source, true),
-    liveGuilds: [guild(source, true), guild(ownedPeer, true), guild(managedPeer, false), guild(stalePeer, true), guild(lostBot, true)],
+    liveGuilds: [guild(source, true), guild(ownedPeer, true), guild(managedPeer, false, '32'), guild(stalePeer, true), guild(lostBot, true)],
   });
   const fetcher = vi.fn(async (input: RequestInfo | URL | string, init?: RequestInit) => {
     const url = new URL(String(input));
@@ -135,7 +139,7 @@ it('uses one fresh viewer lookup and verifies installed ownership before creatin
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bot fixture-token');
     const id = url.pathname.split('/').at(-1);
     if (id === lostBot) return new Response(null, { status: 404 });
-    return Response.json({ id, owner_id: id === stalePeer || id === managedPeer ? differentOwner : actor });
+    return Response.json({ id, owner_id: id === stalePeer || id === managedPeer || id === administratorPeer || id === secondAdministratorPeer ? differentOwner : actor });
   });
   const post = (action: 'connect' | 'invite', peerGuildId: string) => handleNetworkConsole(new Request('https://app.example/api/guilds/' + source + '/network', {
     method: 'POST', headers: { Origin: 'https://app.example', 'x-csrf-token': 'fixture-csrf-token', 'x-fixture-actor': actor },
@@ -156,6 +160,19 @@ it('uses one fresh viewer lookup and verifies installed ownership before creatin
   expect(await pending.json()).toMatchObject({ links: [{ state: 'active' }, { peerGuildId: managedPeer, state: 'pending', ownDirectory: false, mutualDirectory: false }] });
   expect(vi.mocked(authorizeGuildLive)).toHaveBeenCalledTimes(6);
   expect(vi.mocked(authorizeGuildLive)).toHaveBeenLastCalledWith(expect.anything(), env, source, fetcher, { includeLiveGuilds: true });
+  await applyNetworkChange(db, source, 'Source', { action: 'invite', peerGuildId: administratorPeer });
+  vi.mocked(authorizeGuildLive).mockResolvedValue({
+    ok: true, reason: 'administrator', guild: guild(source, false),
+    liveGuilds: [guild(source, false), guild(administratorPeer, false), guild(secondAdministratorPeer, false), guild(managedPeer, false, '32')],
+  });
+  expect((await post('invite', administratorPeer)).status).toBe(403);
+  expect((await post('connect', managedPeer)).status).toBe(403);
+  expect((await post('connect', administratorPeer)).status).toBe(200);
+  expect((await post('connect', secondAdministratorPeer)).status).toBe(200);
+  expect((await loadNetworkWorkspace(db, source)).links).toEqual(expect.arrayContaining([
+    expect.objectContaining({ peerGuildId: administratorPeer, state: 'active', ownDirectory: false }),
+    expect.objectContaining({ peerGuildId: secondAdministratorPeer, state: 'active', ownDirectory: false }),
+  ]));
 });
 
 it('syncs roles only after rechecking both consenting owners and the exact member, and never removes roles', async () => {

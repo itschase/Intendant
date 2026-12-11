@@ -1,3 +1,4 @@
+import { networkSocialDeliveryEligible } from './network-social-alerts';
 import { createServerPermissionCheck } from './server-permission-lock';
 import { isStudioScheduleDeliveryEnabled } from './studio-schedule-delivery';
 import { resolveWideYouTubeThumbnail, youtubeThumbnailUrl } from './youtube-thumbnail';
@@ -76,6 +77,9 @@ export interface RawSocialSourceRow {
 
 export interface RawSocialRuleJoinedRow {
   src_avatar_url?: string | null;
+  network_source_rule_id?: string | null;
+  network_source_guild_id?: string | null;
+  network_configured_at?: string | null;
   id: string;
   guild_id: string;
   guild_name: string;
@@ -349,6 +353,7 @@ export function mapSocialSourceRow(row: RawSocialSourceRow): SocialSourceRecord 
 
 export function mapSocialRuleRow(row: RawSocialRuleJoinedRow): SocialAlertRuleRecord {
   return {
+    ...(row.network_source_rule_id ? { networkDestination: true } : {}),
     id: row.id,
     guildId: row.guild_id,
     sourceId: row.source_id,
@@ -404,7 +409,7 @@ export async function listGuildSocialRules(
   const rows = await db
     .prepare(
       `SELECT r.id, r.guild_id, COALESCE(g.name, r.guild_id) AS guild_name,
-              r.source_id, r.provider, r.name, r.enabled, r.event_types_json,
+              r.source_id, r.provider, r.name, CASE WHEN r.network_source_rule_id IS NOT NULL THEN r.network_enabled ELSE r.enabled END AS enabled, r.event_types_json,
               r.channel_id, r.channel_name, r.thread_id, r.template_id, r.revision_id,
               COALESCE(rev.version, 1) AS pinned_version,
               json_extract(rev.payload_json, '$.socialMessage') AS message_json,
@@ -416,6 +421,7 @@ export async function listGuildSocialRules(
               r.allow_role_mentions_json, r.author_filter, r.keyword_filters_json,
               r.cooldown_seconds, r.offline_edit_enabled, r.last_received_at,
               r.last_delivered_at, r.last_live_publication_id, r.last_error, r.updated_at,
+              r.network_source_rule_id, r.network_configured_at, (SELECT guild_id FROM social_alert_rules WHERE id = r.network_source_rule_id) AS network_source_guild_id,
               s.external_id AS src_external_id, s.handle AS src_handle,
               s.display_name AS src_display_name, s.canonical_url AS src_canonical_url,
               s.subscription_status AS src_subscription_status,
@@ -887,7 +893,7 @@ export async function dispatchNormalizedSocialEvent(params: {
   // Load matching guild rules independently
   const sql = params.targetRuleId
     ? `SELECT r.id, r.guild_id, COALESCE(g.name, r.guild_id) AS guild_name,
-              r.source_id, r.provider, r.name, r.enabled, r.event_types_json,
+              r.source_id, r.provider, r.name, CASE WHEN r.network_source_rule_id IS NOT NULL THEN r.network_enabled ELSE r.enabled END AS enabled, r.event_types_json,
               r.channel_id, r.channel_name, r.thread_id, r.template_id, r.revision_id,
               COALESCE(rev.version, 1) AS pinned_version,
               COALESCE(tpl.published_version, 1) AS latest_published_version,
@@ -896,6 +902,7 @@ export async function dispatchNormalizedSocialEvent(params: {
               r.allow_role_mentions_json, r.author_filter, r.keyword_filters_json,
               r.cooldown_seconds, r.offline_edit_enabled, r.last_received_at,
               r.last_delivered_at, r.last_live_publication_id, r.last_error, r.updated_at,
+              r.network_source_rule_id, r.network_configured_at, (SELECT guild_id FROM social_alert_rules WHERE id = r.network_source_rule_id) AS network_source_guild_id,
               s.external_id AS src_external_id, s.handle AS src_handle,
               s.display_name AS src_display_name, s.canonical_url AS src_canonical_url,
               CASE WHEN json_valid(s.metadata_json) THEN json_extract(s.metadata_json, '$.channelAvatarUrl') END AS src_avatar_url,
@@ -909,9 +916,9 @@ export async function dispatchNormalizedSocialEvent(params: {
        LEFT JOIN guilds g ON g.id = r.guild_id
        LEFT JOIN embed_template_revisions rev ON rev.id = r.revision_id
        LEFT JOIN embed_templates tpl ON tpl.id = r.template_id
-       WHERE r.id = ?`
+       WHERE r.id = ? AND (r.network_source_rule_id IS NULL OR r.network_enabled = 1) AND ${networkSocialDeliveryEligible('r', true)}`
     : `SELECT r.id, r.guild_id, COALESCE(g.name, r.guild_id) AS guild_name,
-              r.source_id, r.provider, r.name, r.enabled, r.event_types_json,
+              r.source_id, r.provider, r.name, CASE WHEN r.network_source_rule_id IS NOT NULL THEN r.network_enabled ELSE r.enabled END AS enabled, r.event_types_json,
               r.channel_id, r.channel_name, r.thread_id, r.template_id, r.revision_id,
               COALESCE(rev.version, 1) AS pinned_version,
               COALESCE(tpl.published_version, 1) AS latest_published_version,
@@ -920,6 +927,7 @@ export async function dispatchNormalizedSocialEvent(params: {
               r.allow_role_mentions_json, r.author_filter, r.keyword_filters_json,
               r.cooldown_seconds, r.offline_edit_enabled, r.last_received_at,
               r.last_delivered_at, r.last_live_publication_id, r.last_error, r.updated_at,
+              r.network_source_rule_id, r.network_configured_at, (SELECT guild_id FROM social_alert_rules WHERE id = r.network_source_rule_id) AS network_source_guild_id,
               s.external_id AS src_external_id, s.handle AS src_handle,
               s.display_name AS src_display_name, s.canonical_url AS src_canonical_url,
               CASE WHEN json_valid(s.metadata_json) THEN json_extract(s.metadata_json, '$.channelAvatarUrl') END AS src_avatar_url,
@@ -933,7 +941,7 @@ export async function dispatchNormalizedSocialEvent(params: {
        LEFT JOIN guilds g ON g.id = r.guild_id
        LEFT JOIN embed_template_revisions rev ON rev.id = r.revision_id
        LEFT JOIN embed_templates tpl ON tpl.id = r.template_id
-       WHERE r.source_id = ?`;
+       WHERE r.source_id = ? AND (r.network_source_rule_id IS NULL OR r.network_enabled = 1) AND ${networkSocialDeliveryEligible('r', true)}`;
 
   const rulesRes = await env.DB.prepare(sql)
     .bind(params.targetRuleId ?? sourceId)
@@ -942,7 +950,12 @@ export async function dispatchNormalizedSocialEvent(params: {
   const results: Array<{ guildId: string; ruleId: string; status: SocialAlertDeliveryRecord['status']; error?: string; deduplicated?: boolean }> = [];
 
   const checkServerPermission = createServerPermissionCheck(env, fetcher);
-  for (const rule of rulesRes.results) {
+  const checkNetworkPermission = createServerPermissionCheck(env, fetcher, 1800, true);
+  const deliverRule = async (rule: RawSocialRuleJoinedRow) => {
+    if (automated && rule.network_configured_at) {
+      const occurredAt = Date.parse(event.occurredAt);
+      if (!Number.isFinite(occurredAt) || occurredAt < Date.parse(rule.network_configured_at)) return;
+    }
     const ruleDedupeKey = isTest
       ? `test:${rule.id}:${providerEventId}`
       : `${rule.id}:${eventDeliveryKey}`;
@@ -955,21 +968,9 @@ export async function dispatchNormalizedSocialEvent(params: {
         .first<{ id: string; status: SocialAlertDeliveryRecord['status'] }>();
       if (existingDelivery && (!manual || ['sent', 'edited', 'ambiguous', 'pending'].includes(existingDelivery.status))) {
         results.push({ guildId: rule.guild_id, ruleId: rule.id, status: existingDelivery.status, deduplicated: true });
-        continue;
+        return;
       }
     }
-
-    const permission = await checkServerPermission(rule.guild_id);
-    if (permission !== 'ready') {
-      results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'blocked_permissions',
-        error: permission === 'unverified' ? 'BOT_PERMISSIONS_UNVERIFIED' : 'BOT_ADMINISTRATOR_REQUIRED' });
-      continue;
-    }
-    if (automated) await env.DB.prepare(
-      `UPDATE social_alert_rules SET last_received_at = ? WHERE id = ?`,
-    )
-      .bind(nowIso, rule.id)
-      .run();
 
     const recordDelivery = async (opts: {
       status: SocialAlertDeliveryRecord['status'];
@@ -1011,37 +1012,67 @@ export async function dispatchNormalizedSocialEvent(params: {
       });
     };
 
+    if (rule.network_source_rule_id) {
+      const [sourcePermission, destinationPermission] = await Promise.all([
+        rule.network_source_guild_id ? checkNetworkPermission(rule.network_source_guild_id) : 'unverified',
+        checkNetworkPermission(rule.guild_id),
+      ]);
+      if (sourcePermission !== 'ready' || destinationPermission !== 'ready') {
+        await recordDelivery({ status: 'blocked_permissions', errorMessage: sourcePermission !== 'ready'
+          ? 'Could not verify bot access on the source server.'
+          : 'Could not verify bot access on this destination server.' });
+        return;
+      }
+    } else {
+      const permission = await checkServerPermission(rule.guild_id);
+      if (permission !== 'ready') {
+        results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'blocked_permissions',
+          error: permission === 'unverified' ? 'BOT_PERMISSIONS_UNVERIFIED' : 'BOT_ADMINISTRATOR_REQUIRED' });
+        return;
+      }
+    }
+    if (automated) await env.DB.prepare(
+      `UPDATE social_alert_rules SET last_received_at = ? WHERE id = ?`,
+    ).bind(nowIso, rule.id).run();
+
     if (automated && rule.enabled !== 1) {
       await recordDelivery({ status: 'paused', errorMessage: 'Alert rule is paused for this server.' });
-      continue;
+      return;
     }
 
+    const verifyNetworkDestination = rule.network_source_rule_id ? async (publicationId?: string) => Boolean(await env.DB.prepare(
+      `SELECT 1 FROM social_alert_rules r WHERE r.id = ? AND r.network_enabled = 1 AND r.revision_id = ?
+        AND r.channel_id = ? AND r.allow_role_mentions_json = ? AND r.network_configured_at IS ?
+        AND (?6 IS NULL OR r.last_live_publication_id = ?6) AND ${networkSocialDeliveryEligible('r', true)}`,
+    ).bind(rule.id, rule.revision_id, rule.channel_id, rule.allow_role_mentions_json, rule.network_configured_at,
+      publicationId ?? null).first()) : undefined;
     // Event type matching (offline handled separately unless offline_edit_enabled)
     const eventTypes = JSON.parse(rule.event_types_json) as string[];
     if (event.eventType === 'offline' && rule.offline_edit_enabled === 1 && rule.last_live_publication_id) {
+      const publicationId = rule.last_live_publication_id;
       const editOut = await editPublishedDiscordMessage({
         env,
         fetcher,
         appOrigin,
         guildId: rule.guild_id,
         guildName: rule.guild_name,
-        publicationId: rule.last_live_publication_id,
+        publicationId,
+        verifyDestination: verifyNetworkDestination && (() => verifyNetworkDestination(publicationId)),
         variables: buildSocialEventVariables(event),
         actorUserId: 'system_social',
         actorLabel: 'Social Alert Automation',
       });
-      await env.DB.prepare(
-        `UPDATE social_alert_rules SET last_live_publication_id = NULL, updated_at = ? WHERE id = ?`,
-      )
-        .bind(nowIso, rule.id)
-        .run();
+      if (editOut.ok || editOut.code !== 'NETWORK_DESTINATION_CHANGED') {
+        await env.DB.prepare(`UPDATE social_alert_rules SET last_live_publication_id = NULL, updated_at = ?
+          WHERE id = ? AND last_live_publication_id = ?`).bind(nowIso, rule.id, publicationId).run();
+      }
       await recordDelivery({
         status: editOut.ok ? 'edited' : 'failed',
-        publicationId: editOut.publication?.id ?? rule.last_live_publication_id,
+        publicationId: editOut.publication?.id ?? publicationId,
         messageId: editOut.publication?.discordMessageId ?? null,
         errorMessage: editOut.ok ? null : editOut.error,
       });
-      continue;
+      return;
     }
 
     if (automated && eventTypes.length > 0 && !eventTypes.includes(event.eventType)) {
@@ -1049,7 +1080,7 @@ export async function dispatchNormalizedSocialEvent(params: {
         status: 'skipped_filter',
         errorMessage: `Event type "${event.eventType}" is not enabled on this rule.`,
       });
-      continue;
+      return;
     }
 
     if (automated && rule.author_filter && rule.author_filter.trim()) {
@@ -1059,7 +1090,7 @@ export async function dispatchNormalizedSocialEvent(params: {
         !event.sourceHandle.toLowerCase().includes(needle)
       ) {
         await recordDelivery({ status: 'skipped_filter', errorMessage: 'Author filter did not match.' });
-        continue;
+        return;
       }
     }
 
@@ -1069,7 +1100,7 @@ export async function dispatchNormalizedSocialEvent(params: {
       const matched = keywords.some((kw) => kw.trim() && haystack.includes(kw.trim().toLowerCase()));
       if (!matched) {
         await recordDelivery({ status: 'skipped_filter', errorMessage: 'Keyword filter did not match.' });
-        continue;
+        return;
       }
     }
 
@@ -1080,7 +1111,7 @@ export async function dispatchNormalizedSocialEvent(params: {
           status: 'skipped_cooldown',
           errorMessage: `Skipped during ${rule.cooldown_seconds}s rule cooldown window.`,
         });
-        continue;
+        return;
       }
     }
 
@@ -1114,16 +1145,17 @@ export async function dispatchNormalizedSocialEvent(params: {
       isTest,
       idempotencyKey: isTest ? null : `social:${rule.id}:${eventDeliveryKey}`,
       auditAction: isTest ? 'social.test_send' : 'social.deliver',
+      verifyDestination: verifyNetworkDestination,
     });
 
     if (!pubOut.ok && pubOut.code === 'DELIVERY_IN_PROGRESS') {
       results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'pending', error: pubOut.error });
-      continue;
+      return;
     }
     if (pubOut.ok) {
       if (pubOut.deduplicated && manual) {
         results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'sent', deduplicated: true });
-        continue;
+        return;
       }
       if (automated) await env.DB.prepare(
         `UPDATE social_alert_rules
@@ -1131,9 +1163,11 @@ export async function dispatchNormalizedSocialEvent(params: {
              last_live_publication_id = CASE WHEN ? = 'live' AND offline_edit_enabled = 1 THEN ? ELSE last_live_publication_id END,
              last_error = NULL,
              updated_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND (network_source_rule_id IS NULL
+           OR (network_configured_at IS ? AND revision_id = ? AND channel_id = ?))`,
       )
-        .bind(nowIso, event.eventType, pubOut.publication.id, nowIso, rule.id)
+        .bind(nowIso, event.eventType, pubOut.publication.id, nowIso, rule.id,
+          rule.network_configured_at, rule.revision_id, rule.channel_id)
         .run();
 
       await recordDelivery({
@@ -1149,7 +1183,7 @@ export async function dispatchNormalizedSocialEvent(params: {
             ? 'rate_limited'
             : pubOut.publication?.status === 'blocked_permissions' ||
                 pubOut.code === 'BOT_ADMINISTRATOR_REQUIRED' ||
-                pubOut.code === 'MISSING_CHANNEL_PERMISSIONS'
+                pubOut.code === 'MISSING_CHANNEL_PERMISSIONS' || pubOut.code === 'NETWORK_DESTINATION_CHANGED'
               ? 'blocked_permissions'
               : 'failed';
 
@@ -1165,8 +1199,23 @@ export async function dispatchNormalizedSocialEvent(params: {
         errorMessage: pubOut.error,
       });
     }
+  };
+  // Preserve local behavior and use bounded parallel delivery for network targets.
+  // An unexpected error on one destination must not block another destination.
+  const deliverIndependently = async (rule: RawSocialRuleJoinedRow) => {
+    try {
+      await deliverRule(rule);
+    } catch {
+      results.push({ guildId: rule.guild_id, ruleId: rule.id, status: 'ambiguous',
+        error: 'Could not confirm this delivery. Check the destination before retrying.' });
+    }
+  };
+  const networkRules = rulesRes.results.filter(rule => rule.network_source_rule_id);
+  for (const rule of rulesRes.results) if (!rule.network_source_rule_id) await deliverIndependently(rule);
+  for (let offset = 0; offset < networkRules.length; offset += 2) {
+    const pair = networkRules.slice(offset, offset + 2);
+    await Promise.all(pair.map(deliverIndependently));
   }
-
   return { providerEventId, results };
 }
 

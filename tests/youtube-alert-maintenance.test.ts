@@ -23,12 +23,14 @@ beforeAll(async () => {
   env = { DB: db, APP_ORIGIN: 'https://intendant.test', YOUTUBE_PUBSUB_SECRET: 'test-secret' } as Env;
   await db.batch([
     db.prepare('CREATE TABLE social_sources(id TEXT,provider TEXT,external_id TEXT,handle TEXT,subscription_id TEXT,subscription_status TEXT,lease_expires_at TEXT,last_checked_at TEXT,last_error TEXT,updated_at TEXT,metadata_json TEXT)'),
-    db.prepare('CREATE TABLE social_alert_rules(id TEXT,guild_id TEXT,source_id TEXT,provider TEXT,enabled INTEGER,event_types_json TEXT,created_at TEXT)'),
+    db.prepare('CREATE TABLE social_alert_rules(id TEXT,guild_id TEXT,source_id TEXT,provider TEXT,enabled INTEGER,event_types_json TEXT,created_at TEXT,channel_id TEXT,thread_id TEXT,network_source_rule_id TEXT,network_owner_guild_id TEXT,network_enabled INTEGER DEFAULT 0,network_configured_at TEXT)'),
+    db.prepare('CREATE TABLE server_networks(owner_guild_id TEXT)'),
+    db.prepare('CREATE TABLE server_network_peers(owner_guild_id TEXT,peer_guild_id TEXT,state TEXT)'),
     db.prepare('CREATE TABLE social_provider_events(id TEXT,external_event_id TEXT)'),
     db.prepare('CREATE TABLE social_alert_deliveries(rule_id TEXT,guild_id TEXT,provider_event_id TEXT,publication_id TEXT,dedupe_key TEXT)'),
     db.prepare('CREATE TABLE embed_publications(id TEXT,guild_id TEXT,is_test INTEGER,status TEXT)'),
     db.prepare("INSERT INTO social_sources VALUES ('s','youtube',?,'@source',NULL,'pending',NULL,NULL,NULL,NULL,'{}')").bind(channel),
-    db.prepare("INSERT INTO social_alert_rules VALUES ('active','g','s','youtube',1,'[\"upload\"]',?), ('paused','g','s','youtube',0,'[\"upload\"]',?), ('new','g','s','youtube',1,'[\"upload\"]',?)").bind(iso(now-86_400_000), iso(now-86_400_000), iso(now)),
+    db.prepare("INSERT INTO social_alert_rules(id,guild_id,source_id,provider,enabled,event_types_json,created_at) VALUES ('active','g','s','youtube',1,'[\"upload\"]',?), ('paused','g','s','youtube',0,'[\"upload\"]',?), ('new','g','s','youtube',1,'[\"upload\"]',?)").bind(iso(now-86_400_000), iso(now-86_400_000), iso(now)),
     db.prepare("INSERT INTO social_provider_events VALUES ('e','already-posted')"),
     db.prepare("INSERT INTO social_alert_deliveries VALUES ('active','g','e','p','manual-resend-key')"),
     db.prepare("INSERT INTO embed_publications VALUES ('p','g',0,'sent')"),

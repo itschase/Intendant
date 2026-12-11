@@ -155,6 +155,7 @@ interface PublishMessageParams {
   senderNameOverride?: string | null;
   senderAvatarOverride?: string | null;
   allowedRoleIds?: string[];
+  verifyDestination?: () => Promise<boolean>;
   variables?: TemplateSampleVariables;
   isTest?: boolean;
   idempotencyKey?: string | null;
@@ -604,7 +605,13 @@ export async function publishTemplateRevisionToDiscord(
   }
 
   let sendResult: DiscordSendResult;
-  if (params.senderMode === 'bot') {
+  if (params.verifyDestination && !await params.verifyDestination().catch(() => false)) {
+    sendResult = {
+      ok: false, kind: 'blocked_permissions', statusCode: 409, errorCode: 'NETWORK_DESTINATION_CHANGED',
+      error: 'Could not verify that the network destination is still enabled and current.',
+      hint: 'Check the saved destination and network connection before sending again.',
+    };
+  } else if (params.senderMode === 'bot') {
     sendResult = await createDiscordBotMessage(
       env,
       {
@@ -740,6 +747,7 @@ export async function editPublishedDiscordMessage(params: {
   guildName: string;
   publicationId: string;
   revisionId?: string | null;
+  verifyDestination?: () => Promise<boolean>;
   variables?: TemplateSampleVariables;
   /** Only the authorized Social Alert delivery route supplies this publication-local draft. */
   socialOverride?: { message: SocialAlertMessage; youtubeThumbnailUrl?: string };
@@ -857,6 +865,10 @@ export async function editPublishedDiscordMessage(params: {
         code: 'BOT_ADMINISTRATOR_REQUIRED',
         error: 'Verified Administrator is required before Intendant can edit messages in Discord.',
       };
+    }
+    if (params.verifyDestination && !await params.verifyDestination().catch(() => false)) {
+      return { ok: false, status: 409, code: 'NETWORK_DESTINATION_CHANGED',
+        error: 'Could not verify that the network destination and its original message receipt are still current.' };
     }
     editResult = await editDiscordBotMessage(
       env,

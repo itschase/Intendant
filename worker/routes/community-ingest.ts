@@ -1,4 +1,9 @@
+import { deliverNetworkEventLog, getActiveNetworkLogRoute } from '../lib/network-event-logging';
+import { isNetworkLogKind } from '../../shared/network-event-logging';
 import { createServerPermissionCheck } from '../lib/server-permission-lock';
+import { isChannelAutomationEvent, isStickyMessageEvent } from '../../shared/sticky-message-events';
+import { runChannelAutomation } from '../lib/channel-automations';
+import { runStickyMessageActivity, stickyFreshnessMs } from '../lib/sticky-messages';
 import { isReactionRoleEvent } from '../../shared/reaction-role-events';
 import { applyReactionRoleEvent, reactionRoleWindowMs } from '../lib/reaction-roles';
 import { ownsColorRoleReactionMessage } from '../lib/color-roles';
@@ -142,6 +147,32 @@ export async function handleCommunityIngest(
     }
     return new Response(null, { status: 204 });
   }
+  if (event && typeof event === 'object' && 'type' in event && event.type === 'sticky_message_activity') {
+    // The paired Windows announcement credential is deliberately narrower.
+    if (verifiedByReceiver) return new Response(null, { status: 403 });
+    if (!isStickyMessageEvent(event) || event.guildId !== guild || event.observedAt > now + 5000) {
+      return new Response(null, { status: 400 });
+    }
+    if (env.COMMUNITY_STICKY_MESSAGES_ENABLED === 'true' && event.observedAt > now - stickyFreshnessMs) {
+      const run = runStickyMessageActivity(env, event, now, options.fetcher ?? fetch,
+        async () => await checkServerPermission(guild) === 'ready');
+      if (options.waitUntil) options.waitUntil(run.catch(() => {}));
+      else await run;
+    }
+    return new Response(null, { status: 204 });
+  }
+  if (event && typeof event === 'object' && 'type' in event && event.type === 'channel_automation_activity') {
+    if (verifiedByReceiver) return new Response(null, { status: 403 });
+    if (!isChannelAutomationEvent(event) || event.guildId !== guild || event.observedAt > now + 5000) {
+      return new Response(null, { status: 400 });
+    }
+    const fetcher = options.fetcher ?? fetch;
+    const verifyBot = createServerPermissionCheck(env, fetcher, 1800, true);
+    const run = runChannelAutomation(env, event, now, fetcher, async () => await verifyBot(guild) === 'ready');
+    if (options.waitUntil) options.waitUntil(run.catch(() => {}));
+    else await run;
+    return new Response(null, { status: 204 });
+  }
   // Activity envelopes share signature verification but never enter the member-event inbox.
   if (event && typeof event === 'object' && 'version' in event && event.version === 1 &&
       'type' in event && event.type === 'stats_minute') {
@@ -176,6 +207,7 @@ export async function handleCommunityIngest(
   const blocked = await blockedEvent();
   if (blocked) return blocked;
   const persisted = await persistCommunityMemberEvent(env, event, now, verifiedByReceiver);
+
   if (verifiedByReceiver && !persisted.inboxInserted) {
     // On the normal insert path the existing write proved that intake is enabled.
     // Only a dedupe or a disabled server needs a separate read.
@@ -183,6 +215,9 @@ export async function handleCommunityIngest(
       .bind(event.guildId).first<{ enabled: number }>();
     if (intake?.enabled !== 1) return new Response(null, { status: 409 });
   }
+  const logRoute = options.waitUntil && persisted.inboxInserted && isNetworkLogKind(event.kind)
+    ? await getActiveNetworkLogRoute(env, event, now).catch(() => null) : null;
+  const log = logRoute ? deliverNetworkEventLog(env, event, now, options.fetcher, logRoute).catch(() => {}) : null;
   if (
     options.waitUntil &&
     persisted.workCreated &&
@@ -191,7 +226,11 @@ export async function handleCommunityIngest(
     hasExternalAnnouncementReceiver(env, event.guildId) &&
     isManagedAnnouncementGuild(env, event.guildId)
   ) {
-    scheduleGuildAnnouncementWake(env, guild, now, options);
+    scheduleGuildAnnouncementWake(env, guild, now, log ? {
+      ...options, waitUntil: wake => options.waitUntil?.(Promise.all([wake, log])),
+    } : options);
+  } else if (log) {
+    options.waitUntil?.(log);
   }
   return new Response(null, { status: 204 });
 }
@@ -222,17 +261,25 @@ export async function persistCommunityMemberEvent(
     premiumSince: event.member?.premiumSince, boostKnown: event.member?.boostKnown,
   } : null;
   const eventKey = communityEventKey(event);
-  const receiverEnrollment = announcementOnly && usesInstalledAnnouncementGuilds(env) ?
+  const installedReceiver = announcementOnly && usesInstalledAnnouncementGuilds(env);
+  const hasAnnouncement = `EXISTS (SELECT 1 FROM announcement_rules a WHERE a.guild_id = community_event_intake.guild_id
+    AND a.enabled = 1 AND a.id = 'announcement-' || a.kind)`;
+  const receiverEnrollment = installedReceiver ?
     `AND EXISTS (SELECT 1 FROM guilds g WHERE g.id = community_event_intake.guild_id
       AND g.installed_at IS NOT NULL AND g.last_diagnostic_status <> 'not_installed')
-      AND EXISTS (SELECT 1 FROM announcement_rules a WHERE a.guild_id = community_event_intake.guild_id
-        AND a.enabled = 1 AND a.id = 'announcement-' || a.kind)` : '';
+      AND (${hasAnnouncement}
+        OR EXISTS (SELECT 1 FROM network_event_log_settings n WHERE n.source_guild_id = community_event_intake.guild_id AND n.kind = ?
+          AND (n.source_guild_id = n.target_guild_id OR EXISTS (SELECT 1 FROM server_network_peers p
+            WHERE p.owner_guild_id = n.link_owner_id AND p.peer_guild_id = n.link_peer_id AND p.state = 'active'))))` : '';
+  // When logging alone enrolled an installed Gateway server, persist only metadata for deduplication.
+  const memberJson = installedReceiver ? `CASE WHEN ${hasAnnouncement} THEN ? ELSE NULL END` : '?';
   const results = await env.DB.batch([
     env.DB.prepare(`INSERT INTO community_event_inbox
       (guild_id, event_key, kind, subject_id, observed_at, received_at, member_json)
-      SELECT guild_id, ?, ?, ?, ?, ?, ? FROM community_event_intake WHERE guild_id = ? AND enabled = 1 ${receiverEnrollment}
+      SELECT guild_id, ?, ?, ?, ?, ?, ${memberJson} FROM community_event_intake WHERE guild_id = ? AND enabled = 1 ${receiverEnrollment}
       ON CONFLICT(guild_id, event_key) DO NOTHING`)
-      .bind(eventKey, event.kind, event.subjectId, event.observedAt, now, member ? JSON.stringify(member) : null, guild),
+      .bind(eventKey, event.kind, event.subjectId, event.observedAt, now, member ? JSON.stringify(member) : null, guild,
+        ...(installedReceiver ? [event.kind] : [])),
     env.DB.prepare(`INSERT INTO announcement_work (guild_id, event_key, subject_id, due_at)
       SELECT guild_id, event_key, subject_id, ? FROM community_event_inbox
       WHERE guild_id = ? AND event_key = ? AND changes() = 1

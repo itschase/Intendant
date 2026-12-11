@@ -1,8 +1,5 @@
-import type { ReactionRoleEvent } from './reaction-role-events';
-import { communityIntakePath, signCommunityEvent, type AnnouncementWakeEnvelope, type ReceiverCheckEnvelope } from './community-ingest-auth';
+import { communityIntakePath, signCommunityEvent } from './community-ingest-auth';
 import { GatewayDeliveryError, type GatewaySocket } from './community-gateway-companion';
-import type { CommunityEvent } from './community-events';
-import type { StatsMinuteEnvelope } from './community-stats';
 
 // The host decides when to call this and must supply a persistent checkpoint store.
 export function connectGatewayWebSocket(url: string, signal: AbortSignal): Promise<GatewaySocket> {
@@ -65,7 +62,7 @@ export function createCommunityIntakeDelivery(endpoint: string, keys: ReadonlyMa
   const url = new URL(endpoint);
   if (url.protocol !== 'https:' || url.pathname !== communityIntakePath || url.username || url.password ||
       url.search || url.hash) throw new Error('Invalid Intendant community intake endpoint');
-  return async (event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent | AnnouncementWakeEnvelope | ReceiverCheckEnvelope, signal: AbortSignal) => {
+  return async (event: Parameters<typeof signCommunityEvent>[0], signal: AbortSignal) => {
     const key = keys.get(event.guildId);
     if (!key) return; // No intake for guilds outside this companion's explicit scope.
     const signed = await signCommunityEvent(event, key, now());

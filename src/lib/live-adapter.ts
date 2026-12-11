@@ -1498,6 +1498,33 @@ export class LiveWorkerAdapter implements IntendantAdapter {
     return (await resp.json()) as SocialWorkspaceResponse;
   }
 
+  private networkSocialUrl(guildId: string, ruleId: string) {
+    return `/api/guilds/${encodeURIComponent(guildId)}/social/rules/${encodeURIComponent(ruleId)}/network-destinations`;
+  }
+
+  async getNetworkSocialDestinations(guildId: string, ruleId: string): Promise<import('../../shared/network-social-alerts').NetworkSocialWorkspace> {
+    const response = await fetch(this.networkSocialUrl(guildId, ruleId), { credentials: 'same-origin' });
+    if (!response.ok) throw await parseError(response);
+    return response.json();
+  }
+
+  async getNetworkSocialOptions(guildId: string, ruleId: string, targetId: string): Promise<import('../../shared/network-social-alerts').NetworkSocialOptions> {
+    const response = await fetch(this.networkSocialUrl(guildId, ruleId) + '?guildId=' + encodeURIComponent(targetId), { credentials: 'same-origin' });
+    if (!response.ok) throw await parseError(response);
+    return response.json();
+  }
+
+  async saveNetworkSocialDestination(guildId: string, ruleId: string, input: import('../../shared/network-social-alerts').NetworkSocialSave): Promise<import('../../shared/network-social-alerts').NetworkSocialDestination> {
+    const response = await fetch(this.networkSocialUrl(guildId, ruleId), { method: 'POST', credentials: 'same-origin', headers: this.jsonHeaders(true), body: JSON.stringify(input) });
+    if (!response.ok) throw await parseError(response);
+    return response.json();
+  }
+
+  async pauseNetworkSocialDestination(guildId: string, ruleId: string, targetId: string): Promise<void> {
+    const response = await fetch(this.networkSocialUrl(guildId, ruleId), { method: 'DELETE', credentials: 'same-origin', headers: this.jsonHeaders(true), body: JSON.stringify({ guildId: targetId }) });
+    if (!response.ok) throw await parseError(response);
+  }
+
   async createSocialRule(
     guildId: string,
     input: {

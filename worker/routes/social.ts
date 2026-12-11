@@ -483,6 +483,8 @@ export async function handleUpdateOrDeleteSocialRule(
       sender_profile_id: string | null;
       sender_name_override: string | null;
       cooldown_seconds: number;
+      network_source_rule_id: string | null;
+      network_enabled: number;
       offline_edit_enabled: number;
       author_filter: string | null;
       keyword_filters_json: string;
@@ -523,13 +525,17 @@ export async function handleUpdateOrDeleteSocialRule(
   if (body.youtubeSenderName !== undefined && (existing.provider !== 'youtube' || !YOUTUBE_SENDER_NAMES.has(body.youtubeSenderName as YouTubeSenderName))) {
     return errorResponse(400, 'Choose a YouTube sender name.', 'INVALID_RULE_CONFIG');
   }
-  const nextEnabled = typeof body.enabled === 'boolean' ? (body.enabled ? 1 : 0) : existing.enabled;
+  if (existing.network_source_rule_id && (body.enabled !== false || Object.keys(body).some(key => key !== 'enabled'))) {
+    return errorResponse(409, 'Use the source alert’s Network destinations to edit or resume this destination.', 'NETWORK_DESTINATION_MANAGED');
+  }
+  const wasEnabled = existing.network_source_rule_id ? existing.network_enabled : existing.enabled;
+  const nextEnabled = typeof body.enabled === 'boolean' ? (body.enabled ? 1 : 0) : wasEnabled;
   const nextName = typeof body.name === 'string' && body.name.trim() ? body.name.trim().slice(0, 80) : existing.name;
   if (body.channelId !== undefined && (typeof body.channelId !== 'string' || !isValidSnowflake(body.channelId))) {
     return errorResponse(400, 'Choose a valid destination channel.', 'INVALID_RULE_CONFIG');
   }
   const nextChannelId = typeof body.channelId === 'string' && isValidSnowflake(body.channelId) ? body.channelId : existing.channel_id;
-  if (nextChannelId !== existing.channel_id || (nextEnabled && !existing.enabled)) {
+  if (nextChannelId !== existing.channel_id || (nextEnabled && !wasEnabled)) {
     const destinationError = await checkSocialDestination(env, guildId, auth.session.user_id, authz.guild, nextChannelId, fetcher);
     if (destinationError) return destinationError;
   }
@@ -572,7 +578,7 @@ export async function handleUpdateOrDeleteSocialRule(
 
   await env.DB.prepare(
     `UPDATE social_alert_rules
-     SET name = ?, enabled = ?, channel_id = ?, channel_name = ?,
+     SET name = ?, enabled = ?, network_enabled = ?, channel_id = ?, channel_name = ?,
          thread_id = CASE WHEN ? THEN NULL ELSE thread_id END,
          last_live_publication_id = CASE WHEN ? THEN NULL ELSE last_live_publication_id END,
          template_id = ?, revision_id = ?, sender_mode = ?,
@@ -583,7 +589,8 @@ export async function handleUpdateOrDeleteSocialRule(
   )
     .bind(
       nextName,
-      nextEnabled,
+      existing.network_source_rule_id ? 0 : nextEnabled,
+      existing.network_source_rule_id ? nextEnabled : 0,
       nextChannelId,
       nextChannelName,
       channelChanged ? 1 : 0,

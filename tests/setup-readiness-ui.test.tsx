@@ -92,7 +92,7 @@ describe('Setup goals', () => {
     expect(goals.getByRole('link', { name: 'Open Announcements' })).toHaveAttribute('href', '/app/servers/' + base.guild.id + '/announcements');
     fireEvent.click(goals.getByRole('button', { name: 'Server Network' }));
     expect(announcement).toHaveAttribute('aria-pressed', 'false');
-    expect(goals.getByText(/its owner must approve/i)).toBeInTheDocument();
+    expect(goals.getByText(/administrator on both servers lets you connect directly/i)).toBeInTheDocument();
     expect(goals.getByRole('link', { name: 'Open Server Network' })).toHaveAttribute('href', '/app/servers/' + base.guild.id + '/networks');
     fireEvent.click(goals.getByRole('button', { name: 'Role Panels' }));
     expect(goals.getByText(/below its highest role/i)).toBeInTheDocument();

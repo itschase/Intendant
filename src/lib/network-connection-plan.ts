@@ -5,6 +5,10 @@ export type NetworkPlanServer = Pick<GuildSummary, 'id' | 'name' | 'authorityRea
 export const connectionPlanLimit = 8;
 const validId = (value: unknown): value is string => typeof value === 'string' && /^\d{17,20}$/.test(value);
 
+export function hasNetworkAdministrator(reason: NetworkPlanServer['authorityReason'] | undefined) {
+  return reason === 'owner' || reason === 'administrator';
+}
+
 export function canPlanServer(server: NetworkPlanServer) {
   return ['owner', 'administrator', 'manage_guild'].includes(server.authorityReason);
 }
@@ -36,7 +40,7 @@ type Next = 'review' | 'connections' | null;
 
 export function describeConnectionPlanRow(source: NetworkPlanServer | undefined, peer: NetworkPlanServer | undefined, workspace: NetworkWorkspace) {
   const state = (label: string, detail: string, next: Next = null) => ({ label, detail, next });
-  if (!source || source.authorityReason !== 'owner' || !peer || !canPlanServer(peer) || source.id === peer.id) {
+  if (!source || !hasNetworkAdministrator(source.authorityReason) || !peer || !canPlanServer(peer) || (source.authorityReason !== 'owner' && !hasNetworkAdministrator(peer.authorityReason)) || source.id === peer.id) {
     return state('Access unavailable', 'You no longer have verified access to this server.');
   }
   const links = workspace.links.filter(link => (link.ownerGuildId === source.id && link.peerGuildId === peer.id)
@@ -52,7 +56,7 @@ export function describeConnectionPlanRow(source: NetworkPlanServer | undefined,
   if (source.installationStatus !== 'installed' || peer.installationStatus !== 'installed') {
     return state('Installation unverified', 'Verify the installation in Setup before connecting.');
   }
-  return peer.authorityReason === 'owner'
-    ? state('Check both installations', 'If ownership matches, you can connect directly.', 'review')
+  return hasNetworkAdministrator(peer.authorityReason)
+    ? state('Check both installations', 'You can connect directly after checking Administrator access on both servers.', 'review')
     : state('Owner approval required', 'Check both installations before requesting approval.', 'review');
 }

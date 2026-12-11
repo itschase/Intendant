@@ -1,5 +1,5 @@
 import { hasNeutralAutoRolePermissions } from '../../shared/auto-role-permissions';
-import { buildRolePanelMessage, panelLimit, parseRolePanelSettings, rolePanelKey, rolePanelSnowflake } from '../../shared/role-panels';
+import { buildRolePanelMessage, panelLimit, parseRolePanelSettings, rolePanelControlPrefix, rolePanelKey, rolePanelSnowflake } from '../../shared/role-panels';
 import { computeBotChannelCapabilities, fetchDiscordGuildLiveContext, type FetchLike } from '../lib/discord-api';
 import { ensureGuildParentRow } from '../lib/embeds-store';
 import { errorResponse, isInteractionsConfigured, jsonResponse, verifyCsrfHeader, verifySameOrigin } from '../lib/http';
@@ -93,9 +93,13 @@ export async function handleRolePanels(request: Request, env: Env, guildId: stri
     return errorResponse(400, 'Choose a verified text or announcement channel in this server.', 'PANEL_CHANNEL_UNVERIFIED');
   }
   const safeRoles = new Set(inventory.roles.map(role => role.id));
-  if (settings.options.some(option => !safeRoles.has(option.roleId)) ||
-      (settings.prerequisiteRoleId && !inventory.prerequisites.some(role => role.id === settings.prerequisiteRoleId))) {
+  const prerequisites = new Set(inventory.prerequisites.map(role => role.id));
+  if (settings.options.some(option => !safeRoles.has(option.roleId))) {
     return errorResponse(400, 'Choose ordinary roles below Intendant and verify its Manage Roles permission.', 'UNSAFE_PANEL_ROLES');
+  }
+  if ((settings.prerequisiteRoleId && !prerequisites.has(settings.prerequisiteRoleId)) ||
+      settings.options.some(option => option.prerequisiteRoleId && !prerequisites.has(option.prerequisiteRoleId))) {
+    return errorResponse(400, 'Choose a required role that still exists in this server or remove the requirement.', 'UNVERIFIED_PANEL_PREREQUISITE');
   }
   if (action === 'publish' && !inventory.canReadAuditLog) {
     return errorResponse(400, 'Intendant needs View Audit Log to distinguish panel roles from moderator grants.', 'PANEL_AUDIT_PERMISSION');
@@ -147,7 +151,7 @@ export async function handleRolePanels(request: Request, env: Env, guildId: stri
     }
     // An enforced nonce may return a prior, inert message following an uncertain first send. Update the same message, not a second post.
     const actualComponent = delivered?.components?.[0]?.components?.[0]?.custom_id;
-    if (!previous?.message_id && (typeof actualComponent !== 'string' || !actualComponent.startsWith('irp:' + id + ':' + revision + ':'))) {
+    if (!previous?.message_id && (typeof actualComponent !== 'string' || !actualComponent.startsWith(rolePanelControlPrefix(settings) + ':' + id + ':' + revision + ':'))) {
       const repaired = await panelDiscordFetch(env, fetcher, collection + '/' + nextMessageId, {
         method: 'PATCH', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildRolePanelMessage(settings, id, revision)),

@@ -77,6 +77,24 @@ it('allows multiple fan topics and an empty selection while keeping roles not ve
   expect(fetcher).not.toHaveBeenCalled();
 });
 
+it('rehearses an option-level gate separately from the panel requirement', async () => {
+  const saved = seed({ ...common, prerequisiteRoleId: null, options: [
+    { ...common.options[0], prerequisiteRoleId: required }, common.options[1],
+  ] });
+  render(<RolePanelsView guildId={guild} fixture csrfToken={null} />);
+  fireEvent.click(await screen.findByRole('button', { name: /Choose your events/ }));
+  const preview = within(screen.getByRole('region', { name: 'Member rehearsal' }));
+  fireEvent.click(preview.getByRole('button', { name: 'Premieres' }));
+  expect(preview.getByRole('status')).toHaveTextContent('required role for one of your choices');
+  fireEvent.click(preview.getByRole('button', { name: 'Game nights' }));
+  expect(preview.getByRole('status')).toHaveTextContent(/Would addGame nights/);
+  fireEvent.click(preview.getByRole('button', { name: 'Set example member' }));
+  fireEvent.click(preview.getByRole('checkbox', { name: 'Has choice requirement: Member' }));
+  fireEvent.click(preview.getByRole('button', { name: 'Premieres' }));
+  expect(preview.getByRole('status')).toHaveTextContent(/Would addPremieres/);
+  expect(localStorage.getItem(storage)).toBe(saved);
+});
+
 it('does not predict a write when a selected role or verified previous grant is not assignable', () => {
   const base = { settings: common, choice: '1', holding: { [first]: 'panel' as const }, eligible: true };
   expect(rehearseRolePanel({ ...base, assignable: null })).toEqual({ status: 'blocked', reason: 'unverified' });
