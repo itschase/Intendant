@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Skeleton } from '@/components/ui/skeleton';
 import { buildDashboardPath } from '@/lib/routing';
 import { favoriteServerKey, readFavoriteServers, toggleFavoriteServer } from '@/lib/favorite-servers';
 
@@ -44,13 +45,12 @@ function NetworkPortfolioCard({ onOpen }: Pick<ServerHomeProps, 'onOpen'>) {
   const [portfolio, setPortfolio] = useState<NetworkPortfolio | null>(null);
   const [error, setError] = useState('');
   useEffect(() => {
-    if (!request) return;
     const load = new AbortController();
     async function fetchPortfolio() {
       try {
         const response = await fetch('/api/guilds?view=network-portfolio', { signal: load.signal, cache: 'no-store' });
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Could not load your networks.');
+        if (!response.ok || !Array.isArray(data?.networks)) throw new Error(data?.error || 'Could not load your networks.');
         if (!load.signal.aborted) setPortfolio(data);
       } catch (cause) {
         if (!load.signal.aborted) setError(cause instanceof Error ? cause.message : 'Could not load your networks.');
@@ -59,17 +59,21 @@ function NetworkPortfolioCard({ onOpen }: Pick<ServerHomeProps, 'onOpen'>) {
     void fetchPortfolio();
     return () => load.abort();
   }, [request]);
-  const loading = Boolean(request && !portfolio && !error);
-  return <Card>
+  const loading = !portfolio && !error;
+  return <Card aria-busy={loading}>
     <CardHeader className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="select-none text-lg font-medium">Your networks</h2>
       <Button size="sm" variant="outline" disabled={loading} onClick={() => {
         setPortfolio(null);
         setError('');
         setRequest(previous => previous + 1);
-      }}>{loading ? 'Loading networks' : request ? 'Refresh networks' : 'Load networks'}</Button>
+      }}>{loading ? 'Loading networks' : error ? 'Retry networks' : 'Refresh networks'}</Button>
     </CardHeader>
-    {(portfolio || error) && <CardContent>
+    <CardContent>
+      {loading && <>
+        <p role="status" className="sr-only">Loading your networks.</p>
+        <Skeleton className="h-14 w-full" />
+      </>}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {portfolio && (portfolio.networks.length ? <ul className="grid gap-2 sm:grid-cols-2">
         {portfolio.networks.map(network => <li key={network.guildId} className="min-w-0">
@@ -88,7 +92,7 @@ function NetworkPortfolioCard({ onOpen }: Pick<ServerHomeProps, 'onOpen'>) {
         </li>)}
       </ul> : <p role="status" className="text-sm text-muted-foreground">No networks found for the servers you administer.</p>)}
       {portfolio?.limited && <p className="mt-2 text-sm text-muted-foreground">Showing the first 100 networks by name.</p>}
-    </CardContent>}
+    </CardContent>
   </Card>;
 }
 
@@ -128,7 +132,7 @@ function AccountSessions({ onSignOut }: { onSignOut: () => Promise<void> }) {
   </AlertDialog>;
 }
 
-function ScopedServerHome({ guilds, isFixture, refreshing, lookupError, onOpen, onInstall, onRefresh, onLookup, onSignOutEverywhere, storageKey }: ServerHomeProps & { storageKey: string | null }) {
+function ScopedServerHome({ guilds, isFixture, accountId, refreshing, lookupError, onOpen, onInstall, onRefresh, onLookup, onSignOutEverywhere, storageKey }: ServerHomeProps & { storageKey: string | null }) {
   const [favorites, setFavorites] = useState(() => readFavoriteServers(storageKey));
   const [favoriteNotice, setFavoriteNotice] = useState('');
   function toggleFavorite(id: string) {
@@ -144,6 +148,7 @@ function ScopedServerHome({ guilds, isFixture, refreshing, lookupError, onOpen, 
   const sorted = [...guilds].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   const installed = sorted.filter(guild => guild.installationStatus === 'installed')
     .sort((left, right) => Number(favorites.includes(right.id)) - Number(favorites.includes(left.id)));
+  const networkServers = installed.filter(guild => guild.authorityReason === 'owner' || guild.authorityReason === 'administrator');
   const discovery = sorted.filter((guild) => guild.installationStatus !== 'installed');
   const heading = installed.length ? 'Installed servers' : guilds.length ? 'No verified installations yet' : 'No manageable Discord servers found';
 
@@ -210,8 +215,8 @@ function ScopedServerHome({ guilds, isFixture, refreshing, lookupError, onOpen, 
         ) : null}
       </Card>
 
-      {!isFixture && !refreshing && installed.some(guild => guild.authorityReason === 'owner' || guild.authorityReason === 'administrator') &&
-        <NetworkPortfolioCard key={sorted.map(guild => `${guild.id}:${guild.authorityReason}`).join(',')} onOpen={onOpen} />}
+      {!isFixture && accountId && !refreshing && networkServers.length > 0 &&
+        <NetworkPortfolioCard key={networkServers.map(guild => `${guild.id}:${guild.authorityReason}`).sort().join(',')} onOpen={onOpen} />}
 
       {(discovery.length || !isFixture) ? (
         <details open={installed.length === 0 || Boolean(lookupError)} className="group rounded-lg border border-border bg-card">

@@ -241,11 +241,12 @@ it('shows sharing and role sync separately for the exact connection without send
   await screen.findByText('No role mappings.');
   fireEvent.click(connected.getByText('Connection details'));
   expect(connected.getByText(owned)).toBeVisible();
-  expect(connected.getByText('Not shared yet. The other owner has not enabled directory sharing.')).toBeVisible();
+  expect(connected.queryByText(/waiting for the other owner|other owner has not enabled/i)).not.toBeInTheDocument();
+  expect(connected.getByText('Directory sharing (optional)')).toBeVisible();
   expect(connected.getByText('Requires a separate role mapping. Connecting alone does not change roles.')).toBeVisible();
   const pendingConnection = within(screen.getByRole('heading', { name: 'Incoming destination' }).closest('article')!);
   fireEvent.click(pendingConnection.getByText('Connection details'));
-  expect(pendingConnection.getByText('Not listed. This connection is inactive.')).toBeVisible();
+  expect(pendingConnection.queryByText('Directory sharing (optional)')).not.toBeInTheDocument();
   expect(pendingConnection.getByText('Available after this connection is active.')).toBeVisible();
   expect(fetcher).toHaveBeenCalledTimes(2);
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search connections' }), { target: { value: 'stale' } });
@@ -271,7 +272,7 @@ it('opens the unconnected fixture network directly and can inspect its request',
     const connections = within(await screen.findByRole('region', { name: 'Connections' }, { timeout: 9000 }));
     fireEvent.click(connections.getByRole('button', { name: 'Requests 1' }));
     fireEvent.click(connections.getByText('Connection details'));
-    expect(connections.getByText('Not listed. This connection is inactive.')).toBeVisible();
+    expect(connections.queryByText('Directory sharing (optional)')).not.toBeInTheDocument();
     expect(fetcher).not.toHaveBeenCalled();
   } finally {
     cleanup();
@@ -411,7 +412,7 @@ it('shows connected servers before setup without directory consent and opens the
   fireEvent.click(roster.getByRole('button', { name: 'Manage connection to Managed destination' }));
   expect(screen.getByRole('searchbox', { name: 'Search connections' })).toHaveValue(managed);
   expect(screen.getByText('Connection details')).toHaveFocus();
-  expect(screen.getByText('Not shared. This does not affect the connection.')).toBeVisible();
+  expect(screen.queryByText(/waiting for the other owner|other owner has not enabled/i)).not.toBeInTheDocument();
   const sharing = screen.getByText('Directory sharing (optional)');
   sharing.closest('details')!.open = true;
   expect(screen.getByRole('switch', { name: 'Share connected server in directory' })).toHaveAccessibleDescription(expect.stringContaining('doesn’t affect your access'));

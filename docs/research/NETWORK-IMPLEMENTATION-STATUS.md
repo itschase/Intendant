@@ -4,7 +4,7 @@ Protected `main` includes the first release from [PR #74](https://github.com/its
 
 | Requested area | Repository coverage | Remaining |
 | --- | --- | --- |
-| Account | Account home loads a network portfolio on demand. Counts include only peers for which current Discord OAuth verifies ownership or Administrator. Links open the explicit server workspace. Confirmed sign-out everywhere revokes the current user's sessions and clears their stored token material. | Redacted account export and a retention and ownership policy for account deletion. |
+| Account | Account home loads a network portfolio automatically once an eligible server is verified. Counts include only peers for which current Discord OAuth verifies ownership or Administrator. Links open the explicit server workspace. Confirmed sign-out everywhere revokes the current user's sessions and clears their stored token material. | Redacted account export and a retention and ownership policy for account deletion. |
 | Project settings | Network name, current workspace access, server permissions and connection controls. | Separate operator and bot locale, IANA time zone, update destinations and broader network pause controls. |
 | Logging | Four metadata categories, private destinations, coalesced counts and last outcomes. Pausing suspends cross-server routes. Resumption checks current authority and the destination again. | Independent audit ledger, more metadata categories, filters and redacted export. |
 | Network profile | Private display name, description and network accent. | Versioned public preview and publish, per-guild consent, reviewed invites and unpublish. |

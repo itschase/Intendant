@@ -283,11 +283,7 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
                   <dd className="break-words text-muted-foreground">{link.networkName}</dd></div>
                 <div><dt className="font-medium">Server ID</dt>
                   <dd className="break-all tabular-nums text-muted-foreground">{otherGuildId}</dd></div>
-                <div><dt className="font-medium">Directory</dt>
-                  <dd className="text-muted-foreground">{link.state !== 'active' ? 'Not listed. This connection is inactive.'
-                    : link.mutualDirectory ? (outbound ? 'The peer server name is shared with opted-in peers.' : 'This server name is shared with opted-in peers.')
-                    : link.ownDirectory ? 'Not shared yet. The other owner has not enabled directory sharing.'
-                    : 'Not shared. This does not affect the connection.'}</dd></div>
+
                 <div><dt className="font-medium">Role sync</dt>
                   <dd className="text-muted-foreground">{link.state === 'active'
                     ? 'Requires a separate role mapping. Connecting alone does not change roles.'
@@ -317,6 +313,7 @@ function NetworkConsole({ guildId, csrfToken, accountId, fixture, managedGuilds,
                 <div className="flex flex-wrap items-center gap-2">
                   <Switch id={id} aria-describedby={id + '-help'} disabled={blocked} checked={link.ownDirectory} onCheckedChange={(enabled) => void apply({ ...details, action: 'directory', enabled })} />
                   <Label htmlFor={id}>{outbound ? 'Share connected server in directory' : 'Share this server in directory'}</Label>
+                  <span className="text-xs text-muted-foreground">{link.mutualDirectory ? 'Shared' : 'Not shared'}</span>
                 </div>
               </div>
             </details>}
