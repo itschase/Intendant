@@ -9,6 +9,7 @@ import { Input } from './ui/input';
 import { Label } from './ui/label';
 import { StudioSelect } from './ui/studio-select';
 import { StatusBadge } from './StatusBadge';
+import { StickyMessagesSettings } from './StickyMessagesSettings';
 
 const permissions = [
   ['canSend', 'Post messages'],
@@ -19,7 +20,7 @@ const permissions = [
 type Permission = typeof permissions[number][0];
 type Kind = PermissionReviewChannel['type'];
 type Result = { state: 'idle' | 'loading' } | { state: 'ready'; channels: PermissionReviewChannel[]; checkedAt: string } | { state: 'unavailable'; message: string; retryAt?: number };
-type Props = { guildId: string; guildName?: string; adapter: Pick<IntendantAdapter, 'getGuildRoles'>; initialPermission?: ChannelCheck };
+type Props = { guildId: string; guildName?: string; adapter: Pick<IntendantAdapter, 'getGuildRoles'>; initialPermission?: ChannelCheck; stickyCsrfToken?: string | null };
 const types = { text: 'Text', announcement: 'Announcement' } as const;
 const optionAll = { value: 'all', label: 'All types' };
 const permissionOptions = [{ value: 'all', label: 'Any permission' }, ...permissions.map(([value, label]) => ({ value, label }))];
@@ -49,7 +50,7 @@ export function ChannelDirectoryView(props: Props) {
   return <ChannelDirectory key={props.guildId} {...props} />;
 }
 
-function ChannelDirectory({ guildId, guildName, adapter, initialPermission }: Props) {
+function ChannelDirectory({ guildId, guildName, adapter, initialPermission, stickyCsrfToken }: Props) {
   const [result, setResult] = useState<Result>({ state: 'idle' });
   const busy = useRef(false);
   const [query, setQuery] = useState('');
@@ -145,6 +146,7 @@ function ChannelDirectory({ guildId, guildName, adapter, initialPermission }: Pr
       </ul> : <p className="text-sm text-muted-foreground">{result.channels.length ? 'No channels match these filters.' : 'No visible text or announcement channels were returned.'}</p>}
       {matched.length > limit && <Button type="button" variant="outline" onClick={() => setLimit(previous => previous + 24)}>Show more channels</Button>}
       <p className="text-xs text-muted-foreground">Bot permissions only. Threads, feature settings, and actual delivery aren’t checked here.</p>
+      {stickyCsrfToken && <StickyMessagesSettings guildId={guildId} csrfToken={stickyCsrfToken} channels={result.channels} />}
     </>}
   </section>;
 }

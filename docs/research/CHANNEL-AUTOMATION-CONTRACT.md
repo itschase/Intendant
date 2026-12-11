@@ -1,6 +1,13 @@
 # Channel automation event contract
 
-The channel planner is intentionally disconnected from production. The current Windows Gateway observes message creation for activity counts; Intendant does not expose an authenticated per-message automation ingress. This change does not subscribe to message content, send Discord requests, change existing Gateway behavior, or add settings that look operational before a delivery path exists.
+The generic automation and mirror planners are not wired to Discord. This branch also implements an opt-in **Sticky messages** path for the separately scoped Node Gateway host. It is disabled by default and does not configure any existing server or credential.
+
+## Sticky messages pilot
+
+- Apply migration 0047 and set the Worker variable `COMMUNITY_STICKY_MESSAGES_ENABLED=true` only for the pilot. A verified Administrator opens **Channel Directory → Check channels → Manage notices**, chooses an eligible text/announcement channel, writes the notice, sets a 60–3600 second interval and enables it. Saving alone never posts.
+- Run an explicitly scoped Node Gateway with its existing standard community intake credential. Set `INTENDANT_STICKY_MESSAGE_CHANNELS` to a comma-separated list of up to 12 `guildId:channelId` pairs covered by its keys. This adds Discord's nonprivileged Guild Messages intent, never Message Content. If the intent set changes, archive the old Gateway checkpoint when the host is stopped, according to the existing host setup instructions. The paired Windows announcement-only credential is intentionally not enabled for this feature.
+- For each opted-in channel the host sends at most one wake signal per minute. The signed envelope contains only three identifiers and a timestamp. The Worker claims the eligible wake with a conditional database update, suppresses all mentions, and only removes the previous tracked notice after confirming the new one. A disabled or cooling-down setting makes no Discord request.
+- Failure to confirm a send or delete pauses further replacements. Inspect the exact Discord channel. Verify the new notice by message ID if it exists or verify the previous notice is gone. These actions read back exact receipts; they do not send or delete anything. If the status remains unknown, leave the notice paused. Do not turn it on for a large network until the first installation is rehearsed. No additional Cloudflare storage or schedules are required.
 
 ## What the planner handles
 

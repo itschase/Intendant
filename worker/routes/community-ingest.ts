@@ -1,6 +1,8 @@
 import { deliverNetworkEventLog } from '../lib/network-event-logging';
 import { isNetworkLogKind } from '../../shared/network-event-logging';
 import { createServerPermissionCheck } from '../lib/server-permission-lock';
+import { isStickyMessageEvent } from '../../shared/sticky-message-events';
+import { runStickyMessageActivity, stickyFreshnessMs } from '../lib/sticky-messages';
 import { isReactionRoleEvent } from '../../shared/reaction-role-events';
 import { applyReactionRoleEvent, reactionRoleWindowMs } from '../lib/reaction-roles';
 import { ownsColorRoleReactionMessage } from '../lib/color-roles';
@@ -141,6 +143,20 @@ export async function handleCommunityIngest(
       if (!await ownsColorRoleReactionMessage(env.DB, event)) {
         await applyReactionRoleEvent(env.DB, event, now);
       }
+    }
+    return new Response(null, { status: 204 });
+  }
+  if (event && typeof event === 'object' && 'type' in event && event.type === 'sticky_message_activity') {
+    // The paired Windows announcement credential is deliberately narrower.
+    if (verifiedByReceiver) return new Response(null, { status: 403 });
+    if (!isStickyMessageEvent(event) || event.guildId !== guild || event.observedAt > now + 5000) {
+      return new Response(null, { status: 400 });
+    }
+    if (env.COMMUNITY_STICKY_MESSAGES_ENABLED === 'true' && event.observedAt > now - stickyFreshnessMs) {
+      const run = runStickyMessageActivity(env, event, now, options.fetcher ?? fetch,
+        async () => await checkServerPermission(guild) === 'ready');
+      if (options.waitUntil) options.waitUntil(run.catch(() => {}));
+      else await run;
     }
     return new Response(null, { status: 204 });
   }

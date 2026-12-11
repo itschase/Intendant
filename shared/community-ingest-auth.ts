@@ -85,7 +85,7 @@ export interface ReceiverCheckEnvelope {
 }
 
 export async function signCommunityEvent(
-  event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent | AnnouncementWakeEnvelope | ReceiverCheckEnvelope,
+  event: CommunityEvent | StatsMinuteEnvelope | ReactionRoleEvent | AnnouncementWakeEnvelope | ReceiverCheckEnvelope | import('./sticky-message-events').StickyMessageEvent,
   key: ArrayBuffer,
   now: number,
 ) {
