@@ -1,5 +1,6 @@
 # Intendant Gateway for Windows
 
+![Use: Forward opted-in Gateway events](https://img.shields.io/badge/Use-Forward%20opted--in%20Gateway%20events-176B70?style=for-the-badge&labelColor=24283B)
 ![Platform: Windows](https://img.shields.io/badge/Platform-Windows-6D4292?style=for-the-badge&labelColor=24283B)
 ![Discord: Gateway companion](https://img.shields.io/badge/Discord-Gateway%20companion-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)
 

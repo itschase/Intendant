@@ -1,5 +1,6 @@
 # Product research and roadmap
 
+![Use: Evaluate plans against release status](https://img.shields.io/badge/Use-Evaluate%20plans%20against%20release%20status-315CA8?style=for-the-badge&labelColor=24283B)
 ![Status: Research, not release evidence](https://img.shields.io/badge/Status-Research%2C%20not%20release%20evidence-9A4C17?style=for-the-badge&labelColor=24283B)
 [![Docs: Current status](https://img.shields.io/badge/Docs-Current%20status-49566D?style=for-the-badge&labelColor=24283B)](../status.md)
 

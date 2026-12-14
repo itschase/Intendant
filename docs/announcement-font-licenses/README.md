@@ -1,5 +1,6 @@
 # Announcement typefaces
 
+![Use: Check bundled font attribution](https://img.shields.io/badge/Use-Check%20bundled%20font%20attribution-315CA8?style=for-the-badge&labelColor=24283B)
 ![Docs: Bundled typefaces](https://img.shields.io/badge/Docs-Bundled%20typefaces-49566D?style=for-the-badge&labelColor=24283B)
 ![Font licenses: SIL OFL](https://img.shields.io/badge/Font%20licenses-SIL%20OFL-49566D?style=for-the-badge&labelColor=24283B)
 

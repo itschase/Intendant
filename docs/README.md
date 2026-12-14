@@ -1,5 +1,6 @@
 # Intendant documentation
 
+![Use: Find install and operator guides](https://img.shields.io/badge/Use-Find%20install%20and%20operator%20guides-315CA8?style=for-the-badge&labelColor=24283B)
 ![Docs: Documentation index](https://img.shields.io/badge/Docs-Documentation%20index-49566D?style=for-the-badge&labelColor=24283B)
 [![Docs: Current status](https://img.shields.io/badge/Docs-Current%20status-49566D?style=for-the-badge&labelColor=24283B)](status.md)
 

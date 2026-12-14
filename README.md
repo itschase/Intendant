@@ -1,8 +1,9 @@
 # Intendant
 
+[![Use: Run a Discord bot + dashboard](https://img.shields.io/badge/Use-Run%20a%20Discord%20bot%20%2B%20dashboard-6D4292?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)](docs/intendant-discord-install.md)
+[![Deploy: Cloudflare Workers](https://img.shields.io/badge/Deploy-Cloudflare%20Workers-9A4C17?style=for-the-badge&labelColor=24283B&logo=cloudflare&logoColor=white)](#production-setup)
 [![Discord: Installation guide](https://img.shields.io/badge/Discord-Installation%20guide-315CA8?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)](docs/intendant-discord-install.md)
 [![Docs: Release status](https://img.shields.io/badge/Docs-Release%20status-49566D?style=for-the-badge&labelColor=24283B)](docs/status.md)
-[![Platform: Windows gateway](https://img.shields.io/badge/Platform-Windows%20gateway-6D4292?style=for-the-badge&labelColor=24283B)](desktop/windows/README.md)
 [![kofi: buy me a coffee](https://img.shields.io/badge/kofi-buy%20me%20a%20coffee-blue?style=for-the-badge)](https://ko-fi.com/itschase)
 
 Intendant is a Discord server management bot and dashboard. Each server has its own settings, permissions, and delivery history.

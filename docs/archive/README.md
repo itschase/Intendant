@@ -1,5 +1,6 @@
 # Historical releases and handoffs
 
+![Use: Audit historical releases](https://img.shields.io/badge/Use-Audit%20historical%20releases-315CA8?style=for-the-badge&labelColor=24283B)
 ![Status: Historical records](https://img.shields.io/badge/Status-Historical%20records-9A4C17?style=for-the-badge&labelColor=24283B)
 [![Docs: Current status](https://img.shields.io/badge/Docs-Current%20status-49566D?style=for-the-badge&labelColor=24283B)](../status.md)
 

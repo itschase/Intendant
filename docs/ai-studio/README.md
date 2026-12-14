@@ -1,5 +1,6 @@
 # AI Studio and external agent handoff
 
+![Use: Hand off scoped development work](https://img.shields.io/badge/Use-Hand%20off%20scoped%20development%20work-315CA8?style=for-the-badge&labelColor=24283B)
 ![Docs: Editor and agent handoff](https://img.shields.io/badge/Docs-Editor%20and%20agent%20handoff-49566D?style=for-the-badge&labelColor=24283B)
 ![Workflow: Isolated branches](https://img.shields.io/badge/Workflow-Isolated%20branches-176B70?style=for-the-badge&labelColor=24283B)
 
