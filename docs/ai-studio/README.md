@@ -1,5 +1,8 @@
 # AI Studio and external agent handoff
 
+![Docs: Editor and agent handoff](https://img.shields.io/badge/Docs-Editor%20and%20agent%20handoff-49566D?style=for-the-badge&labelColor=24283B)
+![Workflow: Isolated branches](https://img.shields.io/badge/Workflow-Isolated%20branches-176B70?style=for-the-badge&labelColor=24283B)
+
 Start from verified `origin/main`. Read [current status](../status.md), [AGENTS.md](../../AGENTS.md), and [interface conventions](../interface-conventions.md). Build-capable agents use an isolated branch. Browser-editor imports use the separate instructions below. Neither workflow syncs generated work directly to main. The old Phase 0 prompts are [historical material](../archive/README.md#ai-studio).
 
 ## Paste into the AI Studio browser editor

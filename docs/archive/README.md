@@ -1,5 +1,8 @@
 # Historical releases and handoffs
 
+![Status: Historical records](https://img.shields.io/badge/Status-Historical%20records-9A4C17?style=for-the-badge&labelColor=24283B)
+[![Docs: Current status](https://img.shields.io/badge/Docs-Current%20status-49566D?style=for-the-badge&labelColor=24283B)](../status.md)
+
 For the current state, start with [status](../status.md). These records preserve evidence at a point in time; don't use their rollout instructions or feature availability as current guidance.
 
 ## Release records

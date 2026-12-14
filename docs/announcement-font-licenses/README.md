@@ -1,5 +1,8 @@
 # Announcement typefaces
 
+![Docs: Bundled typefaces](https://img.shields.io/badge/Docs-Bundled%20typefaces-49566D?style=for-the-badge&labelColor=24283B)
+![Font licenses: SIL OFL](https://img.shields.io/badge/Font%20licenses-SIL%20OFL-49566D?style=for-the-badge&labelColor=24283B)
+
 The preview faces (WOFF2 subsets renamed to Intendant Banner under the SIL Open
 Font License) and renderer atlases are generated from the following Google Fonts
 sources at git commit `4662aa00aa3cbe69de11428b65ead922c2ab9683`. Every bundled family has a distinct Worker atlas; the three preexisting Noto

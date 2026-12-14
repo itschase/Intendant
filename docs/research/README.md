@@ -1,5 +1,8 @@
 # Product research and roadmap
 
+![Status: Research, not release evidence](https://img.shields.io/badge/Status-Research%2C%20not%20release%20evidence-9A4C17?style=for-the-badge&labelColor=24283B)
+[![Docs: Current status](https://img.shields.io/badge/Docs-Current%20status-49566D?style=for-the-badge&labelColor=24283B)](../status.md)
+
 These are plans and evidence, not proof that a feature ships. Confirm [current status](../status.md) against source and live evidence before turning an item into a work order.
 
 - **Direction:** [Product proposal](INTENDANT_PROPOSAL.md), [integrated roadmap](PROJECT_ROADMAP.md), [research and architecture](RESEARCH_AND_PLAN.md), [initial research prompt](RESEARCH_PROMPT.md), [opportunity shortlist](INTENDANT_RESEARCH_EXPANSION.md).
