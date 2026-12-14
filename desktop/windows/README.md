@@ -1,5 +1,9 @@
 # Intendant Gateway for Windows
 
+![Use: Forward opted-in Gateway events](https://img.shields.io/badge/Use-Forward%20opted--in%20Gateway%20events-176B70?style=for-the-badge&labelColor=24283B)
+![Platform: Windows](https://img.shields.io/badge/Platform-Windows-6D4292?style=for-the-badge&labelColor=24283B)
+![Discord: Gateway companion](https://img.shields.io/badge/Discord-Gateway%20companion-176B70?style=for-the-badge&labelColor=24283B&logo=discord&logoColor=white)
+
 A tray companion for the single Discord Gateway connection used by this Intendant deployment. It does not host the website or send announcements itself. An enrolled server keeps its own delivery settings; the app learns which servers are opted in from Intendant rather than asking for an ID.
 
 ## Setup and daily use
