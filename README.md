@@ -13,9 +13,29 @@ Intendant is a Discord server management bot and dashboard. Each server has its 
 - **Develop or hand off work:** [Development and release](docs/development.md), [agent instructions](AGENTS.md), and the [AI Studio handoff](docs/ai-studio/README.md).
 - **Find the rest:** [Documentation index](docs/README.md).
 
+## Find the right workspace
+
+| If you want to… | Start with | What confirms it worked |
+| :--- | :--- | :--- |
+| Install the bot or find a missing server | [Discord installation and server discovery](docs/intendant-discord-install.md) | The selected server opens with your current access. |
+| Review what the bot can do in one channel | [Review workflow permissions](docs/operator-operations.md#review-workflow-permissions) | A current observation for that channel; a guild-level role alone is insufficient. |
+| Send a Welcome, Goodbye, Boost, or Ban announcement | [Announcement delivery runbook](docs/announcement-delivery.md) | A confirmed Discord message receipt in the correct server's Delivery history. |
+| Preview, revise, or publish an embed | [Embed Studio revisions and publishing](docs/embed-studio-revisions.md) | The preview matches the draft; verify the published message separately. |
+| Check creator and social alert support | [Current release and open checks](docs/status.md) | Live evidence for the specific provider and destination, not just a saved URL or fixture. |
+
+<details>
+<summary><strong>Troubleshoot an announcement that did not arrive</strong></summary>
+
+1. Open the correct server and event tab. Check the destination, content, and any banner in draft preflight.
+2. Check the external receiver, server intake, dispatcher scope, and channel permissions separately. An enabled draft and a good preview do not establish that the delivery path is enabled.
+3. Filter Delivery history to the event. Look for **Confirmed sent** and its Discord receipt. If the result is uncertain, check the destination before sending again.
+4. For Goodbye, allow for the departure correlation window. It prevents a confirmed ban from generating a second, ordinary Goodbye notice.
+
+</details>
+
 ## Windows applications
 
-[Intendant Gateway](desktop/windows/README.md) receives Discord member events in the tray without a persistent Cloudflare connection. The Windows setup guide covers pairing, credential storage, sign-in startup, and building the executable.
+[Intendant Gateway](desktop/windows/README.md) is the external tray receiver for Discord member events. It does not send announcements by itself. Check the current deployment and per-server activation before relying on it. The Windows setup guide covers pairing, credential storage, sign-in startup, and building the executable.
 
 ## Local development
 
